@@ -35,3 +35,21 @@ A finding is still re-raised if the author acknowledged it without resolving it 
 Before the agent loop runs, a deterministic zero-token pre-pass extracts the public symbols the PR adds or modifies (TypeScript/JavaScript exports, Python module-level `def`/`class`, exported Go funcs/types) from the diff's added lines, then uses the same `git grep` machinery as the `grep_repo_at_ref` tool to find references to each one elsewhere in the checkout. The result is a compact "Cross-file impact" block in the agent's prompt listing each changed symbol and the files that reference it.
 
 The pass is bounded (`context.blast_radius.max_symbols` defaults to 30, `max_refs_per_symbol` to 8), excludes non-call-site paths (`dist/`, `node_modules/`, prose files like `CHANGELOG.md`), and degrades gracefully — a workspace that isn't a git checkout, or any grep failure, produces an empty map rather than failing the review. Disable per-repo with `context.blast_radius.enabled: false`.
+
+## Architecture standards enforcement
+
+Architecture checking runs independently of `security.enabled` in two complementary layers:
+
+1. **Deterministic structural scan (`src/scanners/architecture.ts`)** extracts imports across TypeScript/JavaScript, Python, Go, Dart, Rust, Java/Kotlin, and C#, resolves relative paths, workspace aliases (`tsconfig.json`, `go.mod`/`go.work`, `pubspec.yaml`), and external packages, classifies each file by layer and bounded context, and evaluates layer rules, `forbid_packages`/`allow_packages`, context isolation, and custom rules. On PRs, only violations on **PR-added lines** are emitted (preventing pre-existing debt in untouched lines from spamming unrelated PRs), while whole-repo CI runs via `vor arch check` scan the entire repository and support `.vor/arch-baseline.json`.
+2. **Semantic LLM enforcement (`src/architecture/prompt.ts`)** injects the resolved layer/context model and configured `principles` into the review agent's system prompt so the model catches design leaks static import graphs cannot see.
+
+See [Architecture standards →](https://driches.github.io/vor/architecture-standards/) for the complete 5-stage pipeline, worked examples, and CLI reference.
+
+## Reference documentation & two-layer caching
+
+Configured `references.sources` (repo files/globs, HTTP/HTTPS URLs, and cross-repo `github:` docs) flow through two caching layers:
+
+1. **Layer 1 — Persistent disk & CI content cache (`src/references/cache.ts`)** stores SHA-256-verified normalized documents under `~/.vor/cache/references` (or `$VOR_CACHE_DIR`), honoring `ttl_seconds`, `ETag`/`If-Modified-Since` `304` revalidation, `mtime`/size fingerprinting for local files, and `stale_on_error` fallback.
+2. **Layer 2 — Deterministic prompt cache & hybrid delivery (`src/references/prompt.ts`)** packs `inline` and fitting `auto` documents up to `max_inline_bytes` into a byte-stable system-prompt prefix (no timestamps or hit counters), leaves overflow and `on_demand` docs in a compact catalog read via `read_reference_doc({ id | query })`, and pairs with Anthropic `5m`/`1h` TTLs or a derived OpenAI `prompt_cache_key`.
+
+See [Reference documentation →](https://driches.github.io/vor/references/) for configuration, cache-tier trade-offs, and security guards.

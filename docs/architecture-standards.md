@@ -7,6 +7,61 @@ Vor can enforce software architecture standards across your repository using a h
 
 Architecture enforcement runs independently of `security.enabled` — disabling security scanners does not disable architecture enforcement.
 
+## How enforcement works
+
+```text
+Source file (.ts, .py, .go, .dart, .rs, .java, .kt, .cs)
+  │
+  ├─► Filter: skip test/spec files (when ignore_tests: true) and exclude globs
+  │
+  ├─► Parse & resolve imports (relative, tsconfig aliases, go.mod / go.work, pubspec.yaml)
+  │
+  ├─► Classify file: most-specific matching layer + single-* context / contextRoot
+  │
+  ├─► Evaluate 5 stages per import:
+  │     1. Layer can_import / cannot_import
+  │     2. Layer forbid_packages
+  │     3. Layer allow_packages (skipped if stage 2 already flagged that import)
+  │     4. Bounded-context isolation (shared, allow_dependencies, public_api)
+  │     5. Custom rules (forbid_imports / forbid_packages)
+  │
+  └─► Enforce by surface:
+        ├─ PR review ────────► filter to PR-added lines + .vor/security-ignore.yml
+        │                      (+ inject rules & principles into agent system prompt)
+        ├─ vor arch check ───► scan whole repo + .vor/security-ignore.yml
+        │                      + .vor/arch-baseline.json -> exit 0 or 1
+        └─ MCP check_arch ───► structured JSON report + same baseline/ignore filtering
+```
+
+### 1. File classification & precedence
+
+- **Layers:** `classifyLayer` checks every configured layer's `paths` globs and picks the **most specific match** (exact segments outrank wildcards); ties preserve layer declaration order. Files outside all layer globs have no layer and are exempt from layer rules unless matched by `contexts` or a file-glob custom `rule`.
+- **Bounded contexts:** `contexts.pattern` captures a single `*` segment (for example `src/contexts/*` captures `billing` as `context` and `src/contexts/billing` as `contextRoot`). In `allow_dependencies`, Vor checks `contextRoot` before `context` (most-specific-first precedence) so multi-root monorepos with colliding leaf names (`apps/a/modules/users` vs `apps/b/modules/users`) can declare root-qualified rules without breaking short names in single-root repos.
+
+### 2. Five-stage rule evaluation per import
+
+Every extracted import in an applicable file is evaluated in order:
+
+1. **Layer dependency rules:** Checks `can_import` (allowlist — target layer must be listed) and `cannot_import` (denylist — target layer cannot be listed). Unresolved external packages are not layer-to-layer edges and pass straight to stage 2.
+2. **Forbidden external packages (`forbid_packages`):** Matches the exact package name, subpath imports (for example `express` blocks `express/lib/router`), or trailing `*` prefix wildcards (`@scope/*`).
+3. **Package allowlist (`allow_packages`):** When set on a layer (including `allow_packages: []` to forbid all third-party imports), rejects any external package not in the list. Skipped if stage 2 already flagged the same import so one import never produces duplicate findings.
+4. **Bounded-context boundaries:** If source and target resolve to different contexts (comparing `contextRoot`) and the target does not match `contexts.shared`, checks `allow_dependencies` (if listed for the source context) and requires imports to enter through `contexts.public_api` globs (`allow_public_api_imports`, default `true`).
+5. **Custom `rules`:** Evaluates user-defined `{ from, forbid_imports, forbid_packages }`. `from` accepts positive layer names or positive file globs (negated `!` globs are not supported — use `exclude` instead). `forbid_imports` matches resolved repository paths or target layer names; `forbid_packages` matches external packages.
+
+### 3. Three enforcement surfaces compared
+
+| Surface | Scope checked | LLM prompt / calls | Ignore file (`.vor/security-ignore.yml`) | Baseline (`.vor/arch-baseline.json`) | Outcome |
+|---|---|---|---|---|---|
+| **PR review** (Action / `vor review`) | PR-added lines only | Yes (when `llm_enforcement: true`) | Honored | Not used (only new diff lines are checked) | Inline PR comments (`_via architecture scan_`) + summary |
+| **CLI** (`vor arch check`) | Entire workspace | No (`0` LLM calls) | Honored | Honored (disable with `--no-baseline`) | Exits `1` if violations meet `--fail-on` severity |
+| **MCP** (`check_architecture`) | Entire workspace | No (`0` LLM calls) | Honored | Honored (`use_baseline: false` to bypass) | Structured JSON report to AI assistants |
+
+### 4. Configuration resolution & precedence
+
+- Vor checks `architecture:` in `.vor.yml` first. If `architecture.file` is set (for example `.vor/architecture.yml`), it merges that external YAML with inline `.vor.yml` overrides (inline fields take precedence).
+- When running locally (`vor arch check`, `vor config validate`, or MCP `check_architecture`) without an `architecture:` block in `.vor.yml`, Vor auto-discovers `.vor/architecture.yml` if present.
+- Validation fails closed on syntax or schema errors in `vor config validate` and `vor arch check`; path traversal outside the workspace root is rejected.
+
 ## Quick start
 
 Enable a built-in preset in three lines of `.vor.yml`:
@@ -145,7 +200,129 @@ npx @driches/vor arch check --update-baseline
 git add .vor/arch-baseline.json
 ```
 
-Pass `--no-baseline` to audit all violations including baselined debt.
+Baseline fingerprints are computed from `sha256(rule_id:file_path:specifier:occurrence)` without line numbers, so adding or removing unrelated lines in a file does not churn `.vor/arch-baseline.json`, while any newly added violating import still breaks the build. Pass `--no-baseline` to audit all violations including baselined debt.
+
+## Complete worked example (Hexagonal + DDD)
+
+Combine Hexagonal layer purity with DDD bounded-context isolation in one modular backend:
+
+```text
+src/
+├── shared/                      # Zero-dependency shared kernel (allow_packages: [])
+├── contexts/
+│   ├── orders/                  # May call billing's public API only (not shipping)
+│   │   ├── domain/
+│   │   ├── ports/
+│   │   ├── application/
+│   │   ├── adapters/{in,out}/
+│   │   └── public/
+│   ├── billing/                 # Leaf context (allow_dependencies: [])
+│   │   ├── domain/              # Internal to billing — blocked from orders
+│   │   ├── adapters/{in,out}/
+│   │   └── public/
+│   └── shipping/
+│       └── public/
+```
+
+`.vor.yml`:
+
+```yaml
+architecture:
+  enabled: true
+  file: .vor/architecture.yml
+```
+
+`.vor/architecture.yml`:
+
+```yaml
+preset: hexagonal
+root: src
+severity: important
+ignore_tests: true
+
+layers:
+  domain:
+    paths: ['src/contexts/*/domain/**']
+    can_import: [domain, ports, shared]
+    forbid_packages: [express, fastify, prisma, '@prisma/client', pg, axios]
+  ports:
+    paths: ['src/contexts/*/ports/**']
+    can_import: [ports, domain, contracts, shared]
+  contracts:
+    paths: ['src/contexts/*/public/**']
+    can_import: [contracts, shared]
+  application:
+    paths: ['src/contexts/*/application/**']
+    can_import: [application, domain, ports, contracts, shared]
+  adapters_in:
+    paths: ['src/contexts/*/adapters/in/**']
+    can_import: [adapters_in, application, ports, domain, contracts, shared]
+    cannot_import: [adapters_out]
+  adapters_out:
+    paths: ['src/contexts/*/adapters/out/**']
+    can_import: [adapters_out, ports, domain, contracts, shared]
+    cannot_import: [adapters_in, application]
+  shared:
+    paths: ['src/shared/**']
+    can_import: [shared]
+    allow_packages: []
+
+contexts:
+  pattern: 'src/contexts/*'
+  public_api: ['public/**', 'index.*']
+  shared: ['src/shared/**']
+  allow_dependencies:
+    orders: [billing]
+    billing: []
+    shipping: []
+  severity: important
+
+rules:
+  - id: no-node-fs-in-domain
+    from: domain
+    forbid_packages: ['node:fs', 'node:fs/promises', 'fs']
+    severity: critical
+    reason: Domain entities must remain deterministic and free of direct filesystem I/O.
+  - id: no-direct-prisma-in-adapters-in
+    from: adapters_in
+    forbid_packages: ['prisma', '@prisma/client']
+    severity: critical
+    reason: Inbound HTTP controllers must route persistence through application use cases.
+
+principles:
+  - Domain aggregates must validate invariants in constructors or factory methods rather than HTTP controllers.
+  - Cross-context workflows must communicate via public contracts or domain events, never shared database tables.
+```
+
+### What passes vs what gets blocked
+
+| Source file | Import statement | Outcome | Rule ID & severity |
+|---|---|---|---|
+| `orders/application/place-order.ts` | `import { Money } from '@/shared/money'` | Allowed | Matches `shared` layer & context `shared` exemption |
+| `orders/application/place-order.ts` | `import type { BillingChargeDto } from '@/contexts/billing/public/api'` | Allowed | `orders -> billing` is permitted and enters via `public/**` |
+| `orders/domain/order.ts` | `import { PrismaOrderRepo } from '../adapters/out/prisma-order-repo'` | Blocked | `arch:layer:domain-to-adapters_out` (`important`) |
+| `orders/adapters/in/http-controller.ts` | `import { PrismaOrderRepo } from '../out/prisma-order-repo'` | Blocked | `arch:layer:adapters_in-to-adapters_out` (`important`) |
+| `orders/domain/order.ts` | `import express from 'express'` | Blocked | `arch:forbidden-package:domain` (`important`) |
+| `src/shared/money.ts` | `import lodash from 'lodash'` | Blocked | `arch:disallowed-package:shared` (`important`) |
+| `orders/application/place-order.ts` | `import { Invoice } from '@/contexts/billing/domain/invoice'` | Blocked | `arch:context-boundary` (`important` — bypasses `public/`) |
+| `orders/application/place-order.ts` | `import type { ShipmentDto } from '@/contexts/shipping/public/api'` | Blocked | `arch:context-boundary` (`important` — `shipping` not allowed) |
+| `orders/domain/order.ts` | `import fs from 'node:fs'` | Blocked | `arch:rule:no-node-fs-in-domain` (`critical`) |
+| `orders/adapters/in/http-controller.ts` | `import { PrismaClient } from '@prisma/client'` | Blocked | `arch:rule:no-direct-prisma-in-adapters-in` (`critical`) |
+
+### Debugging a rule with `vor arch explain`
+
+Run `vor arch explain <file>` to inspect exact layer/context classification and per-line import resolution for any file:
+
+```text
+Architecture profile — src/contexts/orders/domain/order.ts
+language: typescript · layer: domain · context: orders (src/contexts/orders)
+
+Imports (4):
+  L1  OK          @/shared/money -> src/shared/money.ts [layer: shared]
+  L2  VIOLATION   ../adapters/out/prisma-order-repo -> src/contexts/orders/adapters/out/prisma-order-repo.ts [arch:layer:domain-to-adapters_out]
+  L3  VIOLATION   express -> pkg:express [arch:forbidden-package:domain]
+  L4  VIOLATION   node:fs -> pkg:node:fs [arch:rule:no-node-fs-in-domain]
+```
 
 ## Supported languages
 
@@ -153,7 +330,7 @@ The deterministic import extractor and resolver support:
 
 - **TypeScript / JavaScript** (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), including `tsconfig.json` `baseUrl` / `paths` aliases and `.js` -> `.ts` ESM imports
 - **Python** (`.py`), relative and internal package imports
-- **Go** (`.go`), internal package resolution via `go.mod` module path
+- **Go** (`.go`), internal module resolution via `go.mod` (`module` + local `replace`) and `go.work` (`use` / `replace`), including PR HEAD hydration in PR scans
 - **Dart / Flutter** (`.dart`), `package:<app>/...` resolution via `pubspec.yaml` and relative imports
 - **Rust** (`.rs`), `crate::`, `super::`, `self::`, `mod`, grouped `use` trees, and external crates
 - **Java / Kotlin** (`.java`, `.kt`, `.kts`), `package` declaration root inference

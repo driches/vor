@@ -2,6 +2,45 @@
 
 Vor can read team and organization reference documentation — ADRs, coding standards, API style guides, and security runbooks — and cache them across two layers so reviews stay fast and token-efficient.
 
+## How it works
+
+```text
+Configured sources (repo files/globs, HTTP/HTTPS URLs, cross-repo github:)
+  │
+  ▼
+Layer 1 — Disk / CI content cache (~/.vor/cache/references or $VOR_CACHE_DIR)
+  ├─ Local repo refs: keyed by ref + source fingerprint (mtime/size or SHA-256)
+  └─ Remote URL / GitHub refs: fresh TTL -> zero-network cache hit; expired ->
+     conditional ETag / If-Modified-Since (304 Not Modified) + stale_on_error fallback
+  │
+  ▼
+Normalize & split into two tiers (byte-deterministic order, capped at max_docs / max_doc_bytes)
+  ├─ Fits <= max_inline_bytes (and not mode: on_demand) ─► Inline system-prompt prefix
+  └─ mode: on_demand or overflows max_inline_bytes ──────► Compact catalog + headings
+  │
+  ▼
+Layer 2 — LLM prompt cache (stable prefix, no volatile timestamps or hit/miss stats)
+  ├─ Anthropic: prompt_cache.anthropic_ttl ('5m' or '1h' ephemeral breakpoint)
+  └─ OpenAI: auto-derived low-cardinality prompt_cache_key ('vor:<owner>/<repo>:refs-<digest>')
+  │
+  ▼
+During PR review: agent reads or searches catalog entries via read_reference_doc({ id | query })
+```
+
+## Choosing between `context.include` and `references`
+
+Both feed documentation to the review agent, for different workloads:
+
+| Capability | `context.include` (`AGENTS.md`, `CLAUDE.md`) | `references.sources` |
+|---|---|---|
+| Best for | Concise repo conventions always needed inline | ADRs, style guides, API specs, and multi-file standard libraries |
+| Sources | Repo-relative file paths only | Repo paths/globs, HTTP/HTTPS URLs, cross-repo `github:` paths/globs |
+| Delivery | Always embedded in system prompt (up to `max_context_bytes`) | Hybrid: inline prefix up to `max_inline_bytes` + on-demand `read_reference_doc` |
+| Persistent disk & ETag cache | No | Yes (`vor refs sync`, `actions/cache`, `stale_on_error`) |
+| LLM prompt-cache TTL / key derivation | Shared system prompt | Explicit `5m`/`1h` Anthropic TTL & derived OpenAI `prompt_cache_key` |
+
+Do not list the same file in both `context.include` and `references.sources`, or the system prompt will carry it twice.
+
 ## Quick start
 
 Configure `references:` in `.vor.yml`:
@@ -48,8 +87,9 @@ Large reference libraries do not need to flood every turn's prompt:
 Normalized documents and metadata (SHA-256 content hash, `ETag`, `Last-Modified`, source fingerprint, headings, and timestamp) are stored in `references.cache.dir` (defaults to `$VOR_CACHE_DIR/references` or `~/.vor/cache/references`).
 
 - **TTL & conditional revalidation:** Remote HTTP/HTTPS and cross-repo GitHub entries within `ttl_seconds` (default `86400` / 24h) hit disk with zero network calls. Expired URLs send `If-None-Match` / `If-Modified-Since` headers and refresh via `304 Not Modified` without re-downloading.
-- **Local file fingerprinting:** Repo files track `mtime` + size (or SHA-256 content hash) so edits invalidate immediately while unchanged docs skip re-normalization.
+- **PR HEAD accuracy & local invalidation:** Repo sources on PRs read the file at PR HEAD via the GitHub API (`git.getTree` + Contents/Blobs). If a referenced file is confirmed absent (`404`) at PR HEAD, Vor skips it with a warning rather than reading an obsolete checkout copy from disk (transient API errors still fall back to the workspace copy). In local CLI/MCP runs against `WORKTREE` or `HEAD`, keys include workspace and `mtime`/size metadata so local edits invalidate immediately.
 - **Offline resilience:** When `stale_on_error: true` (default), transient HTTP/GitHub failures serve the last cached copy with a warning instead of dropping standards or failing the review.
+- **Security guards:** Remote URL fetches resolve DNS and block loopback, private, link-local, and cloud-metadata IPs (including across HTTP redirects). Disk cache reads and writes validate SHA-256 content integrity and reject symlinks (`lstatSync` upfront plus `O_NOFOLLOW` on POSIX). Unauthenticated local reviews pass `githubOctokit: null` to block remote cross-repo `github:` fetches cleanly while still expanding local repo globs.
 
 Persist the cache across GitHub Actions runs with `actions/cache`:
 
@@ -66,7 +106,7 @@ Persist the cache across GitHub Actions runs with `actions/cache`:
 
 The rendered reference section sits in the static system-prompt prefix and never embeds timestamps or cache hit/miss counters, keeping the prefix byte-identical across turns and PRs:
 
-- **Anthropic (`prompt_cache.anthropic_ttl`):** Uses `{ type: 'ephemeral' }` (`5m` default) or `{ type: 'ephemeral', ttl: '1h' }` when `anthropic_ttl: 1h` is set so multi-PR bursts reuse the cached system prefix.
+- **Anthropic (`prompt_cache.anthropic_ttl`):** Uses `{ type: 'ephemeral' }` (`5m` default, cache writes billed at `1.25×` base input) or `{ type: 'ephemeral', ttl: '1h' }` when `anthropic_ttl: 1h` is set (cache writes billed at `2×` base input). Choose `1h` when an active repo runs multiple PR reviews within an hour so bursts reuse the cached system prefix; keep `5m` for isolated single PRs. Conversation message breakpoints stay on the `5m` tier.
 - **OpenAI (`prompt_cache.auto_openai_cache_key`):** When enabled and `providers.openai.prompt_cache_key` is unset, automatically derives `vor:<owner>/<repo>:refs-<digest>` from the corpus SHA-256 digest for optimal cache routing. Pair with `providers.openai.prompt_cache_retention: 24h` on supported models.
 
 ## CLI & MCP tools
@@ -79,6 +119,18 @@ vor refs sync --refresh       # bypass fresh TTLs and revalidate all sources
 vor refs status               # inspect cached entries, age, TTL, and ETags
 vor refs show <id>            # print normalized content for one doc
 vor refs clear [--id <id>]    # clear cached entries
+```
+
+Cold miss vs warm hit example from `vor refs sync`:
+
+```text
+# First run (cold miss):
+Loaded 7 doc(s) (1 inline ~319 est. tokens / 1277 bytes, 6 on-demand)
+cache stats: 0 hit, 0 revalidated, 7 fetched/written, 0 stale-fallback
+
+# Second run (warm hit, same corpus digest):
+Loaded 7 doc(s) (1 inline ~319 est. tokens / 1277 bytes, 6 on-demand)
+cache stats: 7 hit, 0 revalidated, 0 fetched/written, 0 stale-fallback
 ```
 
 MCP server tools exposed by `vor mcp`:
