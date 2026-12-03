@@ -149,6 +149,11 @@ references:
   #   auto_openai_cache_key: true
 ```
 
+### Architecture standards & reference documentation
+
+- **Architecture standards ([Architecture standards guide →](https://driches.github.io/vor/architecture-standards/)):** Runs independently of `security.enabled`, combining deterministic import/context checks on PRs and `vor arch check` with LLM prompt enforcement (`architecture.enabled`, `architecture.file`).
+- **Reference documentation ([Reference documentation guide →](https://driches.github.io/vor/references/)):** Complements `context.include` with cached repo globs, remote URLs, and cross-repo `github:` docs delivered inline up to `max_inline_bytes` and on demand via `read_reference_doc`. Do not list the same file in both `context.include` and `references.sources`.
+
 ### OpenAI reasoning controls
 
 For the highest-quality supported OpenAI configuration, use the normal,
