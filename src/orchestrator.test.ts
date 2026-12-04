@@ -2335,6 +2335,63 @@ describe('runOrchestrator — architecture enforcement', () => {
     expect(sysPrompt).toContain('**hexagonal**');
   });
 
+  it('preserves provenance-enriched AI architecture comment through cap refill when overlapping static rule', async () => {
+    const domDiff = [
+      'diff --git a/src/domain/order.ts b/src/domain/order.ts',
+      'new file mode 100644',
+      'index 0000000..abc1234',
+      '--- /dev/null',
+      '+++ b/src/domain/order.ts',
+      '@@ -0,0 +1,2 @@',
+      "+import { pgRepo } from '../adapters/out/pg_repo';",
+      '+export const x = pgRepo;',
+    ].join('\n');
+    octokitState.diff = `${domDiff}\n`;
+    octokitState.filesApi = [{ filename: 'src/domain/order.ts', changes: 2, patch: domDiff }];
+    octokitState.contents.set(
+      'src/domain/order.ts',
+      "import { pgRepo } from '../adapters/out/pg_repo';\nexport const x = pgRepo;\n",
+    );
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'security:',
+        '  enabled: false',
+        'architecture:',
+        '  enabled: true',
+        '  preset: hexagonal',
+      ].join('\n'),
+    );
+
+    scriptOneCommentAndSummary({
+      severity: 'important',
+      file_path: 'src/domain/order.ts',
+      line: 1,
+      side: 'RIGHT',
+      category: 'architecture',
+      title: 'Domain imports outbound adapter directly',
+      why_it_matters: 'Domain should depend on a port interface instead of pg_repo.',
+      suggestion: "import type { OrderPort } from './ports/order_port';",
+      confidence: 'high',
+    });
+
+    const out = await runOrchestrator(baseInput());
+    expect(out.kept_comments).toHaveLength(1);
+    expect(out.kept_comments[0]?.category).toBe('architecture');
+    expect(out.kept_comments[0]?.suggestion).toBe(
+      "import type { OrderPort } from './ports/order_port';",
+    );
+    expect(out.kept_comments[0]?.why_it_matters).toMatch(/_matched static rule: `arch:/);
+
+    const call = octokitState.createReviewCalls[0]!.args as {
+      comments: Array<{ path: string; line: number; body: string }>;
+      body: string;
+    };
+    expect(call.comments).toHaveLength(1);
+    expect(call.comments[0]?.body).toMatch(/_matched static rule: `arch:/);
+    expect(call.body).toContain('**Architecture:** 1 finding (0 static, 1 semantic)');
+  });
+
   it('loads external architecture.file from PR HEAD', async () => {
     const ctxDiff = [
       'diff --git a/src/contexts/orders/app.ts b/src/contexts/orders/app.ts',

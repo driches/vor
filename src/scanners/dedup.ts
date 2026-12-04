@@ -66,12 +66,9 @@ const SECURITY_DEDUP_POLICY: ScannerDedupPolicy = {
   lineWindow: 3,
 };
 
-const ARCHITECTURE_DEDUP_POLICY: ScannerDedupPolicy = {
-  categories: new Set(['architecture']),
-  // Tight ±1 line window avoids collapsing a semantic finding on a class/function
-  // declaration 2-3 lines below an architectural import violation.
-  lineWindow: 1,
-};
+// Tight ±1 line window avoids collapsing a semantic finding on a class/function
+// declaration 2-3 lines below an architectural import violation.
+const ARCHITECTURE_DEDUP_LINE_WINDOW = 1;
 
 const SCANNER_DEDUP_POLICIES: Readonly<Record<ScannerId, ScannerDedupPolicy | 'exempt'>> = {
   'dependency-cve': 'exempt',
@@ -83,7 +80,8 @@ const SCANNER_DEDUP_POLICIES: Readonly<Record<ScannerId, ScannerDedupPolicy | 'e
   'migration-safety': SECURITY_DEDUP_POLICY,
   'dependency-hygiene': SECURITY_DEDUP_POLICY,
   'image-ocr': SECURITY_DEDUP_POLICY,
-  architecture: ARCHITECTURE_DEDUP_POLICY,
+  // Handled by the dedicated architecture-dedup pass in dedupKeptScannerCommentsDetailed.
+  architecture: 'exempt',
 };
 
 /**
@@ -206,7 +204,15 @@ export function dedupAcrossScanners(findings: readonly ScanFinding[]): ScanFindi
  *
  * Non-scanner comments (i.e. AI comments) are returned unchanged.
  */
-export function dedupKeptScannerComments(kept: readonly PostedComment[]): PostedComment[] {
+export interface KeptDedupResult {
+  kept: PostedComment[];
+  /** Original comment references suppressed by dedup (for cap-refill exclusion). */
+  dropped: Set<PostedComment>;
+  /** Enriched copies keyed by their original object reference, preserving provenance across cap refill. */
+  replacements: Map<PostedComment, PostedComment>;
+}
+
+export function dedupKeptScannerCommentsDetailed(kept: readonly PostedComment[]): KeptDedupResult {
   const aiIndices: number[] = [];
   const archScannerIndices: number[] = [];
   for (let i = 0; i < kept.length; i += 1) {
@@ -227,13 +233,13 @@ export function dedupKeptScannerComments(kept: readonly PostedComment[]): Posted
 
   for (const aiIdx of aiIndices) {
     const ai = kept[aiIdx]!;
-    if (!ARCHITECTURE_DEDUP_POLICY.categories.has(ai.category)) continue;
+    if (ai.category !== 'architecture') continue;
     const overlapping = archScannerIndices.filter((scIdx) => {
       const sc = kept[scIdx]!;
       return (
         sc.file_path === ai.file_path &&
         sc.side === ai.side &&
-        Math.abs(ai.line - sc.line) <= ARCHITECTURE_DEDUP_POLICY.lineWindow
+        Math.abs(ai.line - sc.line) <= ARCHITECTURE_DEDUP_LINE_WINDOW
       );
     });
     if (overlapping.length === 0) continue;
@@ -260,6 +266,12 @@ export function dedupKeptScannerComments(kept: readonly PostedComment[]): Posted
   const survivingAi = aiIndices.filter((i) => !droppedIndices.has(i)).map((i) => kept[i]!);
 
   const result: PostedComment[] = [];
+  const dropped = new Set<PostedComment>();
+  const replacements = new Map<PostedComment, PostedComment>();
+  for (const idx of droppedIndices) {
+    dropped.add(kept[idx]!);
+  }
+
   for (let i = 0; i < kept.length; i += 1) {
     if (droppedIndices.has(i)) continue;
     const c = kept[i]!;
@@ -276,12 +288,18 @@ export function dedupKeptScannerComments(kept: readonly PostedComment[]): Posted
           why = `${why}\n\n${tag}`;
         }
       }
-      result.push(why === c.why_it_matters ? c : { ...c, why_it_matters: why });
+      if (why === c.why_it_matters) {
+        result.push(c);
+      } else {
+        const enriched: PostedComment = { ...c, why_it_matters: why };
+        replacements.set(c, enriched);
+        result.push(enriched);
+      }
       continue;
     }
 
     const policy = SCANNER_DEDUP_POLICIES[c.source.scanner];
-    if (policy === 'exempt' || c.source.scanner === 'architecture') {
+    if (policy === 'exempt') {
       result.push(c);
       continue;
     }
@@ -293,9 +311,15 @@ export function dedupKeptScannerComments(kept: readonly PostedComment[]): Posted
         Math.abs(ai.line - c.line) <= policy.lineWindow &&
         policy.categories.has(ai.category),
     );
-    if (!overlapsSecurityAi) {
+    if (overlapsSecurityAi) {
+      dropped.add(c);
+    } else {
       result.push(c);
     }
   }
-  return result;
+  return { kept: result, dropped, replacements };
+}
+
+export function dedupKeptScannerComments(kept: readonly PostedComment[]): PostedComment[] {
+  return dedupKeptScannerCommentsDetailed(kept).kept;
 }
