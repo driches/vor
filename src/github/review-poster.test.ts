@@ -54,14 +54,23 @@ describe('renderCommentBody', () => {
     expect(renderCommentBody(baseComment({ severity: 'nit' }))).toContain('NIT');
   });
 
-  it('renders architecture scanner provenance tag', () => {
-    const body = renderCommentBody(
+  it('renders architecture scanner provenance tag with rule_id and falls back without it', () => {
+    const withRule = renderCommentBody(
       baseComment({
         category: 'architecture',
         source: { kind: 'scanner', scanner: 'architecture', rule_id: 'arch:layer:domain-to-infra' },
       }),
     );
-    expect(body).toContain('_via architecture scan_');
+    expect(withRule).toContain('_via architecture scan · arch:layer:domain-to-infra_');
+
+    const withoutRule = renderCommentBody(
+      baseComment({
+        category: 'architecture',
+        source: { kind: 'scanner', scanner: 'architecture' },
+      }),
+    );
+    expect(withoutRule).toContain('_via architecture scan_');
+    expect(withoutRule).not.toContain(' · undefined');
   });
 });
 

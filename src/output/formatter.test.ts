@@ -362,7 +362,38 @@ describe('renderSummary — body content', () => {
       modelName: 'm',
     });
     expect(r.body).not.toContain('Security:');
-    expect(r.body).toContain('**Architecture:** 1 violation from architecture scan');
+    expect(r.body).toContain('**Architecture:** 1 finding (1 static, 0 semantic)');
+  });
+
+  it('summarizes combined static and semantic architecture findings', () => {
+    const staticArch: PostedComment = {
+      ...c('important'),
+      category: 'architecture',
+      source: {
+        kind: 'scanner',
+        scanner: 'architecture',
+        rule_id: 'arch:layer:domain-to-adapters_out',
+      },
+    };
+    const semanticArch1: PostedComment = {
+      ...c('important'),
+      category: 'architecture',
+      line: 20,
+      source: { kind: 'agent', model: 'm' },
+    };
+    const semanticArch2: PostedComment = {
+      ...c('nit'),
+      category: 'architecture',
+      line: 30,
+    };
+    const r = renderSummary({
+      draft: baseDraft(),
+      keptComments: [staticArch, semanticArch1, semanticArch2],
+      truncatedCount: 0,
+      configEvent: 'COMMENT',
+      modelName: 'm',
+    });
+    expect(r.body).toContain('**Architecture:** 3 findings (1 static, 2 semantic)');
   });
 });
 

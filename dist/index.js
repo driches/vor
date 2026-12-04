@@ -83063,7 +83063,9 @@ _via OSV \xB7 ${id}_`;
     case "image-ocr":
       return "\n\n_via image OCR scan_";
     case "architecture":
-      return "\n\n_via architecture scan_";
+      return c2.source.rule_id ? `
+
+_via architecture scan \xB7 ${c2.source.rule_id}_` : "\n\n_via architecture scan_";
     default: {
       const _exhaustive = c2.source.scanner;
       void _exhaustive;
@@ -83340,15 +83342,19 @@ function uniqueSkippedTools(skipped) {
   return [...new Set(skipped.map((s2) => s2.name))];
 }
 function formatArchitectureCountsLine(comments) {
-  let count = 0;
+  let staticCount = 0;
+  let semanticCount = 0;
   for (const c2 of comments) {
     if (c2.source?.kind === "scanner" && c2.source.scanner === "architecture") {
-      count += 1;
+      staticCount += 1;
+    } else if (c2.category === "architecture") {
+      semanticCount += 1;
     }
   }
-  if (count === 0) return null;
-  const noun = count === 1 ? "violation" : "violations";
-  return `**Architecture:** ${count} ${noun} from architecture scan`;
+  const total = staticCount + semanticCount;
+  if (total === 0) return null;
+  const noun = total === 1 ? "finding" : "findings";
+  return `**Architecture:** ${total} ${noun} (${staticCount} static, ${semanticCount} semantic)`;
 }
 
 // src/scanners/adapter.ts
@@ -83440,12 +83446,28 @@ var CONFIDENCE_RANK = {
   medium: 2,
   low: 1
 };
-var AI_SECURITY_ADJACENT_CATEGORIES = /* @__PURE__ */ new Set([
-  "security",
-  "vulnerability",
-  "data-loss"
-]);
-var AI_OVERLAP_LINE_WINDOW = 3;
+var SECURITY_DEDUP_POLICY = {
+  categories: /* @__PURE__ */ new Set(["security", "vulnerability", "data-loss"]),
+  lineWindow: 3
+};
+var ARCHITECTURE_DEDUP_POLICY = {
+  categories: /* @__PURE__ */ new Set(["architecture"]),
+  // Tight ±1 line window avoids collapsing a semantic finding on a class/function
+  // declaration 2-3 lines below an architectural import violation.
+  lineWindow: 1
+};
+var SCANNER_DEDUP_POLICIES = {
+  "dependency-cve": "exempt",
+  secrets: SECURITY_DEDUP_POLICY,
+  sast: SECURITY_DEDUP_POLICY,
+  "container-cve": SECURITY_DEDUP_POLICY,
+  "coverage-delta": SECURITY_DEDUP_POLICY,
+  debris: SECURITY_DEDUP_POLICY,
+  "migration-safety": SECURITY_DEDUP_POLICY,
+  "dependency-hygiene": SECURITY_DEDUP_POLICY,
+  "image-ocr": SECURITY_DEDUP_POLICY,
+  architecture: ARCHITECTURE_DEDUP_POLICY
+};
 function preferHigherConfidence(incumbent, challenger) {
   return CONFIDENCE_RANK[challenger.confidence] > CONFIDENCE_RANK[incumbent.confidence] ? challenger : incumbent;
 }
@@ -83490,14 +83512,80 @@ function dedupAcrossScanners(findings) {
   return out.filter((_f, i2) => !droppedSlots.has(i2));
 }
 function dedupKeptScannerComments(kept) {
-  const survivingAi = kept.filter((c2) => c2.source?.kind !== "scanner");
-  return kept.filter((c2) => {
-    if (c2.source?.kind !== "scanner") return true;
-    if (c2.source.scanner === "dependency-cve") return true;
-    return !survivingAi.some(
-      (ai) => ai.file_path === c2.file_path && ai.side === c2.side && Math.abs(ai.line - c2.line) <= AI_OVERLAP_LINE_WINDOW && AI_SECURITY_ADJACENT_CATEGORIES.has(ai.category)
+  const aiIndices = [];
+  const archScannerIndices = [];
+  for (let i2 = 0; i2 < kept.length; i2 += 1) {
+    const c2 = kept[i2];
+    if (c2.source?.kind !== "scanner") {
+      aiIndices.push(i2);
+    } else if (c2.source.scanner === "architecture") {
+      archScannerIndices.push(i2);
+    }
+  }
+  const droppedIndices = /* @__PURE__ */ new Set();
+  const matchedRuleIdsByAiIndex = /* @__PURE__ */ new Map();
+  for (const aiIdx of aiIndices) {
+    const ai = kept[aiIdx];
+    if (!ARCHITECTURE_DEDUP_POLICY.categories.has(ai.category)) continue;
+    const overlapping = archScannerIndices.filter((scIdx) => {
+      const sc = kept[scIdx];
+      return sc.file_path === ai.file_path && sc.side === ai.side && Math.abs(ai.line - sc.line) <= ARCHITECTURE_DEDUP_POLICY.lineWindow;
+    });
+    if (overlapping.length === 0) continue;
+    if (ai.suggestion && ai.suggestion.trim().length > 0) {
+      const ruleIds = matchedRuleIdsByAiIndex.get(aiIdx) ?? [];
+      for (const scIdx of overlapping) {
+        droppedIndices.add(scIdx);
+        const sc = kept[scIdx];
+        if (sc.source?.kind === "scanner" && sc.source.rule_id) {
+          if (!ruleIds.includes(sc.source.rule_id)) {
+            ruleIds.push(sc.source.rule_id);
+          }
+        }
+      }
+      if (ruleIds.length > 0) {
+        matchedRuleIdsByAiIndex.set(aiIdx, ruleIds);
+      }
+    } else {
+      droppedIndices.add(aiIdx);
+    }
+  }
+  const survivingAi = aiIndices.filter((i2) => !droppedIndices.has(i2)).map((i2) => kept[i2]);
+  const result = [];
+  for (let i2 = 0; i2 < kept.length; i2 += 1) {
+    if (droppedIndices.has(i2)) continue;
+    const c2 = kept[i2];
+    if (c2.source?.kind !== "scanner") {
+      const ruleIds = matchedRuleIdsByAiIndex.get(i2);
+      if (!ruleIds || ruleIds.length === 0) {
+        result.push(c2);
+        continue;
+      }
+      let why = c2.why_it_matters;
+      for (const ruleId of ruleIds) {
+        const tag = `_matched static rule: \`${ruleId}\`_`;
+        if (!why.includes(tag)) {
+          why = `${why}
+
+${tag}`;
+        }
+      }
+      result.push(why === c2.why_it_matters ? c2 : { ...c2, why_it_matters: why });
+      continue;
+    }
+    const policy = SCANNER_DEDUP_POLICIES[c2.source.scanner];
+    if (policy === "exempt" || c2.source.scanner === "architecture") {
+      result.push(c2);
+      continue;
+    }
+    const overlapsSecurityAi = survivingAi.some(
+      (ai) => ai.file_path === c2.file_path && ai.side === c2.side && Math.abs(ai.line - c2.line) <= policy.lineWindow && policy.categories.has(ai.category)
     );
-  });
+    if (!overlapsSecurityAi) {
+      result.push(c2);
+    }
+  }
+  return result;
 }
 
 // src/scanners/ignore-list.ts

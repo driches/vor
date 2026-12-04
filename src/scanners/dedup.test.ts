@@ -323,4 +323,85 @@ describe('dedupKeptScannerComments', () => {
     const out = dedupKeptScannerComments([scanner, ai]);
     expect(out).toEqual([ai]);
   });
+
+  it('architecture: keeps AI comment with suggestion and preserves matched static rule_id within ±1 line', () => {
+    const scanner = makeScannerComment({
+      scanner: 'architecture',
+      category: 'architecture',
+      line: 10,
+      source: {
+        kind: 'scanner',
+        scanner: 'architecture',
+        rule_id: 'arch:layer:domain-to-infra',
+      },
+    });
+    const ai = makeAiComment({
+      category: 'architecture',
+      line: 11,
+      suggestion: 'import type { OrderRepo } from "../domain/ports";',
+      why_it_matters: 'Domain must depend on ports rather than concrete adapters.',
+    });
+    const out = dedupKeptScannerComments([scanner, ai]);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.source?.kind).toBe('agent');
+    expect(out[0]?.suggestion).toBe('import type { OrderRepo } from "../domain/ports";');
+    expect(out[0]?.why_it_matters).toContain('_matched static rule: `arch:layer:domain-to-infra`_');
+  });
+
+  it('architecture: keeps deterministic scanner finding and drops duplicate AI comment when AI lacks suggestion', () => {
+    const scanner = makeScannerComment({
+      scanner: 'architecture',
+      category: 'architecture',
+      line: 10,
+      source: {
+        kind: 'scanner',
+        scanner: 'architecture',
+        rule_id: 'arch:layer:domain-to-infra',
+      },
+    });
+    const ai = makeAiComment({
+      category: 'architecture',
+      line: 10,
+      why_it_matters: 'Layer violation without concrete suggestion.',
+    });
+    const out = dedupKeptScannerComments([ai, scanner]);
+    expect(out).toEqual([scanner]);
+  });
+
+  it('architecture: keeps both findings when AI architecture comment is 2-3 lines below static import violation', () => {
+    const scanner = makeScannerComment({
+      scanner: 'architecture',
+      category: 'architecture',
+      line: 10,
+      source: {
+        kind: 'scanner',
+        scanner: 'architecture',
+        rule_id: 'arch:layer:domain-to-infra',
+      },
+    });
+    const ai = makeAiComment({
+      category: 'architecture',
+      line: 12,
+      why_it_matters: 'Service class mixes orchestration and persistence logic.',
+    });
+    const out = dedupKeptScannerComments([scanner, ai]);
+    expect(out).toEqual([scanner, ai]);
+  });
+
+  it('architecture: AI security or data-loss comment within ±3 lines never suppresses architecture scanner', () => {
+    const scanner = makeScannerComment({
+      scanner: 'architecture',
+      category: 'architecture',
+      line: 10,
+      source: {
+        kind: 'scanner',
+        scanner: 'architecture',
+        rule_id: 'arch:layer:domain-to-infra',
+      },
+    });
+    const aiSec = makeAiComment({ category: 'security', line: 10 });
+    const aiLoss = makeAiComment({ category: 'data-loss', line: 12 });
+    const out = dedupKeptScannerComments([scanner, aiSec, aiLoss]);
+    expect(out).toEqual([scanner, aiSec, aiLoss]);
+  });
 });

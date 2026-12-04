@@ -368,13 +368,17 @@ function uniqueSkippedTools(skipped: readonly ScanSkip[]): string[] {
  * scanner violations, or `null` when none are present.
  */
 function formatArchitectureCountsLine(comments: readonly PostedComment[]): string | null {
-  let count = 0;
+  let staticCount = 0;
+  let semanticCount = 0;
   for (const c of comments) {
     if (c.source?.kind === 'scanner' && c.source.scanner === 'architecture') {
-      count += 1;
+      staticCount += 1;
+    } else if (c.category === 'architecture') {
+      semanticCount += 1;
     }
   }
-  if (count === 0) return null;
-  const noun = count === 1 ? 'violation' : 'violations';
-  return `**Architecture:** ${count} ${noun} from architecture scan`;
+  const total = staticCount + semanticCount;
+  if (total === 0) return null;
+  const noun = total === 1 ? 'finding' : 'findings';
+  return `**Architecture:** ${total} ${noun} (${staticCount} static, ${semanticCount} semantic)`;
 }

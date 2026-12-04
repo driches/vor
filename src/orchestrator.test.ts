@@ -2327,8 +2327,8 @@ describe('runOrchestrator — architecture enforcement', () => {
       comments: Array<{ path: string; line: number; body: string }>;
       body: string;
     };
-    expect(call.comments[0]?.body).toContain('_via architecture scan_');
-    expect(call.body).toContain('**Architecture:** 1 violation from architecture scan');
+    expect(call.comments[0]?.body).toMatch(/_via architecture scan · arch:/);
+    expect(call.body).toContain('**Architecture:** 1 finding (1 static, 0 semantic)');
 
     const sysPrompt = JSON.stringify(anthropicCreateCalls[0]?.system ?? '');
     expect(sysPrompt).toContain('### Software architecture standards');
