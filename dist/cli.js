@@ -105113,7 +105113,7 @@ function formatArchitectureCountsLine(comments) {
   for (const c2 of comments) {
     if (c2.source?.kind === "scanner" && c2.source.scanner === "architecture") {
       staticCount += 1;
-    } else if (c2.category === "architecture") {
+    } else if (c2.category === "architecture" && c2.source?.kind !== "scanner") {
       semanticCount += 1;
     }
   }

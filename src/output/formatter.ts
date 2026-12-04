@@ -373,7 +373,9 @@ function formatArchitectureCountsLine(comments: readonly PostedComment[]): strin
   for (const c of comments) {
     if (c.source?.kind === 'scanner' && c.source.scanner === 'architecture') {
       staticCount += 1;
-    } else if (c.category === 'architecture') {
+    } else if (c.category === 'architecture' && c.source?.kind !== 'scanner') {
+      // Other scanners (such as `dependency-hygiene`) can carry category: 'architecture'
+      // and already appear in the Security/Hygiene summary; never miscount them as semantic AI.
       semanticCount += 1;
     }
   }

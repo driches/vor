@@ -395,6 +395,27 @@ describe('renderSummary — body content', () => {
     });
     expect(r.body).toContain('**Architecture:** 3 findings (1 static, 2 semantic)');
   });
+
+  it('does not count dependency-hygiene scanner findings as semantic architecture findings', () => {
+    const hygieneFinding: PostedComment = {
+      ...c('important'),
+      category: 'architecture',
+      source: {
+        kind: 'scanner',
+        scanner: 'dependency-hygiene',
+        rule_id: 'hygiene:unpinned-dep',
+      },
+    };
+    const r = renderSummary({
+      draft: baseDraft(),
+      keptComments: [hygieneFinding],
+      truncatedCount: 0,
+      configEvent: 'COMMENT',
+      modelName: 'm',
+    });
+    expect(r.body).not.toContain('**Architecture:**');
+    expect(r.body).toContain('1 dependency issue');
+  });
 });
 
 describe('renderSummary — event selection (unchanged)', () => {
