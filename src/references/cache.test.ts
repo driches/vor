@@ -500,4 +500,66 @@ describe('DiskReferenceCache', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('preserves recent in-flight blobs during eviction sweeps, deduplicates shared blobs under maxBytes, and cleans migrated legacy .content files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-concurrent-legacy-'));
+    try {
+      const budget = 1400;
+      const budgeted = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      // 500B shared blob + ~350B x 2 sidecars (~1200B <= 1400B) fits without double-counting the blob.
+      const sharedBody = 'S'.repeat(500);
+      expect(
+        budgeted.set(
+          'k:orig',
+          makeMeta(
+            { key: 'k:orig', source_id: 'orig', fetched_at: new Date(t0).toISOString() },
+            sharedBody,
+          ),
+          sharedBody,
+        ),
+      ).toBe(true);
+      expect(
+        budgeted.set(
+          'k:dup',
+          makeMeta(
+            { key: 'k:dup', source_id: 'dup', fetched_at: new Date(t0 + 1000).toISOString() },
+            sharedBody,
+          ),
+          sharedBody,
+        ),
+      ).toBe(true);
+      expect(budgeted.list().map((m) => m.source_id)).toEqual(['dup', 'orig']);
+      expect(budgeted.totalSizeBytes()).toBeLessThanOrEqual(budget);
+
+      // Recent unreferenced in-flight blob written <60s ago survives opportunistic sweep in set().
+      const inFlightSha = sha256Hex('in-flight content');
+      const inFlightBlobPath = join(dir, 'blobs', `${inFlightSha}.txt`);
+      writeFileSync(inFlightBlobPath, 'in-flight content', 'utf-8');
+
+      // Migrating a legacy `<hash>.content` entry via set() removes the legacy file.
+      const legacyKey = 'url:https://example.com/migrated.md';
+      const legacyHash = sha256Hex(legacyKey);
+      const legacyPath = join(dir, `${legacyHash}.content`);
+      writeFileSync(legacyPath, 'stale legacy payload', 'utf-8');
+      expect(
+        budgeted.set(
+          legacyKey,
+          makeMeta(
+            {
+              key: legacyKey,
+              source_id: 'migrated',
+              fetched_at: new Date(t0 + 2000).toISOString(),
+            },
+            'new blob body',
+          ),
+          'new blob body',
+        ),
+      ).toBe(true);
+      expect(existsSync(legacyPath)).toBe(false);
+      expect(existsSync(inFlightBlobPath)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

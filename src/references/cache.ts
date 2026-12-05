@@ -442,11 +442,11 @@ export class DiskReferenceCache {
         last_accessed_at: meta.last_accessed_at ?? meta.fetched_at,
       };
       const metaPayload = JSON.stringify(fullMeta, null, 2) + '\n';
+      // Guard before writing even for deduplicated blobs: if meta + blob exceed
+      // maxBytes on their own, keeping the entry protected would exceed maxBytes.
       const entryTotalBytes =
         Buffer.byteLength(metaPayload, 'utf-8') + Buffer.byteLength(content, 'utf-8');
       if (this.maxBytes !== undefined && this.maxBytes > 0 && entryTotalBytes > this.maxBytes) {
-        // Skip caching entries that exceed maxBytes on their own rather than blowing the cap
-        // or evicting unrelated documents.
         return false;
       }
 
@@ -464,11 +464,20 @@ export class DiskReferenceCache {
           throw err;
         }
       }
+
       if (needBlobWrite) {
         writeFileAtomicNoFollow(bPath, content);
       }
 
       writeFileAtomicNoFollow(metaPath, metaPayload);
+
+      // Clean up any legacy `<hash>.content` copy now that the entry is blob-backed so
+      // budget enforcement never double-counts migrated entries.
+      try {
+        unlinkSync(contentPath);
+      } catch {
+        // Legacy .content file is typically absent for blob-backed entries.
+      }
 
       if (this.maxBytes !== undefined && this.maxBytes > 0) {
         this.evictToBudget(this.maxBytes, key);
@@ -715,10 +724,14 @@ export class DiskReferenceCache {
           .map((e) => e.meta.content_sha256)
           .filter((sha) => (blobRefCounts.get(sha) ?? 0) > 0),
       ),
+      60_000,
     );
   }
 
-  private sweepUnreferencedBlobs(referencedShas: ReadonlySet<string>): {
+  private sweepUnreferencedBlobs(
+    referencedShas: ReadonlySet<string>,
+    minAgeMs: number = 0,
+  ): {
     removed: number;
     freedBytes: number;
   } {
@@ -733,11 +746,22 @@ export class DiskReferenceCache {
     } catch {
       return { removed, freedBytes };
     }
+    const wallNowMs = Date.now();
     for (const file of blobFiles) {
       if (!file.endsWith('.txt')) continue;
       const sha = file.slice(0, -'.txt'.length);
       if (referencedShas.has(sha)) continue;
       const fullPath = join(this.blobsDir, file);
+      if (minAgeMs > 0) {
+        // Guard concurrent in-flight writers that have written a blob shortly before
+        // publishing its `.meta.json` sidecar.
+        try {
+          const st = lstatSync(fullPath);
+          if (wallNowMs - st.mtimeMs < minAgeMs) continue;
+        } catch {
+          continue; // unreadable or already removed
+        }
+      }
       const sz = safeRegularFileSize(fullPath);
       try {
         unlinkSync(fullPath);
@@ -814,6 +838,7 @@ export class DiskReferenceCache {
         opts.isActive === undefined &&
         opts.maxAgeSeconds === undefined);
     const survivingShas = new Set<string>();
+    const prunedShas = new Set<string>();
     const metaHashes = new Set<string>();
     let removedEntries = 0;
     let removedBlobs = 0;
@@ -884,6 +909,7 @@ export class DiskReferenceCache {
         }
         removedEntries += 1;
         removedIds.push(meta.source_id);
+        prunedShas.add(meta.content_sha256);
       } catch {
         // Ignore symlinked or corrupt sidecars during prune.
       }
@@ -927,6 +953,16 @@ export class DiskReferenceCache {
           const sha = file.slice(0, -'.txt'.length);
           if (survivingShas.has(sha)) continue;
           const fullBlob = join(this.blobsDir, file);
+          if (!prunedShas.has(sha)) {
+            // Preserve recently created unreferenced blobs to avoid deleting concurrent
+            // writers' blobs before their metadata sidecar is committed.
+            try {
+              const st = lstatSync(fullBlob);
+              if (Date.now() - st.mtimeMs < 60_000) continue;
+            } catch {
+              continue; // unreadable or already removed
+            }
+          }
           const sz = safeRegularFileSize(fullBlob);
           if (!opts.dryRun) {
             try {

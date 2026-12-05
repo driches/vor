@@ -94484,6 +94484,10 @@ var DiskReferenceCache = class {
         writeFileAtomicNoFollow(bPath, content);
       }
       writeFileAtomicNoFollow(metaPath, metaPayload);
+      try {
+        (0, import_node_fs11.unlinkSync)(contentPath);
+      } catch {
+      }
       if (this.maxBytes !== void 0 && this.maxBytes > 0) {
         this.evictToBudget(this.maxBytes, key);
       }
@@ -94663,10 +94667,11 @@ var DiskReferenceCache = class {
     this.sweepUnreferencedBlobs(
       new Set(
         entries.map((e2) => e2.meta.content_sha256).filter((sha) => (blobRefCounts.get(sha) ?? 0) > 0)
-      )
+      ),
+      6e4
     );
   }
-  sweepUnreferencedBlobs(referencedShas) {
+  sweepUnreferencedBlobs(referencedShas, minAgeMs = 0) {
     let removed = 0;
     let freedBytes = 0;
     if (!isSafeExistingCacheDir(this.blobsDir)) {
@@ -94678,11 +94683,20 @@ var DiskReferenceCache = class {
     } catch {
       return { removed, freedBytes };
     }
+    const wallNowMs = Date.now();
     for (const file2 of blobFiles) {
       if (!file2.endsWith(".txt")) continue;
       const sha = file2.slice(0, -".txt".length);
       if (referencedShas.has(sha)) continue;
       const fullPath = (0, import_node_path25.join)(this.blobsDir, file2);
+      if (minAgeMs > 0) {
+        try {
+          const st2 = (0, import_node_fs11.lstatSync)(fullPath);
+          if (wallNowMs - st2.mtimeMs < minAgeMs) continue;
+        } catch {
+          continue;
+        }
+      }
       const sz = safeRegularFileSize(fullPath);
       try {
         (0, import_node_fs11.unlinkSync)(fullPath);
@@ -94748,6 +94762,7 @@ var DiskReferenceCache = class {
     const nowMs = opts.nowMs ?? Date.now();
     const pruneStale = opts.stale ?? (opts.activeKeys === void 0 && opts.isActive === void 0 && opts.maxAgeSeconds === void 0);
     const survivingShas = /* @__PURE__ */ new Set();
+    const prunedShas = /* @__PURE__ */ new Set();
     const metaHashes = /* @__PURE__ */ new Set();
     let removedEntries = 0;
     let removedBlobs = 0;
@@ -94807,6 +94822,7 @@ var DiskReferenceCache = class {
         }
         removedEntries += 1;
         removedIds.push(meta3.source_id);
+        prunedShas.add(meta3.content_sha256);
       } catch {
       }
     }
@@ -94845,6 +94861,14 @@ var DiskReferenceCache = class {
           const sha = file2.slice(0, -".txt".length);
           if (survivingShas.has(sha)) continue;
           const fullBlob = (0, import_node_path25.join)(this.blobsDir, file2);
+          if (!prunedShas.has(sha)) {
+            try {
+              const st2 = (0, import_node_fs11.lstatSync)(fullBlob);
+              if (Date.now() - st2.mtimeMs < 6e4) continue;
+            } catch {
+              continue;
+            }
+          }
           const sz = safeRegularFileSize(fullBlob);
           if (!opts.dryRun) {
             try {
