@@ -94457,6 +94457,16 @@ var DiskReferenceCache = class {
       assertRegularOrMissingFile(metaPath);
       assertRegularOrMissingFile(contentPath);
       const contentSha = isValidSha256Hex(meta3.content_sha256) ? meta3.content_sha256 : sha256Hex(content);
+      const fullMeta = {
+        ...meta3,
+        content_sha256: contentSha,
+        last_accessed_at: meta3.last_accessed_at ?? meta3.fetched_at
+      };
+      const metaPayload = JSON.stringify(fullMeta, null, 2) + "\n";
+      const entryTotalBytes = Buffer.byteLength(metaPayload, "utf-8") + Buffer.byteLength(content, "utf-8");
+      if (this.maxBytes !== void 0 && this.maxBytes > 0 && entryTotalBytes > this.maxBytes) {
+        return false;
+      }
       const bPath = this.blobPathForSha(contentSha);
       assertRegularOrMissingFile(bPath);
       let needBlobWrite = true;
@@ -94473,12 +94483,7 @@ var DiskReferenceCache = class {
       if (needBlobWrite) {
         writeFileAtomicNoFollow(bPath, content);
       }
-      const fullMeta = {
-        ...meta3,
-        content_sha256: contentSha,
-        last_accessed_at: meta3.last_accessed_at ?? meta3.fetched_at
-      };
-      writeFileAtomicNoFollow(metaPath, JSON.stringify(fullMeta, null, 2) + "\n");
+      writeFileAtomicNoFollow(metaPath, metaPayload);
       if (this.maxBytes !== void 0 && this.maxBytes > 0) {
         this.evictToBudget(this.maxBytes, key);
       }

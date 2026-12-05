@@ -111525,6 +111525,16 @@ var DiskReferenceCache = class {
       assertRegularOrMissingFile(metaPath);
       assertRegularOrMissingFile(contentPath);
       const contentSha = isValidSha256Hex(meta3.content_sha256) ? meta3.content_sha256 : sha256Hex(content);
+      const fullMeta = {
+        ...meta3,
+        content_sha256: contentSha,
+        last_accessed_at: meta3.last_accessed_at ?? meta3.fetched_at
+      };
+      const metaPayload = JSON.stringify(fullMeta, null, 2) + "\n";
+      const entryTotalBytes = Buffer.byteLength(metaPayload, "utf-8") + Buffer.byteLength(content, "utf-8");
+      if (this.maxBytes !== void 0 && this.maxBytes > 0 && entryTotalBytes > this.maxBytes) {
+        return false;
+      }
       const bPath = this.blobPathForSha(contentSha);
       assertRegularOrMissingFile(bPath);
       let needBlobWrite = true;
@@ -111541,12 +111551,7 @@ var DiskReferenceCache = class {
       if (needBlobWrite) {
         writeFileAtomicNoFollow(bPath, content);
       }
-      const fullMeta = {
-        ...meta3,
-        content_sha256: contentSha,
-        last_accessed_at: meta3.last_accessed_at ?? meta3.fetched_at
-      };
-      writeFileAtomicNoFollow(metaPath, JSON.stringify(fullMeta, null, 2) + "\n");
+      writeFileAtomicNoFollow(metaPath, metaPayload);
       if (this.maxBytes !== void 0 && this.maxBytes > 0) {
         this.evictToBudget(this.maxBytes, key);
       }
@@ -124954,8 +124959,61 @@ function buildActiveCacheMatcher(cfg) {
     });
   };
 }
-function readCachedReferenceById(cache, id, nowMs = Date.now()) {
-  const entry = cache.list().find((m2) => m2.source_id === id || m2.key === id);
+function readCachedReferenceById(cache, id, nowMs = Date.now(), opts) {
+  const wsSegment = opts?.workspaceDir ? `:ws:${canonicalWorkspaceId(opts.workspaceDir)}:` : null;
+  const isAllowedForWorkspace = (m2) => {
+    if (m2.key === id) return true;
+    if (!wsSegment) return true;
+    if (m2.key.includes(":ws:")) return m2.key.includes(wsSegment);
+    return true;
+  };
+  let candidates = cache.list().filter((m2) => (m2.key === id || m2.source_id === id) && isAllowedForWorkspace(m2));
+  if (opts?.config && candidates.length > 0) {
+    const narrowed = narrowSourcesForId(opts.config, id);
+    if (narrowed) {
+      const normalized = narrowed.map((entry2) => normalizeSourceInput(entry2, [])).filter((s2) => s2 !== null);
+      candidates = candidates.filter((m2) => {
+        if (m2.key === id) return true;
+        return normalized.some((src) => {
+          if (src.kind === "url") {
+            try {
+              return m2.key === `url:${new URL(src.url).toString()}`;
+            } catch {
+              return false;
+            }
+          }
+          if (src.kind === "github") {
+            const prefix = `github:${src.owner}/${src.repo}@${src.ref}:`;
+            if (!m2.key.startsWith(prefix)) return false;
+            const path28 = m2.key.slice(prefix.length);
+            return hasGlobMeta2(src.path) ? matchesGlob(path28, normalizePath(src.path)) : path28 === normalizePath(src.path);
+          }
+          if (src.kind === "repo-file") {
+            if (m2.kind !== "repo" || wsSegment && m2.key.includes(":ws:") && !m2.key.includes(wsSegment)) {
+              return false;
+            }
+            const np = normalizePath(src.path);
+            const noBlob = m2.key.includes(":blob:") ? m2.key.slice(0, m2.key.indexOf(":blob:")) : m2.key;
+            const entryPath = noBlob.split(":").pop()?.split("@")[0];
+            return entryPath === np;
+          }
+          if (src.kind === "repo-glob") {
+            if (m2.kind !== "repo" || wsSegment && m2.key.includes(":ws:") && !m2.key.includes(wsSegment)) {
+              return false;
+            }
+            const ng = normalizePath(src.glob);
+            const noBlob = m2.key.includes(":blob:") ? m2.key.slice(0, m2.key.indexOf(":blob:")) : m2.key;
+            const entryPath = noBlob.split(":").pop()?.split("@")[0] ?? m2.source_id;
+            return matchesGlob(entryPath, ng);
+          }
+          return false;
+        });
+      });
+    } else if (opts.config.references.sources.length > 0) {
+      candidates = candidates.filter((m2) => m2.key === id);
+    }
+  }
+  const entry = (wsSegment ? candidates.find((m2) => m2.key.includes(wsSegment)) : void 0) ?? candidates[0];
   if (!entry) return null;
   const lookup = cache.get(entry.key, nowMs);
   if (lookup.status === "miss") return null;
@@ -125117,7 +125175,9 @@ function registerRefs(program2) {
       const cacheDir = resolveReferenceCacheDir(cfg.references.cache.dir, ws);
       const cached2 = readCachedReferenceById(
         new DiskReferenceCache(cacheDir, cfg.references.cache.max_bytes),
-        id
+        id,
+        Date.now(),
+        { workspaceDir: ws, config: cfg }
       );
       if (!cached2) {
         status(color("red", `Reference doc '${id}' not found in disk cache (${cacheDir}).`));

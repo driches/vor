@@ -839,7 +839,7 @@ function buildRepoCacheHit(
   });
 }
 
-function canonicalWorkspaceId(workspaceDir: string): string {
+export function canonicalWorkspaceId(workspaceDir: string): string {
   const resolved = resolve(workspaceDir);
   let canonical = resolved;
   try {

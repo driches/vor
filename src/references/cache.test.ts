@@ -458,4 +458,46 @@ describe('DiskReferenceCache', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('skips persisting single document entries that exceed maxBytes without evicting existing entries', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-doc-oversize-'));
+    try {
+      const budget = 1024;
+      const cache = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      const small = 'small entry';
+      expect(
+        cache.set(
+          'k:small',
+          makeMeta(
+            { key: 'k:small', source_id: 'small', fetched_at: new Date(t0).toISOString() },
+            small,
+          ),
+          small,
+        ),
+      ).toBe(true);
+
+      const oversized = 'Z'.repeat(5000);
+      expect(
+        cache.set(
+          'k:oversized',
+          makeMeta(
+            {
+              key: 'k:oversized',
+              source_id: 'oversized',
+              fetched_at: new Date(t0 + 1000).toISOString(),
+            },
+            oversized,
+          ),
+          oversized,
+        ),
+      ).toBe(false);
+
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+      expect(cache.list().map((m) => m.source_id)).toEqual(['small']);
+      expect(cache.get('k:small', t0 + 2000).status).toBe('hit');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -436,6 +436,20 @@ export class DiskReferenceCache {
       const contentSha = isValidSha256Hex(meta.content_sha256)
         ? meta.content_sha256
         : sha256Hex(content);
+      const fullMeta: ReferenceCacheMeta = {
+        ...meta,
+        content_sha256: contentSha,
+        last_accessed_at: meta.last_accessed_at ?? meta.fetched_at,
+      };
+      const metaPayload = JSON.stringify(fullMeta, null, 2) + '\n';
+      const entryTotalBytes =
+        Buffer.byteLength(metaPayload, 'utf-8') + Buffer.byteLength(content, 'utf-8');
+      if (this.maxBytes !== undefined && this.maxBytes > 0 && entryTotalBytes > this.maxBytes) {
+        // Skip caching entries that exceed maxBytes on their own rather than blowing the cap
+        // or evicting unrelated documents.
+        return false;
+      }
+
       const bPath = this.blobPathForSha(contentSha);
       assertRegularOrMissingFile(bPath);
 
@@ -454,12 +468,7 @@ export class DiskReferenceCache {
         writeFileAtomicNoFollow(bPath, content);
       }
 
-      const fullMeta: ReferenceCacheMeta = {
-        ...meta,
-        content_sha256: contentSha,
-        last_accessed_at: meta.last_accessed_at ?? meta.fetched_at,
-      };
-      writeFileAtomicNoFollow(metaPath, JSON.stringify(fullMeta, null, 2) + '\n');
+      writeFileAtomicNoFollow(metaPath, metaPayload);
 
       if (this.maxBytes !== undefined && this.maxBytes > 0) {
         this.evictToBudget(this.maxBytes, key);

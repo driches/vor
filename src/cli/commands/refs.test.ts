@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../../config/defaults.js';
 import type { ReviewConfig } from '../../config/types.js';
 import { DiskReferenceCache, sha256Hex } from '../../references/cache.js';
-import type { LoadedReferenceCorpus } from '../../references/loader.js';
+import { canonicalWorkspaceId, type LoadedReferenceCorpus } from '../../references/loader.js';
 import {
   buildActiveCacheMatcher,
   findContextIncludeOverlaps,
@@ -168,7 +168,10 @@ describe('vor refs renderers', () => {
         'old',
       );
 
-      const cached = readCachedReferenceById(cache, 'example.com/std.md', t0 + 1000);
+      const cached = readCachedReferenceById(cache, 'example.com/std.md', t0 + 1000, {
+        workspaceDir: '/tmp/ws-current',
+        config: cfg,
+      });
       expect(cached?.status).toBe('hit');
       expect(cached?.content).toBe('active');
       expect(readCachedReferenceById(cache, 'missing.md', t0 + 1000)).toBeNull();
@@ -182,6 +185,95 @@ describe('vor refs renderers', () => {
       const rendered = renderRefsPrune({ ...pruned, cache_dir: dir, dry_run: false });
       expect(rendered).toContain('Removed 1 cache entry');
       expect(rendered).toContain('removed.example.com/old.md');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('scopes cached reference lookups to the current workspace and configured sources', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-refs-ws-scope-'));
+    try {
+      const cache = new DiskReferenceCache(dir);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      const wsA = '/tmp/vor-ws-a';
+      const wsB = '/tmp/vor-ws-b';
+      const wsC = '/tmp/vor-ws-c';
+      const keyA = `repo:local/local:ws:${canonicalWorkspaceId(wsA)}:guide.md`;
+      const keyB = `repo:local/local:ws:${canonicalWorkspaceId(wsB)}:guide.md`;
+      const otherGhKey = 'github:other/org@main:shared.md';
+
+      cache.set(
+        keyA,
+        {
+          version: 1,
+          key: keyA,
+          source_id: 'guide.md',
+          title: 'Guide A',
+          kind: 'repo',
+          content_sha256: sha256Hex('project A'),
+          fetched_at: new Date(t0).toISOString(),
+          ttl_seconds: 3600,
+          byte_length: 9,
+          headings: [],
+        },
+        'project A',
+      );
+      cache.set(
+        keyB,
+        {
+          version: 1,
+          key: keyB,
+          source_id: 'guide.md',
+          title: 'Guide B',
+          kind: 'repo',
+          content_sha256: sha256Hex('project B'),
+          fetched_at: new Date(t0).toISOString(),
+          ttl_seconds: 3600,
+          byte_length: 9,
+          headings: [],
+        },
+        'project B',
+      );
+      cache.set(
+        otherGhKey,
+        {
+          version: 1,
+          key: otherGhKey,
+          source_id: 'shared',
+          title: 'Other Shared',
+          kind: 'github',
+          content_sha256: sha256Hex('other org'),
+          fetched_at: new Date(t0).toISOString(),
+          ttl_seconds: 3600,
+          byte_length: 9,
+          headings: [],
+        },
+        'other org',
+      );
+
+      const guideCfg: ReviewConfig = {
+        ...DEFAULT_CONFIG,
+        references: { ...DEFAULT_CONFIG.references, enabled: true, sources: ['guide.md'] },
+      };
+      expect(
+        readCachedReferenceById(cache, 'guide.md', t0 + 1000, {
+          workspaceDir: wsB,
+          config: guideCfg,
+        })?.content,
+      ).toBe('project B');
+      expect(
+        readCachedReferenceById(cache, 'guide.md', t0 + 1000, {
+          workspaceDir: wsC,
+          config: guideCfg,
+        }),
+      ).toBeNull();
+      // Custom ID belonging to another repo not configured in wsB must not match by source_id.
+      expect(
+        readCachedReferenceById(cache, 'shared', t0 + 1000, {
+          workspaceDir: wsB,
+          config: guideCfg,
+        }),
+      ).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

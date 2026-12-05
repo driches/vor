@@ -19,6 +19,7 @@ import {
   type ReferenceCacheMeta,
 } from '../../references/cache.js';
 import {
+  canonicalWorkspaceId,
   loadReferences,
   normalizeSourceInput,
   type LoadedReferenceCorpus,
@@ -225,8 +226,85 @@ export function readCachedReferenceById(
   cache: DiskReferenceCache,
   id: string,
   nowMs: number = Date.now(),
+  opts?: { workspaceDir?: string; config?: ReviewConfig },
 ): { meta: ReferenceCacheMeta; content: string; status: 'hit' | 'stale' } | null {
-  const entry = cache.list().find((m) => m.source_id === id || m.key === id);
+  const wsSegment = opts?.workspaceDir ? `:ws:${canonicalWorkspaceId(opts.workspaceDir)}:` : null;
+  const isAllowedForWorkspace = (m: ReferenceCacheMeta): boolean => {
+    if (m.key === id) return true;
+    if (!wsSegment) return true;
+    // Reject local workspace entries produced by a different checkout.
+    if (m.key.includes(':ws:')) return m.key.includes(wsSegment);
+    return true;
+  };
+
+  let candidates = cache
+    .list()
+    .filter((m) => (m.key === id || m.source_id === id) && isAllowedForWorkspace(m));
+
+  if (opts?.config && candidates.length > 0) {
+    const narrowed = narrowSourcesForId(opts.config, id);
+    if (narrowed) {
+      const normalized = narrowed
+        .map((entry) => normalizeSourceInput(entry, []))
+        .filter((s): s is NormalizedSource => s !== null);
+      candidates = candidates.filter((m) => {
+        if (m.key === id) return true;
+        return normalized.some((src) => {
+          if (src.kind === 'url') {
+            try {
+              return m.key === `url:${new URL(src.url).toString()}`;
+            } catch {
+              return false;
+            }
+          }
+          if (src.kind === 'github') {
+            const prefix = `github:${src.owner}/${src.repo}@${src.ref}:`;
+            if (!m.key.startsWith(prefix)) return false;
+            const path = m.key.slice(prefix.length);
+            return hasGlobMeta(src.path)
+              ? matchesGlob(path, normalizePath(src.path))
+              : path === normalizePath(src.path);
+          }
+          if (src.kind === 'repo-file') {
+            if (
+              m.kind !== 'repo' ||
+              (wsSegment && m.key.includes(':ws:') && !m.key.includes(wsSegment))
+            ) {
+              return false;
+            }
+            const np = normalizePath(src.path);
+            const noBlob = m.key.includes(':blob:')
+              ? m.key.slice(0, m.key.indexOf(':blob:'))
+              : m.key;
+            const entryPath = noBlob.split(':').pop()?.split('@')[0];
+            return entryPath === np;
+          }
+          if (src.kind === 'repo-glob') {
+            if (
+              m.kind !== 'repo' ||
+              (wsSegment && m.key.includes(':ws:') && !m.key.includes(wsSegment))
+            ) {
+              return false;
+            }
+            const ng = normalizePath(src.glob);
+            const noBlob = m.key.includes(':blob:')
+              ? m.key.slice(0, m.key.indexOf(':blob:'))
+              : m.key;
+            const entryPath = noBlob.split(':').pop()?.split('@')[0] ?? m.source_id;
+            return matchesGlob(entryPath, ng);
+          }
+          return false;
+        });
+      });
+    } else if (opts.config.references.sources.length > 0) {
+      // Unconfigured ID: only allow exact cache-key lookup to avoid cross-project ID collisions.
+      candidates = candidates.filter((m) => m.key === id);
+    }
+  }
+
+  // Prefer workspace-scoped entry over generic remote keys if multiple survive.
+  const entry =
+    (wsSegment ? candidates.find((m) => m.key.includes(wsSegment)) : undefined) ?? candidates[0];
   if (!entry) return null;
   const lookup = cache.get(entry.key, nowMs);
   if (lookup.status === 'miss') return null;
@@ -441,6 +519,8 @@ export function registerRefs(program: Command): void {
         const cached = readCachedReferenceById(
           new DiskReferenceCache(cacheDir, cfg.references.cache.max_bytes),
           id,
+          Date.now(),
+          { workspaceDir: ws, config: cfg },
         );
         if (!cached) {
           status(color('red', `Reference doc '${id}' not found in disk cache (${cacheDir}).`));
