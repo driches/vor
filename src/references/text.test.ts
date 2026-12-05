@@ -3,6 +3,7 @@ import {
   extractDocumentHeadings,
   isLikelyBinary,
   normalizeDocumentText,
+  parseYamlFrontmatter,
   truncateUtf8Bytes,
 } from './text.js';
 
@@ -121,10 +122,67 @@ describe('normalizeDocumentText', () => {
     expect(normalizeDocumentText('<nav-bar><p>Keep content</p></nav-bar>', 'text/html')).toBe(
       'Keep content',
     );
+
+    // Commented-out <script>, quoted `>` in attributes, <head>/<template>, <table> cells, and <pre> inside <li>.
+    const complexHtml = [
+      '<html><head><title>Meta Title</title></head><body>',
+      '<!-- legacy <script> never closed -->',
+      '<template><p>Hidden template</p></template>',
+      '<p><a title="a > b" href="/guide">Link text</a></p>',
+      '<table><tr><th>Status</th><th>Result</th></tr><tr><td>200</td><td>OK</td></tr></table>',
+      '<ul><li>Config example:<pre><code>line 1\n  line 2</code></pre></li></ul>',
+      '</body></html>',
+    ].join('');
+    const complexOut = normalizeDocumentText(complexHtml, 'text/html');
+    expect(complexOut).not.toContain('Meta Title');
+    expect(complexOut).not.toContain('Hidden template');
+    expect(complexOut).not.toContain('" href=');
+    expect(complexOut).toContain('Link text');
+    expect(complexOut).toContain('| Status | Result |');
+    expect(complexOut).toContain('| 200 | OK |');
+    expect(complexOut).toContain('- Config example:');
+    expect(complexOut).toContain('line 1\n  line 2');
+
+    // Table rows omitting optional </td>/</th> end tags must retain all cells.
+    const unclosedCells = normalizeDocumentText(
+      '<table><tr><td>Require TLS<td>Never log tokens</tr></table>',
+      'text/html',
+    );
+    expect(unclosedCells).toBe('| Require TLS | Never log tokens |');
+
+    // Literal `<!--` inside raw-text <script> must not swallow subsequent document content.
+    expect(
+      normalizeDocumentText(
+        '<script>const marker = "<!--";</script><p>Require authentication</p>',
+        'text/html',
+      ),
+    ).toBe('Require authentication');
+
+    // Table cells with <br> / adjacent block elements must keep word boundaries.
+    expect(
+      normalizeDocumentText(
+        '<table><tr><td>Use TLS<br>Disable HTTP</td><td><p>First</p><p>Second</p></td></tr></table>',
+        'text/html',
+      ),
+    ).toBe('| Use TLS Disable HTTP | First Second |');
   });
 });
 
-describe('extractDocumentHeadings', () => {
+describe('extractDocumentHeadings & parseYamlFrontmatter', () => {
+  it('extracts frontmatter title and strips frontmatter comments from headings', () => {
+    const md = [
+      '---',
+      '# yaml comment should not be a heading',
+      'title: "Use Postgres Ledger"',
+      '---',
+      '## Context',
+      '### Decision',
+    ].join('\n');
+    const parsed = parseYamlFrontmatter(md);
+    expect(parsed.title).toBe('Use Postgres Ledger');
+    expect(extractDocumentHeadings(md)).toEqual(['Context', 'Decision']);
+  });
+
   it('extracts h1-h3 headings while ignoring fenced code comments', () => {
     const md = [
       '# Architecture ADR',

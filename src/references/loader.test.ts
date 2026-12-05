@@ -1308,6 +1308,150 @@ describe('loadReferences', () => {
 
       expect(fallbackRes.docs).toHaveLength(1);
       expect(fallbackRes.docs[0]?.content).toContain('# Obsolete Standard');
+      expect(fallbackRes.warnings.some((w) => w.includes('falling back to workspace disk'))).toBe(
+        true,
+      );
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects URLs with embedded credentials and HTTPS->HTTP redirect downgrades', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-sec-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-sec-cache-'));
+    try {
+      const fetchImpl = vi.fn(async () => ({
+        status: 302,
+        statusText: 'Found',
+        ok: false,
+        headers: new Headers({ location: 'http://example.com/insecure.md' }),
+        body: null,
+      })) as unknown as typeof fetch;
+
+      const res = await loadReferences({
+        config: {
+          ...DEFAULT_CONFIG.references,
+          enabled: true,
+          sources: [
+            { url: 'https://user:pass@example.com/secret.md' },
+            { url: 'https://example.com/redirect.md' },
+          ],
+          cache: { ...DEFAULT_CONFIG.references.cache, enabled: false, dir: cacheDir },
+        },
+        workspaceDir: ws,
+        fetchImpl,
+      });
+
+      expect(res.docs).toEqual([]);
+      expect(res.warnings.some((w) => w.includes('Embedded URL credentials'))).toBe(true);
+      expect(res.warnings.some((w) => w.includes('HTTPS to HTTP downgrade'))).toBe(true);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces decompression maxOutputLength on gzip responses (zip-bomb protection)', async () => {
+    const payload = gzipSync(Buffer.alloc(16 * 1024, 'A'));
+    const server = createServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/plain',
+        'Content-Encoding': 'gzip',
+      });
+      res.end(payload);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const ac = new AbortController();
+      const response = await pinnedNodeFetch(
+        new URL(`http://127.0.0.1:${port}/bomb.txt`),
+        [{ address: '127.0.0.1', family: 4 }],
+        {},
+        ac.signal,
+        2048,
+      );
+      const drain = async () => {
+        const reader = response.body!.getReader();
+        while (true) {
+          const { done } = await reader.read();
+          if (done) break;
+        }
+      };
+      await expect(drain()).rejects.toThrow();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('skips git.getBlob when Contents API reports size above limit and propagates github capHit warning', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-gh-sec-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-gh-cache-'));
+    try {
+      const getBlob = vi.fn();
+      const octokit = {
+        rest: {
+          repos: {
+            getContent: vi.fn(async ({ path }: { path: string }) => {
+              if (path === 'huge.md') {
+                return {
+                  data: {
+                    type: 'file',
+                    encoding: 'none',
+                    size: 10 * 1024 * 1024,
+                    sha: 'sha-huge',
+                  },
+                  headers: {},
+                };
+              }
+              return {
+                data: {
+                  type: 'file',
+                  encoding: 'base64',
+                  content: Buffer.from(`---\ntitle: Rule ${path}\n---\nBody`, 'utf-8').toString(
+                    'base64',
+                  ),
+                  sha: `sha-${path}`,
+                },
+                headers: {},
+              };
+            }),
+          },
+          git: {
+            getBlob,
+            getTree: vi.fn(async () => ({
+              data: {
+                truncated: false,
+                tree: [
+                  { type: 'blob', path: 'docs/a.md' },
+                  { type: 'blob', path: 'docs/b.md' },
+                  { type: 'blob', path: 'docs/c.md' },
+                ],
+              },
+            })),
+          },
+        },
+      } as unknown as LoadReferencesInput['octokit'];
+
+      const res = await loadReferences({
+        config: {
+          ...DEFAULT_CONFIG.references,
+          enabled: true,
+          max_docs: 2,
+          sources: ['github:acme/standards/huge.md@main', 'github:acme/standards/docs/*.md@main'],
+          cache: { ...DEFAULT_CONFIG.references.cache, enabled: false, dir: cacheDir },
+        },
+        workspaceDir: ws,
+        githubOctokit: octokit,
+      });
+
+      expect(getBlob).not.toHaveBeenCalled();
+      expect(res.docs).toHaveLength(2);
+      expect(res.docs[0]?.title).toBe('Rule docs/a.md');
+      expect(res.warnings.some((w) => w.includes('exceeds max size'))).toBe(true);
+      expect(res.warnings.some((w) => w.includes('reached max_docs=2'))).toBe(true);
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });

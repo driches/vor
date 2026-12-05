@@ -275,7 +275,14 @@ export class DiskReferenceCache {
     try {
       metaRaw = readFileNoFollow(metaPath);
       content = readFileNoFollow(contentPath);
-    } catch {
+    } catch (err) {
+      const errno = err as NodeJS.ErrnoException;
+      if (errno.code !== 'ENOENT') {
+        const detail = errno.code ?? (err instanceof Error ? err.message : 'unknown error');
+        void logger.warn(
+          `Failed to read reference cache entry for '${key}' (${detail}); treating as miss.`,
+        );
+      }
       return { status: 'miss' }; // missing, unreadable, or symlinked entry degrades to miss
     }
 
