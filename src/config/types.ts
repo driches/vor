@@ -99,6 +99,8 @@ export interface ReferencesCacheConfig {
   dir?: string;
   ttl_seconds: number;
   stale_on_error: boolean;
+  /** Maximum total disk footprint in bytes before oldest entries are LRU-evicted. */
+  max_bytes: number;
 }
 
 export interface ReferencesPromptCacheConfig {

@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -75,10 +78,14 @@ describe('DiskReferenceCache', () => {
     try {
       const cache = new DiskReferenceCache(dir);
       const key = 'url:https://example.com/std.md';
-      cache.set(key, makeMeta({}, 'original'), 'original');
-      const hash = sha256Hex(key);
-      writeFileSync(join(dir, `${hash}.content`), 'tampered', 'utf-8');
-      expect(cache.get(key).status).toBe('miss');
+      const fetchedMs = Date.parse('2026-11-20T12:00:00.000Z');
+      cache.set(
+        key,
+        makeMeta({ fetched_at: new Date(fetchedMs).toISOString() }, 'original'),
+        'original',
+      );
+      writeFileSync(join(dir, 'blobs', `${sha256Hex('original')}.txt`), 'tampered', 'utf-8');
+      expect(cache.get(key, fetchedMs + 1000).status).toBe('miss');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -227,6 +234,395 @@ describe('DiskReferenceCache', () => {
       warnSpy.mockRestore();
       rmSync(dir, { recursive: true, force: true });
       rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports legacy <hash>.content read fallback and rejects tampered legacy content', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-legacy-'));
+    try {
+      const cache = new DiskReferenceCache(dir);
+      const key = 'url:https://example.com/legacy.md';
+      const hash = sha256Hex(key);
+      const content = '# Legacy doc\nBody';
+      const fetchedMs = Date.parse('2026-11-20T12:00:00.000Z');
+      writeFileSync(
+        join(dir, `${hash}.meta.json`),
+        JSON.stringify(makeMeta({ key, fetched_at: new Date(fetchedMs).toISOString() }, content)),
+        'utf-8',
+      );
+      writeFileSync(join(dir, `${hash}.content`), content, 'utf-8');
+
+      const hit = cache.get(key, fetchedMs + 1000);
+      expect(hit.status).toBe('hit');
+      if (hit.status === 'hit') expect(hit.content).toBe(content);
+
+      writeFileSync(join(dir, `${hash}.content`), 'tampered legacy', 'utf-8');
+      expect(cache.get(key, fetchedMs + 2000).status).toBe('miss');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('writes atomically with zero stray temp files and deduplicates shared content blobs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-dedup-'));
+    try {
+      const cache = new DiskReferenceCache(dir);
+      const shared = '# Identical Guide\nRule 1';
+      const k1 = 'repo:a/b:docs/g.md:blob:1';
+      const k2 = 'repo:a/b:docs/g.md:blob:2';
+      expect(cache.set(k1, makeMeta({ key: k1, source_id: 'g1' }, shared), shared)).toBe(true);
+      expect(cache.set(k2, makeMeta({ key: k2, source_id: 'g2' }, shared), shared)).toBe(true);
+
+      const topFiles = readdirSync(dir);
+      expect(topFiles.some((f) => f.endsWith('.tmp'))).toBe(false);
+      expect(topFiles.filter((f) => f.endsWith('.content'))).toEqual([]);
+      const blobFiles = readdirSync(join(dir, 'blobs'));
+      expect(blobFiles).toEqual([`${sha256Hex(shared)}.txt`]);
+
+      // Clearing one key preserves the shared blob until the last reference is removed.
+      expect(cache.clear('g1')).toBe(1);
+      expect(existsSync(join(dir, 'blobs', `${sha256Hex(shared)}.txt`))).toBe(true);
+      expect(cache.clear()).toBe(1);
+      expect(readdirSync(join(dir, 'blobs'))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('evicts least-recently-accessed entries when exceeding maxBytes and cleans orphan blobs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-lru-'));
+    try {
+      const docA = 'A'.repeat(400);
+      const docB = 'B'.repeat(400);
+      const docC = 'C'.repeat(400);
+      // Budget (~1700B) holds 2 entries (~1500B total with .meta.json) and evicts on the 3rd.
+      const cache = new DiskReferenceCache(dir, 1700);
+      const t0 = Date.parse('2026-11-20T12:00:00.000Z');
+
+      cache.set(
+        'k:a',
+        makeMeta({ key: 'k:a', source_id: 'a', fetched_at: new Date(t0).toISOString() }, docA),
+        docA,
+      );
+      cache.set(
+        'k:b',
+        makeMeta(
+          { key: 'k:b', source_id: 'b', fetched_at: new Date(t0 + 10_000).toISOString() },
+          docB,
+        ),
+        docB,
+      );
+
+      // Promote k:a via get() so k:b becomes least recently accessed.
+      expect(cache.get('k:a', t0 + 20_000).status).toBe('hit');
+
+      cache.set(
+        'k:c',
+        makeMeta(
+          { key: 'k:c', source_id: 'c', fetched_at: new Date(t0 + 30_000).toISOString() },
+          docC,
+        ),
+        docC,
+      );
+
+      const remainingIds = cache.list().map((m) => m.source_id);
+      expect(remainingIds).toEqual(['a', 'c']);
+      expect(existsSync(join(dir, 'blobs', `${sha256Hex(docB)}.txt`))).toBe(false);
+      expect(existsSync(join(dir, 'blobs', `${sha256Hex(docA)}.txt`))).toBe(true);
+      expect(existsSync(join(dir, 'blobs', `${sha256Hex(docC)}.txt`))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('prunes stale entries, orphan entries via isActive, stale temp files, and supports dryRun', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-prune-'));
+    try {
+      const cache = new DiskReferenceCache(dir);
+      const t0 = Date.parse('2026-11-20T12:00:00.000Z');
+      cache.set(
+        'url:https://a.example/fresh',
+        makeMeta(
+          {
+            key: 'url:https://a.example/fresh',
+            source_id: 'fresh',
+            fetched_at: new Date(t0).toISOString(),
+            ttl_seconds: 3600,
+          },
+          'fresh',
+        ),
+        'fresh',
+      );
+      cache.set(
+        'url:https://a.example/stale',
+        makeMeta(
+          {
+            key: 'url:https://a.example/stale',
+            source_id: 'stale',
+            fetched_at: new Date(t0 - 10_000_000).toISOString(),
+            ttl_seconds: 60,
+          },
+          'stale',
+        ),
+        'stale',
+      );
+      cache.set(
+        'url:https://a.example/orphan',
+        makeMeta(
+          {
+            key: 'url:https://a.example/orphan',
+            source_id: 'orphan',
+            fetched_at: new Date(t0).toISOString(),
+            ttl_seconds: 3600,
+          },
+          'orphan',
+        ),
+        'orphan',
+      );
+      cache.setAuxJson('tree:x/y@main', [['a.md', '123']], t0);
+
+      // Plant a stale orphaned .tmp file inside blobs/
+      const staleTmp = join(dir, 'blobs', 'leftover.tmp');
+      writeFileSync(staleTmp, 'partial', 'utf-8');
+      utimesSync(staleTmp, new Date(t0 - 120_000), new Date(t0 - 120_000));
+
+      const dry = cache.prune({
+        nowMs: t0 + 1000,
+        stale: true,
+        isActive: (m) => m.source_id !== 'orphan',
+        dryRun: true,
+      });
+      expect(dry.removed_entries).toBe(2);
+      expect(dry.removed_ids.sort()).toEqual(['orphan', 'stale']);
+      expect(dry.freed_bytes).toBeGreaterThan(0);
+      expect(cache.list()).toHaveLength(3);
+      expect(existsSync(staleTmp)).toBe(true);
+
+      const applied = cache.prune({
+        nowMs: t0 + 1000,
+        stale: true,
+        isActive: (m) => m.source_id !== 'orphan',
+      });
+      expect(applied.removed_entries).toBe(2);
+      expect(applied.removed_blobs).toBe(2);
+      expect(cache.list().map((m) => m.source_id)).toEqual(['fresh']);
+      expect(existsSync(staleTmp)).toBe(false);
+
+      // clear() without arguments wipes entries, blobs, and aux/ files.
+      expect(cache.totalSizeBytes()).toBeGreaterThan(0);
+      expect(cache.clear()).toBe(1);
+      expect(readdirSync(join(dir, 'blobs'))).toEqual([]);
+      expect(readdirSync(join(dir, 'aux'))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces maxBytes across aux/ files and prunes expired aux entries', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-aux-budget-'));
+    try {
+      const budget = 1024;
+      const cache = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+
+      // Oversized single aux write (> maxBytes) is skipped rather than exceeding budget.
+      const hugeTree = Array.from({ length: 120 }, (_, i) => [`docs/file-${i}.md`, `sha-${i}`]);
+      cache.setAuxJson('tree:huge/repo@main', hugeTree, t0, 3600);
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+
+      // Moderate aux entry fits, then writing a larger doc triggers LRU eviction of the aux entry.
+      const smallTree = Array.from({ length: 10 }, (_, i) => [`docs/f-${i}.md`, `s-${i}`]);
+      cache.setAuxJson('tree:small/repo@main', smallTree, t0, 60);
+      expect(cache.getAuxJson('tree:small/repo@main', t0 + 1000, 60)).toEqual(smallTree);
+
+      const bigDoc = 'X'.repeat(550);
+      expect(
+        cache.set(
+          'k:doc',
+          makeMeta(
+            { key: 'k:doc', source_id: 'doc', fetched_at: new Date(t0 + 2000).toISOString() },
+            bigDoc,
+          ),
+          bigDoc,
+        ),
+      ).toBe(true);
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+      expect(cache.getAuxJson('tree:small/repo@main', t0 + 2000, 60)).toBeNull();
+
+      // Expired aux entries are removed by prune({ stale: true }).
+      cache.setAuxJson('tree:expiring@main', [['a.md', '1']], t0, 30);
+      expect(readdirSync(join(dir, 'aux'))).toHaveLength(1);
+      cache.prune({ nowMs: t0 + 40_000, stale: true });
+      expect(readdirSync(join(dir, 'aux'))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips persisting single document entries that exceed maxBytes without evicting existing entries', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-doc-oversize-'));
+    try {
+      const budget = 1024;
+      const cache = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      const small = 'small entry';
+      expect(
+        cache.set(
+          'k:small',
+          makeMeta(
+            { key: 'k:small', source_id: 'small', fetched_at: new Date(t0).toISOString() },
+            small,
+          ),
+          small,
+        ),
+      ).toBe(true);
+
+      const oversized = 'Z'.repeat(5000);
+      expect(
+        cache.set(
+          'k:oversized',
+          makeMeta(
+            {
+              key: 'k:oversized',
+              source_id: 'oversized',
+              fetched_at: new Date(t0 + 1000).toISOString(),
+            },
+            oversized,
+          ),
+          oversized,
+        ),
+      ).toBe(false);
+
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+      expect(cache.list().map((m) => m.source_id)).toEqual(['small']);
+      expect(cache.get('k:small', t0 + 2000).status).toBe('hit');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves recent in-flight blobs during eviction sweeps, deduplicates shared blobs under maxBytes, and cleans migrated legacy .content files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-concurrent-legacy-'));
+    try {
+      const budget = 1400;
+      const budgeted = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      // 500B shared blob + ~350B x 2 sidecars (~1200B <= 1400B) fits without double-counting the blob.
+      const sharedBody = 'S'.repeat(500);
+      expect(
+        budgeted.set(
+          'k:orig',
+          makeMeta(
+            { key: 'k:orig', source_id: 'orig', fetched_at: new Date(t0).toISOString() },
+            sharedBody,
+          ),
+          sharedBody,
+        ),
+      ).toBe(true);
+      expect(
+        budgeted.set(
+          'k:dup',
+          makeMeta(
+            { key: 'k:dup', source_id: 'dup', fetched_at: new Date(t0 + 1000).toISOString() },
+            sharedBody,
+          ),
+          sharedBody,
+        ),
+      ).toBe(true);
+      expect(budgeted.list().map((m) => m.source_id)).toEqual(['dup', 'orig']);
+      expect(budgeted.totalSizeBytes()).toBeLessThanOrEqual(budget);
+
+      // Recent unreferenced in-flight blob written <60s ago survives opportunistic sweep in set().
+      const inFlightSha = sha256Hex('in-flight content');
+      const inFlightBlobPath = join(dir, 'blobs', `${inFlightSha}.txt`);
+      writeFileSync(inFlightBlobPath, 'in-flight content', 'utf-8');
+
+      // Migrating a legacy `<hash>.content` entry via set() removes the legacy file.
+      const legacyKey = 'url:https://example.com/migrated.md';
+      const legacyHash = sha256Hex(legacyKey);
+      const legacyPath = join(dir, `${legacyHash}.content`);
+      writeFileSync(legacyPath, 'stale legacy payload', 'utf-8');
+      expect(
+        budgeted.set(
+          legacyKey,
+          makeMeta(
+            {
+              key: legacyKey,
+              source_id: 'migrated',
+              fetched_at: new Date(t0 + 2000).toISOString(),
+            },
+            'new blob body',
+          ),
+          'new blob body',
+        ),
+      ).toBe(true);
+      expect(existsSync(legacyPath)).toBe(false);
+      expect(existsSync(inFlightBlobPath)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stores LRU access times in a separate .atime file so get() never overwrites .meta.json', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-atime-iso-'));
+    try {
+      const cache = new DiskReferenceCache(dir);
+      const key = 'url:https://example.com/concurrent.md';
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      cache.set(
+        key,
+        makeMeta(
+          { key, source_id: 'concurrent', etag: '"v1"', fetched_at: new Date(t0).toISOString() },
+          'body v1',
+        ),
+        'body v1',
+      );
+      const metaPath = join(dir, `${sha256Hex(key)}.meta.json`);
+      const beforeMeta = readFileSync(metaPath, 'utf-8');
+
+      const hit = cache.get(key, t0 + 10_000);
+      expect(hit.status).toBe('hit');
+      if (hit.status === 'hit') {
+        expect(hit.meta.last_accessed_at).toBe(new Date(t0 + 10_000).toISOString());
+      }
+      // Sidecar .meta.json bytes are completely untouched by LRU reads.
+      expect(readFileSync(metaPath, 'utf-8')).toBe(beforeMeta);
+      expect(existsSync(join(dir, `${sha256Hex(key)}.atime`))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reclaims superseded blobs immediately when refreshing the same key within maxBytes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-supersede-'));
+    try {
+      const budget = 4096;
+      const cache = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      const key = 'repo:local/local:ws:abc:docs.md';
+
+      for (const version of [1, 2, 3]) {
+        const body = `${version}`.repeat(3000);
+        expect(
+          cache.set(
+            key,
+            makeMeta(
+              {
+                key,
+                source_id: 'docs.md',
+                fetched_at: new Date(t0 + version * 1000).toISOString(),
+              },
+              body,
+            ),
+            body,
+          ),
+        ).toBe(true);
+      }
+
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+      expect(readdirSync(join(dir, 'blobs'))).toEqual([`${sha256Hex('3'.repeat(3000))}.txt`]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

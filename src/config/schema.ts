@@ -228,6 +228,7 @@ export const referencesSchema = z
         dir: z.string().min(1).optional(),
         ttl_seconds: z.number().int().nonnegative(),
         stale_on_error: z.boolean(),
+        max_bytes: z.number().int().min(1024).max(1_000_000_000),
       })
       .strict(),
     prompt_cache: z

@@ -115,7 +115,7 @@ export interface LoadReferencesInput {
   nowMs?: number;
 }
 
-type NormalizedSource =
+export type NormalizedSource =
   | {
       kind: 'repo-file';
       path: string;
@@ -153,6 +153,7 @@ type NormalizedSource =
       ttl_seconds?: number;
     };
 
+export const DEFAULT_FETCH_CONCURRENCY = 6;
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -204,7 +205,7 @@ function parseGithubSpec(raw: string): {
   return rest ? { owner, repo, path: rest, ref: 'HEAD' } : null;
 }
 
-function normalizeSourceInput(
+export function normalizeSourceInput(
   entry: ReferenceSourceInput,
   warnings: string[],
 ): NormalizedSource | null {
@@ -481,41 +482,220 @@ function enumerateWorkspaceFiles(workspaceDir: string): string[] {
   }
 }
 
-async function listRepoGlobFiles(
-  pattern: string,
-  input: LoadReferencesInput,
+interface CachedRepoTree {
+  map: Map<string, string>;
+  fetchedAtMs: number;
+  fromDiskCache: boolean;
+}
+
+type RepoTreeCache = Map<string, Promise<CachedRepoTree | null>>;
+
+interface MatchedRepoFile {
+  path: string;
+  blobSha?: string;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function worker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await fn(items[idx]!, idx);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
+}
+
+async function collectWithConcurrency<T>(
+  items: readonly T[],
+  remainingBudget: number,
+  concurrency: number,
+  loadOne: (item: T) => Promise<RawLoadedDoc | null>,
+): Promise<{ docs: RawLoadedDoc[]; capHit: boolean }> {
+  const docs: RawLoadedDoc[] = [];
+  let idx = 0;
+  while (idx < items.length) {
+    const left = remainingBudget - docs.length;
+    if (left <= 0) {
+      return { docs, capHit: true };
+    }
+    const slice = items.slice(idx, idx + left);
+    idx += slice.length;
+    const loaded = await mapWithConcurrency(slice, concurrency, loadOne);
+    for (const doc of loaded) {
+      if (doc) docs.push(doc);
+    }
+  }
+  return { docs, capHit: false };
+}
+
+async function getRepoTreeWithMeta(
+  octokit: Octokit | null | undefined,
+  owner: string,
+  repo: string,
+  ref: string,
   warnings: string[],
-): Promise<string[]> {
-  if (input.octokit?.rest?.git?.getTree && input.owner && input.repo && input.ref) {
+  treeCache: RepoTreeCache,
+  warnContext: string,
+  opts?: {
+    diskCache?: DiskReferenceCache | null;
+    nowMs?: number;
+    ttlSeconds?: number;
+    forceRefresh?: boolean;
+  },
+): Promise<CachedRepoTree | null> {
+  if (!octokit?.rest?.git?.getTree || !owner || !repo || !ref) return null;
+  const memoKey = `${owner}/${repo}@${ref}`;
+  const existingPromise = treeCache.get(memoKey);
+  if (existingPromise) {
+    const existing = await existingPromise;
+    if (existing) {
+      const liveInThisRun = !existing.fromDiskCache;
+      const diskStillFresh =
+        !opts?.forceRefresh &&
+        opts?.ttlSeconds !== undefined &&
+        opts?.nowMs !== undefined &&
+        opts.nowMs - existing.fetchedAtMs >= 0 &&
+        opts.nowMs - existing.fetchedAtMs < opts.ttlSeconds * 1000;
+      if (liveInThisRun || diskStillFresh) {
+        return existing;
+      }
+    } else {
+      return null;
+    }
+  }
+
+  const promise = (async (): Promise<CachedRepoTree | null> => {
+    const useDiskAux =
+      opts?.diskCache != null &&
+      !opts.forceRefresh &&
+      opts.nowMs !== undefined &&
+      opts.ttlSeconds !== undefined &&
+      ref !== 'HEAD' &&
+      ref !== 'WORKTREE';
+    const auxKey = `tree:${owner}/${repo}@${ref}`;
+    if (useDiskAux) {
+      const cached = opts.diskCache!.getAuxJsonWithMeta<Array<[string, string]>>(
+        auxKey,
+        opts.nowMs!,
+        opts.ttlSeconds!,
+      );
+      if (cached) {
+        return {
+          map: new Map<string, string>(cached.value),
+          fetchedAtMs: cached.storedAtMs,
+          fromDiskCache: true,
+        };
+      }
+    }
+
     try {
-      const r = await input.octokit.rest.git.getTree({
-        owner: input.owner,
-        repo: input.repo,
-        tree_sha: input.ref,
+      const r = await octokit.rest.git.getTree({
+        owner,
+        repo,
+        tree_sha: ref,
         recursive: '1',
       });
       if (r.data.truncated) {
         warnings.push(
-          `GitHub tree for '${pattern}' at ${input.ref} was truncated (repo too large); glob may miss files.`,
+          `GitHub tree for '${warnContext}' at ${ref} was truncated (repo too large); glob may miss files.`,
         );
       }
-      const paths = (r.data.tree ?? [])
-        .filter((item) => item.type === 'blob' && typeof item.path === 'string')
-        .map((item) => normalizePath(item.path!))
-        .filter((p) => matchesGlob(p, pattern))
-        .sort();
-      return paths;
+      const map = new Map<string, string>();
+      for (const item of r.data.tree ?? []) {
+        if (item.type === 'blob' && typeof item.path === 'string') {
+          // Git symlink blobs (`mode: '120000'`) hash the link target path, not
+          // the target file bytes; keep empty blob SHA so they fall back to `@ref` keying.
+          const isSymlink = (item as { mode?: string }).mode === '120000';
+          map.set(
+            normalizePath(item.path),
+            !isSymlink && typeof item.sha === 'string' ? item.sha : '',
+          );
+        }
+      }
+      const fetchedAtMs = opts?.nowMs ?? Date.now();
+      if (opts?.diskCache && ref !== 'HEAD' && ref !== 'WORKTREE' && !r.data.truncated) {
+        opts.diskCache.setAuxJson(auxKey, [...map.entries()], fetchedAtMs, opts.ttlSeconds);
+      }
+      return { map, fetchedAtMs, fromDiskCache: false };
     } catch (err) {
       warnings.push(
-        `Failed to list repo glob '${pattern}' via Git Tree API: ${(err as Error).message}`,
+        `Failed to list repo glob '${warnContext}' via Git Tree API: ${(err as Error).message}`,
       );
+      return null;
+    }
+  })();
+
+  treeCache.set(memoKey, promise);
+  return promise;
+}
+
+async function getRepoTreeMap(
+  octokit: Octokit | null | undefined,
+  owner: string,
+  repo: string,
+  ref: string,
+  warnings: string[],
+  treeCache: RepoTreeCache,
+  warnContext: string,
+  opts?: {
+    diskCache?: DiskReferenceCache | null;
+    nowMs?: number;
+    ttlSeconds?: number;
+    forceRefresh?: boolean;
+  },
+): Promise<Map<string, string> | null> {
+  const res = await getRepoTreeWithMeta(
+    octokit,
+    owner,
+    repo,
+    ref,
+    warnings,
+    treeCache,
+    warnContext,
+    opts,
+  );
+  return res?.map ?? null;
+}
+
+async function listRepoGlobFiles(
+  pattern: string,
+  input: LoadReferencesInput,
+  warnings: string[],
+  treeCache: RepoTreeCache,
+): Promise<MatchedRepoFile[]> {
+  if (input.octokit?.rest?.git?.getTree && input.owner && input.repo && input.ref) {
+    const treeMap = await getRepoTreeMap(
+      input.octokit,
+      input.owner,
+      input.repo,
+      input.ref,
+      warnings,
+      treeCache,
+      pattern,
+    );
+    if (treeMap) {
+      return [...treeMap.entries()]
+        .filter(([p]) => matchesGlob(p, pattern))
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([path, sha]) => (sha ? { path, blobSha: sha } : { path }));
     }
   }
 
   if (input.workspaceDir && existsSync(input.workspaceDir)) {
     const files = enumerateWorkspaceFiles(input.workspaceDir);
     const matched = files.filter((f) => matchesGlob(f, pattern)).sort();
-    if (matched.length > 0) return matched;
+    if (matched.length > 0) return matched.map((path) => ({ path }));
   }
 
   return [];
@@ -577,6 +757,7 @@ function writeNormalizedCacheEntry(
     etag?: string;
     lastModified?: string;
     sourceFingerprint?: string;
+    resolvedUrl?: string;
   },
   warnings: string[],
 ): boolean {
@@ -594,6 +775,7 @@ function writeNormalizedCacheEntry(
       ...(meta.etag ? { etag: meta.etag } : {}),
       ...(meta.lastModified ? { last_modified: meta.lastModified } : {}),
       ...(meta.sourceFingerprint ? { source_fingerprint: meta.sourceFingerprint } : {}),
+      ...(meta.resolvedUrl ? { resolved_url: meta.resolvedUrl } : {}),
       fetched_at: new Date(meta.nowMs).toISOString(),
       ttl_seconds: meta.ttlSeconds,
       byte_length: Buffer.byteLength(normalized, 'utf-8'),
@@ -663,7 +845,7 @@ function buildRepoCacheHit(
   });
 }
 
-function canonicalWorkspaceId(workspaceDir: string): string {
+export function canonicalWorkspaceId(workspaceDir: string): string {
   const resolved = resolve(workspaceDir);
   let canonical = resolved;
   try {
@@ -680,6 +862,8 @@ async function loadRepoFile(
   input: LoadReferencesInput,
   cache: DiskReferenceCache | null,
   warnings: string[],
+  treeCache: RepoTreeCache,
+  prefetchedBlobSha?: string,
 ): Promise<RawLoadedDoc | null> {
   const baseDir = input.workspaceDir ?? process.cwd();
   if (!isSafeRelativePath(baseDir, repoPath)) {
@@ -693,10 +877,37 @@ async function loadRepoFile(
   // Local working-tree sentinel (`WORKTREE`) and local symbolic `HEAD` are mutable
   // and must never serve cached content across edits or across distinct workspaces.
   const isMutableRef = input.ref === 'WORKTREE' || (isLocalRepo && input.ref === 'HEAD');
+  let knownBlobSha = prefetchedBlobSha;
+  if (
+    knownBlobSha === undefined &&
+    hasRemoteRef &&
+    !isLocalRepo &&
+    !isMutableRef &&
+    input.octokit?.rest?.git?.getTree
+  ) {
+    const treeMap = await getRepoTreeMap(
+      input.octokit,
+      input.owner!,
+      input.repo!,
+      input.ref!,
+      warnings,
+      treeCache,
+      normPath,
+    );
+    const shaFromTree = treeMap?.get(normPath);
+    if (shaFromTree) knownBlobSha = shaFromTree;
+  }
+
   const repoSlug = `${input.owner ?? 'local'}/${input.repo ?? 'local'}`;
+  const refBlobAuxKey =
+    hasRemoteRef && !isMutableRef && !isLocalRepo
+      ? `refblob:${repoSlug}@${input.ref}:${normPath}`
+      : null;
   const cacheKey =
     hasRemoteRef && !isMutableRef && !isLocalRepo
-      ? `repo:${repoSlug}:${normPath}@${input.ref}`
+      ? knownBlobSha
+        ? `repo:${repoSlug}:${normPath}:blob:${knownBlobSha}`
+        : `repo:${repoSlug}:${normPath}@${input.ref}`
       : hasRemoteRef && !isMutableRef && isLocalRepo
         ? `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}@${input.ref}`
         : `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}`;
@@ -743,19 +954,62 @@ async function loadRepoFile(
     }
   }
 
+  let staleFallbackEntry: { content: string; meta: ReferenceCacheMeta } | undefined;
   if (hasRemoteRef) {
-    // Serve a cache hit for this exact `ref` only when either the cached entry
-    // came from an immutable API `ref` or its disk fingerprint still matches
-    // the verified workspace file.
+    // Serve a cache hit when the cached entry matches either a verified Git
+    // blob SHA (`blob:<sha>`, content-addressed across PR commits), an immutable
+    // API `ref`, or the verified workspace disk fingerprint.
     if (cache && !input.forceRefresh) {
       const cached = cache.get(cacheKey, nowMs, ttl);
-      if (cached.status === 'hit') {
+      if (cached.status === 'hit' || (Boolean(knownBlobSha) && cached.status === 'stale')) {
         const fp = cached.meta.source_fingerprint ?? '';
-        const refMatch = !isMutableRef && fp.startsWith(`ref:${input.ref}:`);
+        const blobMatch = Boolean(knownBlobSha) && fp === `blob:${knownBlobSha}`;
+        const refMatch =
+          cached.status === 'hit' && !isMutableRef && fp.startsWith(`ref:${input.ref}:`);
         const diskMatch =
-          Boolean(diskFingerprint) && fp.startsWith('disk:') && fp === diskFingerprint;
-        if (refMatch || diskMatch) {
+          cached.status === 'hit' &&
+          Boolean(diskFingerprint) &&
+          fp.startsWith('disk:') &&
+          fp === diskFingerprint;
+        if (blobMatch || refMatch || diskMatch) {
+          if (blobMatch && cached.status === 'stale') {
+            cache.touch(cacheKey, { fetched_at: new Date(nowMs).toISOString(), ttl_seconds: ttl });
+          }
+          if (
+            blobMatch &&
+            knownBlobSha &&
+            refBlobAuxKey &&
+            !cache.getAuxJson(refBlobAuxKey, nowMs, ttl)
+          ) {
+            cache.setAuxJson(refBlobAuxKey, knownBlobSha, nowMs, ttl);
+          }
           return buildRepoCacheHit(cached, docId, normPath, metaOpts, input.config.max_doc_bytes);
+        }
+      }
+      if (cached.status === 'hit' || cached.status === 'stale') {
+        staleFallbackEntry = { content: cached.content, meta: cached.meta };
+      }
+
+      // If Git Tree API failed/omitted `knownBlobSha`, resolve via persisted ref->blob pointer
+      // so immutable ref cache entries survive tree outages without falling back to empty.
+      if (!knownBlobSha && refBlobAuxKey) {
+        const mappedBlobSha =
+          cache.getAuxJson<string>(refBlobAuxKey, nowMs, ttl) ??
+          (input.config.cache.stale_on_error
+            ? cache.getAuxJson<string>(refBlobAuxKey, nowMs, Number.MAX_SAFE_INTEGER)
+            : null);
+        if (mappedBlobSha) {
+          const blobKey = `repo:${repoSlug}:${normPath}:blob:${mappedBlobSha}`;
+          const mapped = cache.get(blobKey, nowMs, ttl);
+          if (
+            mapped.status === 'hit' &&
+            mapped.meta.source_fingerprint === `blob:${mappedBlobSha}`
+          ) {
+            return buildRepoCacheHit(mapped, docId, normPath, metaOpts, input.config.max_doc_bytes);
+          }
+          if (mapped.status === 'stale') {
+            staleFallbackEntry = { content: mapped.content, meta: mapped.meta };
+          }
         }
       }
     }
@@ -793,7 +1047,9 @@ async function loadRepoFile(
       const fingerprint =
         isMutableRef && diskFingerprint && diskTextSha === remoteSha
           ? diskFingerprint
-          : `ref:${input.ref}:${remoteSha}`;
+          : knownBlobSha
+            ? `blob:${knownBlobSha}`
+            : `ref:${input.ref}:${remoteSha}`;
       const normalized = normalizeDocumentText(remoteText);
       const persisted = cache
         ? writeNormalizedCacheEntry(
@@ -812,6 +1068,9 @@ async function loadRepoFile(
             warnings,
           )
         : false;
+      if (persisted && cache && knownBlobSha && refBlobAuxKey) {
+        cache.setAuxJson(refBlobAuxKey, knownBlobSha, nowMs, ttl);
+      }
       return materializeNormalizedDoc(normalized, {
         id: docId,
         ...(metaOpts.title !== undefined ? { explicitTitle: metaOpts.title } : {}),
@@ -844,6 +1103,18 @@ async function loadRepoFile(
   }
 
   if (diskContent === null) {
+    if (staleFallbackEntry && input.config.cache.stale_on_error) {
+      warnings.push(`Using stale cached copy of '${normPath}' after read failure.`);
+      return materializeNormalizedDoc(staleFallbackEntry.content, {
+        id: docId,
+        explicitTitle: metaOpts.title ?? staleFallbackEntry.meta.title,
+        source: normPath,
+        kind: 'repo',
+        mode: metaOpts.mode,
+        maxDocBytes: input.config.max_doc_bytes,
+        cacheStatus: 'stale-fallback',
+      });
+    }
     warnings.push(`Reference file '${normPath}' was not found; skipping.`);
     return null;
   }
@@ -1118,14 +1389,15 @@ async function fetchWithValidatedRedirects(
   initialUrl: URL,
   baseHeaders: Record<string, string>,
   conditionalHeaders: Record<string, string>,
+  expectedConditionalUrl: string,
   signal: AbortSignal,
-): Promise<HttpFetchResponse> {
+): Promise<{ res: HttpFetchResponse; finalUrl: URL }> {
   let currentUrl = initialUrl;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    const sameOrigin = currentUrl.origin === initialUrl.origin;
+    const sendConditional = currentUrl.toString() === expectedConditionalUrl;
     const reqHeaders: Record<string, string> = {
       ...baseHeaders,
-      ...(sameOrigin ? conditionalHeaders : {}),
+      ...(sendConditional ? conditionalHeaders : {}),
     };
     let res: HttpFetchResponse;
     if (transport.fetchImpl === undefined) {
@@ -1161,7 +1433,7 @@ async function fetchWithValidatedRedirects(
       currentUrl = nextUrl;
       continue;
     }
-    return res;
+    return { res, finalUrl: currentUrl };
   }
   throw new Error(`Exceeded maximum redirect limit (${MAX_REDIRECTS})`);
 }
@@ -1222,7 +1494,16 @@ async function loadRemoteUrl(
         conditionalHeaders['If-Modified-Since'] = staleMeta.last_modified;
     }
 
-    const res = await fetchWithValidatedRedirects(
+    let expectedConditionalUrl = url.toString();
+    if (staleMeta?.resolved_url) {
+      try {
+        expectedConditionalUrl = new URL(staleMeta.resolved_url).toString();
+      } catch {
+        // Malformed stored URL falls back to initial URL.
+      }
+    }
+
+    const { res, finalUrl } = await fetchWithValidatedRedirects(
       {
         ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
         ...(input.lookupImpl ? { lookupImpl: input.lookupImpl } : {}),
@@ -1230,6 +1511,7 @@ async function loadRemoteUrl(
       url,
       baseHeaders,
       conditionalHeaders,
+      expectedConditionalUrl,
       controller.signal,
     );
 
@@ -1240,6 +1522,7 @@ async function loadRemoteUrl(
       cache?.touch(cacheKey, {
         fetched_at: new Date(nowMs).toISOString(),
         ttl_seconds: ttl,
+        resolved_url: finalUrl.toString(),
         ...(nextEtag !== undefined ? { etag: nextEtag } : {}),
         ...(nextLastMod !== undefined ? { last_modified: nextLastMod } : {}),
       });
@@ -1283,6 +1566,7 @@ async function loadRemoteUrl(
           kind: 'url',
           nowMs,
           ttlSeconds: ttl,
+          resolvedUrl: finalUrl.toString(),
           ...(etag ? { etag } : {}),
           ...(lastModified ? { lastModified } : {}),
         },
@@ -1329,6 +1613,7 @@ async function loadGithubFile(
   input: LoadReferencesInput,
   cache: DiskReferenceCache | null,
   warnings: string[],
+  knownBlobSha?: string,
 ): Promise<RawLoadedDoc | null> {
   const normPath = normalizePath(filePath);
   const sourceLabel = `github:${owner}/${repo}/${normPath}@${ref}`;
@@ -1341,7 +1626,14 @@ async function loadGithubFile(
   let staleContent: string | undefined;
   if (cache) {
     const lookup = cache.get(cacheKey, nowMs, ttl);
-    if (lookup.status === 'hit' && !input.forceRefresh) {
+    const blobUnchanged =
+      Boolean(knownBlobSha) &&
+      (lookup.status === 'hit' || lookup.status === 'stale') &&
+      lookup.meta.source_fingerprint === knownBlobSha;
+    if ((lookup.status === 'hit' || blobUnchanged) && !input.forceRefresh) {
+      if (lookup.status === 'stale') {
+        cache.touch(cacheKey, { fetched_at: new Date(nowMs).toISOString(), ttl_seconds: ttl });
+      }
       return materializeNormalizedDoc(lookup.content, {
         id: docId,
         explicitTitle: metaOpts.title ?? lookup.meta.title,
@@ -1499,12 +1791,28 @@ async function loadGithubSource(
   input: LoadReferencesInput,
   cache: DiskReferenceCache | null,
   warnings: string[],
+  treeCache: RepoTreeCache,
   remainingBudget: number = input.config.max_docs,
 ): Promise<{ docs: RawLoadedDoc[]; capHit: boolean }> {
+  const ghClient = input.githubOctokit !== undefined ? input.githubOctokit : input.octokit;
+  const memoTreePromise = treeCache.get(`${src.owner}/${src.repo}@${src.ref}`);
+
   if (!hasGlobMeta(src.path)) {
     if (remainingBudget <= 0) {
       return { docs: [], capHit: true };
     }
+    const existingTree = memoTreePromise ? await memoTreePromise : null;
+    const sourceTtl = src.ttl_seconds ?? input.config.cache.ttl_seconds;
+    const nowMs = input.nowMs ?? Date.now();
+    const treeFreshEnough =
+      existingTree !== null &&
+      (!existingTree.fromDiskCache ||
+        (!input.forceRefresh &&
+          nowMs - existingTree.fetchedAtMs >= 0 &&
+          nowMs - existingTree.fetchedAtMs < sourceTtl * 1000));
+    const blobSha = treeFreshEnough
+      ? existingTree.map.get(normalizePath(src.path)) || undefined
+      : undefined;
     const single = await loadGithubFile(
       src.owner,
       src.repo,
@@ -1519,11 +1827,11 @@ async function loadGithubSource(
       input,
       cache,
       warnings,
+      blobSha,
     );
     return { docs: single ? [single] : [], capHit: false };
   }
 
-  const ghClient = input.githubOctokit !== undefined ? input.githubOctokit : input.octokit;
   if (!ghClient?.rest?.git?.getTree) {
     warnings.push(
       `Cannot expand GitHub glob '${src.rawSpec}' without an authenticated GitHub client.`,
@@ -1531,50 +1839,48 @@ async function loadGithubSource(
     return { docs: [], capHit: false };
   }
 
-  try {
-    const treeRes = await ghClient.rest.git.getTree({
-      owner: src.owner,
-      repo: src.repo,
-      tree_sha: src.ref,
-      recursive: '1',
-    });
-    if (treeRes.data.truncated) {
-      warnings.push(
-        `GitHub tree for '${src.rawSpec}' was truncated (repo too large); glob may miss files.`,
-      );
-    }
-    const matched = (treeRes.data.tree ?? [])
-      .filter((item) => item.type === 'blob' && typeof item.path === 'string')
-      .map((item) => normalizePath(item.path!))
-      .filter((p) => matchesGlob(p, src.path))
-      .sort();
-    const out: RawLoadedDoc[] = [];
-    let capHit = false;
-    for (const p of matched) {
-      if (out.length >= remainingBudget) {
-        capHit = true;
-        break;
-      }
-      const doc = await loadGithubFile(
-        src.owner,
-        src.repo,
-        p,
-        src.ref,
-        {
-          mode: src.mode,
-          ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
-        },
-        input,
-        cache,
-        warnings,
-      );
-      if (doc) out.push(doc);
-    }
-    return { docs: out, capHit };
-  } catch (err) {
-    warnings.push(`Failed to expand GitHub glob '${src.rawSpec}': ${(err as Error).message}`);
+  const nowMs = input.nowMs ?? Date.now();
+  const ttl = src.ttl_seconds ?? input.config.cache.ttl_seconds;
+  const treeMap = await getRepoTreeMap(
+    ghClient,
+    src.owner,
+    src.repo,
+    src.ref,
+    warnings,
+    treeCache,
+    src.rawSpec,
+    {
+      diskCache: cache,
+      nowMs,
+      ttlSeconds: ttl,
+      ...(input.forceRefresh !== undefined ? { forceRefresh: input.forceRefresh } : {}),
+    },
+  );
+  if (!treeMap) {
     return { docs: [], capHit: false };
   }
+
+  const matched: MatchedRepoFile[] = [...treeMap.entries()]
+    .filter(([p]) => matchesGlob(p, src.path))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([path, sha]) => (sha ? { path, blobSha: sha } : { path }));
+
+  return collectWithConcurrency(matched, remainingBudget, DEFAULT_FETCH_CONCURRENCY, (item) =>
+    loadGithubFile(
+      src.owner,
+      src.repo,
+      item.path,
+      src.ref,
+      {
+        mode: src.mode,
+        ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
+      },
+      input,
+      cache,
+      warnings,
+      item.blobSha,
+    ),
+  );
 }
 
 function deduplicateIds(docs: RawLoadedDoc[]): RawLoadedDoc[] {
@@ -1647,9 +1953,49 @@ function allocatePlacements(
   }));
 }
 
+type SingleNormalizedSource =
+  | Extract<NormalizedSource, { kind: 'repo-file' }>
+  | Extract<NormalizedSource, { kind: 'url' }>
+  | Extract<NormalizedSource, { kind: 'github' }>;
+
+function isGlobSource(src: NormalizedSource): boolean {
+  return src.kind === 'repo-glob' || (src.kind === 'github' && hasGlobMeta(src.path));
+}
+
+async function loadSingleNormalizedSource(
+  src: SingleNormalizedSource,
+  input: LoadReferencesInput,
+  cache: DiskReferenceCache | null,
+  warnings: string[],
+  treeCache: RepoTreeCache,
+): Promise<RawLoadedDoc | null> {
+  if (src.kind === 'repo-file') {
+    return loadRepoFile(
+      src.path,
+      {
+        ...(src.id !== undefined ? { id: src.id } : {}),
+        ...(src.title !== undefined ? { title: src.title } : {}),
+        mode: src.mode,
+        ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
+      },
+      input,
+      cache,
+      warnings,
+      treeCache,
+    );
+  }
+  if (src.kind === 'url') {
+    return loadRemoteUrl(src, input, cache, warnings);
+  }
+  const ghRes = await loadGithubSource(src, input, cache, warnings, treeCache, 1);
+  return ghRes.docs[0] ?? null;
+}
+
 export async function loadReferences(input: LoadReferencesInput): Promise<LoadedReferenceCorpus> {
   const cacheDir = resolveReferenceCacheDir(input.config.cache.dir, input.workspaceDir);
-  const cache = input.config.cache.enabled ? new DiskReferenceCache(cacheDir) : null;
+  const cache = input.config.cache.enabled
+    ? new DiskReferenceCache(cacheDir, input.config.cache.max_bytes)
+    : null;
   const warnings: string[] = [];
   const rawDocs: RawLoadedDoc[] = [];
 
@@ -1667,59 +2013,82 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
     };
   }
 
-  let capHit = false;
+  const normalizedSources: NormalizedSource[] = [];
   for (const entry of input.config.sources) {
+    const src = normalizeSourceInput(entry, warnings);
+    if (src) normalizedSources.push(src);
+  }
+
+  const treeCache: RepoTreeCache = new Map();
+  let capHit = false;
+  let i = 0;
+  while (i < normalizedSources.length) {
     if (rawDocs.length >= input.config.max_docs) {
       capHit = true;
       break;
     }
-    const src = normalizeSourceInput(entry, warnings);
-    if (!src) continue;
 
-    if (src.kind === 'repo-file') {
-      const doc = await loadRepoFile(
-        src.path,
-        {
-          ...(src.id !== undefined ? { id: src.id } : {}),
-          ...(src.title !== undefined ? { title: src.title } : {}),
-          mode: src.mode,
-          ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
-        },
-        input,
-        cache,
-        warnings,
+    const src = normalizedSources[i]!;
+    if (!isGlobSource(src)) {
+      const batch: SingleNormalizedSource[] = [];
+      while (i < normalizedSources.length && !isGlobSource(normalizedSources[i]!)) {
+        batch.push(normalizedSources[i] as SingleNormalizedSource);
+        i++;
+      }
+      const remaining = Math.max(0, input.config.max_docs - rawDocs.length);
+      const batchRes = await collectWithConcurrency(
+        batch,
+        remaining,
+        DEFAULT_FETCH_CONCURRENCY,
+        (item) => loadSingleNormalizedSource(item, input, cache, warnings, treeCache),
       );
-      if (doc) rawDocs.push(doc);
-    } else if (src.kind === 'repo-glob') {
-      const matched = await listRepoGlobFiles(src.glob, input, warnings);
+      rawDocs.push(...batchRes.docs);
+      if (batchRes.capHit) {
+        capHit = true;
+        break;
+      }
+      continue;
+    }
+
+    i++;
+    if (src.kind === 'repo-glob') {
+      const matched = await listRepoGlobFiles(src.glob, input, warnings, treeCache);
       if (matched.length === 0) {
         warnings.push(`Reference glob '${src.glob}' matched 0 files.`);
+        continue;
       }
-      for (const path of matched) {
-        if (rawDocs.length >= input.config.max_docs) {
-          capHit = true;
-          break;
-        }
-        const doc = await loadRepoFile(
-          path,
-          {
-            mode: src.mode,
-            ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
-          },
-          input,
-          cache,
-          warnings,
-        );
-        if (doc) rawDocs.push(doc);
+      const remaining = Math.max(0, input.config.max_docs - rawDocs.length);
+      const globRes = await collectWithConcurrency(
+        matched,
+        remaining,
+        DEFAULT_FETCH_CONCURRENCY,
+        (item) =>
+          loadRepoFile(
+            item.path,
+            {
+              mode: src.mode,
+              ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
+            },
+            input,
+            cache,
+            warnings,
+            treeCache,
+            item.blobSha,
+          ),
+      );
+      rawDocs.push(...globRes.docs);
+      if (globRes.capHit) {
+        capHit = true;
+        break;
       }
-    } else if (src.kind === 'url') {
-      const doc = await loadRemoteUrl(src, input, cache, warnings);
-      if (doc) rawDocs.push(doc);
     } else if (src.kind === 'github') {
       const remaining = Math.max(0, input.config.max_docs - rawDocs.length);
-      const ghRes = await loadGithubSource(src, input, cache, warnings, remaining);
+      const ghRes = await loadGithubSource(src, input, cache, warnings, treeCache, remaining);
       rawDocs.push(...ghRes.docs);
-      if (ghRes.capHit) capHit = true;
+      if (ghRes.capHit) {
+        capHit = true;
+        break;
+      }
     }
   }
 

@@ -163,6 +163,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
       enabled: true,
       ttl_seconds: 86_400,
       stale_on_error: true,
+      max_bytes: 50 * 1024 * 1024,
     },
     prompt_cache: {
       enabled: true,
