@@ -31,7 +31,7 @@ import { filterComments } from './output/filter.js';
 import { renderSummary } from './output/formatter.js';
 import { scanFindingToPostedComment } from './scanners/adapter.js';
 import { InMemoryScanCache, NoopScanCache } from './scanners/cache.js';
-import { dedupKeptScannerComments } from './scanners/dedup.js';
+import { dedupKeptScannerComments, dedupKeptScannerCommentsDetailed } from './scanners/dedup.js';
 import { IgnoreList } from './scanners/ignore-list.js';
 import { buildEnabledScanners } from './scanners/registry.js';
 import { createArchitectureScanner } from './scanners/architecture.js';
@@ -798,23 +798,22 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     maxCommentsTotal: config.severity.max_comments_total,
   };
   let filtered = filterComments(aggregator.acceptedComments, caps);
-  const dedupedKept = dedupKeptScannerComments(filtered.kept);
+  const dedupResult = dedupKeptScannerCommentsDetailed(filtered.kept);
 
-  if (dedupedKept.length < filtered.kept.length) {
-    // Build a Set first so the membership check is O(1) per comment. The
-    // previous Array.includes()-based filter was O(n²) on the kept list —
-    // negligible at the default cap (30) but bad shape for any future
-    // bump.
-    const dedupKeptSet = new Set(dedupedKept);
-    const dedupExcluded = new Set(filtered.kept.filter((c) => !dedupKeptSet.has(c)));
-    const eligible = aggregator.acceptedComments.filter((c) => !dedupExcluded.has(c));
+  if (dedupResult.dropped.size > 0) {
+    // Track explicit dropped references + provenance-enriched replacements by
+    // identity rather than set-diffing `filtered.kept`, so an enriched copy isn't
+    // misclassified as suppressed on refill (addressing Codex P1 on PR #155).
+    const eligible = aggregator.acceptedComments
+      .filter((c) => !dedupResult.dropped.has(c))
+      .map((c) => dedupResult.replacements.get(c) ?? c);
     filtered = filterComments(eligible, caps);
     // One more dedup pass: the refill may have admitted AI comments that
     // overlap a kept scanner finding. Single iteration is enough in
     // practice — worst case we ship below cap but lose no security signal.
     filtered.kept = dedupKeptScannerComments(filtered.kept);
   } else {
-    filtered.kept = dedupedKept;
+    filtered.kept = dedupResult.kept;
   }
   // `dropped` is reported relative to the full pre-filter list so the summary
   // line ("N additional comment(s) were dropped due to per-file/global caps")

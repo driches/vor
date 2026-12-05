@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Domain-scoped architecture deduplication, rule provenance, and combined summary counts ([#142](https://github.com/driches/vor/issues/142)).** `dedupKeptScannerComments` now separates scanner dedup policies by domain so AI `security`/`data-loss` comments no longer suppress deterministic `architecture` findings, and co-located (`±1` line) AI and deterministic `architecture` comments deduplicate to one finding without losing `rule_id` (`_matched static rule: \`<rule_id>\`_` when AI includes a `suggestion`; deterministic scanner retained otherwise). Architecture provenance tags now include the rule identifier (`_via architecture scan · <rule_id>_`), and the PR summary `**Architecture:**` line reports combined static and semantic totals (`N finding(s) (X static, Y semantic)`).
+
 ## [0.7.0] - 2026-11-25
 
 ### Changed

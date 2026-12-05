@@ -32,9 +32,8 @@
  * fresh arrays. Order of the output preserves first-appearance order from
  * the input so downstream rendering is deterministic.
  */
-import type { Confidence } from '../types.js';
+import type { Confidence, PostedComment, ScannerId } from '../types.js';
 import type { ScanFinding } from './types.js';
-import type { PostedComment } from '../types.js';
 
 /**
  * Numeric ranking for confidence comparisons. Higher = more confident.
@@ -57,16 +56,33 @@ const CONFIDENCE_RANK: Record<Confidence, number> = {
  * (e.g. a leaked secret) purely by line proximity, hiding security signal.
  * We only suppress against categories that genuinely cover security ground.
  */
-const AI_SECURITY_ADJACENT_CATEGORIES: ReadonlySet<string> = new Set([
-  'security',
-  'vulnerability',
-  'data-loss',
-]);
+interface ScannerDedupPolicy {
+  readonly categories: ReadonlySet<string>;
+  readonly lineWindow: number;
+}
 
-/** Distance (in lines, absolute) within which a scanner finding and an AI
- *  comment are considered "same neighborhood." Matches the doc-comment in
- *  Task 7's description. */
-const AI_OVERLAP_LINE_WINDOW = 3;
+const SECURITY_DEDUP_POLICY: ScannerDedupPolicy = {
+  categories: new Set(['security', 'vulnerability', 'data-loss']),
+  lineWindow: 3,
+};
+
+// Tight ±1 line window avoids collapsing a semantic finding on a class/function
+// declaration 2-3 lines below an architectural import violation.
+const ARCHITECTURE_DEDUP_LINE_WINDOW = 1;
+
+const SCANNER_DEDUP_POLICIES: Readonly<Record<ScannerId, ScannerDedupPolicy | 'exempt'>> = {
+  'dependency-cve': 'exempt',
+  secrets: SECURITY_DEDUP_POLICY,
+  sast: SECURITY_DEDUP_POLICY,
+  'container-cve': SECURITY_DEDUP_POLICY,
+  'coverage-delta': SECURITY_DEDUP_POLICY,
+  debris: SECURITY_DEDUP_POLICY,
+  'migration-safety': SECURITY_DEDUP_POLICY,
+  'dependency-hygiene': SECURITY_DEDUP_POLICY,
+  'image-ocr': SECURITY_DEDUP_POLICY,
+  // Handled by the dedicated architecture-dedup pass in dedupKeptScannerCommentsDetailed.
+  architecture: 'exempt',
+};
 
 /**
  * Pick the highest-confidence finding among a pair, falling back to the
@@ -188,19 +204,122 @@ export function dedupAcrossScanners(findings: readonly ScanFinding[]): ScanFindi
  *
  * Non-scanner comments (i.e. AI comments) are returned unchanged.
  */
-export function dedupKeptScannerComments(kept: readonly PostedComment[]): PostedComment[] {
-  // Snapshot surviving AI comments once so the per-scanner overlap check
-  // doesn't re-scan the full list each iteration.
-  const survivingAi = kept.filter((c) => c.source?.kind !== 'scanner');
-  return kept.filter((c) => {
-    if (c.source?.kind !== 'scanner') return true;
-    if (c.source.scanner === 'dependency-cve') return true;
-    return !survivingAi.some(
+export interface KeptDedupResult {
+  kept: PostedComment[];
+  /** Original comment references suppressed by dedup (for cap-refill exclusion). */
+  dropped: Set<PostedComment>;
+  /** Enriched copies keyed by their original object reference, preserving provenance across cap refill. */
+  replacements: Map<PostedComment, PostedComment>;
+}
+
+export function dedupKeptScannerCommentsDetailed(kept: readonly PostedComment[]): KeptDedupResult {
+  const aiIndices: number[] = [];
+  const archScannerIndices: number[] = [];
+  for (let i = 0; i < kept.length; i += 1) {
+    const c = kept[i]!;
+    if (c.source?.kind !== 'scanner') {
+      aiIndices.push(i);
+    } else if (c.source.scanner === 'architecture') {
+      archScannerIndices.push(i);
+    }
+  }
+
+  // Architecture dedup pairs co-located (±1 line) deterministic & AI architecture
+  // comments: AI wins only when it supplies a concrete code suggestion (preserving
+  // matched rule_id provenance); otherwise the deterministic rule wins so ignore
+  // keys and actionable provenance never get dropped for vague prose.
+  const droppedIndices = new Set<number>();
+  const matchedRuleIdsByAiIndex = new Map<number, string[]>();
+
+  for (const aiIdx of aiIndices) {
+    const ai = kept[aiIdx]!;
+    if (ai.category !== 'architecture') continue;
+    const overlapping = archScannerIndices.filter((scIdx) => {
+      const sc = kept[scIdx]!;
+      return (
+        sc.file_path === ai.file_path &&
+        sc.side === ai.side &&
+        Math.abs(ai.line - sc.line) <= ARCHITECTURE_DEDUP_LINE_WINDOW
+      );
+    });
+    if (overlapping.length === 0) continue;
+
+    if (ai.suggestion && ai.suggestion.trim().length > 0) {
+      const ruleIds = matchedRuleIdsByAiIndex.get(aiIdx) ?? [];
+      for (const scIdx of overlapping) {
+        droppedIndices.add(scIdx);
+        const sc = kept[scIdx]!;
+        if (sc.source?.kind === 'scanner' && sc.source.rule_id) {
+          if (!ruleIds.includes(sc.source.rule_id)) {
+            ruleIds.push(sc.source.rule_id);
+          }
+        }
+      }
+      if (ruleIds.length > 0) {
+        matchedRuleIdsByAiIndex.set(aiIdx, ruleIds);
+      }
+    } else {
+      droppedIndices.add(aiIdx);
+    }
+  }
+
+  const survivingAi = aiIndices.filter((i) => !droppedIndices.has(i)).map((i) => kept[i]!);
+
+  const result: PostedComment[] = [];
+  const dropped = new Set<PostedComment>();
+  const replacements = new Map<PostedComment, PostedComment>();
+  for (const idx of droppedIndices) {
+    dropped.add(kept[idx]!);
+  }
+
+  for (let i = 0; i < kept.length; i += 1) {
+    if (droppedIndices.has(i)) continue;
+    const c = kept[i]!;
+    if (c.source?.kind !== 'scanner') {
+      const ruleIds = matchedRuleIdsByAiIndex.get(i);
+      if (!ruleIds || ruleIds.length === 0) {
+        result.push(c);
+        continue;
+      }
+      let why = c.why_it_matters;
+      for (const ruleId of ruleIds) {
+        const tag = `_matched static rule: \`${ruleId}\`_`;
+        if (!why.includes(tag)) {
+          why = `${why}\n\n${tag}`;
+        }
+      }
+      if (why === c.why_it_matters) {
+        result.push(c);
+      } else {
+        const enriched: PostedComment = { ...c, why_it_matters: why };
+        replacements.set(c, enriched);
+        result.push(enriched);
+      }
+      continue;
+    }
+
+    const policy = SCANNER_DEDUP_POLICIES[c.source.scanner];
+    if (policy === 'exempt') {
+      result.push(c);
+      continue;
+    }
+
+    const overlapsSecurityAi = survivingAi.some(
       (ai) =>
         ai.file_path === c.file_path &&
         ai.side === c.side &&
-        Math.abs(ai.line - c.line) <= AI_OVERLAP_LINE_WINDOW &&
-        AI_SECURITY_ADJACENT_CATEGORIES.has(ai.category),
+        Math.abs(ai.line - c.line) <= policy.lineWindow &&
+        policy.categories.has(ai.category),
     );
-  });
+    if (overlapsSecurityAi) {
+      dropped.add(c);
+    } else {
+      result.push(c);
+    }
+  }
+  return { kept: result, dropped, replacements };
+}
+
+export function dedupKeptScannerComments(kept: readonly PostedComment[]): PostedComment[] {
+  return dedupKeptScannerCommentsDetailed(kept).kept;
 }

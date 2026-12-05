@@ -124,7 +124,9 @@ function renderProvenanceTag(c: PostedComment): string {
     case 'image-ocr':
       return '\n\n_via image OCR scan_';
     case 'architecture':
-      return '\n\n_via architecture scan_';
+      return c.source.rule_id
+        ? `\n\n_via architecture scan · ${c.source.rule_id}_`
+        : '\n\n_via architecture scan_';
     default: {
       // Exhaustiveness check: if a new ScannerId is added to the union
       // without updating this switch, TypeScript will error here at
