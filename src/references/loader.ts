@@ -1389,12 +1389,12 @@ async function fetchWithValidatedRedirects(
   initialUrl: URL,
   baseHeaders: Record<string, string>,
   conditionalHeaders: Record<string, string>,
-  expectedConditionalOrigin: string,
+  expectedConditionalUrl: string,
   signal: AbortSignal,
 ): Promise<{ res: HttpFetchResponse; finalUrl: URL }> {
   let currentUrl = initialUrl;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    const sendConditional = currentUrl.origin === expectedConditionalOrigin;
+    const sendConditional = currentUrl.toString() === expectedConditionalUrl;
     const reqHeaders: Record<string, string> = {
       ...baseHeaders,
       ...(sendConditional ? conditionalHeaders : {}),
@@ -1494,12 +1494,12 @@ async function loadRemoteUrl(
         conditionalHeaders['If-Modified-Since'] = staleMeta.last_modified;
     }
 
-    let expectedConditionalOrigin = url.origin;
+    let expectedConditionalUrl = url.toString();
     if (staleMeta?.resolved_url) {
       try {
-        expectedConditionalOrigin = new URL(staleMeta.resolved_url).origin;
+        expectedConditionalUrl = new URL(staleMeta.resolved_url).toString();
       } catch {
-        // Malformed stored URL falls back to initial URL origin.
+        // Malformed stored URL falls back to initial URL.
       }
     }
 
@@ -1511,7 +1511,7 @@ async function loadRemoteUrl(
       url,
       baseHeaders,
       conditionalHeaders,
-      expectedConditionalOrigin,
+      expectedConditionalUrl,
       controller.signal,
     );
 

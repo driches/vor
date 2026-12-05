@@ -96002,10 +96002,10 @@ function pinnedNodeFetch(url2, addresses, headers, signal, maxDecompressedBytes 
     req.end();
   });
 }
-async function fetchWithValidatedRedirects(transport, initialUrl, baseHeaders, conditionalHeaders, expectedConditionalOrigin, signal) {
+async function fetchWithValidatedRedirects(transport, initialUrl, baseHeaders, conditionalHeaders, expectedConditionalUrl, signal) {
   let currentUrl = initialUrl;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    const sendConditional = currentUrl.origin === expectedConditionalOrigin;
+    const sendConditional = currentUrl.toString() === expectedConditionalUrl;
     const reqHeaders = {
       ...baseHeaders,
       ...sendConditional ? conditionalHeaders : {}
@@ -96094,10 +96094,10 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       if (staleMeta.last_modified)
         conditionalHeaders["If-Modified-Since"] = staleMeta.last_modified;
     }
-    let expectedConditionalOrigin = url2.origin;
+    let expectedConditionalUrl = url2.toString();
     if (staleMeta?.resolved_url) {
       try {
-        expectedConditionalOrigin = new URL(staleMeta.resolved_url).origin;
+        expectedConditionalUrl = new URL(staleMeta.resolved_url).toString();
       } catch {
       }
     }
@@ -96109,7 +96109,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       url2,
       baseHeaders,
       conditionalHeaders,
-      expectedConditionalOrigin,
+      expectedConditionalUrl,
       controller.signal
     );
     if (res.status === 304 && staleMeta && staleContent !== void 0) {

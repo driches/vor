@@ -1619,6 +1619,50 @@ describe('loadReferences', () => {
         { url: 'https://entry.example.com/guide' },
         { url: 'https://cdn.example.net/guide.md', ifNoneMatch: '"cdn-v1"' },
       ]);
+
+      // If the redirect target changes path on the same CDN origin, stored validator must NOT be forwarded.
+      let redirectTarget = 'https://cdn.example.net/v2/guide.md';
+      const pathSwitchFetch = vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const hdrs = new Headers(init?.headers);
+        seenHeaders.push({
+          url: rawUrl,
+          ...(hdrs.get('if-none-match') ? { ifNoneMatch: hdrs.get('if-none-match')! } : {}),
+        });
+        if (rawUrl === 'https://entry.example.com/guide') {
+          return {
+            status: 302,
+            statusText: 'Found',
+            ok: false,
+            headers: new Headers({ location: redirectTarget }),
+            body: null,
+          };
+        }
+        return {
+          status: 200,
+          statusText: 'OK',
+          ok: true,
+          headers: new Headers({ 'content-type': 'text/plain', etag: '"cdn-v2"' }),
+          body: new ReadableStream({
+            start(ctrl) {
+              ctrl.enqueue(new TextEncoder().encode('# CDN Guide V2'));
+              ctrl.close();
+            },
+          }),
+        };
+      }) as unknown as typeof fetch; // Stub returns only Response status/ok/headers/body needed by loadRemoteUrl.
+      redirectTarget = 'https://cdn.example.net/v2/guide.md';
+      const r3 = await loadReferences({
+        config: baseCfg,
+        workspaceDir: ws,
+        fetchImpl: pathSwitchFetch,
+        lookupImpl,
+        nowMs: t0 + 240_000,
+      });
+      expect(r3.docs[0]?.content).toBe('# CDN Guide V2');
+      expect(seenHeaders.slice(-2)).toEqual([
+        { url: 'https://entry.example.com/guide' },
+        { url: 'https://cdn.example.net/v2/guide.md' },
+      ]);
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });
