@@ -149,6 +149,22 @@ describe('normalizeDocumentText', () => {
       'text/html',
     );
     expect(unclosedCells).toBe('| Require TLS | Never log tokens |');
+
+    // Literal `<!--` inside raw-text <script> must not swallow subsequent document content.
+    expect(
+      normalizeDocumentText(
+        '<script>const marker = "<!--";</script><p>Require authentication</p>',
+        'text/html',
+      ),
+    ).toBe('Require authentication');
+
+    // Table cells with <br> / adjacent block elements must keep word boundaries.
+    expect(
+      normalizeDocumentText(
+        '<table><tr><td>Use TLS<br>Disable HTTP</td><td><p>First</p><p>Second</p></td></tr></table>',
+        'text/html',
+      ),
+    ).toBe('| Use TLS Disable HTTP | First Second |');
   });
 });
 

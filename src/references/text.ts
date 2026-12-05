@@ -200,6 +200,21 @@ function replaceHtmlElements(
       continue;
     }
 
+    if (lower.startsWith('<!--', idx)) {
+      const endIdx = lower.indexOf('-->', idx + 4);
+      const closeEnd = endIdx === -1 ? lower.length : endIdx + 3;
+      if (tagSet.has('!--')) {
+        matches.set(idx, {
+          tag: '!--',
+          openClose: idx + 3,
+          closeStart: endIdx === -1 ? lower.length : endIdx,
+          closeEnd,
+        });
+      }
+      scan = closeEnd;
+      continue;
+    }
+
     if (lower.charCodeAt(idx + 1) === 47 /* / */) {
       const nameEnd = readTagNameAt(lower, idx + 2);
       if (nameEnd === idx + 2) {
@@ -305,6 +320,10 @@ function replaceHtmlElements(
   return out.join('');
 }
 
+function collapseInlineBlockText(html: string): string {
+  return stripTags(replaceBlockSeparatorTags(html)).replace(/\s+/g, ' ').trim();
+}
+
 function extractImplicitTableCells(rowInner: string): string[] {
   const lower = rowInner.replace(/[A-Z]+/g, (m) => m.toLowerCase());
   const cellSpans: Array<{ contentStart: number; tagStart: number }> = [];
@@ -328,7 +347,7 @@ function extractImplicitTableCells(rowInner: string): string[] {
   for (let i = 0; i < cellSpans.length; i += 1) {
     const start = cellSpans[i]!.contentStart;
     const end = i + 1 < cellSpans.length ? cellSpans[i + 1]!.tagStart : rowInner.length;
-    cells.push(stripTags(rowInner.slice(start, end)).replace(/\s+/g, ' ').trim());
+    cells.push(collapseInlineBlockText(rowInner.slice(start, end)));
   }
   return cells;
 }
@@ -367,14 +386,12 @@ function replaceBlockSeparatorTags(html: string): string {
 }
 
 function htmlToMarkdownText(html: string): string {
-  // Strip HTML comments before scanning raw-text elements so commented-out
-  // `<script>`/`<style>` tags never truncate the rest of the document.
-  let out = html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
-
-  // Remove non-content / chrome blocks before converting structural tags.
-  out = replaceHtmlElements(
-    out,
-    ['script', 'style', 'noscript', 'head', 'template', 'svg', 'nav', 'footer'],
+  // Strip HTML comments alongside raw-text/chrome blocks in a single scan so
+  // `<!--` inside raw-text elements (e.g. JS string literals in <script>) isn't
+  // treated as an unclosed comment, while commented-out `<script>` stays inert.
+  let out = replaceHtmlElements(
+    html,
+    ['!--', 'script', 'style', 'noscript', 'head', 'template', 'svg', 'nav', 'footer'],
     () => '',
   );
 
@@ -411,7 +428,7 @@ function htmlToMarkdownText(html: string): string {
   out = replaceHtmlElements(out, ['tr'], (_tag, inner) => {
     const cells: string[] = [];
     replaceHtmlElements(inner, ['th', 'td'], (_cellTag, cellInner) => {
-      cells.push(stripTags(cellInner).replace(/\s+/g, ' ').trim());
+      cells.push(collapseInlineBlockText(cellInner));
       return '';
     });
     if (cells.length === 0) {
@@ -419,19 +436,19 @@ function htmlToMarkdownText(html: string): string {
       if (implicitCells.length > 0) {
         return `\n| ${implicitCells.join(' | ')} |\n`;
       }
-      const fallback = stripTags(inner).replace(/\s+/g, ' ').trim();
+      const fallback = collapseInlineBlockText(inner);
       return fallback ? `\n${fallback}\n` : '';
     }
     return `\n| ${cells.join(' | ')} |\n`;
   });
   out = replaceHtmlElements(out, ['th', 'td'], (_tag, inner) => {
-    const clean = stripTags(inner).replace(/\s+/g, ' ').trim();
+    const clean = collapseInlineBlockText(inner);
     return clean ? ` ${clean} |` : ' |';
   });
 
   // List items.
   out = replaceHtmlElements(out, ['li'], (_tag, inner) => {
-    const clean = stripTags(inner).replace(/\s+/g, ' ').trim();
+    const clean = collapseInlineBlockText(inner);
     return clean ? `\n- ${clean}` : '';
   });
 

@@ -102406,6 +102406,20 @@ function replaceHtmlElements(html, tagNames, transform2) {
       scan = idx + 1;
       continue;
     }
+    if (lower.startsWith("<!--", idx)) {
+      const endIdx = lower.indexOf("-->", idx + 4);
+      const closeEnd = endIdx === -1 ? lower.length : endIdx + 3;
+      if (tagSet.has("!--")) {
+        matches.set(idx, {
+          tag: "!--",
+          openClose: idx + 3,
+          closeStart: endIdx === -1 ? lower.length : endIdx,
+          closeEnd
+        });
+      }
+      scan = closeEnd;
+      continue;
+    }
     if (lower.charCodeAt(idx + 1) === 47) {
       const nameEnd2 = readTagNameAt(lower, idx + 2);
       if (nameEnd2 === idx + 2) {
@@ -102506,6 +102520,9 @@ function replaceHtmlElements(html, tagNames, transform2) {
   }
   return out2.join("");
 }
+function collapseInlineBlockText(html) {
+  return stripTags(replaceBlockSeparatorTags(html)).replace(/\s+/g, " ").trim();
+}
 function extractImplicitTableCells(rowInner) {
   const lower = rowInner.replace(/[A-Z]+/g, (m2) => m2.toLowerCase());
   const cellSpans = [];
@@ -102529,7 +102546,7 @@ function extractImplicitTableCells(rowInner) {
   for (let i2 = 0; i2 < cellSpans.length; i2 += 1) {
     const start = cellSpans[i2].contentStart;
     const end = i2 + 1 < cellSpans.length ? cellSpans[i2 + 1].tagStart : rowInner.length;
-    cells.push(stripTags(rowInner.slice(start, end)).replace(/\s+/g, " ").trim());
+    cells.push(collapseInlineBlockText(rowInner.slice(start, end)));
   }
   return cells;
 }
@@ -102562,10 +102579,9 @@ function replaceBlockSeparatorTags(html) {
   return out2.join("");
 }
 function htmlToMarkdownText(html) {
-  let out2 = html.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
-  out2 = replaceHtmlElements(
-    out2,
-    ["script", "style", "noscript", "head", "template", "svg", "nav", "footer"],
+  let out2 = replaceHtmlElements(
+    html,
+    ["!--", "script", "style", "noscript", "head", "template", "svg", "nav", "footer"],
     () => ""
   );
   let tokenSeed = 0;
@@ -102599,7 +102615,7 @@ ${hashes} ${clean}
   out2 = replaceHtmlElements(out2, ["tr"], (_tag, inner) => {
     const cells = [];
     replaceHtmlElements(inner, ["th", "td"], (_cellTag, cellInner) => {
-      cells.push(stripTags(cellInner).replace(/\s+/g, " ").trim());
+      cells.push(collapseInlineBlockText(cellInner));
       return "";
     });
     if (cells.length === 0) {
@@ -102609,7 +102625,7 @@ ${hashes} ${clean}
 | ${implicitCells.join(" | ")} |
 `;
       }
-      const fallback = stripTags(inner).replace(/\s+/g, " ").trim();
+      const fallback = collapseInlineBlockText(inner);
       return fallback ? `
 ${fallback}
 ` : "";
@@ -102619,11 +102635,11 @@ ${fallback}
 `;
   });
   out2 = replaceHtmlElements(out2, ["th", "td"], (_tag, inner) => {
-    const clean = stripTags(inner).replace(/\s+/g, " ").trim();
+    const clean = collapseInlineBlockText(inner);
     return clean ? ` ${clean} |` : " |";
   });
   out2 = replaceHtmlElements(out2, ["li"], (_tag, inner) => {
-    const clean = stripTags(inner).replace(/\s+/g, " ").trim();
+    const clean = collapseInlineBlockText(inner);
     return clean ? `
 - ${clean}` : "";
   });
