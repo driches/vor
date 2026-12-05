@@ -32,19 +32,26 @@ describe('matchesGlob', () => {
     expect(matchesGlob('src/domain/a/b.ts', 'src/domain/**')).toBe(true);
   });
 
-  it('matchesAnyGlob checks a list', () => {
+  it('matchesAnyGlob checks a list and honors !pattern exclusions', () => {
     expect(matchesAnyGlob('src/infra/db.ts', ['**/domain/**', '**/infra/**'])).toBe(true);
     expect(matchesAnyGlob('src/ui/page.ts', ['**/domain/**', '**/infra/**'])).toBe(false);
     expect(matchesAnyGlob('src/ui/page.ts', [])).toBe(false);
+    expect(matchesAnyGlob('src/infra/container.ts', ['**/infra/**', '!**/container.ts'])).toBe(
+      false,
+    );
+    expect(matchesAnyGlob('src/infra/db.ts', ['**/infra/**', '!**/container.ts'])).toBe(true);
+    expect(matchesAnyGlob('src/infra/db.ts', ['!**/container.ts'])).toBe(false);
   });
 });
 
 describe('globSpecificity', () => {
-  it('ranks nested layer globs above parent globs', () => {
+  it('ranks nested layer globs above parent globs without string-length bias', () => {
     expect(globSpecificity('**/adapters/in/**')).toBeGreaterThan(globSpecificity('**/adapters/**'));
     expect(globSpecificity('**/application/ports/**')).toBeGreaterThan(
       globSpecificity('**/application/**'),
     );
+    expect(globSpecificity('**/interfaces/**')).toBe(globSpecificity('**/domain/**'));
+    expect(globSpecificity('**/models/**')).toBe(globSpecificity('**/db/**'));
   });
 });
 

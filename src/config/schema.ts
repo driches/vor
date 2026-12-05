@@ -127,9 +127,17 @@ export const architecturePresetSchema = z.enum([
   'custom',
 ]);
 
+const globPatternSchema = z
+  .string()
+  .min(1)
+  .refine((s) => {
+    const trimmed = s.trim();
+    return trimmed.length > 0 && (!trimmed.startsWith('!') || trimmed.slice(1).trim().length > 0);
+  }, 'Glob pattern cannot be empty or a bare "!" negation');
+
 export const architectureLayerOverrideSchema = z
   .object({
-    paths: z.array(z.string().min(1)).optional(),
+    paths: z.array(globPatternSchema).optional(),
     description: z.string().optional(),
     can_import: z.array(z.string().min(1)).optional(),
     cannot_import: z.array(z.string().min(1)).optional(),
@@ -142,8 +150,8 @@ export const architectureLayerOverrideSchema = z
 export const architectureContextsSchema = z
   .object({
     pattern: z.string().min(1),
-    public_api: z.array(z.string().min(1)).optional(),
-    shared: z.array(z.string().min(1)).optional(),
+    public_api: z.array(globPatternSchema).optional(),
+    shared: z.array(globPatternSchema).optional(),
     allow_public_api_imports: z.boolean().optional(),
     allow_dependencies: z.record(z.string().min(1), z.array(z.string().min(1))).optional(),
     severity: severitySchema.optional(),
@@ -153,8 +161,8 @@ export const architectureContextsSchema = z
 export const architectureCustomRuleSchema = z
   .object({
     id: z.string().min(1),
-    from: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
-    forbid_imports: z.array(z.string().min(1)).optional(),
+    from: z.union([globPatternSchema, z.array(globPatternSchema).min(1)]),
+    forbid_imports: z.array(globPatternSchema).optional(),
     forbid_packages: z.array(z.string().min(1)).optional(),
     severity: severitySchema.optional(),
     reason: z.string().min(1),

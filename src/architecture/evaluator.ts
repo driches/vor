@@ -19,6 +19,7 @@ import {
   matchesAnyGlob,
   matchesGlob,
   normalizePath,
+  parseNegatedGlob,
   type ContextMatch,
 } from './glob.js';
 import {
@@ -68,19 +69,33 @@ function isDirectoryTarget(normPath: string): boolean {
   );
 }
 
-function matchesTargetGlob(filePath: string, pattern: string): boolean {
+function matchesTargetGlob(filePath: string, pattern: string, forceDir = false): boolean {
   const norm = normalizePath(filePath);
   if (!norm) return false;
-  return (
-    matchesGlob(norm, pattern) || (isDirectoryTarget(norm) && matchesGlob(`${norm}/index`, pattern))
-  );
+  const isDir = forceDir || isDirectoryTarget(norm);
+  return matchesGlob(norm, pattern) || (isDir && matchesGlob(`${norm}/index`, pattern));
 }
 
-function matchesAnyTargetGlob(filePath: string, patterns: readonly string[]): boolean {
+function matchesTargetPatterns(
+  filePath: string,
+  patterns: readonly string[],
+  forceDir = false,
+): boolean {
   const norm = normalizePath(filePath);
   if (!norm || patterns.length === 0) return false;
-  if (matchesAnyGlob(norm, patterns)) return true;
-  return isDirectoryTarget(norm) && matchesAnyGlob(`${norm}/index`, patterns);
+  const isDir = forceDir || isDirectoryTarget(norm);
+  let matchedPositive = false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesTargetGlob(norm, pattern, isDir);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
 }
 
 function matchesLayerPath(filePath: string, patterns: readonly string[]): number {
@@ -88,8 +103,17 @@ function matchesLayerPath(filePath: string, patterns: readonly string[]): number
   if (!norm) return -1;
   const isDir = isDirectoryTarget(norm);
   let best = -1;
-  for (const pattern of patterns) {
-    if (matchesGlob(norm, pattern) || (isDir && matchesGlob(`${norm}/index`, pattern))) {
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesGlob(norm, pattern) || (isDir && matchesGlob(`${norm}/index`, pattern));
+    if (negated) {
+      // Any `!pattern` exclusion opts this file out of the entire layer even if
+      // another positive glob in `paths` matched it (for example a composition root).
+      if (hit) return -1;
+      continue;
+    }
+    if (hit) {
       const score = globSpecificity(pattern);
       if (score > best) best = score;
     }
@@ -145,7 +169,15 @@ function fingerprintOf(
     .slice(0, 12);
 }
 
-const DEFAULT_PUBLIC_API_PATTERNS = ['index.*', 'public/**', 'contracts/**', 'api/**'];
+const DEFAULT_PUBLIC_API_PATTERNS = [
+  'index.*',
+  '__init__.py',
+  'mod.rs',
+  'lib.rs',
+  'public/**',
+  'contracts/**',
+  'api/**',
+];
 
 function matchesAnyTarget(
   target: string,
@@ -155,6 +187,45 @@ function matchesAnyTarget(
   if (targetLayer && target === targetLayer.name) return true;
   if (!resolvedPath) return false;
   return matchesTargetGlob(resolvedPath, target);
+}
+
+function matchesRuleTargetList(
+  targets: readonly string[],
+  resolvedPath: string | undefined,
+  targetLayer: LayerMatch | null,
+): boolean {
+  let matchedPositive = false;
+  for (const raw of targets) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesAnyTarget(pattern, resolvedPath, targetLayer);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
+}
+
+function matchesRuleFromList(
+  fromList: readonly string[],
+  normFile: string,
+  sourceLayer: LayerMatch | null,
+): boolean {
+  let matchedPositive = false;
+  for (const raw of fromList) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit =
+      (sourceLayer !== null && pattern === sourceLayer.name) || matchesGlob(normFile, pattern);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
 }
 
 export function evaluateFileArchitecture(input: EvaluateFileInput): ArchViolation[] {
@@ -298,9 +369,12 @@ export function evaluateFileArchitecture(input: EvaluateFileInput): ArchViolatio
     if (input.spec.contexts && sourceCtx && resolved.resolvedPath) {
       const targetCtx = extractContext(resolved.resolvedPath, input.spec.contexts.pattern);
       if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
+        // Check `targetCtx.contextRoot` rather than `resolved.resolvedPath` so a
+        // nested subfolder inside another bounded context (e.g. `billing/common/internal.ts`)
+        // cannot bypass that context's boundary when `**/common/**` is in `shared`.
         const isShared =
           input.spec.contexts.shared !== undefined &&
-          matchesAnyTargetGlob(resolved.resolvedPath, input.spec.contexts.shared);
+          matchesTargetPatterns(targetCtx.contextRoot, input.spec.contexts.shared, true);
 
         if (!isShared) {
           const ctxSeverity = input.spec.contexts.severity ?? input.spec.severity;
@@ -339,10 +413,14 @@ export function evaluateFileArchitecture(input: EvaluateFileInput): ArchViolatio
             const publicGlobs = input.spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
             const allowPublicApi = input.spec.contexts.allow_public_api_imports !== false;
             const allowsRootIndex = publicGlobs.some(
-              (g) => g.startsWith('index') || g.startsWith('__init__'),
+              (g) =>
+                g.startsWith('index') ||
+                g.startsWith('__init__') ||
+                g.startsWith('mod.') ||
+                g.startsWith('lib.'),
             );
             const isPublicTarget =
-              matchesAnyTargetGlob(targetCtx.relativePath, publicGlobs) ||
+              matchesTargetPatterns(targetCtx.relativePath, publicGlobs) ||
               (allowsRootIndex &&
                 (targetCtx.relativePath === '' || targetCtx.relativePath === 'index'));
 
@@ -373,18 +451,13 @@ export function evaluateFileArchitecture(input: EvaluateFileInput): ArchViolatio
     // 5. Custom rules
     for (const rule of input.spec.rules) {
       const fromList = Array.isArray(rule.from) ? rule.from : [rule.from];
-      const matchesFrom = fromList.some(
-        (f) => (sourceLayer && f === sourceLayer.name) || matchesGlob(normFile, f),
-      );
-      if (!matchesFrom) continue;
+      if (!matchesRuleFromList(fromList, normFile, sourceLayer)) continue;
 
       let violated = false;
       // Matches resolved internal repository paths only; unresolved specifiers
       // (e.g. missing path aliases or external packages) fall through to `forbid_packages`.
       if (rule.forbid_imports?.length && resolved.resolvedPath) {
-        violated = rule.forbid_imports.some((t) =>
-          matchesAnyTarget(t, resolved.resolvedPath, targetLayer),
-        );
+        violated = matchesRuleTargetList(rule.forbid_imports, resolved.resolvedPath, targetLayer);
       }
       if (
         !violated &&

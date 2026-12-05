@@ -18,20 +18,18 @@ import { logger } from '../util/logger.js';
 import { normalizePath } from './glob.js';
 
 /**
- * Infrastructure, web-framework, and database client packages across all
- * supported languages that pure domain/entity layers should not import directly.
+ * Database, ORM, and persistence client packages across supported languages.
+ * Used both inside pure domain layers and to keep layered `presentation`
+ * handlers from querying databases directly.
  */
-export const DEFAULT_DOMAIN_FORBIDDEN_PACKAGES: readonly string[] = [
+export const DEFAULT_DB_FORBIDDEN_PACKAGES: readonly string[] = [
   // TypeScript / JavaScript
-  'express',
-  'fastify',
-  'koa',
-  'hono',
-  '@nestjs/*',
   'prisma',
   '@prisma/client',
   'typeorm',
   'drizzle-orm',
+  'kysely',
+  '@mikro-orm/*',
   'sequelize',
   'mongoose',
   'knex',
@@ -39,8 +37,60 @@ export const DEFAULT_DOMAIN_FORBIDDEN_PACKAGES: readonly string[] = [
   'mysql2',
   'ioredis',
   'redis',
+  // Python
+  'sqlalchemy',
+  'psycopg',
+  'psycopg2',
+  'asyncpg',
+  'sqlite3',
+  'pymongo',
+  // Go
+  'database/sql',
+  'gorm.io/gorm',
+  'github.com/jackc/pgx*',
+  // Dart / Flutter
+  'sqflite',
+  'drift',
+  'cloud_firestore',
+  // Rust
+  'sqlx',
+  'diesel',
+  'sea_orm',
+  // Java / Kotlin
+  'jakarta.persistence.*',
+  'javax.persistence.*',
+  'org.hibernate.*',
+  'java.sql.*',
+  // C# / .NET
+  'Microsoft.EntityFrameworkCore*',
+  'System.Data.SqlClient*',
+  'Microsoft.Data.SqlClient*',
+  'Npgsql*',
+  'Dapper',
+  'Dapper.*',
+];
+
+/**
+ * Infrastructure, web-framework, runtime I/O, and database client packages
+ * across all supported languages that pure domain/entity layers should not
+ * import directly.
+ */
+export const DEFAULT_DOMAIN_FORBIDDEN_PACKAGES: readonly string[] = [
+  ...DEFAULT_DB_FORBIDDEN_PACKAGES,
+  // TypeScript / JavaScript
+  'express',
+  'fastify',
+  'koa',
+  'hono',
+  '@nestjs/*',
   'axios',
   'node-fetch',
+  'undici',
+  'node:fs',
+  'node:http',
+  'node:https',
+  'node:net',
+  'node:child_process',
   'aws-sdk',
   '@aws-sdk/*',
   // Python
@@ -48,49 +98,34 @@ export const DEFAULT_DOMAIN_FORBIDDEN_PACKAGES: readonly string[] = [
   'flask',
   'django',
   'starlette',
-  'sqlalchemy',
-  'psycopg2',
-  'pymongo',
   'requests',
   'httpx',
   'aiohttp',
   'boto3',
   // Go
   'net/http',
-  'database/sql',
   'github.com/gin-gonic/gin',
   'github.com/labstack/echo*',
   'github.com/gofiber/fiber*',
-  'gorm.io/gorm',
-  'github.com/jackc/pgx*',
+  'github.com/go-chi/chi*',
+  'google.golang.org/grpc*',
   // Dart / Flutter
   'http',
   'dio',
-  'sqflite',
-  'drift',
-  'cloud_firestore',
   'firebase_*',
   // Rust
-  'sqlx',
-  'diesel',
-  'sea_orm',
   'axum',
   'actix_web',
   'rocket',
   'reqwest',
+  'tokio',
+  'hyper',
+  'tonic',
   // Java / Kotlin
   'org.springframework.*',
-  'jakarta.persistence.*',
-  'javax.persistence.*',
-  'org.hibernate.*',
-  'java.sql.*',
   'io.ktor.*',
   // C# / .NET
-  'Microsoft.EntityFrameworkCore*',
   'Microsoft.AspNetCore*',
-  'System.Data.SqlClient*',
-  'Dapper',
-  'Dapper.*',
 ];
 
 export interface ArchitecturePresetDefinition {
@@ -284,7 +319,15 @@ function buildPreset(id: ArchitecturePresetId, root?: string): ArchitecturePrese
         },
         contexts: {
           pattern: cleanRoot ? `${cleanRoot}/contexts/*` : '**/contexts/*',
-          public_api: ['index.*', 'public/**', 'contracts/**', 'api/**'],
+          public_api: [
+            'index.*',
+            '__init__.py',
+            'mod.rs',
+            'lib.rs',
+            'public/**',
+            'contracts/**',
+            'api/**',
+          ],
           shared: scopeGlobsToRoot(
             ['**/shared/**', '**/shared-kernel/**', '**/kernel/**'],
             cleanRoot,
@@ -328,12 +371,14 @@ function buildPreset(id: ArchitecturePresetId, root?: string): ArchitecturePrese
             ),
             can_import: ['use_cases', 'entities'],
             cannot_import: ['interface_adapters', 'frameworks'],
+            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES],
           },
           interface_adapters: {
             description: 'Controllers, presenters, gateways, and view models.',
             paths: scopeGlobsToRoot(
               [
                 '**/interface-adapters/**',
+                '**/interface_adapters/**',
                 '**/adapters/**',
                 '**/controllers/**',
                 '**/presenters/**',
@@ -382,6 +427,7 @@ function buildPreset(id: ArchitecturePresetId, root?: string): ArchitecturePrese
             ),
             can_import: ['presentation', 'service', 'model', 'shared'],
             cannot_import: ['data'],
+            forbid_packages: [...DEFAULT_DB_FORBIDDEN_PACKAGES],
           },
           service: {
             description: 'Business services and domain logic.',
@@ -423,7 +469,7 @@ function buildPreset(id: ArchitecturePresetId, root?: string): ArchitecturePrese
               ['**/shared/**', '**/common/**', '**/utils/**', '**/util/**'],
               cleanRoot,
             ),
-            can_import: ['shared'],
+            can_import: ['shared', 'model'],
             cannot_import: ['presentation', 'service', 'data'],
           },
         },
@@ -457,7 +503,15 @@ function buildPreset(id: ArchitecturePresetId, root?: string): ArchitecturePrese
         },
         contexts: {
           pattern: cleanRoot ? `${cleanRoot}/modules/*` : '**/modules/*',
-          public_api: ['index.*', 'public/**', 'api/**', 'contracts/**'],
+          public_api: [
+            'index.*',
+            '__init__.py',
+            'mod.rs',
+            'lib.rs',
+            'public/**',
+            'api/**',
+            'contracts/**',
+          ],
           shared: scopeGlobsToRoot(['**/shared/**', '**/common/**', '**/kernel/**'], cleanRoot),
           allow_public_api_imports: true,
         },

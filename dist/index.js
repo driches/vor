@@ -78491,8 +78491,12 @@ var architecturePresetSchema = external_exports.enum([
   "modular-monolith",
   "custom"
 ]);
+var globPatternSchema = external_exports.string().min(1).refine((s2) => {
+  const trimmed = s2.trim();
+  return trimmed.length > 0 && (!trimmed.startsWith("!") || trimmed.slice(1).trim().length > 0);
+}, 'Glob pattern cannot be empty or a bare "!" negation');
 var architectureLayerOverrideSchema = external_exports.object({
-  paths: external_exports.array(external_exports.string().min(1)).optional(),
+  paths: external_exports.array(globPatternSchema).optional(),
   description: external_exports.string().optional(),
   can_import: external_exports.array(external_exports.string().min(1)).optional(),
   cannot_import: external_exports.array(external_exports.string().min(1)).optional(),
@@ -78502,16 +78506,16 @@ var architectureLayerOverrideSchema = external_exports.object({
 }).strict();
 var architectureContextsSchema = external_exports.object({
   pattern: external_exports.string().min(1),
-  public_api: external_exports.array(external_exports.string().min(1)).optional(),
-  shared: external_exports.array(external_exports.string().min(1)).optional(),
+  public_api: external_exports.array(globPatternSchema).optional(),
+  shared: external_exports.array(globPatternSchema).optional(),
   allow_public_api_imports: external_exports.boolean().optional(),
   allow_dependencies: external_exports.record(external_exports.string().min(1), external_exports.array(external_exports.string().min(1))).optional(),
   severity: severitySchema2.optional()
 }).strict();
 var architectureCustomRuleSchema = external_exports.object({
   id: external_exports.string().min(1),
-  from: external_exports.union([external_exports.string().min(1), external_exports.array(external_exports.string().min(1)).min(1)]),
-  forbid_imports: external_exports.array(external_exports.string().min(1)).optional(),
+  from: external_exports.union([globPatternSchema, external_exports.array(globPatternSchema).min(1)]),
+  forbid_imports: external_exports.array(globPatternSchema).optional(),
   forbid_packages: external_exports.array(external_exports.string().min(1)).optional(),
   severity: severitySchema2.optional(),
   reason: external_exports.string().min(1)
@@ -88476,11 +88480,29 @@ function matchesGlob(filePath, pattern) {
   if (!norm) return false;
   return globToRegExp2(pattern).test(norm);
 }
+function parseNegatedGlob(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("!")) {
+    return { negated: true, pattern: trimmed.slice(1).trim() };
+  }
+  return { negated: false, pattern: trimmed };
+}
 function matchesAnyGlob(filePath, patterns) {
   if (patterns.length === 0) return false;
   const norm = normalizePath(filePath);
   if (!norm) return false;
-  return patterns.some((p2) => globToRegExp2(p2).test(norm));
+  let matchedPositive = false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = globToRegExp2(pattern).test(norm);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
 }
 function globSpecificity(pattern) {
   const norm = normalizePath(pattern);
@@ -88495,8 +88517,7 @@ function globSpecificity(pattern) {
       literalSegments += 1;
     }
   }
-  const literalChars = norm.replace(/[*?{}/,]/g, "").length;
-  return literalSegments * 100 + wildcardSegments * 10 + literalChars;
+  return literalSegments * 100 + wildcardSegments * 10;
 }
 var contextRegexCache = /* @__PURE__ */ new Map();
 function buildContextRegex(pattern) {
@@ -91943,24 +91964,43 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
 function isDirectoryTarget(normPath) {
   return detectArchLanguage(normPath) === null && !/\.(?:json|ya?ml|md|txt|toml|xml|csproj|fsproj|sln|lock|mod|sum)$/i.test(normPath);
 }
-function matchesTargetGlob(filePath, pattern) {
+function matchesTargetGlob(filePath, pattern, forceDir = false) {
   const norm = normalizePath(filePath);
   if (!norm) return false;
-  return matchesGlob(norm, pattern) || isDirectoryTarget(norm) && matchesGlob(`${norm}/index`, pattern);
+  const isDir = forceDir || isDirectoryTarget(norm);
+  return matchesGlob(norm, pattern) || isDir && matchesGlob(`${norm}/index`, pattern);
 }
-function matchesAnyTargetGlob(filePath, patterns) {
+function matchesTargetPatterns(filePath, patterns, forceDir = false) {
   const norm = normalizePath(filePath);
   if (!norm || patterns.length === 0) return false;
-  if (matchesAnyGlob(norm, patterns)) return true;
-  return isDirectoryTarget(norm) && matchesAnyGlob(`${norm}/index`, patterns);
+  const isDir = forceDir || isDirectoryTarget(norm);
+  let matchedPositive = false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesTargetGlob(norm, pattern, isDir);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
 }
 function matchesLayerPath(filePath, patterns) {
   const norm = normalizePath(filePath);
   if (!norm) return -1;
   const isDir = isDirectoryTarget(norm);
   let best = -1;
-  for (const pattern of patterns) {
-    if (matchesGlob(norm, pattern) || isDir && matchesGlob(`${norm}/index`, pattern)) {
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesGlob(norm, pattern) || isDir && matchesGlob(`${norm}/index`, pattern);
+    if (negated) {
+      if (hit) return -1;
+      continue;
+    }
+    if (hit) {
       const score = globSpecificity(pattern);
       if (score > best) best = score;
     }
@@ -91991,11 +92031,47 @@ function matchesPackagePattern(packageName, rawSpecifier, pattern) {
 function fingerprintOf7(rule_id, file_path, specifier, occurrence) {
   return (0, import_node_crypto7.createHash)("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
 }
-var DEFAULT_PUBLIC_API_PATTERNS = ["index.*", "public/**", "contracts/**", "api/**"];
+var DEFAULT_PUBLIC_API_PATTERNS = [
+  "index.*",
+  "__init__.py",
+  "mod.rs",
+  "lib.rs",
+  "public/**",
+  "contracts/**",
+  "api/**"
+];
 function matchesAnyTarget(target, resolvedPath, targetLayer) {
   if (targetLayer && target === targetLayer.name) return true;
   if (!resolvedPath) return false;
   return matchesTargetGlob(resolvedPath, target);
+}
+function matchesRuleTargetList(targets, resolvedPath, targetLayer) {
+  let matchedPositive = false;
+  for (const raw of targets) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesAnyTarget(pattern, resolvedPath, targetLayer);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
+}
+function matchesRuleFromList(fromList, normFile, sourceLayer) {
+  let matchedPositive = false;
+  for (const raw of fromList) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = sourceLayer !== null && pattern === sourceLayer.name || matchesGlob(normFile, pattern);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
 }
 function evaluateFileArchitecture(input2) {
   const normFile = normalizePath(input2.filePath);
@@ -92084,7 +92160,7 @@ function evaluateFileArchitecture(input2) {
     if (input2.spec.contexts && sourceCtx && resolved.resolvedPath) {
       const targetCtx = extractContext(resolved.resolvedPath, input2.spec.contexts.pattern);
       if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
-        const isShared = input2.spec.contexts.shared !== void 0 && matchesAnyTargetGlob(resolved.resolvedPath, input2.spec.contexts.shared);
+        const isShared = input2.spec.contexts.shared !== void 0 && matchesTargetPatterns(targetCtx.contextRoot, input2.spec.contexts.shared, true);
         if (!isShared) {
           const ctxSeverity = input2.spec.contexts.severity ?? input2.spec.severity;
           const allowDeps = input2.spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? input2.spec.contexts.allow_dependencies?.[sourceCtx.context];
@@ -92110,9 +92186,9 @@ function evaluateFileArchitecture(input2) {
             const publicGlobs = input2.spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
             const allowPublicApi = input2.spec.contexts.allow_public_api_imports !== false;
             const allowsRootIndex = publicGlobs.some(
-              (g2) => g2.startsWith("index") || g2.startsWith("__init__")
+              (g2) => g2.startsWith("index") || g2.startsWith("__init__") || g2.startsWith("mod.") || g2.startsWith("lib.")
             );
-            const isPublicTarget = matchesAnyTargetGlob(targetCtx.relativePath, publicGlobs) || allowsRootIndex && (targetCtx.relativePath === "" || targetCtx.relativePath === "index");
+            const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || allowsRootIndex && (targetCtx.relativePath === "" || targetCtx.relativePath === "index");
             if (!allowPublicApi || !isPublicTarget) {
               pushViolation({
                 rule_id: "arch:context-boundary",
@@ -92133,15 +92209,10 @@ function evaluateFileArchitecture(input2) {
     }
     for (const rule of input2.spec.rules) {
       const fromList = Array.isArray(rule.from) ? rule.from : [rule.from];
-      const matchesFrom = fromList.some(
-        (f2) => sourceLayer && f2 === sourceLayer.name || matchesGlob(normFile, f2)
-      );
-      if (!matchesFrom) continue;
+      if (!matchesRuleFromList(fromList, normFile, sourceLayer)) continue;
       let violated = false;
       if (rule.forbid_imports?.length && resolved.resolvedPath) {
-        violated = rule.forbid_imports.some(
-          (t2) => matchesAnyTarget(t2, resolved.resolvedPath, targetLayer)
-        );
+        violated = matchesRuleTargetList(rule.forbid_imports, resolved.resolvedPath, targetLayer);
       }
       if (!violated && rule.forbid_packages?.length && !resolved.resolvedPath && resolved.packageName) {
         violated = rule.forbid_packages.some(
@@ -93270,17 +93341,14 @@ function resolveSafeWorkspaceReadPath(workspaceDir, relPath) {
 
 // src/architecture/presets.ts
 var import_yaml5 = __toESM(require_dist(), 1);
-var DEFAULT_DOMAIN_FORBIDDEN_PACKAGES = [
+var DEFAULT_DB_FORBIDDEN_PACKAGES = [
   // TypeScript / JavaScript
-  "express",
-  "fastify",
-  "koa",
-  "hono",
-  "@nestjs/*",
   "prisma",
   "@prisma/client",
   "typeorm",
   "drizzle-orm",
+  "kysely",
+  "@mikro-orm/*",
   "sequelize",
   "mongoose",
   "knex",
@@ -93288,8 +93356,54 @@ var DEFAULT_DOMAIN_FORBIDDEN_PACKAGES = [
   "mysql2",
   "ioredis",
   "redis",
+  // Python
+  "sqlalchemy",
+  "psycopg",
+  "psycopg2",
+  "asyncpg",
+  "sqlite3",
+  "pymongo",
+  // Go
+  "database/sql",
+  "gorm.io/gorm",
+  "github.com/jackc/pgx*",
+  // Dart / Flutter
+  "sqflite",
+  "drift",
+  "cloud_firestore",
+  // Rust
+  "sqlx",
+  "diesel",
+  "sea_orm",
+  // Java / Kotlin
+  "jakarta.persistence.*",
+  "javax.persistence.*",
+  "org.hibernate.*",
+  "java.sql.*",
+  // C# / .NET
+  "Microsoft.EntityFrameworkCore*",
+  "System.Data.SqlClient*",
+  "Microsoft.Data.SqlClient*",
+  "Npgsql*",
+  "Dapper",
+  "Dapper.*"
+];
+var DEFAULT_DOMAIN_FORBIDDEN_PACKAGES = [
+  ...DEFAULT_DB_FORBIDDEN_PACKAGES,
+  // TypeScript / JavaScript
+  "express",
+  "fastify",
+  "koa",
+  "hono",
+  "@nestjs/*",
   "axios",
   "node-fetch",
+  "undici",
+  "node:fs",
+  "node:http",
+  "node:https",
+  "node:net",
+  "node:child_process",
   "aws-sdk",
   "@aws-sdk/*",
   // Python
@@ -93297,49 +93411,34 @@ var DEFAULT_DOMAIN_FORBIDDEN_PACKAGES = [
   "flask",
   "django",
   "starlette",
-  "sqlalchemy",
-  "psycopg2",
-  "pymongo",
   "requests",
   "httpx",
   "aiohttp",
   "boto3",
   // Go
   "net/http",
-  "database/sql",
   "github.com/gin-gonic/gin",
   "github.com/labstack/echo*",
   "github.com/gofiber/fiber*",
-  "gorm.io/gorm",
-  "github.com/jackc/pgx*",
+  "github.com/go-chi/chi*",
+  "google.golang.org/grpc*",
   // Dart / Flutter
   "http",
   "dio",
-  "sqflite",
-  "drift",
-  "cloud_firestore",
   "firebase_*",
   // Rust
-  "sqlx",
-  "diesel",
-  "sea_orm",
   "axum",
   "actix_web",
   "rocket",
   "reqwest",
+  "tokio",
+  "hyper",
+  "tonic",
   // Java / Kotlin
   "org.springframework.*",
-  "jakarta.persistence.*",
-  "javax.persistence.*",
-  "org.hibernate.*",
-  "java.sql.*",
   "io.ktor.*",
   // C# / .NET
-  "Microsoft.EntityFrameworkCore*",
-  "Microsoft.AspNetCore*",
-  "System.Data.SqlClient*",
-  "Dapper",
-  "Dapper.*"
+  "Microsoft.AspNetCore*"
 ];
 function scopeGlobsToRoot(globs, root) {
   if (!root) return [...globs];
@@ -93497,7 +93596,15 @@ function buildPreset(id, root) {
         },
         contexts: {
           pattern: cleanRoot ? `${cleanRoot}/contexts/*` : "**/contexts/*",
-          public_api: ["index.*", "public/**", "contracts/**", "api/**"],
+          public_api: [
+            "index.*",
+            "__init__.py",
+            "mod.rs",
+            "lib.rs",
+            "public/**",
+            "contracts/**",
+            "api/**"
+          ],
           shared: scopeGlobsToRoot(
             ["**/shared/**", "**/shared-kernel/**", "**/kernel/**"],
             cleanRoot
@@ -93538,13 +93645,15 @@ function buildPreset(id, root) {
               cleanRoot
             ),
             can_import: ["use_cases", "entities"],
-            cannot_import: ["interface_adapters", "frameworks"]
+            cannot_import: ["interface_adapters", "frameworks"],
+            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
           },
           interface_adapters: {
             description: "Controllers, presenters, gateways, and view models.",
             paths: scopeGlobsToRoot(
               [
                 "**/interface-adapters/**",
+                "**/interface_adapters/**",
                 "**/adapters/**",
                 "**/controllers/**",
                 "**/presenters/**",
@@ -93590,7 +93699,8 @@ function buildPreset(id, root) {
               cleanRoot
             ),
             can_import: ["presentation", "service", "model", "shared"],
-            cannot_import: ["data"]
+            cannot_import: ["data"],
+            forbid_packages: [...DEFAULT_DB_FORBIDDEN_PACKAGES]
           },
           service: {
             description: "Business services and domain logic.",
@@ -93632,7 +93742,7 @@ function buildPreset(id, root) {
               ["**/shared/**", "**/common/**", "**/utils/**", "**/util/**"],
               cleanRoot
             ),
-            can_import: ["shared"],
+            can_import: ["shared", "model"],
             cannot_import: ["presentation", "service", "data"]
           }
         },
@@ -93662,7 +93772,15 @@ function buildPreset(id, root) {
         },
         contexts: {
           pattern: cleanRoot ? `${cleanRoot}/modules/*` : "**/modules/*",
-          public_api: ["index.*", "public/**", "api/**", "contracts/**"],
+          public_api: [
+            "index.*",
+            "__init__.py",
+            "mod.rs",
+            "lib.rs",
+            "public/**",
+            "api/**",
+            "contracts/**"
+          ],
           shared: scopeGlobsToRoot(["**/shared/**", "**/common/**", "**/kernel/**"], cleanRoot),
           allow_public_api_imports: true
         },

@@ -46,4 +46,53 @@ describe('vor arch renderers', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('enforces scoped contexts.shared and !pattern composition-root exemptions via runRepoArchitectureCheck', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-arch-e2e-'));
+    try {
+      mkdirSync(join(ws, 'src/modules/orders'), { recursive: true });
+      mkdirSync(join(ws, 'src/modules/billing/common'), { recursive: true });
+      mkdirSync(join(ws, 'src/modules/shared'), { recursive: true });
+      mkdirSync(join(ws, 'src/domain'), { recursive: true });
+
+      writeFileSync(join(ws, 'src/modules/shared/money.ts'), 'export const cents = 100;\n');
+      writeFileSync(
+        join(ws, 'src/modules/billing/common/internal.ts'),
+        'export const secret = 42;\n',
+      );
+      writeFileSync(
+        join(ws, 'src/modules/orders/app.ts'),
+        [
+          "import { cents } from '../shared/money';",
+          "import { secret } from '../billing/common/internal';",
+          'export const total = cents + secret;',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(ws, 'src/domain/container.ts'),
+        "import { Pool } from 'pg';\nexport const pool = new Pool();\n",
+      );
+
+      const spec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'modular-monolith',
+        root: 'src',
+        layers: {
+          domain: {
+            paths: ['src/domain/**', '!src/domain/container.ts'],
+            forbid_packages: ['pg'],
+          },
+        },
+      });
+
+      const res = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      expect(res.violations).toHaveLength(1);
+      expect(res.violations[0]?.file_path).toBe('src/modules/orders/app.ts');
+      expect(res.violations[0]?.rule_id).toBe('arch:context-boundary');
+      expect(res.violations[0]?.line).toBe(2);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

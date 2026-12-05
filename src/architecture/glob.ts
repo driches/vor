@@ -111,16 +111,41 @@ export function matchesGlob(filePath: string, pattern: string): boolean {
   return globToRegExp(pattern).test(norm);
 }
 
+export interface ParsedGlobPattern {
+  negated: boolean;
+  pattern: string;
+}
+
+export function parseNegatedGlob(raw: string): ParsedGlobPattern {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('!')) {
+    return { negated: true, pattern: trimmed.slice(1).trim() };
+  }
+  return { negated: false, pattern: trimmed };
+}
+
 export function matchesAnyGlob(filePath: string, patterns: readonly string[]): boolean {
   if (patterns.length === 0) return false;
   const norm = normalizePath(filePath);
   if (!norm) return false;
-  return patterns.some((p) => globToRegExp(p).test(norm));
+  let matchedPositive = false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = globToRegExp(pattern).test(norm);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
 }
 
-// Rank glob specificity so narrower nested rules (e.g. adapters/in or
-// application/ports) win over broader parent rules (adapters, application)
-// regardless of key order.
+// Rank glob specificity structurally (non-wildcard path depth before wildcard
+// segments) without string-length bias, so narrower nested rules (e.g.
+// adapters/in or application/ports) win over parent rules (adapters,
+// application) while same-depth ties preserve layer declaration order.
 export function globSpecificity(pattern: string): number {
   const norm = normalizePath(pattern);
   const segments = norm.split('/').filter(Boolean);
@@ -134,8 +159,7 @@ export function globSpecificity(pattern: string): number {
       literalSegments += 1;
     }
   }
-  const literalChars = norm.replace(/[*?{}/,]/g, '').length;
-  return literalSegments * 100 + wildcardSegments * 10 + literalChars;
+  return literalSegments * 100 + wildcardSegments * 10;
 }
 
 const contextRegexCache = new Map<string, RegExp | null>();

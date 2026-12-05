@@ -144,9 +144,11 @@ describe('evaluateFileArchitecture — ddd bounded contexts & custom rules', () 
       spec,
       resolveCtx: {},
     });
-    expect(domainViolations).toHaveLength(1);
-    expect(domainViolations[0]?.rule_id).toBe('arch:rule:no-node-fs-in-domain');
-    expect(domainViolations[0]?.severity).toBe('critical');
+    expect(domainViolations.map((v) => v.rule_id)).toEqual([
+      'arch:forbidden-package:domain',
+      'arch:rule:no-node-fs-in-domain',
+    ]);
+    expect(domainViolations[1]?.severity).toBe('critical');
   });
 
   it('skips allow_packages when forbid_packages already flagged the same import', () => {
@@ -390,5 +392,171 @@ describe('evaluateFileArchitecture — ddd bounded contexts & custom rules', () 
     expect(violations[0]?.rule_id).toBe('arch:context-boundary');
     expect(violations[0]?.line).toBe(1);
     expect(violations[0]?.title).toContain('apps/b/modules/users');
+  });
+
+  it('breaks equal-depth layer ties by declaration order without literalChars bias', () => {
+    const dddSpec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'ddd',
+      root: 'src',
+    });
+    const dddViolations = evaluateFileArchitecture({
+      filePath: 'src/domain/interfaces/OrderRepository.ts',
+      content: "import { Pool } from 'pg';\nexport const p = Pool;\n",
+      spec: dddSpec,
+      resolveCtx: {},
+    });
+    expect(dddViolations).toHaveLength(1);
+    expect(dddViolations[0]?.source_layer).toBe('domain');
+
+    const layeredSpec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'layered',
+      root: 'src',
+    });
+    const layeredViolations = evaluateFileArchitecture({
+      filePath: 'src/db/models/OrderRow.ts',
+      content: "import { OrderController } from '../../presentation/order_controller';\n",
+      spec: layeredSpec,
+      resolveCtx: {},
+    });
+    expect(layeredViolations).toHaveLength(1);
+    expect(layeredViolations[0]?.source_layer).toBe('data');
+  });
+
+  it('scopes contexts.shared to shared context roots rather than internal subfolders inside other contexts', () => {
+    const mmSpec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'modular-monolith',
+      root: 'src',
+    });
+    const violations = evaluateFileArchitecture({
+      filePath: 'src/modules/orders/app.ts',
+      content: [
+        "import { money } from '../shared/money';",
+        "import { secret } from '../billing/common/internal';",
+      ].join('\n'),
+      spec: mmSpec,
+      resolveCtx: {},
+    });
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.line).toBe(2);
+    expect(violations[0]?.rule_id).toBe('arch:context-boundary');
+    expect(violations[0]?.target_context).toBe('billing');
+  });
+
+  it('allows Python __init__.py and Rust mod.rs/lib.rs as context public_api entrypoints', () => {
+    const dddSpec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'ddd',
+      root: 'src',
+    });
+    const pyViolations = evaluateFileArchitecture({
+      filePath: 'src/contexts/orders/app.py',
+      content: ['from ..billing import something', 'from ..billing.internal import secret'].join(
+        '\n',
+      ),
+      spec: dddSpec,
+      resolveCtx: {
+        knownFiles: new Set([
+          'src/contexts/orders/app.py',
+          'src/contexts/billing/__init__.py',
+          'src/contexts/billing/internal.py',
+        ]),
+      },
+    });
+    expect(pyViolations).toHaveLength(1);
+    expect(pyViolations[0]?.line).toBe(2);
+
+    const rsViolations = evaluateFileArchitecture({
+      filePath: 'src/contexts/orders/app.rs',
+      content: [
+        'use crate::contexts::billing::PublicDto;',
+        'use crate::contexts::billing::internal::SecretRepo;',
+      ].join('\n'),
+      spec: dddSpec,
+      resolveCtx: {
+        knownFiles: new Set([
+          'src/lib.rs',
+          'src/contexts/orders/app.rs',
+          'src/contexts/billing/mod.rs',
+          'src/contexts/billing/internal.rs',
+        ]),
+      },
+    });
+    expect(rsViolations).toHaveLength(1);
+    expect(rsViolations[0]?.line).toBe(2);
+  });
+
+  it('honors !pattern exclusions in layer paths and custom rules[].from', () => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'custom',
+      layers: {
+        domain: {
+          paths: ['src/domain/**', '!src/domain/container.ts'],
+          forbid_packages: ['pg'],
+        },
+      },
+      rules: [
+        {
+          id: 'no-node-fs',
+          from: ['src/domain/**', '!src/domain/container.ts'],
+          forbid_packages: ['node:fs'],
+          reason: 'Domain code must not use node:fs directly.',
+        },
+      ],
+    });
+
+    const excluded = evaluateFileArchitecture({
+      filePath: 'src/domain/container.ts',
+      content: "import { Pool } from 'pg';\nimport fs from 'node:fs';\nexport { Pool, fs };\n",
+      spec,
+      resolveCtx: {},
+    });
+    expect(excluded).toEqual([]);
+
+    const enforced = evaluateFileArchitecture({
+      filePath: 'src/domain/order.ts',
+      content: "import { Pool } from 'pg';\nimport fs from 'node:fs';\nexport { Pool, fs };\n",
+      spec,
+      resolveCtx: {},
+    });
+    expect(enforced).toHaveLength(2);
+    expect(enforced.map((v) => v.rule_id)).toEqual([
+      'arch:forbidden-package:domain',
+      'arch:rule:no-node-fs',
+    ]);
+  });
+
+  it('layered preset blocks direct DB imports in presentation while allowing express and shared->model', () => {
+    const layeredSpec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'layered',
+      root: 'src',
+    });
+    const controllerViolations = evaluateFileArchitecture({
+      filePath: 'src/presentation/orders.ts',
+      content: "import express from 'express';\nimport { PrismaClient } from '@prisma/client';\n",
+      spec: layeredSpec,
+      resolveCtx: {},
+    });
+    expect(controllerViolations).toHaveLength(1);
+    expect(controllerViolations[0]?.line).toBe(2);
+    expect(controllerViolations[0]?.rule_id).toBe('arch:forbidden-package:presentation');
+
+    const sharedViolations = evaluateFileArchitecture({
+      filePath: 'src/shared/mapper.ts',
+      content: "import type { OrderDto } from '../models/order';\nexport type X = OrderDto;\n",
+      spec: layeredSpec,
+      resolveCtx: {},
+    });
+    expect(sharedViolations).toEqual([]);
   });
 });
