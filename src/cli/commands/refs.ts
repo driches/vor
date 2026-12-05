@@ -167,6 +167,39 @@ export function narrowSourcesForId(
   return matching.length > 0 ? matching : null;
 }
 
+function extractRepoKeyTail(key: string): string | null {
+  if (!key.startsWith('repo:')) return null;
+  const noBlob = key.includes(':blob:') ? key.slice(0, key.indexOf(':blob:')) : key;
+  const wsIdx = noBlob.indexOf(':ws:');
+  if (wsIdx >= 0) {
+    const afterWs = noBlob.slice(wsIdx + ':ws:'.length);
+    const colonIdx = afterWs.indexOf(':');
+    return colonIdx >= 0 ? afterWs.slice(colonIdx + 1) : null;
+  }
+  const afterRepoPrefix = noBlob.slice('repo:'.length);
+  const colonIdx = afterRepoPrefix.indexOf(':');
+  return colonIdx >= 0 ? afterRepoPrefix.slice(colonIdx + 1) : null;
+}
+
+function repoKeyMatchesFile(key: string, configuredPath: string): boolean {
+  const np = normalizePath(configuredPath);
+  const tail = extractRepoKeyTail(key);
+  if (tail === null) return false;
+  return tail === np || tail.startsWith(`${np}@`);
+}
+
+function repoKeyMatchesGlob(key: string, configuredGlob: string, fallbackId: string): boolean {
+  const ng = normalizePath(configuredGlob);
+  const tail = extractRepoKeyTail(key);
+  if (tail === null) return matchesGlob(fallbackId, ng);
+  if (matchesGlob(tail, ng)) return true;
+  const lastAt = tail.lastIndexOf('@');
+  if (lastAt > 0 && tail[lastAt - 1] !== '/') {
+    return matchesGlob(tail.slice(0, lastAt), ng);
+  }
+  return false;
+}
+
 export function buildActiveCacheMatcher(
   cfg: ReviewConfig,
   opts?: { workspaceDir?: string; sharedCache?: boolean },
@@ -217,19 +250,12 @@ export function buildActiveCacheMatcher(
             (hasGlobMeta(src.path) && matchesGlob(path, normalizePath(src.path)))),
       );
     }
-    // Repo entry: extract relative path from blob or ref/ws cache key when source_id was customized.
-    const blobMarker = ':blob:';
-    const blobIdx = meta.key.indexOf(blobMarker);
-    const keyWithoutBlob = blobIdx >= 0 ? meta.key.slice(0, blobIdx) : meta.key;
-    const candidatePath = keyWithoutBlob.split(':').pop()?.split('@')[0] ?? meta.source_id;
     return normalized.some((src) => {
       if (src.kind === 'repo-file') {
-        const np = normalizePath(src.path);
-        return np === candidatePath || src.id === meta.source_id;
+        return repoKeyMatchesFile(meta.key, src.path) || src.id === meta.source_id;
       }
       if (src.kind === 'repo-glob') {
-        const ng = normalizePath(src.glob);
-        return matchesGlob(candidatePath, ng) || matchesGlob(meta.source_id, ng);
+        return repoKeyMatchesGlob(meta.key, src.glob, meta.source_id);
       }
       return false;
     });
@@ -286,12 +312,7 @@ export function readCachedReferenceById(
             ) {
               return false;
             }
-            const np = normalizePath(src.path);
-            const noBlob = m.key.includes(':blob:')
-              ? m.key.slice(0, m.key.indexOf(':blob:'))
-              : m.key;
-            const entryPath = noBlob.split(':').pop()?.split('@')[0];
-            return entryPath === np;
+            return repoKeyMatchesFile(m.key, src.path);
           }
           if (src.kind === 'repo-glob') {
             if (
@@ -300,12 +321,7 @@ export function readCachedReferenceById(
             ) {
               return false;
             }
-            const ng = normalizePath(src.glob);
-            const noBlob = m.key.includes(':blob:')
-              ? m.key.slice(0, m.key.indexOf(':blob:'))
-              : m.key;
-            const entryPath = noBlob.split(':').pop()?.split('@')[0] ?? m.source_id;
-            return matchesGlob(entryPath, ng);
+            return repoKeyMatchesGlob(m.key, src.glob, m.source_id);
           }
           return false;
         });

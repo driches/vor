@@ -306,6 +306,42 @@ describe('vor refs renderers', () => {
           .map((m) => m.key)
           .sort(),
       ).toEqual([otherGhKey, keyA, keyB].sort());
+
+      // Paths containing `@` (such as `docs/guide@v2.md`) are preserved without ref-delimiter truncation.
+      const atPath = 'docs/guide@v2.md';
+      const atKey = `repo:local/local:ws:${canonicalWorkspaceId(wsB)}:${atPath}`;
+      cache.set(
+        atKey,
+        {
+          version: 1,
+          key: atKey,
+          source_id: atPath,
+          title: 'Guide v2',
+          kind: 'repo',
+          content_sha256: sha256Hex('at content'),
+          fetched_at: new Date(t0).toISOString(),
+          ttl_seconds: 3600,
+          byte_length: 10,
+          headings: [],
+        },
+        'at content',
+      );
+      const atCfg: ReviewConfig = {
+        ...DEFAULT_CONFIG,
+        references: { ...DEFAULT_CONFIG.references, enabled: true, sources: ['guide.md', atPath] },
+      };
+      expect(
+        readCachedReferenceById(cache, atPath, t0 + 1000, {
+          workspaceDir: wsB,
+          config: atCfg,
+        })?.content,
+      ).toBe('at content');
+      const atPrune = cache.prune({
+        nowMs: t0 + 1000,
+        stale: false,
+        isActive: buildActiveCacheMatcher(atCfg, { workspaceDir: wsB, sharedCache: true }),
+      });
+      expect(atPrune.removed_ids).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
