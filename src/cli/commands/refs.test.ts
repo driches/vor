@@ -274,6 +274,38 @@ describe('vor refs renderers', () => {
           config: guideCfg,
         }),
       ).toBeNull();
+
+      // Workspace-scoped orphan pruning: wsB removing `old.md` must prune wsB's orphan
+      // without deleting wsA's `guide.md` or unattributed shared remote entries.
+      const wsBOrphanKey = `repo:local/local:ws:${canonicalWorkspaceId(wsB)}:old.md`;
+      cache.set(
+        wsBOrphanKey,
+        {
+          version: 1,
+          key: wsBOrphanKey,
+          source_id: 'old.md',
+          title: 'Old B',
+          kind: 'repo',
+          content_sha256: sha256Hex('old b'),
+          fetched_at: new Date(t0).toISOString(),
+          ttl_seconds: 3600,
+          byte_length: 5,
+          headings: [],
+        },
+        'old b',
+      );
+      const sharedPrune = cache.prune({
+        nowMs: t0 + 1000,
+        stale: false,
+        isActive: buildActiveCacheMatcher(guideCfg, { workspaceDir: wsB, sharedCache: true }),
+      });
+      expect(sharedPrune.removed_ids).toEqual(['old.md']);
+      expect(
+        cache
+          .list()
+          .map((m) => m.key)
+          .sort(),
+      ).toEqual([otherGhKey, keyA, keyB].sort());
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

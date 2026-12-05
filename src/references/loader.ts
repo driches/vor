@@ -614,7 +614,13 @@ async function getRepoTreeWithMeta(
       const map = new Map<string, string>();
       for (const item of r.data.tree ?? []) {
         if (item.type === 'blob' && typeof item.path === 'string') {
-          map.set(normalizePath(item.path), typeof item.sha === 'string' ? item.sha : '');
+          // Git symlink blobs (`mode: '120000'`) hash the link target path, not
+          // the target file bytes; keep empty blob SHA so they fall back to `@ref` keying.
+          const isSymlink = (item as { mode?: string }).mode === '120000';
+          map.set(
+            normalizePath(item.path),
+            !isSymlink && typeof item.sha === 'string' ? item.sha : '',
+          );
         }
       }
       const fetchedAtMs = opts?.nowMs ?? Date.now();

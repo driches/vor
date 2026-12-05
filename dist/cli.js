@@ -46995,50 +46995,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative8, options, skipNormalization) {
+    function resolveComponent(base, relative9, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse4(serialize(base, options), options);
-        relative8 = parse4(serialize(relative8, options), options);
+        relative9 = parse4(serialize(relative9, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative8.scheme) {
-        target.scheme = relative8.scheme;
-        target.userinfo = relative8.userinfo;
-        target.host = relative8.host;
-        target.port = relative8.port;
-        target.path = removeDotSegments(relative8.path || "");
-        target.query = relative8.query;
+      if (!options.tolerant && relative9.scheme) {
+        target.scheme = relative9.scheme;
+        target.userinfo = relative9.userinfo;
+        target.host = relative9.host;
+        target.port = relative9.port;
+        target.path = removeDotSegments(relative9.path || "");
+        target.query = relative9.query;
       } else {
-        if (relative8.userinfo !== void 0 || relative8.host !== void 0 || relative8.port !== void 0) {
-          target.userinfo = relative8.userinfo;
-          target.host = relative8.host;
-          target.port = relative8.port;
-          target.path = removeDotSegments(relative8.path || "");
-          target.query = relative8.query;
+        if (relative9.userinfo !== void 0 || relative9.host !== void 0 || relative9.port !== void 0) {
+          target.userinfo = relative9.userinfo;
+          target.host = relative9.host;
+          target.port = relative9.port;
+          target.path = removeDotSegments(relative9.path || "");
+          target.query = relative9.query;
         } else {
-          if (!relative8.path) {
+          if (!relative9.path) {
             target.path = base.path;
-            if (relative8.query !== void 0) {
-              target.query = relative8.query;
+            if (relative9.query !== void 0) {
+              target.query = relative9.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative8.path[0] === "/") {
-              target.path = removeDotSegments(relative8.path);
+            if (relative9.path[0] === "/") {
+              target.path = removeDotSegments(relative9.path);
             } else {
               const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
               if (baseHasAuthority && !base.path) {
-                target.path = "/" + relative8.path;
+                target.path = "/" + relative9.path;
               } else if (!base.path) {
-                target.path = relative8.path;
+                target.path = relative9.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative8.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative9.path;
               }
               target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative8.query;
+            target.query = relative9.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -47046,7 +47046,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative8.fragment;
+      target.fragment = relative9.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -112409,7 +112409,11 @@ async function getRepoTreeWithMeta(octokit, owner, repo, ref, warnings, treeCach
       const map2 = /* @__PURE__ */ new Map();
       for (const item of r2.data.tree ?? []) {
         if (item.type === "blob" && typeof item.path === "string") {
-          map2.set(normalizePath(item.path), typeof item.sha === "string" ? item.sha : "");
+          const isSymlink = item.mode === "120000";
+          map2.set(
+            normalizePath(item.path),
+            !isSymlink && typeof item.sha === "string" ? item.sha : ""
+          );
         }
       }
       const fetchedAtMs = opts?.nowMs ?? Date.now();
@@ -124916,13 +124920,22 @@ function narrowSourcesForId(cfg, targetId) {
   }
   return matching.length > 0 ? matching : null;
 }
-function buildActiveCacheMatcher(cfg) {
+function buildActiveCacheMatcher(cfg, opts) {
+  const wsSegment = opts?.workspaceDir ? `:ws:${canonicalWorkspaceId(opts.workspaceDir)}:` : null;
   const normalized = [];
   for (const entry of cfg.references.sources) {
     const src = normalizeSourceInput(entry, []);
     if (src) normalized.push(src);
   }
   return (meta3) => {
+    if (wsSegment) {
+      if (meta3.key.includes(":ws:") && !meta3.key.includes(wsSegment)) {
+        return true;
+      }
+      if (opts?.sharedCache && !meta3.key.includes(wsSegment)) {
+        return true;
+      }
+    }
     if (meta3.kind === "url") {
       return normalized.some((src) => {
         if (src.kind !== "url") return false;
@@ -125231,10 +125244,17 @@ function registerRefs(program2) {
         parsedMaxAge = n2;
       }
       const staleFlag = flags.stale ?? (flags.orphans || parsedMaxAge !== void 0 ? false : true);
+      const relCache = (0, import_node_path36.relative)((0, import_node_path36.resolve)(ws), (0, import_node_path36.resolve)(cacheDir));
+      const cacheInsideWs = relCache !== "" && !relCache.startsWith("..") && !(0, import_node_path36.isAbsolute)(relCache);
       const res = cache.prune({
         stale: staleFlag,
         ...parsedMaxAge !== void 0 ? { maxAgeSeconds: parsedMaxAge } : {},
-        ...flags.orphans ? { isActive: buildActiveCacheMatcher(cfg) } : {},
+        ...flags.orphans ? {
+          isActive: buildActiveCacheMatcher(cfg, {
+            workspaceDir: ws,
+            sharedCache: !cacheInsideWs
+          })
+        } : {},
         dryRun: Boolean(flags.dryRun)
       });
       const payload = { ...res, cache_dir: cacheDir, dry_run: Boolean(flags.dryRun) };

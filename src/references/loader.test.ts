@@ -1775,4 +1775,58 @@ describe('loadReferences', () => {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   });
+
+  it('excludes symlink tree entries (mode 120000) from blob-SHA caching so target updates re-fetch', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-symlink-blob-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-symlink-blob-cache-'));
+    try {
+      let version = 1;
+      // Symlink tree entry keeps identical link SHA (`symlink-sha`) even when target content changes!
+      const getTree = vi.fn(async () => ({
+        data: {
+          truncated: false,
+          tree: [{ type: 'blob', mode: '120000', path: 'docs/link.md', sha: 'symlink-sha' }],
+        },
+      }));
+      const read = vi.fn(async () => (version === 1 ? '# Target V1\n' : '# Target V2\n'));
+      const fileReader = { read } as unknown as FileReader;
+      const octokit = { rest: { git: { getTree } } } as unknown as NonNullable<
+        LoadReferencesInput['octokit']
+      >;
+
+      const config = {
+        ...DEFAULT_CONFIG.references,
+        enabled: true,
+        sources: ['docs/link.md'],
+        cache: { ...DEFAULT_CONFIG.references.cache, dir: cacheDir },
+      };
+
+      const r1 = await loadReferences({
+        config,
+        owner: 'acme',
+        repo: 'app',
+        ref: 'commit-1',
+        workspaceDir: ws,
+        fileReader,
+        octokit,
+      });
+      expect(r1.docs[0]?.content).toBe('# Target V1');
+
+      version = 2;
+      const r2 = await loadReferences({
+        config,
+        owner: 'acme',
+        repo: 'app',
+        ref: 'commit-2',
+        workspaceDir: ws,
+        fileReader,
+        octokit,
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(r2.docs[0]?.content).toBe('# Target V2');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
 });

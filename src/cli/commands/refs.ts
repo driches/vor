@@ -5,7 +5,7 @@
 
 import type { Command } from 'commander';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { matchesGlob, normalizePath } from '../../architecture/glob.js';
 import { isSafeRelativePath } from '../../architecture/loader.js';
 import { DEFAULT_CONFIG } from '../../config/defaults.js';
@@ -167,7 +167,11 @@ export function narrowSourcesForId(
   return matching.length > 0 ? matching : null;
 }
 
-export function buildActiveCacheMatcher(cfg: ReviewConfig): (meta: ReferenceCacheMeta) => boolean {
+export function buildActiveCacheMatcher(
+  cfg: ReviewConfig,
+  opts?: { workspaceDir?: string; sharedCache?: boolean },
+): (meta: ReferenceCacheMeta) => boolean {
+  const wsSegment = opts?.workspaceDir ? `:ws:${canonicalWorkspaceId(opts.workspaceDir)}:` : null;
   const normalized: NormalizedSource[] = [];
   for (const entry of cfg.references.sources) {
     const src = normalizeSourceInput(entry, []);
@@ -175,6 +179,16 @@ export function buildActiveCacheMatcher(cfg: ReviewConfig): (meta: ReferenceCach
   }
 
   return (meta: ReferenceCacheMeta) => {
+    if (wsSegment) {
+      if (meta.key.includes(':ws:') && !meta.key.includes(wsSegment)) {
+        // Owned by another workspace checkout; never prune as an orphan of this project.
+        return true;
+      }
+      if (opts?.sharedCache && !meta.key.includes(wsSegment)) {
+        // Unattributed remote/PR entry in a shared global cache; ownership cannot be established.
+        return true;
+      }
+    }
     if (meta.kind === 'url') {
       return normalized.some((src) => {
         if (src.kind !== 'url') return false;
@@ -593,10 +607,20 @@ export function registerRefs(program: Command): void {
         }
         const staleFlag =
           flags.stale ?? (flags.orphans || parsedMaxAge !== undefined ? false : true);
+        const relCache = relative(resolve(ws), resolve(cacheDir));
+        const cacheInsideWs =
+          relCache !== '' && !relCache.startsWith('..') && !isAbsolute(relCache);
         const res = cache.prune({
           stale: staleFlag,
           ...(parsedMaxAge !== undefined ? { maxAgeSeconds: parsedMaxAge } : {}),
-          ...(flags.orphans ? { isActive: buildActiveCacheMatcher(cfg) } : {}),
+          ...(flags.orphans
+            ? {
+                isActive: buildActiveCacheMatcher(cfg, {
+                  workspaceDir: ws,
+                  sharedCache: !cacheInsideWs,
+                }),
+              }
+            : {}),
           dryRun: Boolean(flags.dryRun),
         });
         const payload = { ...res, cache_dir: cacheDir, dry_run: Boolean(flags.dryRun) };

@@ -95341,7 +95341,11 @@ async function getRepoTreeWithMeta(octokit, owner, repo, ref, warnings, treeCach
       const map2 = /* @__PURE__ */ new Map();
       for (const item of r2.data.tree ?? []) {
         if (item.type === "blob" && typeof item.path === "string") {
-          map2.set(normalizePath(item.path), typeof item.sha === "string" ? item.sha : "");
+          const isSymlink = item.mode === "120000";
+          map2.set(
+            normalizePath(item.path),
+            !isSymlink && typeof item.sha === "string" ? item.sha : ""
+          );
         }
       }
       const fetchedAtMs = opts?.nowMs ?? Date.now();
