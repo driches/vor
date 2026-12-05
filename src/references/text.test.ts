@@ -142,6 +142,13 @@ describe('normalizeDocumentText', () => {
     expect(complexOut).toContain('| 200 | OK |');
     expect(complexOut).toContain('- Config example:');
     expect(complexOut).toContain('line 1\n  line 2');
+
+    // Table rows omitting optional </td>/</th> end tags must retain all cells.
+    const unclosedCells = normalizeDocumentText(
+      '<table><tr><td>Require TLS<td>Never log tokens</tr></table>',
+      'text/html',
+    );
+    expect(unclosedCells).toBe('| Require TLS | Never log tokens |');
   });
 });
 

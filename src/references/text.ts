@@ -305,6 +305,34 @@ function replaceHtmlElements(
   return out.join('');
 }
 
+function extractImplicitTableCells(rowInner: string): string[] {
+  const lower = rowInner.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  const cellSpans: Array<{ contentStart: number; tagStart: number }> = [];
+  let cursor = 0;
+  while (cursor < lower.length) {
+    const idx = lower.indexOf('<', cursor);
+    if (idx === -1) break;
+    const nameEnd = readTagNameAt(lower, idx + 1);
+    const tag = lower.slice(idx + 1, nameEnd);
+    const boundary = nameEnd < lower.length ? lower.charCodeAt(nameEnd) : -1;
+    if ((tag === 'td' || tag === 'th') && isTagBoundaryChar(boundary, true)) {
+      const endBracket = findTagEndBracket(lower, nameEnd);
+      if (endBracket === -1) break;
+      cellSpans.push({ tagStart: idx, contentStart: endBracket + 1 });
+      cursor = endBracket + 1;
+      continue;
+    }
+    cursor = idx + 1;
+  }
+  const cells: string[] = [];
+  for (let i = 0; i < cellSpans.length; i += 1) {
+    const start = cellSpans[i]!.contentStart;
+    const end = i + 1 < cellSpans.length ? cellSpans[i + 1]!.tagStart : rowInner.length;
+    cells.push(stripTags(rowInner.slice(start, end)).replace(/\s+/g, ' ').trim());
+  }
+  return cells;
+}
+
 function replaceBlockSeparatorTags(html: string): string {
   const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
   const out: string[] = [];
@@ -386,7 +414,14 @@ function htmlToMarkdownText(html: string): string {
       cells.push(stripTags(cellInner).replace(/\s+/g, ' ').trim());
       return '';
     });
-    if (cells.length === 0) return '';
+    if (cells.length === 0) {
+      const implicitCells = extractImplicitTableCells(inner);
+      if (implicitCells.length > 0) {
+        return `\n| ${implicitCells.join(' | ')} |\n`;
+      }
+      const fallback = stripTags(inner).replace(/\s+/g, ' ').trim();
+      return fallback ? `\n${fallback}\n` : '';
+    }
     return `\n| ${cells.join(' | ')} |\n`;
   });
   out = replaceHtmlElements(out, ['th', 'td'], (_tag, inner) => {
