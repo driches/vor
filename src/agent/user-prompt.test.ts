@@ -314,5 +314,16 @@ describe('buildUserPrompt prior-threads injection', () => {
     });
     expect(out).toContain('(4 shown / 10 total)');
     expect(out).toContain('Start by calling get_pr_metadata');
+    expect(out).not.toContain('read_reference_doc');
+  });
+
+  it('adds on-demand reference search guidance only when has_on_demand_references is true', () => {
+    const out = buildUserPrompt({
+      owner: 'driches',
+      repo: 'vor',
+      pull_number: 1,
+      has_on_demand_references: true,
+    });
+    expect(out).toContain('read_reference_doc({ query })');
   });
 });

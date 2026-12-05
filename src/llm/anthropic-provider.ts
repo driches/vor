@@ -27,6 +27,7 @@ import type {
   CompleteResponse,
   LLMProvider,
   StopReason,
+  SystemPromptBlock,
 } from './types.js';
 import { inputTokensFullRateFor } from './types.js';
 
@@ -51,6 +52,45 @@ function ephemeralCacheControl(ttl?: '5m' | '1h'): Anthropic.CacheControlEphemer
     return { type: 'ephemeral', ttl: '1h' } as unknown as Anthropic.CacheControlEphemeral;
   }
   return { type: 'ephemeral' };
+}
+
+/**
+ * Convert a string or `[stable, volatile]` block list into Anthropic `system`
+ * text blocks while keeping total system `cache_control` breakpoints <= 1
+ * (so `1 (tools) + 1 (system) + 2 (messages) <= 4`).
+ */
+export function buildAnthropicSystemBlocks(
+  system: string | readonly SystemPromptBlock[],
+  promptCacheTtl?: '5m' | '1h',
+): Anthropic.TextBlockParam[] {
+  if (typeof system === 'string') {
+    return [
+      {
+        type: 'text',
+        text: system,
+        cache_control: ephemeralCacheControl(promptCacheTtl),
+      },
+    ];
+  }
+
+  const nonEmpty = system.filter((b) => b.text.length > 0);
+  if (nonEmpty.length === 0) {
+    return [{ type: 'text', text: '' }];
+  }
+
+  let lastCachedIdx = -1;
+  for (let i = nonEmpty.length - 1; i >= 0; i--) {
+    if (nonEmpty[i]!.cache) {
+      lastCachedIdx = i;
+      break;
+    }
+  }
+
+  return nonEmpty.map((block, idx) => ({
+    type: 'text' as const,
+    text: block.text,
+    ...(idx === lastCachedIdx ? { cache_control: ephemeralCacheControl(promptCacheTtl) } : {}),
+  }));
 }
 
 export class AnthropicProvider implements LLMProvider {
@@ -109,13 +149,7 @@ export class AnthropicProvider implements LLMProvider {
         // OpenAI's Responses API doesn't have this limit; only Anthropic.
         max_tokens: Math.min(opts.maxOutputTokens, SAFE_NON_STREAMING_MAX_TOKENS),
         temperature: opts.temperature ?? 0.5,
-        system: [
-          {
-            type: 'text',
-            text: opts.system,
-            cache_control: ephemeralCacheControl(promptCacheTtl),
-          },
-        ],
+        system: buildAnthropicSystemBlocks(opts.system, promptCacheTtl),
         messages: anthropicMessages,
         tools: anthropicTools,
       },

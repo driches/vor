@@ -474,6 +474,7 @@ references:
   prompt_cache:
     anthropic_ttl: 1h
     auto_openai_cache_key: false
+    openai_retention: 24h
 `);
     expect(cfg.references.enabled).toBe(true);
     expect(cfg.references.max_inline_bytes).toBe(40_000);
@@ -483,13 +484,19 @@ references:
     expect(cfg.references.cache.stale_on_error).toBe(false);
     expect(cfg.references.prompt_cache.anthropic_ttl).toBe('1h');
     expect(cfg.references.prompt_cache.auto_openai_cache_key).toBe(false);
+    expect(cfg.references.prompt_cache.openai_retention).toBe('24h');
   });
 
-  it('rejects invalid anthropic_ttl and unknown keys', () => {
+  it('rejects invalid anthropic_ttl, openai_retention, and unknown keys', () => {
     const badTtl = partialConfigSchema.safeParse({
       references: { prompt_cache: { anthropic_ttl: '2h' } },
     });
     expect(badTtl.success).toBe(false);
+
+    const badRetention = partialConfigSchema.safeParse({
+      references: { prompt_cache: { openai_retention: '7d' } },
+    });
+    expect(badRetention.success).toBe(false);
 
     const badKey = partialConfigSchema.safeParse({
       references: { unknown_field: true },

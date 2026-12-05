@@ -33,7 +33,7 @@ function makeSingleDocCorpus(content: string): LoadedReferenceCorpus {
 
 describe('readReferenceSlice', () => {
   it('caps an oversized first line within MAX_SLICE_BYTES on a UTF-8 boundary', () => {
-    const longFirstLine = 'a'.repeat(30_000);
+    const longFirstLine = 'a'.repeat(12_000);
     const corpus = makeSingleDocCorpus(`${longFirstLine}\nsecond line`);
 
     const res = readReferenceSlice(corpus, { id: 'oversized', start_line: 1 });
@@ -42,13 +42,13 @@ describe('readReferenceSlice', () => {
 
     expect(res.truncated).toBe(true);
     expect(res.content.length).toBeGreaterThan(0);
-    expect(Buffer.byteLength(res.content, 'utf-8')).toBeLessThanOrEqual(24_000);
-    expect(res.content).toContain('(truncated at 24000 bytes)');
+    expect(Buffer.byteLength(res.content, 'utf-8')).toBeLessThanOrEqual(8_192);
+    expect(res.content).toContain('(truncated at 8192 bytes)');
     expect(res.returned_range).toEqual([1, 1]);
   });
 
   it('stops before adding subsequent lines that would exceed MAX_SLICE_BYTES', () => {
-    const line = 'b'.repeat(10_000);
+    const line = 'b'.repeat(5_000);
     const corpus = makeSingleDocCorpus(`${line}\n${line}\n${line}`);
 
     const res = readReferenceSlice(corpus, { id: 'oversized', start_line: 1 });
@@ -56,12 +56,12 @@ describe('readReferenceSlice', () => {
     if (!res.ok) return;
 
     expect(res.truncated).toBe(true);
-    expect(res.returned_range).toEqual([1, 2]);
-    expect(Buffer.byteLength(res.content, 'utf-8')).toBeLessThanOrEqual(24_000);
+    expect(res.returned_range).toEqual([1, 1]);
+    expect(Buffer.byteLength(res.content, 'utf-8')).toBeLessThanOrEqual(8_192);
   });
 
   it('sets truncated to false when an explicit end_line completes and true when default slicing stops early', () => {
-    const lines = Array.from({ length: 450 }, (_, idx) => `line ${idx + 1}`).join('\n');
+    const lines = Array.from({ length: 160 }, (_, idx) => `line ${idx + 1}`).join('\n');
     const corpus = makeSingleDocCorpus(lines);
 
     const explicit = readReferenceSlice(corpus, { id: 'oversized', start_line: 1, end_line: 2 });
@@ -74,9 +74,9 @@ describe('readReferenceSlice', () => {
     expect(defaulted.ok).toBe(true);
     if (!defaulted.ok) return;
     expect(defaulted.truncated).toBe(true);
-    expect(defaulted.returned_range).toEqual([1, 400]);
+    expect(defaulted.returned_range).toEqual([1, 120]);
 
-    const largeLine = 'c'.repeat(10_000);
+    const largeLine = 'c'.repeat(5_000);
     const byteCapped = readReferenceSlice(
       makeSingleDocCorpus(`${largeLine}\n${largeLine}\n${largeLine}`),
       { id: 'oversized', start_line: 1, end_line: 3 },
@@ -84,7 +84,16 @@ describe('readReferenceSlice', () => {
     expect(byteCapped.ok).toBe(true);
     if (!byteCapped.ok) return;
     expect(byteCapped.truncated).toBe(true);
-    expect(byteCapped.returned_range).toEqual([1, 2]);
+    expect(byteCapped.returned_range).toEqual([1, 1]);
+
+    const customBudget = readReferenceSlice(
+      makeSingleDocCorpus(`${'d'.repeat(1_000)}\n${'e'.repeat(1_000)}`),
+      { id: 'oversized', start_line: 1, max_bytes: 1_200 },
+    );
+    expect(customBudget.ok).toBe(true);
+    if (!customBudget.ok) return;
+    expect(customBudget.truncated).toBe(true);
+    expect(customBudget.returned_range).toEqual([1, 1]);
 
     const pastEof = readReferenceSlice(makeSingleDocCorpus('line 1\nline 2\nline 3'), {
       id: 'oversized',

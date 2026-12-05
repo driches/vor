@@ -49,6 +49,18 @@ describe('loadReferences', () => {
       const second = await loadReferences({ config, workspaceDir: ws });
       expect(second.cache_stats.hits).toBe(2);
       expect(second.corpus_digest).toBe(first.corpus_digest);
+      expect(second.prompt_digest).toBe(first.prompt_digest);
+
+      // Modifying an on-demand doc changes corpus_digest but preserves prompt_digest.
+      writeFileSync(join(ws, 'docs/adr/002.md'), `# ADR 002 UPDATED\n${'y'.repeat(200)}\n`);
+      const third = await loadReferences({ config, workspaceDir: ws });
+      expect(third.corpus_digest).not.toBe(first.corpus_digest);
+      expect(third.prompt_digest).toBe(first.prompt_digest);
+
+      // Modifying an inline doc updates both digests.
+      writeFileSync(join(ws, 'docs/adr/001.md'), '# ADR 001\nUse hexagonal ports.\n');
+      const fourth = await loadReferences({ config, workspaceDir: ws });
+      expect(fourth.prompt_digest).not.toBe(first.prompt_digest);
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });

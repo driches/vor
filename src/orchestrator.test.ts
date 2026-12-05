@@ -2273,11 +2273,14 @@ describe('runOrchestrator — repo context is not sent twice', () => {
 
     expect(anthropicCreateCalls).toHaveLength(2);
     const second = anthropicCreateCalls[1] as {
-      system: Array<{ text: string }>;
+      system: Array<{ text: string; cache_control?: unknown }>;
       messages: Array<{ role: string; content: unknown }>;
     };
-    // Embedded once, in the system prompt.
-    expect(second.system[0]!.text).toContain(agentsMd);
+    // Embedded once in the volatile trailing system block (stable block cached, volatile uncached).
+    expect(second.system.map((b) => b.text).join('\n\n')).toContain(agentsMd);
+    expect(second.system[0]!.text).not.toContain(agentsMd);
+    expect(second.system[0]!.cache_control).toEqual({ type: 'ephemeral' });
+    expect(second.system[1]!.cache_control).toBeUndefined();
     // The tool result (in the message history) points at it instead of
     // repeating it, and still returns files the system prompt does not have.
     const history = JSON.stringify(second.messages);
@@ -2520,7 +2523,7 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
     }
   });
 
-  it('derives deterministic OpenAI prompt_cache_key from reference corpus digest when unset', async () => {
+  it('derives stable <=64-char OpenAI prompt_cache_key without corpus_digest and supports openai_retention', async () => {
     const base = buildBaseDiff();
     octokitState.diff = base.diff;
     octokitState.filesApi = base.filesApi;
@@ -2544,6 +2547,8 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
           '    - docs/std.md',
           '  cache:',
           `    dir: "${cacheDir}"`,
+          '  prompt_cache:',
+          '    openai_retention: 24h',
         ].join('\n'),
       );
       openaiScript.push({
@@ -2564,9 +2569,88 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
 
       await runOrchestrator(baseInput({ workspace_dir: ws, openai_api_key: 'sk-openai-test' }));
       expect(openaiCreateCalls).toHaveLength(1);
-      expect(String(openaiCreateCalls[0]?.prompt_cache_key)).toMatch(
-        /^vor:driches\/test:refs-[0-9a-f]{12}$/,
+      expect(openaiCreateCalls[0]?.prompt_cache_key).toBe('vor:driches/test');
+      expect(openaiCreateCalls[0]?.prompt_cache_retention).toBe('24h');
+
+      // Very long owner/repo hashes into <= 64-char routing key.
+      openaiScript.push({
+        status: 'completed',
+        output: [
+          {
+            type: 'function_call',
+            call_id: 'call_2',
+            name: 'post_summary',
+            arguments: JSON.stringify({
+              strengths: ['Clear and focused changes that adhere to standards.'],
+              assessment: 'approve',
+              assessment_reasoning:
+                'All changes comply with the configured team standards and repository rules.',
+            }),
+          },
+        ],
+      });
+      await runOrchestrator(
+        baseInput({
+          owner: 'extremely-long-enterprise-organization-name',
+          repo: 'equally-long-microservice-monorepo-identifier',
+          workspace_dir: ws,
+          openai_api_key: 'sk-openai-test',
+        }),
       );
+      const longKey = String(openaiCreateCalls[1]?.prompt_cache_key ?? '');
+      expect(longKey.length).toBeLessThanOrEqual(64);
+      expect(longKey).toMatch(/^vor:[0-9a-f]{32}$/);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips Anthropic 1h TTL when all reference docs are on-demand and surfaces load warnings in summary', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+
+    const ws = mkdtempSync(join(tmpdir(), 'vor-orch-refs-ondemand-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-orch-refcache-ondemand-'));
+    try {
+      mkdirSync(join(ws, 'docs'), { recursive: true });
+      const onDemandDoc = '# Architecture Guide\nUse ports and adapters.\n';
+      writeFileSync(join(ws, 'docs/arch.md'), onDemandDoc);
+      octokitState.contents.set('docs/arch.md', onDemandDoc);
+      octokitState.contents.set(
+        '.vor.yml',
+        [
+          'security:',
+          '  enabled: false',
+          'references:',
+          '  enabled: true',
+          '  sources:',
+          '    - id: arch',
+          '      path: docs/arch.md',
+          '      mode: on_demand',
+          '    - docs/missing-ref.md',
+          '  cache:',
+          `    dir: "${cacheDir}"`,
+          '  prompt_cache:',
+          '    anthropic_ttl: 1h',
+        ].join('\n'),
+      );
+
+      scriptSummaryOnly();
+      await runOrchestrator(baseInput({ workspace_dir: ws }));
+
+      const call = anthropicCreateCalls[0]!;
+      const sysBlocks = call.system as Array<{ text: string; cache_control?: unknown }>;
+      // On-demand-only docs do not activate 1h 2x cache writes.
+      expect(sysBlocks[0]?.cache_control).toEqual({ type: 'ephemeral' });
+      expect(sysBlocks[0]?.text).toContain('read_reference_doc');
+
+      // Missing reference doc warning surfaces in posted review summary.
+      expect(octokitState.createReviewCalls).toHaveLength(1);
+      const postedBody = String(octokitState.createReviewCalls[0]!.args.body ?? '');
+      expect(postedBody).toContain('### Reference coverage');
+      expect(postedBody).toContain('docs/missing-ref.md');
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });

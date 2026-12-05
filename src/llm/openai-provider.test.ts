@@ -1085,6 +1085,19 @@ describe('OpenAIProvider', () => {
       expect(createSpy.mock.calls[0]![1]).toEqual({ signal: controller.signal });
     });
 
+    it('joins SystemPromptBlock[] into a single instructions string', async () => {
+      createSpy.mockResolvedValueOnce(emptyCompletedResponse('gpt-4.1'));
+      await new OpenAIProvider('sk-test').complete([], [], {
+        model: 'gpt-4.1',
+        maxOutputTokens: 100,
+        system: [
+          { text: 'stable prefix', cache: true },
+          { text: 'volatile suffix', cache: false },
+        ],
+      });
+      expect(createSpy.mock.calls[0]![0].instructions).toBe('stable prefix\n\nvolatile suffix');
+    });
+
     it('returns a canonical response built from the SDK response', async () => {
       createSpy.mockResolvedValueOnce(
         fakeResponse({

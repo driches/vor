@@ -107,6 +107,8 @@ export interface ReferencesPromptCacheConfig {
   enabled: boolean;
   anthropic_ttl: '5m' | '1h';
   auto_openai_cache_key: boolean;
+  /** OpenAI cache retention tier when inline references are present (and model supports 24h). */
+  openai_retention: 'in_memory' | '24h';
 }
 
 export interface ReferencesConfig {

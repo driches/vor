@@ -169,6 +169,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
       enabled: true,
       anthropic_ttl: '5m',
       auto_openai_cache_key: true,
+      openai_retention: 'in_memory',
     },
   },
 

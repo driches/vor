@@ -9,6 +9,9 @@
  * exploration without trusting it for final judgment.
  */
 
+/** Per-run cap on cumulative bytes returned by `read_reference_doc`. */
+export const MAX_REFERENCE_READ_BYTES = 32_768;
+
 export interface RunContext {
   /**
    * Map from file path → list of inclusive `[start, end]` line ranges Sonnet
@@ -16,10 +19,19 @@ export interface RunContext {
    * fine; the lookup walks the list.
    */
   readRanges: Map<string, Array<[number, number]>>;
+  /** Cumulative UTF-8 bytes returned by `read_reference_doc` during this run. */
+  referenceBytesRead: number;
 }
 
 export function createRunContext(): RunContext {
-  return { readRanges: new Map() };
+  return { readRanges: new Map(), referenceBytesRead: 0 };
+}
+
+/** Add bytes read from `read_reference_doc` toward the per-run byte cap. */
+export function recordReferenceRead(ctx: RunContext, bytes: number): void {
+  if (bytes > 0) {
+    ctx.referenceBytesRead += bytes;
+  }
 }
 
 /**

@@ -136,4 +136,37 @@ describe('renderReferencesPrompt', () => {
     expect(rendered).toContain('# code comment stays untouched');
     expect(rendered).toContain('</reference_doc>');
   });
+
+  it('orders inline docs by stability tier (url -> pinned github -> floating github -> repo)', () => {
+    const mkDoc = (id: string, kind: 'repo' | 'url' | 'github', source: string) => ({
+      id,
+      title: id,
+      source,
+      kind,
+      placement: 'inline' as const,
+      content: `body:${id}`,
+      byte_length: `body:${id}`.length,
+      content_sha256: sha256Hex(`body:${id}`),
+      headings: [],
+      truncated: false,
+      cache_status: 'hit' as const,
+    });
+    const docs = [
+      mkDoc('repo-doc', 'repo', 'docs/local.md'),
+      mkDoc('gh-branch', 'github', 'github:acme/std/rules.md@main'),
+      mkDoc('gh-pinned', 'github', 'github:acme/std/pinned.md@v1.2.0'),
+      mkDoc('org-url', 'url', 'https://example.com/std.md'),
+    ];
+
+    const rendered = renderReferencesPrompt(makeCorpus({ docs, inline_docs: docs }))!;
+    const idxUrl = rendered.indexOf('body:org-url');
+    const idxPinned = rendered.indexOf('body:gh-pinned');
+    const idxBranch = rendered.indexOf('body:gh-branch');
+    const idxRepo = rendered.indexOf('body:repo-doc');
+
+    expect(idxUrl).toBeGreaterThan(-1);
+    expect(idxUrl).toBeLessThan(idxPinned);
+    expect(idxPinned).toBeLessThan(idxBranch);
+    expect(idxBranch).toBeLessThan(idxRepo);
+  });
 });

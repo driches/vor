@@ -58,6 +58,13 @@ export class OpenAIProvider implements LLMProvider {
 
     const capabilities = openaiCapabilitiesForModel(opts.model);
     const promptCacheRetention = opts.openai?.prompt_cache_retention;
+    const instructions =
+      typeof opts.system === 'string'
+        ? opts.system
+        : opts.system
+            .map((b) => b.text)
+            .filter((t) => t.length > 0)
+            .join('\n\n');
     const supportedReasoningEffort = opts.openai?.reasoning_effort;
     const unsafeReasoningEffort = opts.openai?.unsafe_reasoning_effort_override;
     if (supportedReasoningEffort !== undefined && unsafeReasoningEffort !== undefined) {
@@ -87,7 +94,7 @@ export class OpenAIProvider implements LLMProvider {
       {
         model: opts.model,
         input,
-        instructions: opts.system,
+        instructions,
         tools: responsesTools,
         max_output_tokens: opts.maxOutputTokens,
         // Stateless: never let OpenAI persist the turn. We round-trip the

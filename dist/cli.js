@@ -76065,7 +76065,8 @@ var DEFAULT_CONFIG = {
     prompt_cache: {
       enabled: true,
       anthropic_ttl: "5m",
-      auto_openai_cache_key: true
+      auto_openai_cache_key: true,
+      openai_retention: "in_memory"
     }
   },
   experimental: {
@@ -76283,7 +76284,8 @@ var referencesSchema = external_exports.object({
   prompt_cache: external_exports.object({
     enabled: external_exports.boolean(),
     anthropic_ttl: external_exports.enum(["5m", "1h"]),
-    auto_openai_cache_key: external_exports.boolean()
+    auto_openai_cache_key: external_exports.boolean(),
+    openai_retention: external_exports.enum(["in_memory", "24h"])
   }).strict()
 }).strict();
 var configSchema = external_exports.object({
@@ -90025,6 +90027,33 @@ function ephemeralCacheControl(ttl) {
   }
   return { type: "ephemeral" };
 }
+function buildAnthropicSystemBlocks(system, promptCacheTtl) {
+  if (typeof system === "string") {
+    return [
+      {
+        type: "text",
+        text: system,
+        cache_control: ephemeralCacheControl(promptCacheTtl)
+      }
+    ];
+  }
+  const nonEmpty = system.filter((b2) => b2.text.length > 0);
+  if (nonEmpty.length === 0) {
+    return [{ type: "text", text: "" }];
+  }
+  let lastCachedIdx = -1;
+  for (let i2 = nonEmpty.length - 1; i2 >= 0; i2--) {
+    if (nonEmpty[i2].cache) {
+      lastCachedIdx = i2;
+      break;
+    }
+  }
+  return nonEmpty.map((block, idx) => ({
+    type: "text",
+    text: block.text,
+    ...idx === lastCachedIdx ? { cache_control: ephemeralCacheControl(promptCacheTtl) } : {}
+  }));
+}
 var AnthropicProvider = class {
   id = "anthropic";
   client;
@@ -90055,13 +90084,7 @@ var AnthropicProvider = class {
         // OpenAI's Responses API doesn't have this limit; only Anthropic.
         max_tokens: Math.min(opts.maxOutputTokens, SAFE_NON_STREAMING_MAX_TOKENS),
         temperature: opts.temperature ?? 0.5,
-        system: [
-          {
-            type: "text",
-            text: opts.system,
-            cache_control: ephemeralCacheControl(promptCacheTtl)
-          }
-        ],
+        system: buildAnthropicSystemBlocks(opts.system, promptCacheTtl),
         messages: anthropicMessages,
         tools: anthropicTools
       },
@@ -101271,6 +101294,7 @@ var OpenAIProvider = class {
     const responsesTools = canonicalToolsToResponses(tools);
     const capabilities = openaiCapabilitiesForModel(opts.model);
     const promptCacheRetention = opts.openai?.prompt_cache_retention;
+    const instructions = typeof opts.system === "string" ? opts.system : opts.system.map((b2) => b2.text).filter((t2) => t2.length > 0).join("\n\n");
     const supportedReasoningEffort = opts.openai?.reasoning_effort;
     const unsafeReasoningEffort = opts.openai?.unsafe_reasoning_effort_override;
     if (supportedReasoningEffort !== void 0 && unsafeReasoningEffort !== void 0) {
@@ -101290,7 +101314,7 @@ var OpenAIProvider = class {
     const requestBody = {
       model: opts.model,
       input: input2,
-      instructions: opts.system,
+      instructions,
       tools: responsesTools,
       max_output_tokens: opts.maxOutputTokens,
       // Stateless: never let OpenAI persist the turn. We round-trip the
@@ -101842,8 +101866,14 @@ function makeListChangedFilesTool(deps) {
 }
 
 // src/agent/run-context.ts
+var MAX_REFERENCE_READ_BYTES = 32768;
 function createRunContext() {
-  return { readRanges: /* @__PURE__ */ new Map() };
+  return { readRanges: /* @__PURE__ */ new Map(), referenceBytesRead: 0 };
+}
+function recordReferenceRead(ctx, bytes) {
+  if (bytes > 0) {
+    ctx.referenceBytesRead += bytes;
+  }
 }
 function recordHeadRead(ctx, path28, startLine, endLine) {
   if (endLine < startLine) return;
@@ -102746,8 +102776,8 @@ function truncateUtf8Bytes(text, maxBytes) {
 }
 
 // src/references/search.ts
-var DEFAULT_SLICE_LINES = 400;
-var MAX_SLICE_BYTES = 24e3;
+var DEFAULT_SLICE_LINES = 120;
+var MAX_SLICE_BYTES = 8192;
 function listReferenceCatalog(corpus) {
   return corpus.docs.map((d2) => ({
     id: d2.id,
@@ -102785,6 +102815,7 @@ function readReferenceSlice(corpus, opts) {
   }
   const requestedEnd = opts.end_line ?? start + DEFAULT_SLICE_LINES - 1;
   const hardEnd = Math.min(totalLines, Math.max(start, requestedEnd));
+  const sliceMaxBytes = opts.max_bytes !== void 0 ? Math.min(MAX_SLICE_BYTES, Math.max(1, opts.max_bytes)) : MAX_SLICE_BYTES;
   const kept = [];
   let byteCount = 0;
   let actualEnd = start - 1;
@@ -102792,9 +102823,9 @@ function readReferenceSlice(corpus, opts) {
   for (let ln = start; ln <= hardEnd; ln++) {
     const lineText = lines[ln - 1] ?? "";
     const lineBytes = Buffer.byteLength(lineText, "utf-8") + (kept.length > 0 ? 1 : 0);
-    if (byteCount + lineBytes > MAX_SLICE_BYTES) {
+    if (byteCount + lineBytes > sliceMaxBytes) {
       if (kept.length === 0) {
-        kept.push(truncateUtf8Bytes(lineText, MAX_SLICE_BYTES).content);
+        kept.push(truncateUtf8Bytes(lineText, sliceMaxBytes).content);
         actualEnd = ln;
       }
       truncated = true;
@@ -102845,7 +102876,7 @@ function searchReferenceCorpus(corpus, query, maxMatches = 15) {
 function makeReadReferenceDocTool(deps) {
   return tool(
     "read_reference_doc",
-    "Reads or searches configured team/org reference documentation and engineering standards. Call with `{ id }` (optionally `start_line`, `end_line`) to read an on-demand reference document from the catalog, `{ query }` to search across all reference docs, or `{}` to list all available document IDs.",
+    "Reads or searches configured team/org reference documentation and engineering standards. Call with `{ query }` first to locate relevant sections, `{ id, start_line, end_line }` to read an on-demand reference document slice from the catalog, or `{}` to list all available document IDs.",
     {
       id: external_exports.string().min(1).optional().describe("Document ID from the reference docs catalog."),
       query: external_exports.string().min(1).optional().describe("Case-insensitive keyword or phrase to search across all reference docs."),
@@ -102858,14 +102889,38 @@ function makeReadReferenceDocTool(deps) {
         return textResult("No reference documentation is loaded for this review.", true);
       }
       if (args.id) {
+        const doc = corpus.docs.find((d2) => d2.id === args.id);
+        if (!doc) {
+          return textResult(
+            `Reference document '${args.id}' was not found. Available IDs: ${corpus.docs.map((d2) => d2.id).join(", ")}`,
+            true
+          );
+        }
+        if (doc.placement === "inline") {
+          return jsonResult({
+            ok: true,
+            id: doc.id,
+            in_system_prompt: true,
+            note: 'This document is already embedded in your system prompt under "Reference documentation & standards". Refer to the prompt copy instead of re-reading it.'
+          });
+        }
+        const remainingBytes = MAX_REFERENCE_READ_BYTES - deps.runContext.referenceBytesRead;
+        if (remainingBytes <= 0) {
+          return textResult(
+            `Per-run reference read budget exhausted (${MAX_REFERENCE_READ_BYTES} bytes). Rely on slices already read or narrow search matches.`,
+            true
+          );
+        }
         const res = readReferenceSlice(corpus, {
           id: args.id,
+          max_bytes: remainingBytes,
           ...args.start_line !== void 0 ? { start_line: args.start_line } : {},
           ...args.end_line !== void 0 ? { end_line: args.end_line } : {}
         });
         if (!res.ok) {
           return textResult(`${res.error} Available IDs: ${res.available_ids.join(", ")}`, true);
         }
+        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, "utf-8"));
         return jsonResult(res);
       }
       if (args.query) {
@@ -103891,7 +103946,7 @@ function buildToolDefinitions(deps) {
     makePostInlineCommentTool(deps),
     makePostSummaryTool(deps),
     makeSkipFileTool(deps),
-    ...deps.references && deps.references.docs.length > 0 ? [makeReadReferenceDocTool(deps)] : [],
+    ...deps.references && deps.references.on_demand_docs.length > 0 ? [makeReadReferenceDocTool(deps)] : [],
     ...deps.config.image_understanding.enabled ? [makeDescribeImageAtRefTool(deps)] : [],
     ...deps.worker !== void 0 ? [makeWorkerCheckUsageClaimTool(deps)] : []
   ];
@@ -104284,14 +104339,21 @@ function sanitizeExternalDocContent(content) {
   }
   return out2.join("\n");
 }
-function renderReferencesPrompt(corpus) {
-  if (corpus.docs.length === 0) return null;
-  const lines = [
-    "### Reference documentation & standards",
-    "",
-    "Follow these authoritative team/organization standards when reviewing changes. Cite the relevant standard by title or document ID when flagging a violation."
-  ];
-  for (const doc of corpus.inline_docs) {
+function inlineDocStabilityRank(doc) {
+  if (doc.kind === "url") return 0;
+  if (doc.kind === "github") {
+    const atIdx = doc.source.lastIndexOf("@");
+    const ref = atIdx > 0 ? doc.source.slice(atIdx + 1) : "HEAD";
+    const isPinned = /^[0-9a-f]{7,40}$/i.test(ref) || /^v?\d+\.\d+/.test(ref);
+    return isPinned ? 1 : 2;
+  }
+  return 3;
+}
+function renderInlineReferenceBlocks(inlineDocs) {
+  if (inlineDocs.length === 0) return "";
+  const ordered = inlineDocs.map((doc, idx) => ({ doc, idx, rank: inlineDocStabilityRank(doc) })).sort((a2, b2) => a2.rank - b2.rank || a2.idx - b2.idx).map((item) => item.doc);
+  const lines = [];
+  for (const doc of ordered) {
     if (doc.kind === "url" || doc.kind === "github") {
       lines.push(
         "",
@@ -104304,6 +104366,19 @@ function renderReferencesPrompt(corpus) {
     } else {
       lines.push("", `#### ${doc.title} (\`${doc.id}\`)`, "", doc.content);
     }
+  }
+  return lines.join("\n");
+}
+function renderReferencesPrompt(corpus) {
+  if (corpus.docs.length === 0) return null;
+  const lines = [
+    "### Reference documentation & standards",
+    "",
+    "Follow these authoritative team/organization standards when reviewing changes. Cite the relevant standard by title or document ID when flagging a violation."
+  ];
+  const inlineRendered = renderInlineReferenceBlocks(corpus.inline_docs);
+  if (inlineRendered) {
+    lines.push(inlineRendered);
   }
   if (corpus.on_demand_docs.length > 0) {
     lines.push(
@@ -104327,32 +104402,38 @@ function renderReferencesPrompt(corpus) {
 }
 
 // src/agent/system-prompt.ts
-function buildSystemPrompt(input2) {
-  const sections = [BASE_PROMPT];
+function buildSystemPromptBlocks(input2) {
+  const hasOnDemandRefs = (input2.references?.on_demand_docs.length ?? 0) > 0;
+  const stableSections = [renderBasePrompt(hasOnDemandRefs)];
   const focus = buildFocusBlock(input2.config);
-  if (focus) sections.push(focus);
+  if (focus) stableSections.push(focus);
   if (input2.config.security.enabled && input2.config.security.scanners.sast.enabled) {
-    sections.push(STATIC_ANALYSIS_SECTION);
-  }
-  if (input2.architecture) {
-    const archSection = renderArchitecturePrompt(input2.architecture);
-    if (archSection) sections.push(archSection);
-  }
-  if (input2.config.prompt.additions && input2.config.prompt.additions.trim().length > 0) {
-    sections.push("### Repo-specific instructions");
-    sections.push(input2.config.prompt.additions.trim());
+    stableSections.push(STATIC_ANALYSIS_SECTION);
   }
   if (input2.references) {
     const refsSection = renderReferencesPrompt(input2.references);
-    if (refsSection) sections.push(refsSection);
+    if (refsSection) stableSections.push(refsSection);
+  }
+  const volatileSections = [];
+  if (input2.architecture) {
+    const archSection = renderArchitecturePrompt(input2.architecture);
+    if (archSection) volatileSections.push(archSection);
+  }
+  if (input2.config.prompt.additions && input2.config.prompt.additions.trim().length > 0) {
+    volatileSections.push("### Repo-specific instructions");
+    volatileSections.push(input2.config.prompt.additions.trim());
   }
   const context = buildContextBlock(
     input2.repoName,
     input2.contextFiles,
     input2.config.context.max_context_bytes
   );
-  if (context) sections.push(context);
-  return sections.join("\n\n");
+  if (context) volatileSections.push(context);
+  const blocks = [{ text: stableSections.join("\n\n"), cache: true }];
+  if (volatileSections.length > 0) {
+    blocks.push({ text: volatileSections.join("\n\n"), cache: false });
+  }
+  return blocks;
 }
 var STATIC_ANALYSIS_SECTION = `# Static analysis runs in parallel
 
@@ -104371,6 +104452,18 @@ This repo runs language-appropriate static tools alongside your review (you don'
 Investigate freely, including in areas the static tools cover. If you spot an obvious lint-style issue (a clearly unused export, a hardcoded API key, a shell-injection vector) \u2014 flag it as a safety net, because the relevant linter may not be installed in this workspace. Static tools complement your review, they don't replace your judgment.
 
 **Verification discipline is unchanged.** Before posting any critical or important finding, you still read the bytes via \`read_file_at_ref\` to verify. Static analysis doesn't bypass that.`;
+var ON_DEMAND_REFS_PROCESS_BULLET = "   - On-demand reference doc applies \u2192 `read_reference_doc({ query })`, then read narrow line ranges";
+function renderBasePrompt(hasOnDemandRefs) {
+  if (!hasOnDemandRefs) return BASE_PROMPT;
+  const needle = '   - "This breaks the pattern" \u2192 read existing usage';
+  if (!BASE_PROMPT.includes(needle)) {
+    throw new Error(
+      "renderBasePrompt: anchor needle not found in BASE_PROMPT \u2014 update needle to match"
+    );
+  }
+  return BASE_PROMPT.replace(needle, `${needle}
+${ON_DEMAND_REFS_PROCESS_BULLET}`);
+}
 var BASE_PROMPT = `You are a senior staff engineer performing a code review on a GitHub pull request. You will be evaluated SOLELY by the inline comments and the summary you post via tools. Prose you write to stdout is logged for debugging only and is invisible to the PR author. There is no way to "say" anything to the author except through \`post_inline_comment\` and \`post_summary\`.
 
 # Goal
@@ -104543,6 +104636,9 @@ function buildUserPrompt(input2) {
   }
   parts.push(
     "Start by calling get_pr_metadata, then read_repo_context_file, then list_changed_files.",
+    ...input2.has_on_demand_references ? [
+      "If on-demand reference docs apply to the changed files, search with read_reference_doc({ query }) and read only matching line ranges before finalizing findings."
+    ] : [],
     "Work through the changes and post each finding via post_inline_comment. End with post_summary."
   );
   return parts.join("\n");
@@ -105338,6 +105434,14 @@ function renderSummary(input2) {
       `_Static tools not run (not installed in this workspace):_ ${notInstalled.join(", ")}`
     );
   }
+  const refWarnings = formatReferenceWarnings(input2.referenceStatus?.warnings ?? []);
+  if (refWarnings) {
+    sections.push("### Reference coverage");
+    sections.push(
+      "_Some configured reference documents could not be loaded cleanly or were truncated:_"
+    );
+    sections.push(refWarnings);
+  }
   if (summary2?.coverage_note) {
     sections.push("### Coverage");
     sections.push(summary2.coverage_note);
@@ -105450,17 +105554,27 @@ function formatScannerCountsLine(comments) {
   return `**Security:** ${total} ${noun} from scanners (${breakdown})`;
 }
 var MAX_ERRORS_PER_SCANNER = 3;
+var MAX_REFERENCE_WARNINGS = 5;
 var MAX_ERROR_CHARS = 200;
-function sanitizeScannerMessage(message) {
+function sanitizeSummaryMessage(message) {
   const flat = redact(message).replace(/`/g, "'").replace(/\s+/g, " ").trim();
   return flat.length > MAX_ERROR_CHARS ? `${flat.slice(0, MAX_ERROR_CHARS - 1)}\u2026` : flat;
+}
+function formatReferenceWarnings(warnings) {
+  if (warnings.length === 0) return null;
+  const shown = warnings.slice(0, MAX_REFERENCE_WARNINGS).map((w2) => `- ${sanitizeSummaryMessage(w2)}`);
+  const extra = warnings.length - MAX_REFERENCE_WARNINGS;
+  if (extra > 0) {
+    shown.push(`- _+${extra} more_`);
+  }
+  return shown.join("\n");
 }
 function formatScannerFailures(failures) {
   if (failures.length === 0) return null;
   const byScanner = /* @__PURE__ */ new Map();
   for (const f2 of failures) {
     const messages = byScanner.get(f2.scanner) ?? [];
-    messages.push(sanitizeScannerMessage(f2.message));
+    messages.push(sanitizeSummaryMessage(f2.message));
     byScanner.set(f2.scanner, messages);
   }
   const lines = [];
@@ -113592,6 +113706,7 @@ async function loadReferences(input2) {
       total_inline_bytes: 0,
       total_bytes: 0,
       corpus_digest: sha256Hex("empty"),
+      prompt_digest: sha256Hex("empty"),
       cache_dir: cacheDir,
       cache_stats: { hits: 0, revalidated: 0, misses: 0, stale_fallbacks: 0, uncached: 0 },
       warnings: []
@@ -113692,6 +113807,7 @@ async function loadReferences(input2) {
   }
   const digestInput = [...docs].sort((a2, b2) => a2.id.localeCompare(b2.id)).map((d2) => `${d2.id}:${d2.placement}:${d2.content_sha256}`).join("\n");
   const corpus_digest = sha256Hex(digestInput || "empty");
+  const prompt_digest = sha256Hex(renderInlineReferenceBlocks(inline_docs) || "empty");
   return {
     docs,
     inline_docs,
@@ -113699,6 +113815,7 @@ async function loadReferences(input2) {
     total_inline_bytes,
     total_bytes,
     corpus_digest,
+    prompt_digest,
     cache_dir: cacheDir,
     cache_stats,
     warnings
@@ -113939,6 +114056,7 @@ async function runOrchestrator(input2) {
   });
   const archSpec = effectiveArchConfig.enabled ? resolveArchitectureSpec(effectiveArchConfig) : void 0;
   let referenceCorpus;
+  const referenceWarnings = [];
   if (config2.references.enabled && config2.references.sources.length > 0) {
     try {
       const referenceOctokit = input2.referenceOctokitFactory ? input2.referenceOctokitFactory({ auth: input2.github_token }) : octokit;
@@ -113952,17 +114070,18 @@ async function runOrchestrator(input2) {
         octokit,
         githubOctokit: referenceOctokit
       });
+      referenceWarnings.push(...referenceCorpus.warnings);
       for (const w2 of referenceCorpus.warnings) {
         await logger.warn(`References: ${w2}`);
       }
       await logger.info(
-        `Loaded ${referenceCorpus.docs.length} reference doc(s) (${referenceCorpus.inline_docs.length} inline / ${referenceCorpus.total_inline_bytes} bytes, ${referenceCorpus.on_demand_docs.length} on-demand, cache hit=${referenceCorpus.cache_stats.hits} revalidated=${referenceCorpus.cache_stats.revalidated} miss=${referenceCorpus.cache_stats.misses} stale=${referenceCorpus.cache_stats.stale_fallbacks}, digest=${referenceCorpus.corpus_digest.slice(0, 12)})`
+        `Loaded ${referenceCorpus.docs.length} reference doc(s) (${referenceCorpus.inline_docs.length} inline / ${referenceCorpus.total_inline_bytes} bytes, ${referenceCorpus.on_demand_docs.length} on-demand, cache hit=${referenceCorpus.cache_stats.hits} revalidated=${referenceCorpus.cache_stats.revalidated} miss=${referenceCorpus.cache_stats.misses} stale=${referenceCorpus.cache_stats.stale_fallbacks}, digest=${referenceCorpus.corpus_digest.slice(0, 12)}, prompt_digest=${(referenceCorpus.prompt_digest ?? referenceCorpus.corpus_digest).slice(0, 12)})`
       );
     } catch (err) {
       referenceCorpus = void 0;
-      await logger.warn(
-        `Failed to load reference documentation: ${err.message}. Continuing without references.`
-      );
+      const errMsg = `Failed to load reference documentation: ${err.message}.`;
+      referenceWarnings.push(errMsg);
+      await logger.warn(`${errMsg} Continuing without references.`);
     }
   }
   const contextFiles = await loadRepoContextFiles(
@@ -113972,7 +114091,7 @@ async function runOrchestrator(input2) {
     prContext.metadata.head_sha,
     config2.context.include
   );
-  const systemPrompt = buildSystemPrompt({
+  const systemPrompt = buildSystemPromptBlocks({
     config: config2,
     repoName: `${input2.owner}/${input2.repo}`,
     contextFiles,
@@ -114043,6 +114162,7 @@ async function runOrchestrator(input2) {
       // pushback context). Falls through to the renderer's own default cap.
       ...promptThreads.length > 0 ? { prior_threads: promptThreads } : {},
       ...blastRadius && blastRadius.entries.length > 0 ? { blast_radius: blastRadius } : {},
+      ...(referenceCorpus?.on_demand_docs.length ?? 0) > 0 ? { has_on_demand_references: true } : {},
       ...findings.length > 0 ? {
         scanner_findings: findings,
         // Share the post-filter cap with the prompt so we don't render
@@ -114088,11 +114208,16 @@ ${base}` : base;
     config: config2.security,
     signal: orchestratorAbort.signal
   };
-  const effectiveOpenAI = referenceCorpus && referenceCorpus.docs.length > 0 && config2.references.prompt_cache.enabled && config2.references.prompt_cache.auto_openai_cache_key && !config2.providers.openai.prompt_cache_key ? {
+  const hasReferences = Boolean(referenceCorpus && referenceCorpus.docs.length > 0);
+  const hasInlineReferences = Boolean(referenceCorpus && referenceCorpus.inline_docs.length > 0);
+  const effectiveOpenAIKey = hasReferences && config2.references.prompt_cache.enabled && config2.references.prompt_cache.auto_openai_cache_key && !config2.providers.openai.prompt_cache_key ? deriveOpenAIAutoPromptCacheKey(input2.owner, input2.repo) : config2.providers.openai.prompt_cache_key;
+  const effectiveOpenAIRetention = hasInlineReferences && config2.references.prompt_cache.enabled && config2.references.prompt_cache.openai_retention === "24h" && !config2.providers.openai.prompt_cache_retention ? "24h" : config2.providers.openai.prompt_cache_retention;
+  const effectiveOpenAI = {
     ...config2.providers.openai,
-    prompt_cache_key: `vor:${input2.owner}/${input2.repo}:refs-${referenceCorpus.corpus_digest.slice(0, 12)}`
-  } : config2.providers.openai;
-  const effectiveAnthropic = referenceCorpus && referenceCorpus.docs.length > 0 && config2.references.prompt_cache.enabled && config2.references.prompt_cache.anthropic_ttl === "1h" ? { prompt_cache_ttl: "1h" } : void 0;
+    ...effectiveOpenAIKey !== void 0 ? { prompt_cache_key: effectiveOpenAIKey } : {},
+    ...effectiveOpenAIRetention !== void 0 ? { prompt_cache_retention: effectiveOpenAIRetention } : {}
+  };
+  const effectiveAnthropic = hasInlineReferences && config2.references.prompt_cache.enabled && config2.references.prompt_cache.anthropic_ttl === "1h" ? { prompt_cache_ttl: "1h" } : void 0;
   const makeAgentPromise = (finalUserPrompt) => agentScope.prContext.files.length === 0 ? Promise.resolve({
     ended: "summary_posted",
     turns: 0,
@@ -114257,7 +114382,8 @@ ${base}` : base;
     agentEnded: result.ended,
     unreviewedPaths: agentScope.unreviewedPaths,
     binaryFindings,
-    scannerStatus
+    scannerStatus,
+    ...referenceWarnings.length > 0 ? { referenceStatus: { warnings: referenceWarnings } } : {}
   });
   const summaryBody = config2.review.post_summary ? rendered.body : "";
   if (!config2.review.post_summary && scannerStatus.failures.length > 0) {
@@ -114355,6 +114481,14 @@ async function loadRepoContextFiles(fileReader, owner, repo, ref, files) {
     }
   }
   return entries;
+}
+var MAX_OPENAI_PROMPT_CACHE_KEY_LEN = 64;
+function deriveOpenAIAutoPromptCacheKey(owner, repo) {
+  const direct = `vor:${owner}/${repo}`;
+  if (direct.length <= MAX_OPENAI_PROMPT_CACHE_KEY_LEN) {
+    return direct;
+  }
+  return `vor:${sha256Hex(direct).slice(0, 32)}`;
 }
 
 // src/local/git-octokit.ts

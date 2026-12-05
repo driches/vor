@@ -236,6 +236,7 @@ export const referencesSchema = z
         enabled: z.boolean(),
         anthropic_ttl: z.enum(['5m', '1h']),
         auto_openai_cache_key: z.boolean(),
+        openai_retention: z.enum(['in_memory', '24h']),
       })
       .strict(),
   })

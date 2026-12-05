@@ -9,7 +9,7 @@ import { buildAgentScopeNotice, scopePrContextForAgent } from './agent/pr-scope.
 import { computeBlastRadius, type BlastRadiusMap } from './context/blast-radius.js';
 import { createRunContext } from './agent/run-context.js';
 import {
-  buildSystemPrompt,
+  buildSystemPromptBlocks,
   selectEmbeddedContextFiles,
   type RepoContextEntry,
 } from './agent/system-prompt.js';
@@ -41,6 +41,7 @@ import {
 } from './architecture/loader.js';
 import { resolveArchitectureSpec } from './architecture/presets.js';
 import { loadReferences, type LoadedReferenceCorpus } from './references/loader.js';
+import { sha256Hex } from './references/cache.js';
 import { runScanners } from './scanners/runner.js';
 import type { ScanFinding, ScannerDeps } from './scanners/types.js';
 import { validateScanFinding } from './scanners/validate.js';
@@ -313,6 +314,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
 
   // Load and cache configured reference documentation & engineering standards.
   let referenceCorpus: LoadedReferenceCorpus | undefined;
+  const referenceWarnings: string[] = [];
   if (config.references.enabled && config.references.sources.length > 0) {
     try {
       // Explicit `Octokit | null` preserves the contract that `null` from an
@@ -331,6 +333,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
         octokit,
         githubOctokit: referenceOctokit,
       });
+      referenceWarnings.push(...referenceCorpus.warnings);
       for (const w of referenceCorpus.warnings) {
         await logger.warn(`References: ${w}`);
       }
@@ -340,13 +343,13 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
           `${referenceCorpus.on_demand_docs.length} on-demand, ` +
           `cache hit=${referenceCorpus.cache_stats.hits} revalidated=${referenceCorpus.cache_stats.revalidated} ` +
           `miss=${referenceCorpus.cache_stats.misses} stale=${referenceCorpus.cache_stats.stale_fallbacks}, ` +
-          `digest=${referenceCorpus.corpus_digest.slice(0, 12)})`,
+          `digest=${referenceCorpus.corpus_digest.slice(0, 12)}, prompt_digest=${(referenceCorpus.prompt_digest ?? referenceCorpus.corpus_digest).slice(0, 12)})`,
       );
     } catch (err) {
       referenceCorpus = undefined;
-      await logger.warn(
-        `Failed to load reference documentation: ${(err as Error).message}. Continuing without references.`,
-      );
+      const errMsg = `Failed to load reference documentation: ${(err as Error).message}.`;
+      referenceWarnings.push(errMsg);
+      await logger.warn(`${errMsg} Continuing without references.`);
     }
   }
 
@@ -359,7 +362,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     config.context.include,
   );
 
-  const systemPrompt = buildSystemPrompt({
+  const systemPrompt = buildSystemPromptBlocks({
     config,
     repoName: `${input.owner}/${input.repo}`,
     contextFiles,
@@ -471,6 +474,9 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       // pushback context). Falls through to the renderer's own default cap.
       ...(promptThreads.length > 0 ? { prior_threads: promptThreads } : {}),
       ...(blastRadius && blastRadius.entries.length > 0 ? { blast_radius: blastRadius } : {}),
+      ...((referenceCorpus?.on_demand_docs.length ?? 0) > 0
+        ? { has_on_demand_references: true }
+        : {}),
       ...(findings.length > 0
         ? {
             scanner_findings: findings,
@@ -531,24 +537,35 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     signal: orchestratorAbort.signal,
   };
 
-  // Derive low-cardinality OpenAI prompt cache key and optional Anthropic 1h
-  // TTL from the pre-loaded reference corpus so repeat turns and PRs reuse
-  // the cached prefix without mutating `config.providers`.
-  const effectiveOpenAI =
-    referenceCorpus &&
-    referenceCorpus.docs.length > 0 &&
+  // Derive low-cardinality OpenAI prompt cache key + optional extended retention
+  // and gate Anthropic 1h TTL strictly on having inline reference docs so
+  // on-demand-only runs do not pay the 2x 1h cache-write premium.
+  const hasReferences = Boolean(referenceCorpus && referenceCorpus.docs.length > 0);
+  const hasInlineReferences = Boolean(referenceCorpus && referenceCorpus.inline_docs.length > 0);
+  const effectiveOpenAIKey =
+    hasReferences &&
     config.references.prompt_cache.enabled &&
     config.references.prompt_cache.auto_openai_cache_key &&
     !config.providers.openai.prompt_cache_key
-      ? {
-          ...config.providers.openai,
-          prompt_cache_key: `vor:${input.owner}/${input.repo}:refs-${referenceCorpus.corpus_digest.slice(0, 12)}`,
-        }
-      : config.providers.openai;
+      ? deriveOpenAIAutoPromptCacheKey(input.owner, input.repo)
+      : config.providers.openai.prompt_cache_key;
+  const effectiveOpenAIRetention =
+    hasInlineReferences &&
+    config.references.prompt_cache.enabled &&
+    config.references.prompt_cache.openai_retention === '24h' &&
+    !config.providers.openai.prompt_cache_retention
+      ? ('24h' as const)
+      : config.providers.openai.prompt_cache_retention;
+  const effectiveOpenAI = {
+    ...config.providers.openai,
+    ...(effectiveOpenAIKey !== undefined ? { prompt_cache_key: effectiveOpenAIKey } : {}),
+    ...(effectiveOpenAIRetention !== undefined
+      ? { prompt_cache_retention: effectiveOpenAIRetention }
+      : {}),
+  };
 
   const effectiveAnthropic =
-    referenceCorpus &&
-    referenceCorpus.docs.length > 0 &&
+    hasInlineReferences &&
     config.references.prompt_cache.enabled &&
     config.references.prompt_cache.anthropic_ttl === '1h'
       ? { prompt_cache_ttl: '1h' as const }
@@ -846,6 +863,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     unreviewedPaths: agentScope.unreviewedPaths,
     binaryFindings,
     scannerStatus,
+    ...(referenceWarnings.length > 0 ? { referenceStatus: { warnings: referenceWarnings } } : {}),
   });
 
   // `review.post_summary: false` suppresses the human-facing summary body,
@@ -976,4 +994,14 @@ async function loadRepoContextFiles(
     }
   }
   return entries;
+}
+
+const MAX_OPENAI_PROMPT_CACHE_KEY_LEN = 64;
+
+function deriveOpenAIAutoPromptCacheKey(owner: string, repo: string): string {
+  const direct = `vor:${owner}/${repo}`;
+  if (direct.length <= MAX_OPENAI_PROMPT_CACHE_KEY_LEN) {
+    return direct;
+  }
+  return `vor:${sha256Hex(direct).slice(0, 32)}`;
 }

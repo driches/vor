@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { sha256Hex } from '../references/cache.js';
-import { buildSystemPrompt, selectEmbeddedContextFiles } from './system-prompt.js';
+import {
+  buildSystemPrompt,
+  buildSystemPromptBlocks,
+  selectEmbeddedContextFiles,
+} from './system-prompt.js';
 
 describe('buildSystemPrompt', () => {
   it('includes the base discipline text', () => {
@@ -240,5 +244,110 @@ describe('buildSystemPrompt', () => {
     });
     expect(p).toContain('### Reference documentation & standards');
     expect(p).toContain('All handlers must validate DTOs.');
+  });
+
+  it('splits stable org references before volatile architecture/additions/context blocks and adds on-demand Process bullet', () => {
+    const inlineContent = '# Org Policy\nValidate JWT signatures.';
+    const onDemandContent = '# Runbook\nCheck alert thresholds.';
+    const archCfg = {
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'layered' as const,
+    };
+    const blocks = buildSystemPromptBlocks({
+      config: {
+        ...DEFAULT_CONFIG,
+        architecture: archCfg,
+        prompt: { additions: 'Prefer early returns.' },
+      },
+      repoName: 'driches/vor',
+      contextFiles: [{ file: 'CLAUDE.md', content: 'Use TypeScript strict mode.' }],
+      architecture: resolveArchitectureSpec(archCfg),
+      references: {
+        docs: [
+          {
+            id: 'org-policy',
+            title: 'Org Policy',
+            source: 'https://example.com/policy.md',
+            kind: 'url',
+            placement: 'inline',
+            content: inlineContent,
+            byte_length: Buffer.byteLength(inlineContent),
+            content_sha256: sha256Hex(inlineContent),
+            headings: ['Org Policy'],
+            truncated: false,
+            cache_status: 'hit',
+          },
+          {
+            id: 'runbook',
+            title: 'Runbook',
+            source: 'docs/runbook.md',
+            kind: 'repo',
+            placement: 'on_demand',
+            content: onDemandContent,
+            byte_length: Buffer.byteLength(onDemandContent),
+            content_sha256: sha256Hex(onDemandContent),
+            headings: ['Runbook'],
+            truncated: false,
+            cache_status: 'hit',
+          },
+        ],
+        inline_docs: [
+          {
+            id: 'org-policy',
+            title: 'Org Policy',
+            source: 'https://example.com/policy.md',
+            kind: 'url',
+            placement: 'inline',
+            content: inlineContent,
+            byte_length: Buffer.byteLength(inlineContent),
+            content_sha256: sha256Hex(inlineContent),
+            headings: ['Org Policy'],
+            truncated: false,
+            cache_status: 'hit',
+          },
+        ],
+        on_demand_docs: [
+          {
+            id: 'runbook',
+            title: 'Runbook',
+            source: 'docs/runbook.md',
+            kind: 'repo',
+            placement: 'on_demand',
+            content: onDemandContent,
+            byte_length: Buffer.byteLength(onDemandContent),
+            content_sha256: sha256Hex(onDemandContent),
+            headings: ['Runbook'],
+            truncated: false,
+            cache_status: 'hit',
+          },
+        ],
+        total_inline_bytes: Buffer.byteLength(inlineContent),
+        total_bytes: Buffer.byteLength(inlineContent) + Buffer.byteLength(onDemandContent),
+        corpus_digest: 'digest',
+        cache_dir: '/tmp',
+        cache_stats: { hits: 2, revalidated: 0, misses: 0, stale_fallbacks: 0, uncached: 0 },
+        warnings: [],
+      },
+    });
+
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]!.cache).toBe(true);
+    expect(blocks[1]!.cache).toBe(false);
+    expect(blocks[0]!.text).toContain('### Reference documentation & standards');
+    expect(blocks[0]!.text).toContain('read_reference_doc({ query })');
+    expect(blocks[1]!.text).toContain('Software architecture standards');
+    expect(blocks[1]!.text).toContain('Repo-specific instructions');
+    expect(blocks[1]!.text).toContain('Use TypeScript strict mode.');
+
+    // Volatile block is omitted when no architecture, additions, or context files are present.
+    const stableOnly = buildSystemPromptBlocks({
+      config: DEFAULT_CONFIG,
+      repoName: 'driches/vor',
+      contextFiles: [],
+    });
+    expect(stableOnly).toHaveLength(1);
+    expect(stableOnly[0]!.cache).toBe(true);
+    expect(stableOnly[0]!.text).not.toContain('read_reference_doc({ query })');
   });
 });
