@@ -95616,6 +95616,7 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
     if (shaFromTree) knownBlobSha = shaFromTree;
   }
   const repoSlug = `${input2.owner ?? "local"}/${input2.repo ?? "local"}`;
+  const refBlobAuxKey = hasRemoteRef && !isMutableRef && !isLocalRepo ? `refblob:${repoSlug}@${input2.ref}:${normPath}` : null;
   const cacheKey = hasRemoteRef && !isMutableRef && !isLocalRepo ? knownBlobSha ? `repo:${repoSlug}:${normPath}:blob:${knownBlobSha}` : `repo:${repoSlug}:${normPath}@${input2.ref}` : hasRemoteRef && !isMutableRef && isLocalRepo ? `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}@${input2.ref}` : `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}`;
   const nowMs = input2.nowMs ?? Date.now();
   const ttl = metaOpts.ttl_seconds ?? input2.config.cache.ttl_seconds;
@@ -95657,6 +95658,7 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
       }
     }
   }
+  let staleFallbackEntry;
   if (hasRemoteRef) {
     if (cache && !input2.forceRefresh) {
       const cached2 = cache.get(cacheKey, nowMs, ttl);
@@ -95669,7 +95671,26 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
           if (blobMatch && cached2.status === "stale") {
             cache.touch(cacheKey, { fetched_at: new Date(nowMs).toISOString(), ttl_seconds: ttl });
           }
+          if (blobMatch && knownBlobSha && refBlobAuxKey && !cache.getAuxJson(refBlobAuxKey, nowMs, ttl)) {
+            cache.setAuxJson(refBlobAuxKey, knownBlobSha, nowMs, ttl);
+          }
           return buildRepoCacheHit(cached2, docId, normPath, metaOpts, input2.config.max_doc_bytes);
+        }
+      }
+      if (cached2.status === "hit" || cached2.status === "stale") {
+        staleFallbackEntry = { content: cached2.content, meta: cached2.meta };
+      }
+      if (!knownBlobSha && refBlobAuxKey) {
+        const mappedBlobSha = cache.getAuxJson(refBlobAuxKey, nowMs, ttl) ?? (input2.config.cache.stale_on_error ? cache.getAuxJson(refBlobAuxKey, nowMs, Number.MAX_SAFE_INTEGER) : null);
+        if (mappedBlobSha) {
+          const blobKey = `repo:${repoSlug}:${normPath}:blob:${mappedBlobSha}`;
+          const mapped = cache.get(blobKey, nowMs, ttl);
+          if (mapped.status === "hit" && mapped.meta.source_fingerprint === `blob:${mappedBlobSha}`) {
+            return buildRepoCacheHit(mapped, docId, normPath, metaOpts, input2.config.max_doc_bytes);
+          }
+          if (mapped.status === "stale") {
+            staleFallbackEntry = { content: mapped.content, meta: mapped.meta };
+          }
         }
       }
     }
@@ -95716,6 +95737,9 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
         },
         warnings
       ) : false;
+      if (persisted2 && cache && knownBlobSha && refBlobAuxKey) {
+        cache.setAuxJson(refBlobAuxKey, knownBlobSha, nowMs, ttl);
+      }
       return materializeNormalizedDoc(normalized2, {
         id: docId,
         ...metaOpts.title !== void 0 ? { explicitTitle: metaOpts.title } : {},
@@ -95746,6 +95770,18 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
     }
   }
   if (diskContent === null) {
+    if (staleFallbackEntry && input2.config.cache.stale_on_error) {
+      warnings.push(`Using stale cached copy of '${normPath}' after read failure.`);
+      return materializeNormalizedDoc(staleFallbackEntry.content, {
+        id: docId,
+        explicitTitle: metaOpts.title ?? staleFallbackEntry.meta.title,
+        source: normPath,
+        kind: "repo",
+        mode: metaOpts.mode,
+        maxDocBytes: input2.config.max_doc_bytes,
+        cacheStatus: "stale-fallback"
+      });
+    }
     warnings.push(`Reference file '${normPath}' was not found; skipping.`);
     return null;
   }

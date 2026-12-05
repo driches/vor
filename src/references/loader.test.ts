@@ -1832,4 +1832,69 @@ describe('loadReferences', () => {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   });
+
+  it('preserves ref-based cache lookup when git tree resolution and fileReader fail on a later run', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-tree-outage-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-tree-outage-cache-'));
+    try {
+      let outage = false;
+      const getTree = vi.fn(async () => {
+        if (outage) throw new Error('503 Service Unavailable');
+        return {
+          data: {
+            truncated: false,
+            tree: [{ type: 'blob', path: 'docs/std.md', sha: 'blob-std-1' }],
+          },
+        };
+      });
+      const read = vi.fn(async () => {
+        if (outage) throw new Error('503 Service Unavailable');
+        return '# Standards\nUse domain events.\n';
+      });
+      // Stub implements `FileReader.read` and `git.getTree`, the only members invoked here.
+      const fileReader = { read } as unknown as FileReader;
+      const octokit = { rest: { git: { getTree } } } as unknown as NonNullable<
+        LoadReferencesInput['octokit']
+      >;
+
+      const config = {
+        ...DEFAULT_CONFIG.references,
+        enabled: true,
+        sources: ['docs/std.md'],
+        cache: { ...DEFAULT_CONFIG.references.cache, dir: cacheDir },
+      };
+
+      const t0 = Date.parse('2026-12-01T10:00:00.000Z');
+      const r1 = await loadReferences({
+        config,
+        owner: 'acme',
+        repo: 'app',
+        ref: 'commit-1',
+        workspaceDir: ws,
+        fileReader,
+        octokit,
+        nowMs: t0,
+      });
+      expect(r1.docs[0]?.content).toBe('# Standards\nUse domain events.');
+
+      // Simulate full GitHub API outage on commit-1 when workspace has no local copy:
+      // loader resolves ref -> blob pointer and serves cached entry without failing or dropping standards.
+      outage = true;
+      const r2 = await loadReferences({
+        config,
+        owner: 'acme',
+        repo: 'app',
+        ref: 'commit-1',
+        workspaceDir: ws,
+        fileReader,
+        octokit,
+        nowMs: t0 + 10_000,
+      });
+      expect(r2.docs[0]?.content).toBe('# Standards\nUse domain events.');
+      expect(r2.cache_stats.hits).toBe(1);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
 });

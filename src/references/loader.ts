@@ -899,6 +899,10 @@ async function loadRepoFile(
   }
 
   const repoSlug = `${input.owner ?? 'local'}/${input.repo ?? 'local'}`;
+  const refBlobAuxKey =
+    hasRemoteRef && !isMutableRef && !isLocalRepo
+      ? `refblob:${repoSlug}@${input.ref}:${normPath}`
+      : null;
   const cacheKey =
     hasRemoteRef && !isMutableRef && !isLocalRepo
       ? knownBlobSha
@@ -950,6 +954,7 @@ async function loadRepoFile(
     }
   }
 
+  let staleFallbackEntry: { content: string; meta: ReferenceCacheMeta } | undefined;
   if (hasRemoteRef) {
     // Serve a cache hit when the cached entry matches either a verified Git
     // blob SHA (`blob:<sha>`, content-addressed across PR commits), an immutable
@@ -970,7 +975,41 @@ async function loadRepoFile(
           if (blobMatch && cached.status === 'stale') {
             cache.touch(cacheKey, { fetched_at: new Date(nowMs).toISOString(), ttl_seconds: ttl });
           }
+          if (
+            blobMatch &&
+            knownBlobSha &&
+            refBlobAuxKey &&
+            !cache.getAuxJson(refBlobAuxKey, nowMs, ttl)
+          ) {
+            cache.setAuxJson(refBlobAuxKey, knownBlobSha, nowMs, ttl);
+          }
           return buildRepoCacheHit(cached, docId, normPath, metaOpts, input.config.max_doc_bytes);
+        }
+      }
+      if (cached.status === 'hit' || cached.status === 'stale') {
+        staleFallbackEntry = { content: cached.content, meta: cached.meta };
+      }
+
+      // If Git Tree API failed/omitted `knownBlobSha`, resolve via persisted ref->blob pointer
+      // so immutable ref cache entries survive tree outages without falling back to empty.
+      if (!knownBlobSha && refBlobAuxKey) {
+        const mappedBlobSha =
+          cache.getAuxJson<string>(refBlobAuxKey, nowMs, ttl) ??
+          (input.config.cache.stale_on_error
+            ? cache.getAuxJson<string>(refBlobAuxKey, nowMs, Number.MAX_SAFE_INTEGER)
+            : null);
+        if (mappedBlobSha) {
+          const blobKey = `repo:${repoSlug}:${normPath}:blob:${mappedBlobSha}`;
+          const mapped = cache.get(blobKey, nowMs, ttl);
+          if (
+            mapped.status === 'hit' &&
+            mapped.meta.source_fingerprint === `blob:${mappedBlobSha}`
+          ) {
+            return buildRepoCacheHit(mapped, docId, normPath, metaOpts, input.config.max_doc_bytes);
+          }
+          if (mapped.status === 'stale') {
+            staleFallbackEntry = { content: mapped.content, meta: mapped.meta };
+          }
         }
       }
     }
@@ -1029,6 +1068,9 @@ async function loadRepoFile(
             warnings,
           )
         : false;
+      if (persisted && cache && knownBlobSha && refBlobAuxKey) {
+        cache.setAuxJson(refBlobAuxKey, knownBlobSha, nowMs, ttl);
+      }
       return materializeNormalizedDoc(normalized, {
         id: docId,
         ...(metaOpts.title !== undefined ? { explicitTitle: metaOpts.title } : {}),
@@ -1061,6 +1103,18 @@ async function loadRepoFile(
   }
 
   if (diskContent === null) {
+    if (staleFallbackEntry && input.config.cache.stale_on_error) {
+      warnings.push(`Using stale cached copy of '${normPath}' after read failure.`);
+      return materializeNormalizedDoc(staleFallbackEntry.content, {
+        id: docId,
+        explicitTitle: metaOpts.title ?? staleFallbackEntry.meta.title,
+        source: normPath,
+        kind: 'repo',
+        mode: metaOpts.mode,
+        maxDocBytes: input.config.max_doc_bytes,
+        cacheStatus: 'stale-fallback',
+      });
+    }
     warnings.push(`Reference file '${normPath}' was not found; skipping.`);
     return null;
   }
