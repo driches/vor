@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -26,6 +27,47 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run verify-dist
+      - run: npm run build:dashboard
+
+      - name: Verify package version and npm tarball contents
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          if [ "${TAG_VER}" != "${PKG_VER}" ]; then
+            echo "Tag version (${TAG_VER}) does not match package.json version (${PKG_VER})." >&2
+            exit 1
+          fi
+          node dist/cli.js --version
+          node dist/cli.js config validate
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const out = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8" }));
+            const files = new Set(out[0].files.map((f) => f.path));
+            for (const req of ["dist/cli.js", "dist/index.js", "dist/dashboard/index.html", "assets/ocr/tesseract-worker.cjs"]) {
+              if (!files.has(req)) {
+                console.error("Missing required tarball file:", req);
+                process.exit(1);
+              }
+            }
+            console.log("Verified npm tarball contents:", out[0].files.length, "files");
+          '
+
+      - name: Publish @driches/vor to npm
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            NPMRC_FILE="$(mktemp)"
+            trap 'rm -f "${NPMRC_FILE}"' EXIT
+            printf '//registry.npmjs.org/:_authToken=%s\n' "${NODE_AUTH_TOKEN}" > "${NPMRC_FILE}"
+            NPM_CONFIG_USERCONFIG="${NPMRC_FILE}" npm publish --provenance --access public
+          else
+            # npm >= 11.5.1 supports GitHub Actions OIDC Trusted Publishing without NPM_TOKEN.
+            unset NODE_AUTH_TOKEN NPM_CONFIG_USERCONFIG
+            npx --yes npm@11 publish --provenance --access public --registry https://registry.npmjs.org
+          fi
 
       - name: Extract major version
         id: major

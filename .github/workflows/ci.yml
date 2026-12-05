@@ -40,3 +40,22 @@ jobs:
 
       - name: Architecture check
         run: node dist/cli.js arch check
+
+      - name: Build dashboard and verify npm tarball
+        shell: bash
+        run: |
+          npm run build:dashboard
+          node dist/cli.js --version
+          node dist/cli.js config validate
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const out = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8" }));
+            const files = new Set(out[0].files.map((f) => f.path));
+            for (const req of ["dist/cli.js", "dist/index.js", "dist/dashboard/index.html", "assets/ocr/tesseract-worker.cjs"]) {
+              if (!files.has(req)) {
+                console.error("Missing required tarball file:", req);
+                process.exit(1);
+              }
+            }
+            console.log("Verified npm tarball contents:", out[0].files.length, "files");
+          '
