@@ -94,15 +94,15 @@ Inspect all presets from the terminal with `vor arch presets`.
 | Preset | Default layers / contexts | Core rule summary |
 |---|---|---|
 | `hexagonal` | `domain`, `ports`, `application`, `adapters_in`, `adapters_out`, `adapters` | `domain` and `ports` stay framework/DB-free; `application` depends only on `domain` and `ports`; `adapters_in` and `adapters_out` cannot import each other. |
-| `ddd` | `domain`, `application`, `infrastructure`, `interfaces`, `shared` + contexts (`**/contexts/*`) | `domain` depends only on `domain`/`shared`; `application` cannot import `infrastructure`/`interfaces`; cross-context imports must go through `index.*`, `public/**`, `contracts/**`, `api/**`, or `shared`. |
-| `clean` | `entities`, `use_cases`, `interface_adapters`, `frameworks` | Strict concentric Dependency Rule inward from `frameworks` -> `interface_adapters` -> `use_cases` -> `entities`. |
-| `layered` | `presentation`, `service`, `data`, `model`, `shared` | Top-down flow; `presentation` cannot bypass `service` to import `data`; lower layers cannot import `presentation`. |
-| `modular-monolith` | `modules`, `shared` + contexts (`**/modules/*`) | Feature modules interact only through public entrypoints (`index.*`, `public/**`, `api/**`, `contracts/**`) or the `shared` kernel; `shared` cannot import feature modules. |
+| `ddd` | `domain`, `application`, `infrastructure`, `interfaces`, `shared` + contexts (`**/contexts/*`) | `domain` depends only on `domain`/`shared`; `application` cannot import `infrastructure`/`interfaces`; cross-context imports must go through `index.*`, `__init__.py`, `mod.rs`, `lib.rs`, `public/**`, `contracts/**`, `api/**`, or `shared`. |
+| `clean` | `entities`, `use_cases`, `interface_adapters`, `frameworks` | Strict concentric Dependency Rule inward from `frameworks` -> `interface_adapters` -> `use_cases` -> `entities` (both `entities` and `use_cases` forbid DB/web/runtime packages). |
+| `layered` | `presentation`, `service`, `data`, `model`, `shared` | Top-down flow; `presentation` cannot bypass `service` to import `data` or DB/ORM packages directly; lower layers cannot import `presentation`. |
+| `modular-monolith` | `modules`, `shared` + contexts (`**/modules/*`) | Feature modules interact only through public entrypoints (`index.*`, `__init__.py`, `mod.rs`, `lib.rs`, `public/**`, `api/**`, `contracts/**`) or a matching `shared` context root; `shared` cannot import feature modules. |
 | `custom` | (none) | Start from a blank slate using your own `layers`, `contexts`, `rules`, and `principles`. |
 
 ## Customizing layers, contexts, rules, and principles
 
-Partial `layers` entries merge onto the selected preset without dropping its dependency rules:
+Partial `layers` entries merge onto the selected preset without dropping its dependency rules, and `paths`, `contexts.shared`, `rules[].from`, and `rules[].forbid_imports` support `!pattern` exclusions (for example `!**/container.ts` to exempt composition roots):
 
 ```yaml
 architecture:
@@ -114,6 +114,7 @@ architecture:
     domain:
       paths:
         - "src/core/domain/**"       # replaces only domain paths; keeps preset rules
+        - "!src/core/domain/wiring/**"
       forbid_packages:
         - express
         - prisma
@@ -123,13 +124,13 @@ architecture:
       can_import: [reporting, ports, domain]
   contexts:
     pattern: "src/contexts/*"        # single `*` segment captures context name
-    public_api: ["index.*", "contracts/**"]
-    shared: ["src/shared/**"]
+    public_api: ["index.*", "__init__.py", "contracts/**"]
+    shared: ["src/shared/**"]        # matched against the target context root
     allow_dependencies:              # allowed targets still enforce `public_api`
       checkout: [billing, inventory]
   rules:
     - id: no-fs-in-domain
-      from: domain
+      from: [domain, "!src/core/domain/bootstrap.ts"]
       forbid_packages: ["node:fs"]
       severity: critical
       reason: Domain entities must remain free of filesystem I/O.

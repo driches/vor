@@ -126,4 +126,54 @@ describe('listPresets & generateStarterYaml', () => {
     expect(loaded.layers.application?.paths).toContain('src/use_cases/**');
     expect(loaded.layers.adapters_out?.paths).toContain('src/infrastructure/**');
   });
+
+  it('includes expanded forbidden packages, non-JS public_api defaults, and clean/layered refinements', () => {
+    const ddd = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'ddd',
+    });
+    expect(ddd.contexts?.public_api).toEqual(
+      expect.arrayContaining(['index.*', '__init__.py', 'mod.rs', 'lib.rs']),
+    );
+    expect(ddd.layers.domain?.forbid_packages).toEqual(
+      expect.arrayContaining([
+        'node:fs',
+        'kysely',
+        '@mikro-orm/*',
+        'undici',
+        'psycopg',
+        'asyncpg',
+        'sqlite3',
+        'tokio',
+        'hyper',
+        'tonic',
+        'github.com/go-chi/chi*',
+        'google.golang.org/grpc*',
+        'Microsoft.Data.SqlClient*',
+        'Npgsql*',
+      ]),
+    );
+
+    const clean = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'clean',
+    });
+    expect(clean.layers.interface_adapters?.paths).toContain('**/interface_adapters/**');
+    expect(clean.layers.use_cases?.forbid_packages).toEqual(
+      expect.arrayContaining(['prisma', 'node:fs', 'fastapi']),
+    );
+
+    const layered = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'layered',
+    });
+    expect(layered.layers.presentation?.forbid_packages).toEqual(
+      expect.arrayContaining(['prisma', 'sqlalchemy']),
+    );
+    expect(layered.layers.presentation?.forbid_packages).not.toContain('express');
+    expect(layered.layers.shared?.can_import).toEqual(['shared', 'model']);
+  });
 });
