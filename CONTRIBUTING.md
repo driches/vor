@@ -114,6 +114,10 @@ The job posts a review on the PR within a few minutes.
 
 If your change touches the agent prompt, scanners, or tools in `src/tools/`, run a few representative PRs through it manually first using `npm run local-review` — the regression risk is highest there. See [AGENTS.md §3](AGENTS.md) for the eval workflow.
 
+## Releasing
+
+The release checklist (version bump, `npm run build && npm run build:dashboard && npm run verify-dist`, npm Trusted Publishing / `NPM_TOKEN` prerequisite, tag push, and `npx @driches/vor --version` verification) lives in [AGENTS.md §8](AGENTS.md#8-releasing-maintainer-only).
+
 ## Architecture
 
 The agent has no built-in tools — only the custom tools in `src/tools/`. The single output channel is `post_inline_comment`, which validates the `(file_path, line)` against the PR diff before accepting. The agent terminates with `post_summary`.
