@@ -94339,6 +94339,14 @@ function resolveReferenceCacheDir(configuredDir, workspaceDir) {
   }
   return defaultCacheDir();
 }
+function readAtimeMs(atimePath) {
+  try {
+    const n2 = Number(readFileNoFollow(atimePath).trim());
+    return Number.isFinite(n2) ? n2 : Number.NaN;
+  } catch {
+    return Number.NaN;
+  }
+}
 var DiskReferenceCache = class {
   constructor(cacheDir, maxBytes) {
     this.cacheDir = cacheDir;
@@ -94351,7 +94359,8 @@ var DiskReferenceCache = class {
     return {
       hash: hash2,
       metaPath: (0, import_node_path25.join)(this.cacheDir, `${hash2}.meta.json`),
-      contentPath: (0, import_node_path25.join)(this.cacheDir, `${hash2}.content`)
+      contentPath: (0, import_node_path25.join)(this.cacheDir, `${hash2}.content`),
+      atimePath: (0, import_node_path25.join)(this.cacheDir, `${hash2}.atime`)
     };
   }
   get blobsDir() {
@@ -94370,7 +94379,7 @@ var DiskReferenceCache = class {
     if (!isSafeExistingCacheDir(this.cacheDir)) {
       return { status: "miss" };
     }
-    const { metaPath, contentPath } = this.entryPaths(key);
+    const { metaPath, contentPath, atimePath } = this.entryPaths(key);
     let metaRaw;
     try {
       metaRaw = readFileNoFollow(metaPath);
@@ -94431,17 +94440,20 @@ var DiskReferenceCache = class {
       return { status: "miss" };
     }
     let effectiveMeta = meta3;
-    const lastAccMs = meta3.last_accessed_at ? Date.parse(meta3.last_accessed_at) : Number.NaN;
+    const metaAccMs = meta3.last_accessed_at ? Date.parse(meta3.last_accessed_at) : Number.NaN;
+    const fileAtimeMs = readAtimeMs(atimePath);
+    const lastAccMs = Math.max(
+      Number.isFinite(metaAccMs) ? metaAccMs : Number.NEGATIVE_INFINITY,
+      Number.isFinite(fileAtimeMs) ? fileAtimeMs : Number.NEGATIVE_INFINITY
+    );
     if (!Number.isFinite(lastAccMs) || nowMs > lastAccMs) {
       try {
-        const updated = {
-          ...meta3,
-          last_accessed_at: new Date(nowMs).toISOString()
-        };
-        writeFileAtomicNoFollow(metaPath, JSON.stringify(updated, null, 2) + "\n");
-        effectiveMeta = updated;
+        writeFileAtomicNoFollow(atimePath, String(nowMs));
+        effectiveMeta = { ...meta3, last_accessed_at: new Date(nowMs).toISOString() };
       } catch {
       }
+    } else if (Number.isFinite(fileAtimeMs) && (!Number.isFinite(metaAccMs) || fileAtimeMs > metaAccMs)) {
+      effectiveMeta = { ...meta3, last_accessed_at: new Date(fileAtimeMs).toISOString() };
     }
     const fetchedMs = Date.parse(effectiveMeta.fetched_at);
     const ageMs = nowMs - fetchedMs;
@@ -94453,9 +94465,10 @@ var DiskReferenceCache = class {
     try {
       ensureSafeWritableCacheDir(this.cacheDir);
       ensureSafeWritableCacheDir(this.blobsDir);
-      const { metaPath, contentPath } = this.entryPaths(key);
+      const { metaPath, contentPath, atimePath } = this.entryPaths(key);
       assertRegularOrMissingFile(metaPath);
       assertRegularOrMissingFile(contentPath);
+      assertRegularOrMissingFile(atimePath);
       const contentSha = isValidSha256Hex(meta3.content_sha256) ? meta3.content_sha256 : sha256Hex(content);
       const fullMeta = {
         ...meta3,
@@ -94486,6 +94499,10 @@ var DiskReferenceCache = class {
       writeFileAtomicNoFollow(metaPath, metaPayload);
       try {
         (0, import_node_fs11.unlinkSync)(contentPath);
+      } catch {
+      }
+      try {
+        (0, import_node_fs11.unlinkSync)(atimePath);
       } catch {
       }
       if (this.maxBytes !== void 0 && this.maxBytes > 0) {
@@ -94572,13 +94589,15 @@ var DiskReferenceCache = class {
       const hash2 = file2.slice(0, -".meta.json".length);
       const metaPath = (0, import_node_path25.join)(this.cacheDir, file2);
       const contentPath = (0, import_node_path25.join)(this.cacheDir, `${hash2}.content`);
+      const atimePath = (0, import_node_path25.join)(this.cacheDir, `${hash2}.atime`);
       try {
         const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
         if (!parsed.success) continue;
         const meta3 = parsed.data;
         const metaSize = safeRegularFileSize(metaPath);
         const legacySize = safeRegularFileSize(contentPath);
-        totalBytes += metaSize + legacySize;
+        const atimeSize = safeRegularFileSize(atimePath);
+        totalBytes += metaSize + legacySize + atimeSize;
         const sha = meta3.content_sha256;
         blobRefCounts.set(sha, (blobRefCounts.get(sha) ?? 0) + 1);
         if (!blobSizes.has(sha) && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
@@ -94586,16 +94605,23 @@ var DiskReferenceCache = class {
           blobSizes.set(sha, bSize);
           totalBytes += bSize;
         }
-        const accessMs = Date.parse(meta3.last_accessed_at ?? meta3.fetched_at);
+        const metaAccMs = Date.parse(meta3.last_accessed_at ?? meta3.fetched_at);
+        const fileAtimeMs = readAtimeMs(atimePath);
+        const accessMs = Math.max(
+          Number.isFinite(metaAccMs) ? metaAccMs : 0,
+          Number.isFinite(fileAtimeMs) ? fileAtimeMs : 0
+        );
         entries.push({
           kind: "doc",
           hash: hash2,
           metaPath,
           contentPath,
+          atimePath,
           meta: meta3,
           metaSize,
           legacySize,
-          accessMs: Number.isFinite(accessMs) ? accessMs : 0
+          atimeSize,
+          accessMs
         });
       } catch {
       }
@@ -94648,6 +94674,13 @@ var DiskReferenceCache = class {
           try {
             (0, import_node_fs11.unlinkSync)(item.contentPath);
             totalBytes -= item.legacySize;
+          } catch {
+          }
+        }
+        if (item.atimeSize > 0) {
+          try {
+            (0, import_node_fs11.unlinkSync)(item.atimePath);
+            totalBytes -= item.atimeSize;
           } catch {
           }
         }
@@ -94802,6 +94835,8 @@ var DiskReferenceCache = class {
         }
         const metaSize = safeRegularFileSize(metaPath);
         const contentSize = safeRegularFileSize(contentPath);
+        const atimePath = (0, import_node_path25.join)(this.cacheDir, `${hash2}.atime`);
+        const atimeSize = safeRegularFileSize(atimePath);
         if (!opts.dryRun) {
           try {
             (0, import_node_fs11.unlinkSync)(metaPath);
@@ -94817,8 +94852,15 @@ var DiskReferenceCache = class {
             } catch {
             }
           }
+          if (atimeSize > 0) {
+            try {
+              (0, import_node_fs11.unlinkSync)(atimePath);
+              freedBytes += atimeSize;
+            } catch {
+            }
+          }
         } else {
-          freedBytes += metaSize + contentSize;
+          freedBytes += metaSize + contentSize + atimeSize;
         }
         removedEntries += 1;
         removedIds.push(meta3.source_id);
@@ -94827,20 +94869,21 @@ var DiskReferenceCache = class {
       }
     }
     for (const file2 of files) {
-      if (!file2.endsWith(".content")) continue;
-      const hash2 = file2.slice(0, -".content".length);
+      if (!file2.endsWith(".content") && !file2.endsWith(".atime")) continue;
+      const isLegacyContent = file2.endsWith(".content");
+      const hash2 = isLegacyContent ? file2.slice(0, -".content".length) : file2.slice(0, -".atime".length);
       if (metaHashes.has(hash2)) continue;
-      const contentPath = (0, import_node_path25.join)(this.cacheDir, file2);
-      const sz = safeRegularFileSize(contentPath);
+      const orphanPath = (0, import_node_path25.join)(this.cacheDir, file2);
+      const sz = safeRegularFileSize(orphanPath);
       if (!opts.dryRun) {
         try {
-          (0, import_node_fs11.unlinkSync)(contentPath);
+          (0, import_node_fs11.unlinkSync)(orphanPath);
         } catch {
           continue;
         }
       }
       freedBytes += sz;
-      removedBlobs += 1;
+      if (isLegacyContent) removedBlobs += 1;
     }
     if (isSafeExistingCacheDir(this.blobsDir)) {
       try {
@@ -94979,6 +95022,10 @@ var DiskReferenceCache = class {
           (0, import_node_fs11.unlinkSync)(contentPath);
         } catch {
         }
+        try {
+          (0, import_node_fs11.unlinkSync)((0, import_node_path25.join)(this.cacheDir, `${hash2}.atime`));
+        } catch {
+        }
         removed += 1;
       } catch {
       }
@@ -94986,8 +95033,8 @@ var DiskReferenceCache = class {
     if (idOrKey === void 0) {
       const fileSet = new Set(files);
       for (const file2 of files) {
-        if (!file2.endsWith(".content")) continue;
-        const hash2 = file2.slice(0, -".content".length);
+        if (!file2.endsWith(".content") && !file2.endsWith(".atime")) continue;
+        const hash2 = file2.endsWith(".content") ? file2.slice(0, -".content".length) : file2.slice(0, -".atime".length);
         if (fileSet.has(`${hash2}.meta.json`)) continue;
         try {
           (0, import_node_fs11.unlinkSync)((0, import_node_path25.join)(this.cacheDir, file2));

@@ -562,4 +562,34 @@ describe('DiskReferenceCache', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('stores LRU access times in a separate .atime file so get() never overwrites .meta.json', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-atime-iso-'));
+    try {
+      const cache = new DiskReferenceCache(dir);
+      const key = 'url:https://example.com/concurrent.md';
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      cache.set(
+        key,
+        makeMeta(
+          { key, source_id: 'concurrent', etag: '"v1"', fetched_at: new Date(t0).toISOString() },
+          'body v1',
+        ),
+        'body v1',
+      );
+      const metaPath = join(dir, `${sha256Hex(key)}.meta.json`);
+      const beforeMeta = readFileSync(metaPath, 'utf-8');
+
+      const hit = cache.get(key, t0 + 10_000);
+      expect(hit.status).toBe('hit');
+      if (hit.status === 'hit') {
+        expect(hit.meta.last_accessed_at).toBe(new Date(t0 + 10_000).toISOString());
+      }
+      // Sidecar .meta.json bytes are completely untouched by LRU reads.
+      expect(readFileSync(metaPath, 'utf-8')).toBe(beforeMeta);
+      expect(existsSync(join(dir, `${sha256Hex(key)}.atime`))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

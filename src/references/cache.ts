@@ -298,18 +298,33 @@ export function resolveReferenceCacheDir(configuredDir?: string, workspaceDir?: 
   return defaultCacheDir();
 }
 
+function readAtimeMs(atimePath: string): number {
+  try {
+    const n = Number(readFileNoFollow(atimePath).trim());
+    return Number.isFinite(n) ? n : Number.NaN;
+  } catch {
+    return Number.NaN; // missing or symlinked atime file falls back to meta timestamp
+  }
+}
+
 export class DiskReferenceCache {
   constructor(
     public readonly cacheDir: string,
     public readonly maxBytes?: number,
   ) {}
 
-  private entryPaths(key: string): { hash: string; metaPath: string; contentPath: string } {
+  private entryPaths(key: string): {
+    hash: string;
+    metaPath: string;
+    contentPath: string;
+    atimePath: string;
+  } {
     const hash = sha256Hex(key);
     return {
       hash,
       metaPath: join(this.cacheDir, `${hash}.meta.json`),
       contentPath: join(this.cacheDir, `${hash}.content`),
+      atimePath: join(this.cacheDir, `${hash}.atime`),
     };
   }
 
@@ -332,7 +347,7 @@ export class DiskReferenceCache {
     if (!isSafeExistingCacheDir(this.cacheDir)) {
       return { status: 'miss' };
     }
-    const { metaPath, contentPath } = this.entryPaths(key);
+    const { metaPath, contentPath, atimePath } = this.entryPaths(key);
 
     let metaRaw: string;
     try {
@@ -400,20 +415,27 @@ export class DiskReferenceCache {
       return { status: 'miss' };
     }
 
-    // Promote LRU access timestamp whenever `nowMs` advances past the stored timestamp.
+    // Promote LRU access timestamp in a separate `.atime` file so reads never
+    // overwrite a concurrent `set()` refresh's `.meta.json` sidecar.
     let effectiveMeta = meta;
-    const lastAccMs = meta.last_accessed_at ? Date.parse(meta.last_accessed_at) : Number.NaN;
+    const metaAccMs = meta.last_accessed_at ? Date.parse(meta.last_accessed_at) : Number.NaN;
+    const fileAtimeMs = readAtimeMs(atimePath);
+    const lastAccMs = Math.max(
+      Number.isFinite(metaAccMs) ? metaAccMs : Number.NEGATIVE_INFINITY,
+      Number.isFinite(fileAtimeMs) ? fileAtimeMs : Number.NEGATIVE_INFINITY,
+    );
     if (!Number.isFinite(lastAccMs) || nowMs > lastAccMs) {
       try {
-        const updated: ReferenceCacheMeta = {
-          ...meta,
-          last_accessed_at: new Date(nowMs).toISOString(),
-        };
-        writeFileAtomicNoFollow(metaPath, JSON.stringify(updated, null, 2) + '\n');
-        effectiveMeta = updated;
+        writeFileAtomicNoFollow(atimePath, String(nowMs));
+        effectiveMeta = { ...meta, last_accessed_at: new Date(nowMs).toISOString() };
       } catch {
         // Non-fatal on read-only mounted caches.
       }
+    } else if (
+      Number.isFinite(fileAtimeMs) &&
+      (!Number.isFinite(metaAccMs) || fileAtimeMs > metaAccMs)
+    ) {
+      effectiveMeta = { ...meta, last_accessed_at: new Date(fileAtimeMs).toISOString() };
     }
 
     const fetchedMs = Date.parse(effectiveMeta.fetched_at);
@@ -429,9 +451,10 @@ export class DiskReferenceCache {
     try {
       ensureSafeWritableCacheDir(this.cacheDir);
       ensureSafeWritableCacheDir(this.blobsDir);
-      const { metaPath, contentPath } = this.entryPaths(key);
+      const { metaPath, contentPath, atimePath } = this.entryPaths(key);
       assertRegularOrMissingFile(metaPath);
       assertRegularOrMissingFile(contentPath);
+      assertRegularOrMissingFile(atimePath);
 
       const contentSha = isValidSha256Hex(meta.content_sha256)
         ? meta.content_sha256
@@ -471,12 +494,17 @@ export class DiskReferenceCache {
 
       writeFileAtomicNoFollow(metaPath, metaPayload);
 
-      // Clean up any legacy `<hash>.content` copy now that the entry is blob-backed so
-      // budget enforcement never double-counts migrated entries.
+      // Clean up any legacy `<hash>.content` copy and stale `.atime` file now that
+      // the refreshed `.meta.json` is committed so budget enforcement stays exact.
       try {
         unlinkSync(contentPath);
       } catch {
         // Legacy .content file is typically absent for blob-backed entries.
+      }
+      try {
+        unlinkSync(atimePath);
+      } catch {
+        // Sidecar .atime is absent on first write.
       }
 
       if (this.maxBytes !== undefined && this.maxBytes > 0) {
@@ -589,9 +617,11 @@ export class DiskReferenceCache {
       hash: string;
       metaPath: string;
       contentPath: string;
+      atimePath: string;
       meta: ReferenceCacheMeta;
       metaSize: number;
       legacySize: number;
+      atimeSize: number;
       accessMs: number;
     }
 
@@ -613,13 +643,15 @@ export class DiskReferenceCache {
       const hash = file.slice(0, -'.meta.json'.length);
       const metaPath = join(this.cacheDir, file);
       const contentPath = join(this.cacheDir, `${hash}.content`);
+      const atimePath = join(this.cacheDir, `${hash}.atime`);
       try {
         const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
         if (!parsed.success) continue;
         const meta = parsed.data as ReferenceCacheMeta;
         const metaSize = safeRegularFileSize(metaPath);
         const legacySize = safeRegularFileSize(contentPath);
-        totalBytes += metaSize + legacySize;
+        const atimeSize = safeRegularFileSize(atimePath);
+        totalBytes += metaSize + legacySize + atimeSize;
 
         const sha = meta.content_sha256;
         blobRefCounts.set(sha, (blobRefCounts.get(sha) ?? 0) + 1);
@@ -629,16 +661,23 @@ export class DiskReferenceCache {
           totalBytes += bSize;
         }
 
-        const accessMs = Date.parse(meta.last_accessed_at ?? meta.fetched_at);
+        const metaAccMs = Date.parse(meta.last_accessed_at ?? meta.fetched_at);
+        const fileAtimeMs = readAtimeMs(atimePath);
+        const accessMs = Math.max(
+          Number.isFinite(metaAccMs) ? metaAccMs : 0,
+          Number.isFinite(fileAtimeMs) ? fileAtimeMs : 0,
+        );
         entries.push({
           kind: 'doc',
           hash,
           metaPath,
           contentPath,
+          atimePath,
           meta,
           metaSize,
           legacySize,
-          accessMs: Number.isFinite(accessMs) ? accessMs : 0,
+          atimeSize,
+          accessMs,
         });
       } catch {
         // Ignore corrupt/symlinked entries during LRU scan.
@@ -701,6 +740,14 @@ export class DiskReferenceCache {
             totalBytes -= item.legacySize;
           } catch {
             // Best-effort unlink of legacy .content file.
+          }
+        }
+        if (item.atimeSize > 0) {
+          try {
+            unlinkSync(item.atimePath);
+            totalBytes -= item.atimeSize;
+          } catch {
+            // Best-effort unlink of sidecar .atime file.
           }
         }
         const sha = item.meta.content_sha256;
@@ -887,6 +934,8 @@ export class DiskReferenceCache {
 
         const metaSize = safeRegularFileSize(metaPath);
         const contentSize = safeRegularFileSize(contentPath);
+        const atimePath = join(this.cacheDir, `${hash}.atime`);
+        const atimeSize = safeRegularFileSize(atimePath);
         if (!opts.dryRun) {
           try {
             unlinkSync(metaPath);
@@ -904,8 +953,16 @@ export class DiskReferenceCache {
               // Legacy .content may be absent or unremovable; only count actually unlinked bytes.
             }
           }
+          if (atimeSize > 0) {
+            try {
+              unlinkSync(atimePath);
+              freedBytes += atimeSize;
+            } catch {
+              // Optional .atime may be absent or unremovable.
+            }
+          }
         } else {
-          freedBytes += metaSize + contentSize;
+          freedBytes += metaSize + contentSize + atimeSize;
         }
         removedEntries += 1;
         removedIds.push(meta.source_id);
@@ -915,22 +972,25 @@ export class DiskReferenceCache {
       }
     }
 
-    // Count/remove orphan legacy .content files without a matching .meta.json
+    // Count/remove orphan legacy .content and .atime files without a matching .meta.json
     for (const file of files) {
-      if (!file.endsWith('.content')) continue;
-      const hash = file.slice(0, -'.content'.length);
+      if (!file.endsWith('.content') && !file.endsWith('.atime')) continue;
+      const isLegacyContent = file.endsWith('.content');
+      const hash = isLegacyContent
+        ? file.slice(0, -'.content'.length)
+        : file.slice(0, -'.atime'.length);
       if (metaHashes.has(hash)) continue;
-      const contentPath = join(this.cacheDir, file);
-      const sz = safeRegularFileSize(contentPath);
+      const orphanPath = join(this.cacheDir, file);
+      const sz = safeRegularFileSize(orphanPath);
       if (!opts.dryRun) {
         try {
-          unlinkSync(contentPath);
+          unlinkSync(orphanPath);
         } catch {
-          continue; // Only count removed legacy blobs after unlink succeeds.
+          continue; // Only count removed orphan bytes after unlink succeeds.
         }
       }
       freedBytes += sz;
-      removedBlobs += 1;
+      if (isLegacyContent) removedBlobs += 1;
     }
 
     if (isSafeExistingCacheDir(this.blobsDir)) {
@@ -1097,6 +1157,11 @@ export class DiskReferenceCache {
         } catch {
           // Sibling .content may be absent for blob-backed or orphaned sidecars.
         }
+        try {
+          unlinkSync(join(this.cacheDir, `${hash}.atime`));
+        } catch {
+          // Sibling .atime is optional.
+        }
         removed += 1;
       } catch {
         // Best-effort cleanup.
@@ -1105,8 +1170,10 @@ export class DiskReferenceCache {
     if (idOrKey === undefined) {
       const fileSet = new Set(files);
       for (const file of files) {
-        if (!file.endsWith('.content')) continue;
-        const hash = file.slice(0, -'.content'.length);
+        if (!file.endsWith('.content') && !file.endsWith('.atime')) continue;
+        const hash = file.endsWith('.content')
+          ? file.slice(0, -'.content'.length)
+          : file.slice(0, -'.atime'.length);
         if (fileSet.has(`${hash}.meta.json`)) continue;
         try {
           unlinkSync(join(this.cacheDir, file));
