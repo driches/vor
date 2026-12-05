@@ -592,4 +592,37 @@ describe('DiskReferenceCache', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('reclaims superseded blobs immediately when refreshing the same key within maxBytes', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-supersede-'));
+    try {
+      const budget = 4096;
+      const cache = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      const key = 'repo:local/local:ws:abc:docs.md';
+
+      for (const version of [1, 2, 3]) {
+        const body = `${version}`.repeat(3000);
+        expect(
+          cache.set(
+            key,
+            makeMeta(
+              {
+                key,
+                source_id: 'docs.md',
+                fetched_at: new Date(t0 + version * 1000).toISOString(),
+              },
+              body,
+            ),
+            body,
+          ),
+        ).toBe(true);
+      }
+
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+      expect(readdirSync(join(dir, 'blobs'))).toEqual([`${sha256Hex('3'.repeat(3000))}.txt`]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

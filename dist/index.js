@@ -94496,6 +94496,14 @@ var DiskReferenceCache = class {
       if (needBlobWrite) {
         writeFileAtomicNoFollow(bPath, content);
       }
+      let supersededSha;
+      try {
+        const prev = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (prev.success && prev.data.content_sha256 !== contentSha) {
+          supersededSha = prev.data.content_sha256;
+        }
+      } catch {
+      }
       writeFileAtomicNoFollow(metaPath, metaPayload);
       try {
         (0, import_node_fs11.unlinkSync)(contentPath);
@@ -94506,7 +94514,7 @@ var DiskReferenceCache = class {
       } catch {
       }
       if (this.maxBytes !== void 0 && this.maxBytes > 0) {
-        this.evictToBudget(this.maxBytes, key);
+        this.evictToBudget(this.maxBytes, key, void 0, supersededSha);
       }
       return true;
     } catch (err) {
@@ -94572,7 +94580,7 @@ var DiskReferenceCache = class {
     } catch {
     }
   }
-  evictToBudget(maxBytes, protectedKey, protectedAuxPath) {
+  evictToBudget(maxBytes, protectedKey, protectedAuxPath, supersededSha) {
     let files;
     try {
       files = (0, import_node_fs11.readdirSync)(this.cacheDir);
@@ -94623,6 +94631,38 @@ var DiskReferenceCache = class {
           atimeSize,
           accessMs
         });
+      } catch {
+      }
+    }
+    if (isSafeExistingCacheDir(this.blobsDir)) {
+      const referencedShas = new Set(blobSizes.keys());
+      if (supersededSha && !referencedShas.has(supersededSha) && isValidSha256Hex(supersededSha)) {
+        try {
+          (0, import_node_fs11.unlinkSync)(this.blobPathForSha(supersededSha));
+        } catch {
+        }
+      }
+      const wallNowMs = Date.now();
+      try {
+        for (const file2 of (0, import_node_fs11.readdirSync)(this.blobsDir)) {
+          if (!file2.endsWith(".txt")) continue;
+          const sha = file2.slice(0, -".txt".length);
+          if (referencedShas.has(sha)) continue;
+          const fullPath = (0, import_node_path25.join)(this.blobsDir, file2);
+          try {
+            const st2 = (0, import_node_fs11.lstatSync)(fullPath);
+            if (st2.isSymbolicLink() || !st2.isFile()) continue;
+            if (wallNowMs - st2.mtimeMs >= 6e4) {
+              try {
+                (0, import_node_fs11.unlinkSync)(fullPath);
+              } catch {
+              }
+            } else {
+              totalBytes += st2.size;
+            }
+          } catch {
+          }
+        }
       } catch {
       }
     }
@@ -94697,12 +94737,6 @@ var DiskReferenceCache = class {
         }
       }
     }
-    this.sweepUnreferencedBlobs(
-      new Set(
-        entries.map((e2) => e2.meta.content_sha256).filter((sha) => (blobRefCounts.get(sha) ?? 0) > 0)
-      ),
-      6e4
-    );
   }
   sweepUnreferencedBlobs(referencedShas, minAgeMs = 0) {
     let removed = 0;

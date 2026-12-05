@@ -492,6 +492,16 @@ export class DiskReferenceCache {
         writeFileAtomicNoFollow(bPath, content);
       }
 
+      let supersededSha: string | undefined;
+      try {
+        const prev = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (prev.success && prev.data.content_sha256 !== contentSha) {
+          supersededSha = prev.data.content_sha256;
+        }
+      } catch {
+        // Missing or unreadable previous sidecar means no superseded blob to reclaim.
+      }
+
       writeFileAtomicNoFollow(metaPath, metaPayload);
 
       // Clean up any legacy `<hash>.content` copy and stale `.atime` file now that
@@ -508,7 +518,7 @@ export class DiskReferenceCache {
       }
 
       if (this.maxBytes !== undefined && this.maxBytes > 0) {
-        this.evictToBudget(this.maxBytes, key);
+        this.evictToBudget(this.maxBytes, key, undefined, supersededSha);
       }
       return true;
     } catch (err) {
@@ -604,7 +614,12 @@ export class DiskReferenceCache {
     }
   }
 
-  private evictToBudget(maxBytes: number, protectedKey?: string, protectedAuxPath?: string): void {
+  private evictToBudget(
+    maxBytes: number,
+    protectedKey?: string,
+    protectedAuxPath?: string,
+    supersededSha?: string,
+  ): void {
     let files: string[];
     try {
       files = readdirSync(this.cacheDir);
@@ -681,6 +696,46 @@ export class DiskReferenceCache {
         });
       } catch {
         // Ignore corrupt/symlinked entries during LRU scan.
+      }
+    }
+
+    if (isSafeExistingCacheDir(this.blobsDir)) {
+      const referencedShas = new Set(blobSizes.keys());
+      // Reclaim a blob just superseded by the caller's refresh immediately before counting remaining blobs.
+      if (supersededSha && !referencedShas.has(supersededSha) && isValidSha256Hex(supersededSha)) {
+        try {
+          unlinkSync(this.blobPathForSha(supersededSha));
+        } catch {
+          // Superseded blob may already be absent.
+        }
+      }
+      // Sweep stale (>60s) unreferenced blobs and include any still-protected recent
+      // unreferenced blobs in `totalBytes` so concurrent writes count toward the cap.
+      const wallNowMs = Date.now();
+      try {
+        for (const file of readdirSync(this.blobsDir)) {
+          if (!file.endsWith('.txt')) continue;
+          const sha = file.slice(0, -'.txt'.length);
+          if (referencedShas.has(sha)) continue;
+          const fullPath = join(this.blobsDir, file);
+          try {
+            const st = lstatSync(fullPath);
+            if (st.isSymbolicLink() || !st.isFile()) continue;
+            if (wallNowMs - st.mtimeMs >= 60_000) {
+              try {
+                unlinkSync(fullPath);
+              } catch {
+                // Best-effort stale orphan blob sweep.
+              }
+            } else {
+              totalBytes += st.size;
+            }
+          } catch {
+            // Blob unreadable or already removed.
+          }
+        }
+      } catch {
+        // Ignore unreadable blobs directory during LRU scan.
       }
     }
 
@@ -764,15 +819,6 @@ export class DiskReferenceCache {
         }
       }
     }
-
-    this.sweepUnreferencedBlobs(
-      new Set(
-        entries
-          .map((e) => e.meta.content_sha256)
-          .filter((sha) => (blobRefCounts.get(sha) ?? 0) > 0),
-      ),
-      60_000,
-    );
   }
 
   private sweepUnreferencedBlobs(

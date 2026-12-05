@@ -1487,6 +1487,7 @@ describe('loadReferences', () => {
         if (path === 'docs/sub/a.md') return '# Doc A\nUnchanged body\n';
         return ref === 'commit-1' ? '# Doc B v1\n' : '# Doc B v2\n';
       });
+      // Stub implements `FileReader.read` and `git.getTree`, the only members invoked here.
       const fileReader = { read } as unknown as FileReader;
       const octokit = { rest: { git: { getTree } } } as unknown as NonNullable<
         LoadReferencesInput['octokit']
@@ -1582,7 +1583,7 @@ describe('loadReferences', () => {
           headers: new Headers({ etag: '"cdn-v1"' }),
           body: null,
         };
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch; // Stub returns only Response status/ok/headers/body needed by loadRemoteUrl.
 
       const lookupImpl = vi.fn(async () => [{ address: '93.184.216.34', family: 4 as const }]);
       const baseCfg = {
@@ -1650,7 +1651,7 @@ describe('loadReferences', () => {
             },
           }),
         };
-      }) as unknown as typeof fetch;
+      }) as unknown as typeof fetch; // Stub returns only Response status/ok/headers/body needed by loadRemoteUrl.
 
       const res = await loadReferences({
         config: {
@@ -1725,6 +1726,7 @@ describe('loadReferences', () => {
           ],
         },
       }));
+      // Stub implements `git.getTree` and `repos.getContent`, the only Octokit endpoints invoked here.
       const octokit = {
         rest: { git: { getTree }, repos: { getContent } },
       } as unknown as NonNullable<LoadReferencesInput['octokit']>;
@@ -1789,6 +1791,7 @@ describe('loadReferences', () => {
         },
       }));
       const read = vi.fn(async () => (version === 1 ? '# Target V1\n' : '# Target V2\n'));
+      // Stub implements `FileReader.read` and `git.getTree`, the only members invoked here.
       const fileReader = { read } as unknown as FileReader;
       const octokit = { rest: { git: { getTree } } } as unknown as NonNullable<
         LoadReferencesInput['octokit']
