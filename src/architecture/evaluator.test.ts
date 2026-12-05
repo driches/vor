@@ -559,4 +559,25 @@ describe('evaluateFileArchitecture — ddd bounded contexts & custom rules', () 
     });
     expect(sharedViolations).toEqual([]);
   });
+
+  it('honors !pattern exclusions in contexts.public_api for context-root directory imports', () => {
+    const goSpec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'custom',
+      contexts: {
+        pattern: 'src/modules/*',
+        public_api: ['index.*', '!**'],
+      },
+    });
+    const violations = evaluateFileArchitecture({
+      filePath: 'src/modules/orders/order.go',
+      content: 'package orders\nimport "example.com/app/src/modules/billing"\n',
+      spec: goSpec,
+      resolveCtx: { goModule: 'example.com/app' },
+    });
+    expect(violations).toHaveLength(1);
+    expect(violations[0]?.rule_id).toBe('arch:context-boundary');
+    expect(violations[0]?.specifier).toBe('example.com/app/src/modules/billing');
+  });
 });

@@ -189,6 +189,24 @@ function matchesAnyTarget(
   return matchesTargetGlob(resolvedPath, target);
 }
 
+const ROOT_ENTRYPOINT_PROBES = ['index', 'index.ts', '__init__.py', 'mod.rs', 'lib.rs'] as const;
+
+function hasNegatedGlobMatch(filePath: string, patterns: readonly string[]): boolean {
+  const norm = normalizePath(filePath);
+  if (!norm) return false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!negated || !pattern) continue;
+    if (matchesTargetGlob(norm, pattern, true)) return true;
+  }
+  return false;
+}
+
+function allowsRootEntrypoint(publicGlobs: readonly string[]): boolean {
+  if (hasNegatedGlobMatch('index', publicGlobs)) return false;
+  return ROOT_ENTRYPOINT_PROBES.some((probe) => matchesTargetPatterns(probe, publicGlobs));
+}
+
 function matchesRuleTargetList(
   targets: readonly string[],
   resolvedPath: string | undefined,
@@ -412,17 +430,11 @@ export function evaluateFileArchitecture(input: EvaluateFileInput): ArchViolatio
             // still enforce the target context's `public_api` boundary (`evaluator.test.ts`).
             const publicGlobs = input.spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
             const allowPublicApi = input.spec.contexts.allow_public_api_imports !== false;
-            const allowsRootIndex = publicGlobs.some(
-              (g) =>
-                g.startsWith('index') ||
-                g.startsWith('__init__') ||
-                g.startsWith('mod.') ||
-                g.startsWith('lib.'),
-            );
+            const isRootEntrypoint =
+              targetCtx.relativePath === '' || targetCtx.relativePath === 'index';
             const isPublicTarget =
               matchesTargetPatterns(targetCtx.relativePath, publicGlobs) ||
-              (allowsRootIndex &&
-                (targetCtx.relativePath === '' || targetCtx.relativePath === 'index'));
+              (isRootEntrypoint && allowsRootEntrypoint(publicGlobs));
 
             if (!allowPublicApi || !isPublicTarget) {
               pushViolation({

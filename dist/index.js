@@ -92045,6 +92045,21 @@ function matchesAnyTarget(target, resolvedPath, targetLayer) {
   if (!resolvedPath) return false;
   return matchesTargetGlob(resolvedPath, target);
 }
+var ROOT_ENTRYPOINT_PROBES = ["index", "index.ts", "__init__.py", "mod.rs", "lib.rs"];
+function hasNegatedGlobMatch(filePath, patterns) {
+  const norm = normalizePath(filePath);
+  if (!norm) return false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!negated || !pattern) continue;
+    if (matchesTargetGlob(norm, pattern, true)) return true;
+  }
+  return false;
+}
+function allowsRootEntrypoint(publicGlobs) {
+  if (hasNegatedGlobMatch("index", publicGlobs)) return false;
+  return ROOT_ENTRYPOINT_PROBES.some((probe) => matchesTargetPatterns(probe, publicGlobs));
+}
 function matchesRuleTargetList(targets, resolvedPath, targetLayer) {
   let matchedPositive = false;
   for (const raw of targets) {
@@ -92185,10 +92200,8 @@ function evaluateFileArchitecture(input2) {
           } else {
             const publicGlobs = input2.spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
             const allowPublicApi = input2.spec.contexts.allow_public_api_imports !== false;
-            const allowsRootIndex = publicGlobs.some(
-              (g2) => g2.startsWith("index") || g2.startsWith("__init__") || g2.startsWith("mod.") || g2.startsWith("lib.")
-            );
-            const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || allowsRootIndex && (targetCtx.relativePath === "" || targetCtx.relativePath === "index");
+            const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
+            const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
             if (!allowPublicApi || !isPublicTarget) {
               pushViolation({
                 rule_id: "arch:context-boundary",
