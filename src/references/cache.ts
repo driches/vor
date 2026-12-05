@@ -677,12 +677,15 @@ export class DiskReferenceCache {
           }
           continue;
         }
+        let metaUnlinked = false;
         try {
           unlinkSync(item.metaPath);
           totalBytes -= item.metaSize;
+          metaUnlinked = true;
         } catch {
-          // Best-effort unlink during LRU eviction.
+          // Skip blob ref-count decrement and blob deletion when sidecar unlink fails.
         }
+        if (!metaUnlinked) continue;
         if (item.legacySize > 0) {
           try {
             unlinkSync(item.contentPath);

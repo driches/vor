@@ -94632,11 +94632,14 @@ var DiskReferenceCache = class {
           }
           continue;
         }
+        let metaUnlinked = false;
         try {
           (0, import_node_fs11.unlinkSync)(item.metaPath);
           totalBytes -= item.metaSize;
+          metaUnlinked = true;
         } catch {
         }
+        if (!metaUnlinked) continue;
         if (item.legacySize > 0) {
           try {
             (0, import_node_fs11.unlinkSync)(item.contentPath);
