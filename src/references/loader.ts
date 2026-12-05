@@ -40,6 +40,7 @@ import {
   extractDocumentHeadings,
   isLikelyBinary,
   normalizeDocumentText,
+  parseYamlFrontmatter,
   truncateUtf8Bytes,
 } from './text.js';
 
@@ -383,6 +384,9 @@ function validateRemoteUrl(rawUrl: string): URL {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error(`Unsupported URL scheme '${url.protocol}'`);
   }
+  if (url.username || url.password) {
+    throw new Error('Embedded URL credentials are not allowed');
+  }
   const host = url.hostname.toLowerCase();
   if (isPrivateOrLoopbackHost(host)) {
     throw new Error(`Blocked host '${host}'`);
@@ -428,7 +432,9 @@ function inferTitle(
   fallbackSource: string,
 ): string {
   if (explicitTitle && explicitTitle.trim().length > 0) return explicitTitle.trim();
-  const h1 = content.match(/^#\s+(.+?)\s*#*$/m);
+  const { title: fmTitle, body } = parseYamlFrontmatter(content);
+  if (fmTitle) return fmTitle;
+  const h1 = body.match(/^#\s+(.+?)\s*#*$/m);
   if (h1?.[1]) return h1[1].trim();
   try {
     if (/^https?:\/\//i.test(fallbackSource)) {
@@ -764,8 +770,11 @@ async function loadRepoFile(
         ref: input.ref!,
       });
       remoteReadSucceeded = true;
-    } catch {
-      remoteText = null; // fall back to local workspace file when Contents API read fails
+    } catch (err) {
+      remoteText = null;
+      warnings.push(
+        `Failed to read reference '${normPath}' from ref '${input.ref}' (${(err as Error).message}); falling back to workspace disk.`,
+      );
     }
 
     if (remoteReadSucceeded && remoteText === null) {
@@ -918,6 +927,7 @@ export function pinnedNodeFetch(
   addresses: readonly ResolvedAddress[],
   headers: Record<string, string>,
   signal: AbortSignal,
+  maxDecompressedBytes = MAX_RAW_REMOTE_BYTES,
 ): Promise<HttpFetchResponse> {
   if (signal.aborted) {
     return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'));
@@ -1006,13 +1016,13 @@ export function pinnedNodeFetch(
       let stream: Readable = incoming;
       let decompressor: Transform | null = null;
       if (encoding === 'gzip' || encoding === 'x-gzip') {
-        decompressor = createGunzip();
+        decompressor = createGunzip({ maxOutputLength: maxDecompressedBytes });
         stream = incoming.pipe(decompressor);
       } else if (encoding === 'deflate') {
-        decompressor = createInflate();
+        decompressor = createInflate({ maxOutputLength: maxDecompressedBytes });
         stream = incoming.pipe(decompressor);
       } else if (encoding === 'br') {
-        decompressor = createBrotliDecompress();
+        decompressor = createBrotliDecompress({ maxOutputLength: maxDecompressedBytes });
         stream = incoming.pipe(decompressor);
       }
 
@@ -1045,9 +1055,23 @@ export function pinnedNodeFetch(
           removeAbortListener = () => signal.removeEventListener('abort', onAbort);
 
           if (decompressor) incoming.on('error', fail);
+          // Node's streaming zlib ignores `maxOutputLength` on `createGunzip` /
+          // `createInflate` / `createBrotliDecompress`, so track decompressed bytes explicitly.
+          let decompressedBytes = 0;
           stream.on('error', fail);
           stream.on('data', (chunk: Buffer) => {
             if (closedOrErrored) return;
+            if (decompressor) {
+              decompressedBytes += chunk.length;
+              if (decompressedBytes > maxDecompressedBytes) {
+                fail(
+                  new Error(
+                    `Decompressed response exceeded maximum size (${maxDecompressedBytes} bytes)`,
+                  ),
+                );
+                return;
+              }
+            }
             controller.enqueue(new Uint8Array(chunk));
             if (controller.desiredSize !== null && controller.desiredSize <= 0) {
               stream.pause();
@@ -1130,7 +1154,11 @@ async function fetchWithValidatedRedirects(
         throw new Error(`Exceeded maximum redirect limit (${MAX_REDIRECTS})`);
       }
       const nextRaw = new URL(location, currentUrl).toString();
-      currentUrl = validateRemoteUrl(nextRaw);
+      const nextUrl = validateRemoteUrl(nextRaw);
+      if (currentUrl.protocol === 'https:' && nextUrl.protocol === 'http:') {
+        throw new Error('Refusing HTTPS to HTTP downgrade redirect');
+      }
+      currentUrl = nextUrl;
       continue;
     }
     return res;
@@ -1368,6 +1396,12 @@ async function loadGithubFile(
     } else if (res.data.encoding && res.data.encoding !== 'none') {
       buf = Buffer.from(res.data.content, res.data.encoding as BufferEncoding);
     } else {
+      if (typeof res.data.size === 'number' && res.data.size > MAX_RAW_REMOTE_BYTES) {
+        warnings.push(
+          `GitHub reference '${sourceLabel}' exceeds max size (${res.data.size} > ${MAX_RAW_REMOTE_BYTES} bytes); skipping.`,
+        );
+        return null;
+      }
       // Contents API only inlines base64 content up to 1 MB; larger files arrive
       // with `encoding: "none"` and require falling back to the Git Blobs API.
       const blob = await ghClient.rest.git.getBlob({
@@ -1375,6 +1409,12 @@ async function loadGithubFile(
         repo,
         file_sha: res.data.sha,
       });
+      if (typeof blob.data.size === 'number' && blob.data.size > MAX_RAW_REMOTE_BYTES) {
+        warnings.push(
+          `GitHub reference '${sourceLabel}' exceeds max size (${blob.data.size} > ${MAX_RAW_REMOTE_BYTES} bytes); skipping.`,
+        );
+        return null;
+      }
       buf = Buffer.from(blob.data.content, blob.data.encoding as BufferEncoding);
     }
     if (isLikelyBinary(buf)) {
@@ -1459,8 +1499,12 @@ async function loadGithubSource(
   input: LoadReferencesInput,
   cache: DiskReferenceCache | null,
   warnings: string[],
-): Promise<RawLoadedDoc[]> {
+  remainingBudget: number = input.config.max_docs,
+): Promise<{ docs: RawLoadedDoc[]; capHit: boolean }> {
   if (!hasGlobMeta(src.path)) {
+    if (remainingBudget <= 0) {
+      return { docs: [], capHit: true };
+    }
     const single = await loadGithubFile(
       src.owner,
       src.repo,
@@ -1476,7 +1520,7 @@ async function loadGithubSource(
       cache,
       warnings,
     );
-    return single ? [single] : [];
+    return { docs: single ? [single] : [], capHit: false };
   }
 
   const ghClient = input.githubOctokit !== undefined ? input.githubOctokit : input.octokit;
@@ -1484,7 +1528,7 @@ async function loadGithubSource(
     warnings.push(
       `Cannot expand GitHub glob '${src.rawSpec}' without an authenticated GitHub client.`,
     );
-    return [];
+    return { docs: [], capHit: false };
   }
 
   try {
@@ -1505,8 +1549,12 @@ async function loadGithubSource(
       .filter((p) => matchesGlob(p, src.path))
       .sort();
     const out: RawLoadedDoc[] = [];
+    let capHit = false;
     for (const p of matched) {
-      if (out.length >= input.config.max_docs) break;
+      if (out.length >= remainingBudget) {
+        capHit = true;
+        break;
+      }
       const doc = await loadGithubFile(
         src.owner,
         src.repo,
@@ -1522,10 +1570,10 @@ async function loadGithubSource(
       );
       if (doc) out.push(doc);
     }
-    return out;
+    return { docs: out, capHit };
   } catch (err) {
     warnings.push(`Failed to expand GitHub glob '${src.rawSpec}': ${(err as Error).message}`);
-    return [];
+    return { docs: [], capHit: false };
   }
 }
 
@@ -1668,14 +1716,10 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
       const doc = await loadRemoteUrl(src, input, cache, warnings);
       if (doc) rawDocs.push(doc);
     } else if (src.kind === 'github') {
-      const ghDocs = await loadGithubSource(src, input, cache, warnings);
-      for (const d of ghDocs) {
-        if (rawDocs.length >= input.config.max_docs) {
-          capHit = true;
-          break;
-        }
-        rawDocs.push(d);
-      }
+      const remaining = Math.max(0, input.config.max_docs - rawDocs.length);
+      const ghRes = await loadGithubSource(src, input, cache, warnings, remaining);
+      rawDocs.push(...ghRes.docs);
+      if (ghRes.capHit) capHit = true;
     }
   }
 

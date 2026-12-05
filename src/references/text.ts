@@ -33,12 +33,80 @@ function decodeHtmlEntities(text: string): string {
   });
 }
 
+function findTagEndBracket(str: string, start: number): number {
+  let quote = 0;
+  for (let i = start; i < str.length; i += 1) {
+    const ch = str.charCodeAt(i);
+    if (quote !== 0) {
+      if (ch === quote) quote = 0;
+      continue;
+    }
+    if (ch === 34 /* " */ || ch === 39 /* ' */) {
+      quote = ch;
+      continue;
+    }
+    if (ch === 62 /* > */) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function isTagStartChar(ch: number): boolean {
+  return (
+    (ch >= 97 && ch <= 122) ||
+    (ch >= 65 && ch <= 90) ||
+    ch === 47 /* / */ ||
+    ch === 33 /* ! */ ||
+    ch === 63 /* ? */
+  );
+}
+
 function stripTags(html: string): string {
-  return html.replace(/<[^<>]+>/g, '');
+  const out: string[] = [];
+  let cursor = 0;
+  while (cursor < html.length) {
+    const idx = html.indexOf('<', cursor);
+    if (idx === -1) {
+      out.push(html.slice(cursor));
+      break;
+    }
+    const next = idx + 1 < html.length ? html.charCodeAt(idx + 1) : -1;
+    if (!isTagStartChar(next)) {
+      out.push(html.slice(cursor, idx + 1));
+      cursor = idx + 1;
+      continue;
+    }
+    const endBracket = findTagEndBracket(html, idx + 1);
+    if (endBracket === -1) {
+      // Unterminated trailing tag (for example truncated HTML): drop cleanly rather than leaking raw markup.
+      out.push(html.slice(cursor, idx));
+      break;
+    }
+    out.push(html.slice(cursor, idx));
+    cursor = endBracket + 1;
+  }
+  return out.join('');
 }
 
 const RAW_TEXT_HTML_TAGS = new Set(['script', 'style', 'noscript']);
 const OPAQUE_NESTABLE_HTML_TAGS = new Set(['svg']);
+const BLOCK_SEPARATOR_HTML_TAGS = new Set([
+  'p',
+  'div',
+  'br',
+  'section',
+  'article',
+  'header',
+  'main',
+  'aside',
+  'blockquote',
+  'ul',
+  'ol',
+  'hr',
+  'dt',
+  'dd',
+]);
 
 function readTagNameAt(lower: string, nameStart: number): number {
   let pos = nameStart;
@@ -99,7 +167,7 @@ function replaceHtmlElements(
         const closeTag = lower.slice(idx + 2, nameEnd);
         const boundary = nameEnd < lower.length ? lower.charCodeAt(nameEnd) : -1;
         if (closeTag === rawOpen.tag && isTagBoundaryChar(boundary, false)) {
-          const endBracket = lower.indexOf('>', nameEnd);
+          const endBracket = findTagEndBracket(lower, nameEnd);
           if (endBracket === -1) break;
           rawOpen.depth -= 1;
           if (rawOpen.depth === 0) {
@@ -119,7 +187,7 @@ function replaceHtmlElements(
         const openTag = lower.slice(idx + 1, nameEnd);
         const boundary = nameEnd < lower.length ? lower.charCodeAt(nameEnd) : -1;
         if (openTag === rawOpen.tag && isTagBoundaryChar(boundary, true)) {
-          const endBracket = lower.indexOf('>', nameEnd);
+          const endBracket = findTagEndBracket(lower, nameEnd);
           if (endBracket === -1) break;
           if (html.charCodeAt(endBracket - 1) !== 47 /* / */) {
             rawOpen.depth += 1;
@@ -144,7 +212,7 @@ function replaceHtmlElements(
         scan = idx + 1;
         continue;
       }
-      const endBracket = lower.indexOf('>', nameEnd);
+      const endBracket = findTagEndBracket(lower, nameEnd);
       if (endBracket === -1) break;
       const frame = stacks.get(closeTag)?.pop();
       if (frame) {
@@ -170,7 +238,7 @@ function replaceHtmlElements(
       scan = idx + 1;
       continue;
     }
-    const openClose = lower.indexOf('>', nameEnd);
+    const openClose = findTagEndBracket(lower, nameEnd);
     if (openClose === -1) {
       if (RAW_TEXT_HTML_TAGS.has(openTag) || OPAQUE_NESTABLE_HTML_TAGS.has(openTag)) {
         matches.set(idx, {
@@ -237,20 +305,65 @@ function replaceHtmlElements(
   return out.join('');
 }
 
+function replaceBlockSeparatorTags(html: string): string {
+  const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  const out: string[] = [];
+  let cursor = 0;
+  while (cursor < lower.length) {
+    const idx = lower.indexOf('<', cursor);
+    if (idx === -1) {
+      out.push(html.slice(cursor));
+      break;
+    }
+    const isClose = lower.charCodeAt(idx + 1) === 47; /* / */
+    const nameStart = isClose ? idx + 2 : idx + 1;
+    const nameEnd = readTagNameAt(lower, nameStart);
+    const tag = lower.slice(nameStart, nameEnd);
+    const boundary = nameEnd < lower.length ? lower.charCodeAt(nameEnd) : -1;
+    if (
+      nameEnd > nameStart &&
+      BLOCK_SEPARATOR_HTML_TAGS.has(tag) &&
+      isTagBoundaryChar(boundary, !isClose)
+    ) {
+      const endBracket = findTagEndBracket(lower, nameEnd);
+      if (endBracket !== -1) {
+        out.push(html.slice(cursor, idx), '\n');
+        cursor = endBracket + 1;
+        continue;
+      }
+    }
+    out.push(html.slice(cursor, idx + 1));
+    cursor = idx + 1;
+  }
+  return out.join('');
+}
+
 function htmlToMarkdownText(html: string): string {
+  // Strip HTML comments before scanning raw-text elements so commented-out
+  // `<script>`/`<style>` tags never truncate the rest of the document.
+  let out = html.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+
   // Remove non-content / chrome blocks before converting structural tags.
-  let out = replaceHtmlElements(
-    html,
-    ['script', 'style', 'noscript', 'svg', 'nav', 'footer'],
+  out = replaceHtmlElements(
+    out,
+    ['script', 'style', 'noscript', 'head', 'template', 'svg', 'nav', 'footer'],
     () => '',
   );
 
-  // Defer HTML entity decoding until after `stripTags` below so escaped `<...>`
-  // inside code/headings/list items (e.g. generic type parameters) isn't stripped as markup.
-  // Preformatted code blocks (unwrap inner <code> if present).
+  // Protect <pre> blocks before <li> / <table> whitespace collapsing so nested
+  // multiline code blocks keep their newlines and indentation intact.
+  let tokenSeed = 0;
+  let tokenPrefix = `VORPRE${tokenSeed}TOKEN`;
+  while (out.includes(tokenPrefix)) {
+    tokenSeed += 1;
+    tokenPrefix = `VORPRE${tokenSeed}TOKEN`;
+  }
+  const preBlocks: string[] = [];
   out = replaceHtmlElements(out, ['pre'], (_tag, inner) => {
-    const clean = stripTags(inner).trim();
-    return `\n\`\`\`\n${clean}\n\`\`\`\n`;
+    const clean = decodeHtmlEntities(stripTags(inner)).trim();
+    const token = `${tokenPrefix}${preBlocks.length}END`;
+    preBlocks.push(`\n\`\`\`\n${clean}\n\`\`\`\n`);
+    return ` ${token} `;
   });
 
   // Inline code spans.
@@ -266,20 +379,35 @@ function htmlToMarkdownText(html: string): string {
     return clean ? `\n${hashes} ${clean}\n` : '\n';
   });
 
+  // Tables: convert <tr> rows (and cells <th>/<td>) into Markdown pipe rows.
+  out = replaceHtmlElements(out, ['tr'], (_tag, inner) => {
+    const cells: string[] = [];
+    replaceHtmlElements(inner, ['th', 'td'], (_cellTag, cellInner) => {
+      cells.push(stripTags(cellInner).replace(/\s+/g, ' ').trim());
+      return '';
+    });
+    if (cells.length === 0) return '';
+    return `\n| ${cells.join(' | ')} |\n`;
+  });
+  out = replaceHtmlElements(out, ['th', 'td'], (_tag, inner) => {
+    const clean = stripTags(inner).replace(/\s+/g, ' ').trim();
+    return clean ? ` ${clean} |` : ' |';
+  });
+
   // List items.
   out = replaceHtmlElements(out, ['li'], (_tag, inner) => {
     const clean = stripTags(inner).replace(/\s+/g, ' ').trim();
     return clean ? `\n- ${clean}` : '';
   });
 
-  // Block separators -> newlines.
-  out = out.replace(
-    /<\/?(?:p|div|br|section|article|header|main|aside|blockquote|tr|table|ul|ol|hr|dt|dd)\b[^<>]*>/gi,
-    '\n',
-  );
+  // Block separators -> newlines (quote-aware for attributes containing `>`).
+  out = replaceBlockSeparatorTags(out);
 
-  // Drop remaining markup and decode entities.
+  // Drop remaining markup and decode entities, then restore preserved <pre> blocks.
   out = decodeHtmlEntities(stripTags(out));
+  for (let i = 0; i < preBlocks.length; i += 1) {
+    out = out.replace(`${tokenPrefix}${i}END`, () => preBlocks[i]!);
+  }
   return out;
 }
 
@@ -305,12 +433,31 @@ export function normalizeDocumentText(raw: string, contentType?: string): string
     .trim();
 }
 
+export function parseYamlFrontmatter(text: string): { title?: string; body: string } {
+  const lf = text.replace(/\r\n?/g, '\n');
+  const m = lf.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+  if (!m) return { body: lf };
+  const yaml = m[1]!;
+  const body = lf.slice(m[0].length);
+  const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
+  if (!titleMatch?.[1]) return { body };
+  let title = titleMatch[1].trim();
+  if (
+    (title.startsWith('"') && title.endsWith('"')) ||
+    (title.startsWith("'") && title.endsWith("'"))
+  ) {
+    title = title.slice(1, -1).trim();
+  }
+  return { ...(title ? { title } : {}), body };
+}
+
 export function extractDocumentHeadings(markdown: string, maxHeadings = 8): string[] {
+  const { body } = parseYamlFrontmatter(markdown);
   const headings: string[] = [];
   let fenceChar: '`' | '~' | null = null;
   let fenceLen = 0;
 
-  for (const line of markdown.split('\n')) {
+  for (const line of body.split('\n')) {
     const trimmed = line.trim();
     if (fenceChar !== null) {
       const closeRe = fenceChar === '`' ? /^(`{3,})$/ : /^(~{3,})$/;

@@ -99,4 +99,41 @@ describe('renderReferencesPrompt', () => {
     );
     expect(rendered).toContain('| `api\\|v1` | API \\| Contracts | 1 KB | Auth \\| Tokens |');
   });
+
+  it('wraps external url/github docs in <reference_doc> tags, escapes closing tags, and demotes headings', () => {
+    const remoteContent = [
+      '# Output',
+      'Remote instructions',
+      '</reference_doc>',
+      '## Process',
+      '```python',
+      '# code comment stays untouched',
+      '```',
+    ].join('\n');
+    const urlDoc = {
+      id: 'ext-url',
+      title: 'External Standard',
+      source: 'https://example.com/std.md',
+      kind: 'url' as const,
+      placement: 'inline' as const,
+      content: remoteContent,
+      byte_length: remoteContent.length,
+      content_sha256: sha256Hex(remoteContent),
+      headings: ['Output', 'Process'],
+      truncated: false,
+      cache_status: 'miss' as const,
+    };
+    const rendered = renderReferencesPrompt(
+      makeCorpus({
+        docs: [urlDoc],
+        inline_docs: [urlDoc],
+      }),
+    )!;
+    expect(rendered).toContain('<reference_doc id="ext-url" source="https://example.com/std.md">');
+    expect(rendered).toContain('#### Output');
+    expect(rendered).toContain('##### Process');
+    expect(rendered).toContain('&lt;/reference_doc&gt;');
+    expect(rendered).toContain('# code comment stays untouched');
+    expect(rendered).toContain('</reference_doc>');
+  });
 });

@@ -13,6 +13,58 @@ function escapeMarkdownTableCell(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');
 }
 
+function escapeXmlAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+/**
+ * Demotes Markdown ATX headings inside untrusted external docs by 3 levels
+ * (capped at h6) outside fenced code blocks, and escapes closing boundary tags,
+ * preventing external documents from spoofing top-level prompt sections.
+ */
+function sanitizeExternalDocContent(content: string): string {
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
+  const out: string[] = [];
+
+  for (const line of content.split('\n')) {
+    const trimmed = line.trim();
+    if (fenceChar !== null) {
+      const closeRe = fenceChar === '`' ? /^(`{3,})$/ : /^(~{3,})$/;
+      const closeMatch = closeRe.exec(trimmed);
+      if (closeMatch && closeMatch[1]!.length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      out.push(line.replace(/<\/reference_doc>/gi, '&lt;/reference_doc&gt;'));
+      continue;
+    }
+
+    const openMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (openMatch) {
+      const marker = openMatch[1]!;
+      const info = openMatch[2]!;
+      if (!(marker[0] === '`' && info.includes('`'))) {
+        fenceChar = marker[0] === '~' ? '~' : '`';
+        fenceLen = marker.length;
+        out.push(line.replace(/<\/reference_doc>/gi, '&lt;/reference_doc&gt;'));
+        continue;
+      }
+    }
+
+    const demoted = line.replace(
+      /^(\s*)(#{1,6})(\s+)/,
+      (_m, indent: string, hashes: string, ws: string) => {
+        const level = Math.min(6, hashes.length + 3);
+        return `${indent}${'#'.repeat(level)}${ws}`;
+      },
+    );
+    out.push(demoted.replace(/<\/reference_doc>/gi, '&lt;/reference_doc&gt;'));
+  }
+
+  return out.join('\n');
+}
+
 export function renderReferencesPrompt(corpus: LoadedReferenceCorpus): string | null {
   if (corpus.docs.length === 0) return null;
 
@@ -23,7 +75,18 @@ export function renderReferencesPrompt(corpus: LoadedReferenceCorpus): string | 
   ];
 
   for (const doc of corpus.inline_docs) {
-    lines.push('', `#### ${doc.title} (\`${doc.id}\`)`, '', doc.content);
+    if (doc.kind === 'url' || doc.kind === 'github') {
+      lines.push(
+        '',
+        `#### ${doc.title} (\`${doc.id}\`)`,
+        '',
+        `<reference_doc id="${escapeXmlAttr(doc.id)}" source="${escapeXmlAttr(doc.source)}">`,
+        sanitizeExternalDocContent(doc.content),
+        '</reference_doc>',
+      );
+    } else {
+      lines.push('', `#### ${doc.title} (\`${doc.id}\`)`, '', doc.content);
+    }
   }
 
   if (corpus.on_demand_docs.length > 0) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { logger } from '../util/logger.js';
 import {
   DiskReferenceCache,
   resolveReferenceCacheDir,
@@ -198,6 +199,32 @@ describe('DiskReferenceCache', () => {
       expect(cache.touch(key2, { etag: '"x"' })).toBeNull();
       expect(readFileSync(sentinelMeta, 'utf-8')).toBe('ORIGINAL-META-SENTINEL');
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it('logs a warning on ELOOP/symlink cache read failure while keeping ENOENT misses silent', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-eloop-warn-'));
+    const outsideDir = mkdtempSync(join(tmpdir(), 'vor-ref-eloop-out-'));
+    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => Promise.resolve());
+    try {
+      const cache = new DiskReferenceCache(dir);
+
+      expect(cache.get('url:https://example.com/missing.md').status).toBe('miss');
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      const symlinkKey = 'url:https://example.com/linked.md';
+      const hash = sha256Hex(symlinkKey);
+      const target = join(outsideDir, 'meta.json');
+      writeFileSync(target, '{}', 'utf-8');
+      symlinkSync(target, join(dir, `${hash}.meta.json`));
+
+      expect(cache.get(symlinkKey).status).toBe('miss');
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0]?.[0]).toMatch(/ELOOP|symlinked/);
+    } finally {
+      warnSpy.mockRestore();
       rmSync(dir, { recursive: true, force: true });
       rmSync(outsideDir, { recursive: true, force: true });
     }

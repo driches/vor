@@ -102280,11 +102280,70 @@ function decodeHtmlEntities(text) {
     return ENTITY_MAP[entity.toLowerCase()] ?? full;
   });
 }
+function findTagEndBracket(str2, start) {
+  let quote = 0;
+  for (let i2 = start; i2 < str2.length; i2 += 1) {
+    const ch = str2.charCodeAt(i2);
+    if (quote !== 0) {
+      if (ch === quote) quote = 0;
+      continue;
+    }
+    if (ch === 34 || ch === 39) {
+      quote = ch;
+      continue;
+    }
+    if (ch === 62) {
+      return i2;
+    }
+  }
+  return -1;
+}
+function isTagStartChar(ch) {
+  return ch >= 97 && ch <= 122 || ch >= 65 && ch <= 90 || ch === 47 || ch === 33 || ch === 63;
+}
 function stripTags(html) {
-  return html.replace(/<[^<>]+>/g, "");
+  const out2 = [];
+  let cursor = 0;
+  while (cursor < html.length) {
+    const idx = html.indexOf("<", cursor);
+    if (idx === -1) {
+      out2.push(html.slice(cursor));
+      break;
+    }
+    const next = idx + 1 < html.length ? html.charCodeAt(idx + 1) : -1;
+    if (!isTagStartChar(next)) {
+      out2.push(html.slice(cursor, idx + 1));
+      cursor = idx + 1;
+      continue;
+    }
+    const endBracket = findTagEndBracket(html, idx + 1);
+    if (endBracket === -1) {
+      out2.push(html.slice(cursor, idx));
+      break;
+    }
+    out2.push(html.slice(cursor, idx));
+    cursor = endBracket + 1;
+  }
+  return out2.join("");
 }
 var RAW_TEXT_HTML_TAGS = /* @__PURE__ */ new Set(["script", "style", "noscript"]);
 var OPAQUE_NESTABLE_HTML_TAGS = /* @__PURE__ */ new Set(["svg"]);
+var BLOCK_SEPARATOR_HTML_TAGS = /* @__PURE__ */ new Set([
+  "p",
+  "div",
+  "br",
+  "section",
+  "article",
+  "header",
+  "main",
+  "aside",
+  "blockquote",
+  "ul",
+  "ol",
+  "hr",
+  "dt",
+  "dd"
+]);
 function readTagNameAt(lower, nameStart) {
   let pos = nameStart;
   while (pos < lower.length) {
@@ -102315,7 +102374,7 @@ function replaceHtmlElements(html, tagNames, transform2) {
         const closeTag = lower.slice(idx + 2, nameEnd2);
         const boundary2 = nameEnd2 < lower.length ? lower.charCodeAt(nameEnd2) : -1;
         if (closeTag === rawOpen.tag && isTagBoundaryChar(boundary2, false)) {
-          const endBracket = lower.indexOf(">", nameEnd2);
+          const endBracket = findTagEndBracket(lower, nameEnd2);
           if (endBracket === -1) break;
           rawOpen.depth -= 1;
           if (rawOpen.depth === 0) {
@@ -102335,7 +102394,7 @@ function replaceHtmlElements(html, tagNames, transform2) {
         const openTag2 = lower.slice(idx + 1, nameEnd2);
         const boundary2 = nameEnd2 < lower.length ? lower.charCodeAt(nameEnd2) : -1;
         if (openTag2 === rawOpen.tag && isTagBoundaryChar(boundary2, true)) {
-          const endBracket = lower.indexOf(">", nameEnd2);
+          const endBracket = findTagEndBracket(lower, nameEnd2);
           if (endBracket === -1) break;
           if (html.charCodeAt(endBracket - 1) !== 47) {
             rawOpen.depth += 1;
@@ -102359,7 +102418,7 @@ function replaceHtmlElements(html, tagNames, transform2) {
         scan = idx + 1;
         continue;
       }
-      const endBracket = lower.indexOf(">", nameEnd2);
+      const endBracket = findTagEndBracket(lower, nameEnd2);
       if (endBracket === -1) break;
       const frame = stacks.get(closeTag)?.pop();
       if (frame) {
@@ -102384,7 +102443,7 @@ function replaceHtmlElements(html, tagNames, transform2) {
       scan = idx + 1;
       continue;
     }
-    const openClose = lower.indexOf(">", nameEnd);
+    const openClose = findTagEndBracket(lower, nameEnd);
     if (openClose === -1) {
       if (RAW_TEXT_HTML_TAGS.has(openTag) || OPAQUE_NESTABLE_HTML_TAGS.has(openTag)) {
         matches.set(idx, {
@@ -102447,19 +102506,57 @@ function replaceHtmlElements(html, tagNames, transform2) {
   }
   return out2.join("");
 }
+function replaceBlockSeparatorTags(html) {
+  const lower = html.replace(/[A-Z]+/g, (m2) => m2.toLowerCase());
+  const out2 = [];
+  let cursor = 0;
+  while (cursor < lower.length) {
+    const idx = lower.indexOf("<", cursor);
+    if (idx === -1) {
+      out2.push(html.slice(cursor));
+      break;
+    }
+    const isClose = lower.charCodeAt(idx + 1) === 47;
+    const nameStart = isClose ? idx + 2 : idx + 1;
+    const nameEnd = readTagNameAt(lower, nameStart);
+    const tag = lower.slice(nameStart, nameEnd);
+    const boundary = nameEnd < lower.length ? lower.charCodeAt(nameEnd) : -1;
+    if (nameEnd > nameStart && BLOCK_SEPARATOR_HTML_TAGS.has(tag) && isTagBoundaryChar(boundary, !isClose)) {
+      const endBracket = findTagEndBracket(lower, nameEnd);
+      if (endBracket !== -1) {
+        out2.push(html.slice(cursor, idx), "\n");
+        cursor = endBracket + 1;
+        continue;
+      }
+    }
+    out2.push(html.slice(cursor, idx + 1));
+    cursor = idx + 1;
+  }
+  return out2.join("");
+}
 function htmlToMarkdownText(html) {
-  let out2 = replaceHtmlElements(
-    html,
-    ["script", "style", "noscript", "svg", "nav", "footer"],
+  let out2 = html.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  out2 = replaceHtmlElements(
+    out2,
+    ["script", "style", "noscript", "head", "template", "svg", "nav", "footer"],
     () => ""
   );
+  let tokenSeed = 0;
+  let tokenPrefix = `VORPRE${tokenSeed}TOKEN`;
+  while (out2.includes(tokenPrefix)) {
+    tokenSeed += 1;
+    tokenPrefix = `VORPRE${tokenSeed}TOKEN`;
+  }
+  const preBlocks = [];
   out2 = replaceHtmlElements(out2, ["pre"], (_tag, inner) => {
-    const clean = stripTags(inner).trim();
-    return `
+    const clean = decodeHtmlEntities(stripTags(inner)).trim();
+    const token = `${tokenPrefix}${preBlocks.length}END`;
+    preBlocks.push(`
 \`\`\`
 ${clean}
 \`\`\`
-`;
+`);
+    return ` ${token} `;
   });
   out2 = replaceHtmlElements(out2, ["code"], (_tag, inner) => {
     const clean = stripTags(inner).trim();
@@ -102472,16 +102569,31 @@ ${clean}
 ${hashes} ${clean}
 ` : "\n";
   });
+  out2 = replaceHtmlElements(out2, ["tr"], (_tag, inner) => {
+    const cells = [];
+    replaceHtmlElements(inner, ["th", "td"], (_cellTag, cellInner) => {
+      cells.push(stripTags(cellInner).replace(/\s+/g, " ").trim());
+      return "";
+    });
+    if (cells.length === 0) return "";
+    return `
+| ${cells.join(" | ")} |
+`;
+  });
+  out2 = replaceHtmlElements(out2, ["th", "td"], (_tag, inner) => {
+    const clean = stripTags(inner).replace(/\s+/g, " ").trim();
+    return clean ? ` ${clean} |` : " |";
+  });
   out2 = replaceHtmlElements(out2, ["li"], (_tag, inner) => {
     const clean = stripTags(inner).replace(/\s+/g, " ").trim();
     return clean ? `
 - ${clean}` : "";
   });
-  out2 = out2.replace(
-    /<\/?(?:p|div|br|section|article|header|main|aside|blockquote|tr|table|ul|ol|hr|dt|dd)\b[^<>]*>/gi,
-    "\n"
-  );
+  out2 = replaceBlockSeparatorTags(out2);
   out2 = decodeHtmlEntities(stripTags(out2));
+  for (let i2 = 0; i2 < preBlocks.length; i2 += 1) {
+    out2 = out2.replace(`${tokenPrefix}${i2}END`, () => preBlocks[i2]);
+  }
   return out2;
 }
 function isLikelyBinary(input2) {
@@ -102496,11 +102608,26 @@ function normalizeDocumentText(raw, contentType) {
   const text = isHtml ? htmlToMarkdownText(lf) : lf;
   return text.split("\n").map((line) => line.replace(/[ \t]+$/g, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+function parseYamlFrontmatter(text) {
+  const lf = text.replace(/\r\n?/g, "\n");
+  const m2 = lf.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+  if (!m2) return { body: lf };
+  const yaml = m2[1];
+  const body = lf.slice(m2[0].length);
+  const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
+  if (!titleMatch?.[1]) return { body };
+  let title = titleMatch[1].trim();
+  if (title.startsWith('"') && title.endsWith('"') || title.startsWith("'") && title.endsWith("'")) {
+    title = title.slice(1, -1).trim();
+  }
+  return { ...title ? { title } : {}, body };
+}
 function extractDocumentHeadings(markdown, maxHeadings = 8) {
+  const { body } = parseYamlFrontmatter(markdown);
   const headings = [];
   let fenceChar = null;
   let fenceLen = 0;
-  for (const line of markdown.split("\n")) {
+  for (const line of body.split("\n")) {
     const trimmed = line.trim();
     if (fenceChar !== null) {
       const closeRe = fenceChar === "`" ? /^(`{3,})$/ : /^(~{3,})$/;
@@ -104059,6 +104186,47 @@ function renderArchitecturePrompt(spec) {
 function escapeMarkdownTableCell(value) {
   return value.replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
 }
+function escapeXmlAttr(value) {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+function sanitizeExternalDocContent(content) {
+  let fenceChar = null;
+  let fenceLen = 0;
+  const out2 = [];
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (fenceChar !== null) {
+      const closeRe = fenceChar === "`" ? /^(`{3,})$/ : /^(~{3,})$/;
+      const closeMatch = closeRe.exec(trimmed);
+      if (closeMatch && closeMatch[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      out2.push(line.replace(/<\/reference_doc>/gi, "&lt;/reference_doc&gt;"));
+      continue;
+    }
+    const openMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (openMatch) {
+      const marker = openMatch[1];
+      const info2 = openMatch[2];
+      if (!(marker[0] === "`" && info2.includes("`"))) {
+        fenceChar = marker[0] === "~" ? "~" : "`";
+        fenceLen = marker.length;
+        out2.push(line.replace(/<\/reference_doc>/gi, "&lt;/reference_doc&gt;"));
+        continue;
+      }
+    }
+    const demoted = line.replace(
+      /^(\s*)(#{1,6})(\s+)/,
+      (_m, indent, hashes, ws) => {
+        const level = Math.min(6, hashes.length + 3);
+        return `${indent}${"#".repeat(level)}${ws}`;
+      }
+    );
+    out2.push(demoted.replace(/<\/reference_doc>/gi, "&lt;/reference_doc&gt;"));
+  }
+  return out2.join("\n");
+}
 function renderReferencesPrompt(corpus) {
   if (corpus.docs.length === 0) return null;
   const lines = [
@@ -104067,7 +104235,18 @@ function renderReferencesPrompt(corpus) {
     "Follow these authoritative team/organization standards when reviewing changes. Cite the relevant standard by title or document ID when flagging a violation."
   ];
   for (const doc of corpus.inline_docs) {
-    lines.push("", `#### ${doc.title} (\`${doc.id}\`)`, "", doc.content);
+    if (doc.kind === "url" || doc.kind === "github") {
+      lines.push(
+        "",
+        `#### ${doc.title} (\`${doc.id}\`)`,
+        "",
+        `<reference_doc id="${escapeXmlAttr(doc.id)}" source="${escapeXmlAttr(doc.source)}">`,
+        sanitizeExternalDocContent(doc.content),
+        "</reference_doc>"
+      );
+    } else {
+      lines.push("", `#### ${doc.title} (\`${doc.id}\`)`, "", doc.content);
+    }
   }
   if (corpus.on_demand_docs.length > 0) {
     lines.push(
@@ -111171,7 +111350,14 @@ var DiskReferenceCache = class {
     try {
       metaRaw = readFileNoFollow(metaPath);
       content = readFileNoFollow(contentPath);
-    } catch {
+    } catch (err) {
+      const errno = err;
+      if (errno.code !== "ENOENT") {
+        const detail = errno.code ?? (err instanceof Error ? err.message : "unknown error");
+        void logger.warn(
+          `Failed to read reference cache entry for '${key}' (${detail}); treating as miss.`
+        );
+      }
       return { status: "miss" };
     }
     let parsedMeta;
@@ -111494,6 +111680,9 @@ function validateRemoteUrl(rawUrl) {
   if (url2.protocol !== "http:" && url2.protocol !== "https:") {
     throw new Error(`Unsupported URL scheme '${url2.protocol}'`);
   }
+  if (url2.username || url2.password) {
+    throw new Error("Embedded URL credentials are not allowed");
+  }
   const host = url2.hostname.toLowerCase();
   if (isPrivateOrLoopbackHost(host)) {
     throw new Error(`Blocked host '${host}'`);
@@ -111531,7 +111720,9 @@ async function resolveAndValidateHost(url2, lookupFn) {
 }
 function inferTitle(explicitTitle, content, fallbackSource) {
   if (explicitTitle && explicitTitle.trim().length > 0) return explicitTitle.trim();
-  const h1 = content.match(/^#\s+(.+?)\s*#*$/m);
+  const { title: fmTitle, body } = parseYamlFrontmatter(content);
+  if (fmTitle) return fmTitle;
+  const h1 = body.match(/^#\s+(.+?)\s*#*$/m);
   if (h1?.[1]) return h1[1].trim();
   try {
     if (/^https?:\/\//i.test(fallbackSource)) {
@@ -111761,8 +111952,11 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings) {
         ref: input2.ref
       });
       remoteReadSucceeded = true;
-    } catch {
+    } catch (err) {
       remoteText = null;
+      warnings.push(
+        `Failed to read reference '${normPath}' from ref '${input2.ref}' (${err.message}); falling back to workspace disk.`
+      );
     }
     if (remoteReadSucceeded && remoteText === null) {
       warnings.push(`Reference file '${normPath}' was not found at ref '${input2.ref}'; skipping.`);
@@ -111879,7 +112073,7 @@ async function readResponseWithByteLimit(res, maxBytes) {
   }
   return Buffer.concat(chunks, total);
 }
-function pinnedNodeFetch(url2, addresses, headers, signal) {
+function pinnedNodeFetch(url2, addresses, headers, signal, maxDecompressedBytes = MAX_RAW_REMOTE_BYTES) {
   if (signal.aborted) {
     return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error("Aborted"));
   }
@@ -111953,13 +112147,13 @@ function pinnedNodeFetch(url2, addresses, headers, signal) {
       let stream = incoming;
       let decompressor = null;
       if (encoding === "gzip" || encoding === "x-gzip") {
-        decompressor = (0, import_node_zlib.createGunzip)();
+        decompressor = (0, import_node_zlib.createGunzip)({ maxOutputLength: maxDecompressedBytes });
         stream = incoming.pipe(decompressor);
       } else if (encoding === "deflate") {
-        decompressor = (0, import_node_zlib.createInflate)();
+        decompressor = (0, import_node_zlib.createInflate)({ maxOutputLength: maxDecompressedBytes });
         stream = incoming.pipe(decompressor);
       } else if (encoding === "br") {
-        decompressor = (0, import_node_zlib.createBrotliDecompress)();
+        decompressor = (0, import_node_zlib.createBrotliDecompress)({ maxOutputLength: maxDecompressedBytes });
         stream = incoming.pipe(decompressor);
       }
       let closedOrErrored = false;
@@ -111989,9 +112183,21 @@ function pinnedNodeFetch(url2, addresses, headers, signal) {
           signal.addEventListener("abort", onAbort, { once: true });
           removeAbortListener = () => signal.removeEventListener("abort", onAbort);
           if (decompressor) incoming.on("error", fail2);
+          let decompressedBytes = 0;
           stream.on("error", fail2);
           stream.on("data", (chunk2) => {
             if (closedOrErrored) return;
+            if (decompressor) {
+              decompressedBytes += chunk2.length;
+              if (decompressedBytes > maxDecompressedBytes) {
+                fail2(
+                  new Error(
+                    `Decompressed response exceeded maximum size (${maxDecompressedBytes} bytes)`
+                  )
+                );
+                return;
+              }
+            }
             controller.enqueue(new Uint8Array(chunk2));
             if (controller.desiredSize !== null && controller.desiredSize <= 0) {
               stream.pause();
@@ -112064,7 +112270,11 @@ async function fetchWithValidatedRedirects(transport, initialUrl, baseHeaders, c
         throw new Error(`Exceeded maximum redirect limit (${MAX_REDIRECTS})`);
       }
       const nextRaw = new URL(location, currentUrl).toString();
-      currentUrl = validateRemoteUrl(nextRaw);
+      const nextUrl = validateRemoteUrl(nextRaw);
+      if (currentUrl.protocol === "https:" && nextUrl.protocol === "http:") {
+        throw new Error("Refusing HTTPS to HTTP downgrade redirect");
+      }
+      currentUrl = nextUrl;
       continue;
     }
     return res;
@@ -112272,11 +112482,23 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
     } else if (res.data.encoding && res.data.encoding !== "none") {
       buf = Buffer.from(res.data.content, res.data.encoding);
     } else {
+      if (typeof res.data.size === "number" && res.data.size > MAX_RAW_REMOTE_BYTES) {
+        warnings.push(
+          `GitHub reference '${sourceLabel}' exceeds max size (${res.data.size} > ${MAX_RAW_REMOTE_BYTES} bytes); skipping.`
+        );
+        return null;
+      }
       const blob = await ghClient.rest.git.getBlob({
         owner,
         repo,
         file_sha: res.data.sha
       });
+      if (typeof blob.data.size === "number" && blob.data.size > MAX_RAW_REMOTE_BYTES) {
+        warnings.push(
+          `GitHub reference '${sourceLabel}' exceeds max size (${blob.data.size} > ${MAX_RAW_REMOTE_BYTES} bytes); skipping.`
+        );
+        return null;
+      }
       buf = Buffer.from(blob.data.content, blob.data.encoding);
     }
     if (isLikelyBinary(buf)) {
@@ -112349,8 +112571,11 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
     return null;
   }
 }
-async function loadGithubSource(src, input2, cache, warnings) {
+async function loadGithubSource(src, input2, cache, warnings, remainingBudget = input2.config.max_docs) {
   if (!hasGlobMeta(src.path)) {
+    if (remainingBudget <= 0) {
+      return { docs: [], capHit: true };
+    }
     const single = await loadGithubFile(
       src.owner,
       src.repo,
@@ -112366,14 +112591,14 @@ async function loadGithubSource(src, input2, cache, warnings) {
       cache,
       warnings
     );
-    return single ? [single] : [];
+    return { docs: single ? [single] : [], capHit: false };
   }
   const ghClient = input2.githubOctokit !== void 0 ? input2.githubOctokit : input2.octokit;
   if (!ghClient?.rest?.git?.getTree) {
     warnings.push(
       `Cannot expand GitHub glob '${src.rawSpec}' without an authenticated GitHub client.`
     );
-    return [];
+    return { docs: [], capHit: false };
   }
   try {
     const treeRes = await ghClient.rest.git.getTree({
@@ -112389,8 +112614,12 @@ async function loadGithubSource(src, input2, cache, warnings) {
     }
     const matched = (treeRes.data.tree ?? []).filter((item) => item.type === "blob" && typeof item.path === "string").map((item) => normalizePath(item.path)).filter((p2) => matchesGlob(p2, src.path)).sort();
     const out2 = [];
+    let capHit = false;
     for (const p2 of matched) {
-      if (out2.length >= input2.config.max_docs) break;
+      if (out2.length >= remainingBudget) {
+        capHit = true;
+        break;
+      }
       const doc = await loadGithubFile(
         src.owner,
         src.repo,
@@ -112406,10 +112635,10 @@ async function loadGithubSource(src, input2, cache, warnings) {
       );
       if (doc) out2.push(doc);
     }
-    return out2;
+    return { docs: out2, capHit };
   } catch (err) {
     warnings.push(`Failed to expand GitHub glob '${src.rawSpec}': ${err.message}`);
-    return [];
+    return { docs: [], capHit: false };
   }
 }
 function deduplicateIds(docs) {
@@ -112535,14 +112764,10 @@ async function loadReferences(input2) {
       const doc = await loadRemoteUrl(src, input2, cache, warnings);
       if (doc) rawDocs.push(doc);
     } else if (src.kind === "github") {
-      const ghDocs = await loadGithubSource(src, input2, cache, warnings);
-      for (const d2 of ghDocs) {
-        if (rawDocs.length >= input2.config.max_docs) {
-          capHit = true;
-          break;
-        }
-        rawDocs.push(d2);
-      }
+      const remaining = Math.max(0, input2.config.max_docs - rawDocs.length);
+      const ghRes = await loadGithubSource(src, input2, cache, warnings, remaining);
+      rawDocs.push(...ghRes.docs);
+      if (ghRes.capHit) capHit = true;
     }
   }
   if (capHit) {
