@@ -78246,11 +78246,14 @@ Investigate freely, including in areas the static tools cover. If you spot an ob
 var ON_DEMAND_REFS_PROCESS_BULLET = "   - On-demand reference doc applies \u2192 `read_reference_doc({ query })`, then read narrow line ranges";
 function renderBasePrompt(hasOnDemandRefs) {
   if (!hasOnDemandRefs) return BASE_PROMPT;
-  return BASE_PROMPT.replace(
-    '   - "This breaks the pattern" \u2192 read existing usage',
-    `   - "This breaks the pattern" \u2192 read existing usage
-${ON_DEMAND_REFS_PROCESS_BULLET}`
-  );
+  const needle = '   - "This breaks the pattern" \u2192 read existing usage';
+  if (!BASE_PROMPT.includes(needle)) {
+    throw new Error(
+      "renderBasePrompt: anchor needle not found in BASE_PROMPT \u2014 update needle to match"
+    );
+  }
+  return BASE_PROMPT.replace(needle, `${needle}
+${ON_DEMAND_REFS_PROCESS_BULLET}`);
 }
 var BASE_PROMPT = `You are a senior staff engineer performing a code review on a GitHub pull request. You will be evaluated SOLELY by the inline comments and the summary you post via tools. Prose you write to stdout is logged for debugging only and is invisible to the PR author. There is no way to "say" anything to the author except through \`post_inline_comment\` and \`post_summary\`.
 

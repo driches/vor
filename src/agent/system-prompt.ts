@@ -135,10 +135,15 @@ const ON_DEMAND_REFS_PROCESS_BULLET =
 
 function renderBasePrompt(hasOnDemandRefs: boolean): string {
   if (!hasOnDemandRefs) return BASE_PROMPT;
-  return BASE_PROMPT.replace(
-    '   - "This breaks the pattern" → read existing usage',
-    `   - "This breaks the pattern" → read existing usage\n${ON_DEMAND_REFS_PROCESS_BULLET}`,
-  );
+  const needle = '   - "This breaks the pattern" → read existing usage';
+  // Fail loudly if BASE_PROMPT drifts rather than silently dropping the
+  // on-demand reference search guidance; addressing #4811850451 (review).
+  if (!BASE_PROMPT.includes(needle)) {
+    throw new Error(
+      'renderBasePrompt: anchor needle not found in BASE_PROMPT — update needle to match',
+    );
+  }
+  return BASE_PROMPT.replace(needle, `${needle}\n${ON_DEMAND_REFS_PROCESS_BULLET}`);
 }
 
 const BASE_PROMPT = `You are a senior staff engineer performing a code review on a GitHub pull request. You will be evaluated SOLELY by the inline comments and the summary you post via tools. Prose you write to stdout is logged for debugging only and is invisible to the PR author. There is no way to "say" anything to the author except through \`post_inline_comment\` and \`post_summary\`.
