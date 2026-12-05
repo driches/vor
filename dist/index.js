@@ -78604,7 +78604,8 @@ var DEFAULT_CONFIG = {
     cache: {
       enabled: true,
       ttl_seconds: 86400,
-      stale_on_error: true
+      stale_on_error: true,
+      max_bytes: 50 * 1024 * 1024
     },
     prompt_cache: {
       enabled: true,
@@ -78794,7 +78795,8 @@ var referencesSchema = external_exports.object({
     enabled: external_exports.boolean(),
     dir: external_exports.string().min(1).optional(),
     ttl_seconds: external_exports.number().int().nonnegative(),
-    stale_on_error: external_exports.boolean()
+    stale_on_error: external_exports.boolean(),
+    max_bytes: external_exports.number().int().min(1024).max(1e9)
   }).strict(),
   prompt_cache: external_exports.object({
     enabled: external_exports.boolean(),
@@ -94149,8 +94151,10 @@ var cacheMetaSchema = external_exports.object({
   content_sha256: external_exports.string().min(1),
   etag: external_exports.string().optional(),
   last_modified: external_exports.string().optional(),
+  resolved_url: external_exports.string().optional(),
   source_fingerprint: external_exports.string().optional(),
   fetched_at: external_exports.string().min(1),
+  last_accessed_at: external_exports.string().optional(),
   ttl_seconds: external_exports.number().int().nonnegative(),
   byte_length: external_exports.number().int().nonnegative(),
   headings: external_exports.array(external_exports.string())
@@ -94254,19 +94258,41 @@ function assertRegularOrMissingFile(filePath) {
     }
   }
 }
-function writeFileNoFollow(filePath, data) {
+function writeFileAtomicNoFollow(filePath, data) {
   assertRegularOrMissingFile(filePath);
   const noFollowFlag = import_node_fs11.constants.O_NOFOLLOW ?? 0;
+  const tmpPath = `${filePath}.${process.pid}.${(0, import_node_crypto8.randomBytes)(6).toString("hex")}.tmp`;
   const fd = (0, import_node_fs11.openSync)(
-    filePath,
-    import_node_fs11.constants.O_WRONLY | import_node_fs11.constants.O_CREAT | import_node_fs11.constants.O_TRUNC | noFollowFlag,
+    tmpPath,
+    import_node_fs11.constants.O_WRONLY | import_node_fs11.constants.O_CREAT | import_node_fs11.constants.O_EXCL | noFollowFlag,
     384
   );
   try {
-    (0, import_node_fs11.writeFileSync)(fd, data, "utf-8");
-  } finally {
-    (0, import_node_fs11.closeSync)(fd);
+    try {
+      (0, import_node_fs11.writeFileSync)(fd, data, "utf-8");
+    } finally {
+      (0, import_node_fs11.closeSync)(fd);
+    }
+    assertRegularOrMissingFile(filePath);
+    (0, import_node_fs11.renameSync)(tmpPath, filePath);
+  } catch (err) {
+    try {
+      (0, import_node_fs11.unlinkSync)(tmpPath);
+    } catch {
+    }
+    throw err;
   }
+}
+function safeRegularFileSize(filePath) {
+  try {
+    const st2 = (0, import_node_fs11.lstatSync)(filePath);
+    return !st2.isSymbolicLink() && st2.isFile() ? st2.size : 0;
+  } catch {
+    return 0;
+  }
+}
+function isValidSha256Hex(value) {
+  return /^[0-9a-f]{64}$/.test(value);
 }
 function readFileNoFollow(filePath) {
   const st2 = (0, import_node_fs11.lstatSync)(filePath);
@@ -94315,10 +94341,12 @@ function resolveReferenceCacheDir(configuredDir, workspaceDir) {
   return defaultCacheDir();
 }
 var DiskReferenceCache = class {
-  constructor(cacheDir) {
+  constructor(cacheDir, maxBytes) {
     this.cacheDir = cacheDir;
+    this.maxBytes = maxBytes;
   }
   cacheDir;
+  maxBytes;
   entryPaths(key) {
     const hash2 = sha256Hex(key);
     return {
@@ -94327,22 +94355,32 @@ var DiskReferenceCache = class {
       contentPath: (0, import_node_path25.join)(this.cacheDir, `${hash2}.content`)
     };
   }
+  get blobsDir() {
+    return (0, import_node_path25.join)(this.cacheDir, "blobs");
+  }
+  get auxDir() {
+    return (0, import_node_path25.join)(this.cacheDir, "aux");
+  }
+  blobPathForSha(sha) {
+    if (!isValidSha256Hex(sha)) {
+      throw new Error(`Invalid content SHA-256 hash '${sha}'`);
+    }
+    return (0, import_node_path25.join)(this.blobsDir, `${sha}.txt`);
+  }
   get(key, nowMs = Date.now(), ttlSecondsOverride) {
     if (!isSafeExistingCacheDir(this.cacheDir)) {
       return { status: "miss" };
     }
     const { metaPath, contentPath } = this.entryPaths(key);
     let metaRaw;
-    let content;
     try {
       metaRaw = readFileNoFollow(metaPath);
-      content = readFileNoFollow(contentPath);
     } catch (err) {
       const errno = err;
       if (errno.code !== "ENOENT") {
         const detail = errno.code ?? (err instanceof Error ? err.message : "unknown error");
         void logger.warn(
-          `Failed to read reference cache entry for '${key}' (${detail}); treating as miss.`
+          `Failed to read reference cache metadata for '${key}' (${detail}); treating as miss.`
         );
       }
       return { status: "miss" };
@@ -94360,24 +94398,91 @@ var DiskReferenceCache = class {
       return { status: "miss" };
     }
     const meta3 = valid.data;
+    let content = null;
+    if (isValidSha256Hex(meta3.content_sha256) && isSafeExistingCacheDir(this.blobsDir)) {
+      try {
+        content = readFileNoFollow(this.blobPathForSha(meta3.content_sha256));
+      } catch (err) {
+        const errno = err;
+        if (errno.code !== "ENOENT") {
+          const detail = errno.code ?? (err instanceof Error ? err.message : "unknown error");
+          void logger.warn(
+            `Failed to read reference cache blob for '${key}' (${detail}); treating as miss.`
+          );
+          return { status: "miss" };
+        }
+      }
+    }
+    if (content === null) {
+      try {
+        content = readFileNoFollow(contentPath);
+      } catch (err) {
+        const errno = err;
+        if (errno.code !== "ENOENT") {
+          const detail = errno.code ?? (err instanceof Error ? err.message : "unknown error");
+          void logger.warn(
+            `Failed to read reference cache entry for '${key}' (${detail}); treating as miss.`
+          );
+        }
+        return { status: "miss" };
+      }
+    }
     if (sha256Hex(content) !== meta3.content_sha256) {
       void logger.warn(`Reference cache checksum mismatch for '${key}'; treating as miss.`);
       return { status: "miss" };
     }
-    const fetchedMs = Date.parse(meta3.fetched_at);
+    let effectiveMeta = meta3;
+    const lastAccMs = meta3.last_accessed_at ? Date.parse(meta3.last_accessed_at) : Number.NaN;
+    if (!Number.isFinite(lastAccMs) || nowMs > lastAccMs) {
+      try {
+        const updated = {
+          ...meta3,
+          last_accessed_at: new Date(nowMs).toISOString()
+        };
+        writeFileAtomicNoFollow(metaPath, JSON.stringify(updated, null, 2) + "\n");
+        effectiveMeta = updated;
+      } catch {
+      }
+    }
+    const fetchedMs = Date.parse(effectiveMeta.fetched_at);
     const ageMs = nowMs - fetchedMs;
-    const effectiveTtlSeconds = ttlSecondsOverride ?? meta3.ttl_seconds;
+    const effectiveTtlSeconds = ttlSecondsOverride ?? effectiveMeta.ttl_seconds;
     const fresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs < effectiveTtlSeconds * 1e3;
-    return fresh ? { status: "hit", meta: meta3, content } : { status: "stale", meta: meta3, content };
+    return fresh ? { status: "hit", meta: effectiveMeta, content } : { status: "stale", meta: effectiveMeta, content };
   }
   set(key, meta3, content) {
     try {
       ensureSafeWritableCacheDir(this.cacheDir);
+      ensureSafeWritableCacheDir(this.blobsDir);
       const { metaPath, contentPath } = this.entryPaths(key);
-      assertRegularOrMissingFile(contentPath);
       assertRegularOrMissingFile(metaPath);
-      writeFileNoFollow(contentPath, content);
-      writeFileNoFollow(metaPath, JSON.stringify(meta3, null, 2) + "\n");
+      assertRegularOrMissingFile(contentPath);
+      const contentSha = isValidSha256Hex(meta3.content_sha256) ? meta3.content_sha256 : sha256Hex(content);
+      const bPath = this.blobPathForSha(contentSha);
+      assertRegularOrMissingFile(bPath);
+      let needBlobWrite = true;
+      try {
+        const existing = readFileNoFollow(bPath);
+        if (sha256Hex(existing) === contentSha) {
+          needBlobWrite = false;
+        }
+      } catch (err) {
+        if (err.code !== "ENOENT") {
+          throw err;
+        }
+      }
+      if (needBlobWrite) {
+        writeFileAtomicNoFollow(bPath, content);
+      }
+      const fullMeta = {
+        ...meta3,
+        content_sha256: contentSha,
+        last_accessed_at: meta3.last_accessed_at ?? meta3.fetched_at
+      };
+      writeFileAtomicNoFollow(metaPath, JSON.stringify(fullMeta, null, 2) + "\n");
+      if (this.maxBytes !== void 0 && this.maxBytes > 0) {
+        this.evictToBudget(this.maxBytes, key);
+      }
       return true;
     } catch (err) {
       void logger.warn(
@@ -94396,11 +94501,142 @@ var DiskReferenceCache = class {
         ...parsed.data,
         ...updates
       };
-      writeFileNoFollow(metaPath, JSON.stringify(merged, null, 2) + "\n");
+      writeFileAtomicNoFollow(metaPath, JSON.stringify(merged, null, 2) + "\n");
       return merged;
     } catch {
       return null;
     }
+  }
+  getAuxJson(key, nowMs, ttlSeconds) {
+    if (!isSafeExistingCacheDir(this.cacheDir) || !isSafeExistingCacheDir(this.auxDir)) {
+      return null;
+    }
+    const filePath = (0, import_node_path25.join)(this.auxDir, `${sha256Hex(key)}.json`);
+    try {
+      const parsed = JSON.parse(readFileNoFollow(filePath));
+      if (typeof parsed.stored_at_ms !== "number") return null;
+      const ageMs = nowMs - parsed.stored_at_ms;
+      if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= ttlSeconds * 1e3) {
+        return null;
+      }
+      return parsed.value ?? null;
+    } catch {
+      return null;
+    }
+  }
+  setAuxJson(key, value, nowMs) {
+    try {
+      ensureSafeWritableCacheDir(this.cacheDir);
+      ensureSafeWritableCacheDir(this.auxDir);
+      const filePath = (0, import_node_path25.join)(this.auxDir, `${sha256Hex(key)}.json`);
+      writeFileAtomicNoFollow(filePath, JSON.stringify({ stored_at_ms: nowMs, value }));
+    } catch {
+    }
+  }
+  evictToBudget(maxBytes, protectedKey) {
+    let files;
+    try {
+      files = (0, import_node_fs11.readdirSync)(this.cacheDir);
+    } catch {
+      return;
+    }
+    const entries = [];
+    const blobRefCounts = /* @__PURE__ */ new Map();
+    const blobSizes = /* @__PURE__ */ new Map();
+    let totalBytes = 0;
+    for (const file2 of files) {
+      if (!file2.endsWith(".meta.json")) continue;
+      const hash2 = file2.slice(0, -".meta.json".length);
+      const metaPath = (0, import_node_path25.join)(this.cacheDir, file2);
+      const contentPath = (0, import_node_path25.join)(this.cacheDir, `${hash2}.content`);
+      try {
+        const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (!parsed.success) continue;
+        const meta3 = parsed.data;
+        const metaSize = safeRegularFileSize(metaPath);
+        const legacySize = safeRegularFileSize(contentPath);
+        totalBytes += metaSize + legacySize;
+        const sha = meta3.content_sha256;
+        blobRefCounts.set(sha, (blobRefCounts.get(sha) ?? 0) + 1);
+        if (!blobSizes.has(sha) && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
+          const bSize = safeRegularFileSize(this.blobPathForSha(sha));
+          blobSizes.set(sha, bSize);
+          totalBytes += bSize;
+        }
+        const accessMs = Date.parse(meta3.last_accessed_at ?? meta3.fetched_at);
+        entries.push({
+          hash: hash2,
+          metaPath,
+          contentPath,
+          meta: meta3,
+          metaSize,
+          legacySize,
+          accessMs: Number.isFinite(accessMs) ? accessMs : 0
+        });
+      } catch {
+      }
+    }
+    if (totalBytes > maxBytes) {
+      const evictable = entries.filter((e2) => e2.meta.key !== protectedKey).sort((a2, b2) => a2.accessMs - b2.accessMs);
+      for (const e2 of evictable) {
+        if (totalBytes <= maxBytes) break;
+        try {
+          (0, import_node_fs11.unlinkSync)(e2.metaPath);
+          totalBytes -= e2.metaSize;
+        } catch {
+        }
+        if (e2.legacySize > 0) {
+          try {
+            (0, import_node_fs11.unlinkSync)(e2.contentPath);
+            totalBytes -= e2.legacySize;
+          } catch {
+          }
+        }
+        const sha = e2.meta.content_sha256;
+        const nextRefs = (blobRefCounts.get(sha) ?? 1) - 1;
+        blobRefCounts.set(sha, nextRefs);
+        if (nextRefs <= 0 && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
+          const bSize = blobSizes.get(sha) ?? 0;
+          try {
+            (0, import_node_fs11.unlinkSync)(this.blobPathForSha(sha));
+            totalBytes -= bSize;
+          } catch {
+          }
+        }
+      }
+    }
+    this.sweepUnreferencedBlobs(
+      new Set(
+        entries.map((e2) => e2.meta.content_sha256).filter((sha) => (blobRefCounts.get(sha) ?? 0) > 0)
+      )
+    );
+  }
+  sweepUnreferencedBlobs(referencedShas) {
+    let removed = 0;
+    let freedBytes = 0;
+    if (!isSafeExistingCacheDir(this.blobsDir)) {
+      return { removed, freedBytes };
+    }
+    let blobFiles;
+    try {
+      blobFiles = (0, import_node_fs11.readdirSync)(this.blobsDir);
+    } catch {
+      return { removed, freedBytes };
+    }
+    for (const file2 of blobFiles) {
+      if (!file2.endsWith(".txt")) continue;
+      const sha = file2.slice(0, -".txt".length);
+      if (referencedShas.has(sha)) continue;
+      const fullPath = (0, import_node_path25.join)(this.blobsDir, file2);
+      const sz = safeRegularFileSize(fullPath);
+      try {
+        (0, import_node_fs11.unlinkSync)(fullPath);
+        removed += 1;
+        freedBytes += sz;
+      } catch {
+      }
+    }
+    return { removed, freedBytes };
   }
   list() {
     if (!isSafeExistingCacheDir(this.cacheDir)) return [];
@@ -94423,6 +94659,142 @@ var DiskReferenceCache = class {
     }
     return entries.sort((a2, b2) => a2.source_id.localeCompare(b2.source_id));
   }
+  totalSizeBytes() {
+    if (!isSafeExistingCacheDir(this.cacheDir)) return 0;
+    let total = 0;
+    try {
+      for (const file2 of (0, import_node_fs11.readdirSync)(this.cacheDir)) {
+        total += safeRegularFileSize((0, import_node_path25.join)(this.cacheDir, file2));
+      }
+    } catch {
+      return 0;
+    }
+    for (const subDir of [this.blobsDir, this.auxDir]) {
+      if (!isSafeExistingCacheDir(subDir)) continue;
+      try {
+        for (const file2 of (0, import_node_fs11.readdirSync)(subDir)) {
+          total += safeRegularFileSize((0, import_node_path25.join)(subDir, file2));
+        }
+      } catch {
+      }
+    }
+    return total;
+  }
+  prune(opts = {}) {
+    if (!isSafeExistingCacheDir(this.cacheDir)) {
+      return { removed_entries: 0, removed_blobs: 0, freed_bytes: 0, removed_ids: [] };
+    }
+    let files;
+    try {
+      files = (0, import_node_fs11.readdirSync)(this.cacheDir);
+    } catch {
+      return { removed_entries: 0, removed_blobs: 0, freed_bytes: 0, removed_ids: [] };
+    }
+    const nowMs = opts.nowMs ?? Date.now();
+    const pruneStale = opts.stale ?? (opts.activeKeys === void 0 && opts.isActive === void 0 && opts.maxAgeSeconds === void 0);
+    const survivingShas = /* @__PURE__ */ new Set();
+    const metaHashes = /* @__PURE__ */ new Set();
+    let removedEntries = 0;
+    let removedBlobs = 0;
+    let freedBytes = 0;
+    const removedIds = [];
+    for (const file2 of files) {
+      if (file2.endsWith(".tmp")) {
+        const fullTmp = (0, import_node_path25.join)(this.cacheDir, file2);
+        try {
+          const st2 = (0, import_node_fs11.lstatSync)(fullTmp);
+          if (!st2.isSymbolicLink() && st2.isFile() && nowMs - st2.mtimeMs >= 6e4) {
+            if (!opts.dryRun) (0, import_node_fs11.unlinkSync)(fullTmp);
+            freedBytes += st2.size;
+          }
+        } catch {
+        }
+        continue;
+      }
+      if (!file2.endsWith(".meta.json")) continue;
+      const hash2 = file2.slice(0, -".meta.json".length);
+      metaHashes.add(hash2);
+      const metaPath = (0, import_node_path25.join)(this.cacheDir, file2);
+      const contentPath = (0, import_node_path25.join)(this.cacheDir, `${hash2}.content`);
+      try {
+        const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (!parsed.success) continue;
+        const meta3 = parsed.data;
+        const fetchedMs = Date.parse(meta3.fetched_at);
+        const ageMs = nowMs - fetchedMs;
+        const isFresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs < meta3.ttl_seconds * 1e3;
+        const overMaxAge = opts.maxAgeSeconds !== void 0 && (!Number.isFinite(ageMs) || ageMs >= opts.maxAgeSeconds * 1e3);
+        const isOrphan = opts.activeKeys !== void 0 && !opts.activeKeys.has(meta3.key) || opts.isActive !== void 0 && !opts.isActive(meta3);
+        const shouldRemove = pruneStale && !isFresh || overMaxAge || isOrphan;
+        if (!shouldRemove) {
+          survivingShas.add(meta3.content_sha256);
+          continue;
+        }
+        removedEntries += 1;
+        removedIds.push(meta3.source_id);
+        freedBytes += safeRegularFileSize(metaPath) + safeRegularFileSize(contentPath);
+        if (!opts.dryRun) {
+          (0, import_node_fs11.unlinkSync)(metaPath);
+          try {
+            (0, import_node_fs11.unlinkSync)(contentPath);
+          } catch {
+          }
+        }
+      } catch {
+      }
+    }
+    for (const file2 of files) {
+      if (!file2.endsWith(".content")) continue;
+      const hash2 = file2.slice(0, -".content".length);
+      if (metaHashes.has(hash2)) continue;
+      const contentPath = (0, import_node_path25.join)(this.cacheDir, file2);
+      freedBytes += safeRegularFileSize(contentPath);
+      removedBlobs += 1;
+      if (!opts.dryRun) {
+        try {
+          (0, import_node_fs11.unlinkSync)(contentPath);
+        } catch {
+        }
+      }
+    }
+    if (isSafeExistingCacheDir(this.blobsDir)) {
+      try {
+        for (const file2 of (0, import_node_fs11.readdirSync)(this.blobsDir)) {
+          if (file2.endsWith(".tmp")) {
+            const fullTmp = (0, import_node_path25.join)(this.blobsDir, file2);
+            try {
+              const st2 = (0, import_node_fs11.lstatSync)(fullTmp);
+              if (!st2.isSymbolicLink() && st2.isFile() && nowMs - st2.mtimeMs >= 6e4) {
+                if (!opts.dryRun) (0, import_node_fs11.unlinkSync)(fullTmp);
+                freedBytes += st2.size;
+              }
+            } catch {
+            }
+            continue;
+          }
+          if (!file2.endsWith(".txt")) continue;
+          const sha = file2.slice(0, -".txt".length);
+          if (survivingShas.has(sha)) continue;
+          const fullBlob = (0, import_node_path25.join)(this.blobsDir, file2);
+          freedBytes += safeRegularFileSize(fullBlob);
+          removedBlobs += 1;
+          if (!opts.dryRun) {
+            try {
+              (0, import_node_fs11.unlinkSync)(fullBlob);
+            } catch {
+            }
+          }
+        }
+      } catch {
+      }
+    }
+    return {
+      removed_entries: removedEntries,
+      removed_blobs: removedBlobs,
+      freed_bytes: freedBytes,
+      removed_ids: removedIds
+    };
+  }
   clear(idOrKey) {
     if (!isSafeExistingCacheDir(this.cacheDir)) return 0;
     let files;
@@ -94432,24 +94804,33 @@ var DiskReferenceCache = class {
       return 0;
     }
     let removed = 0;
+    const survivingShas = /* @__PURE__ */ new Set();
     for (const file2 of files) {
       if (!file2.endsWith(".meta.json")) continue;
       const hash2 = file2.slice(0, -".meta.json".length);
       const metaPath = (0, import_node_path25.join)(this.cacheDir, file2);
       const contentPath = (0, import_node_path25.join)(this.cacheDir, `${hash2}.content`);
       let shouldDelete = false;
-      if (idOrKey === void 0 || hash2 === idOrKey) {
-        shouldDelete = true;
-      } else {
-        try {
-          const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
-          if (parsed.success && (parsed.data.source_id === idOrKey || parsed.data.key === idOrKey)) {
+      let parsedSha;
+      try {
+        const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (parsed.success) {
+          parsedSha = parsed.data.content_sha256;
+          if (idOrKey === void 0 || hash2 === idOrKey || parsed.data.source_id === idOrKey || parsed.data.key === idOrKey) {
             shouldDelete = true;
           }
-        } catch {
+        } else if (idOrKey === void 0 || hash2 === idOrKey) {
+          shouldDelete = true;
+        }
+      } catch {
+        if (idOrKey === void 0 || hash2 === idOrKey) {
+          shouldDelete = true;
         }
       }
-      if (!shouldDelete) continue;
+      if (!shouldDelete) {
+        if (parsedSha) survivingShas.add(parsedSha);
+        continue;
+      }
       try {
         (0, import_node_fs11.unlinkSync)(metaPath);
         try {
@@ -94472,11 +94853,25 @@ var DiskReferenceCache = class {
         }
       }
     }
+    if (idOrKey === void 0 && isSafeExistingCacheDir(this.auxDir)) {
+      try {
+        for (const file2 of (0, import_node_fs11.readdirSync)(this.auxDir)) {
+          if (!file2.endsWith(".json")) continue;
+          try {
+            (0, import_node_fs11.unlinkSync)((0, import_node_path25.join)(this.auxDir, file2));
+          } catch {
+          }
+        }
+      } catch {
+      }
+    }
+    this.sweepUnreferencedBlobs(idOrKey === void 0 ? /* @__PURE__ */ new Set() : survivingShas);
     return removed;
   }
 };
 
 // src/references/loader.ts
+var DEFAULT_FETCH_CONCURRENCY = 6;
 var FETCH_TIMEOUT_MS = 15e3;
 var MAX_REDIRECTS = 5;
 var REDIRECT_STATUSES = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
@@ -94749,32 +95144,106 @@ function enumerateWorkspaceFiles(workspaceDir) {
     return files;
   }
 }
-async function listRepoGlobFiles(pattern, input2, warnings) {
-  if (input2.octokit?.rest?.git?.getTree && input2.owner && input2.repo && input2.ref) {
+async function mapWithConcurrency(items, concurrency, fn) {
+  if (items.length === 0) return [];
+  const limit2 = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  async function worker() {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  }
+  await Promise.all(Array.from({ length: limit2 }, () => worker()));
+  return results;
+}
+async function collectWithConcurrency(items, remainingBudget, concurrency, loadOne) {
+  const docs = [];
+  let idx = 0;
+  while (idx < items.length) {
+    const left = remainingBudget - docs.length;
+    if (left <= 0) {
+      return { docs, capHit: true };
+    }
+    const slice = items.slice(idx, idx + left);
+    idx += slice.length;
+    const loaded = await mapWithConcurrency(slice, concurrency, loadOne);
+    for (const doc of loaded) {
+      if (doc) docs.push(doc);
+    }
+  }
+  return { docs, capHit: false };
+}
+async function getRepoTreeMap(octokit, owner, repo, ref, warnings, treeCache, warnContext, opts) {
+  if (!octokit?.rest?.git?.getTree || !owner || !repo || !ref) return null;
+  const memoKey = `${owner}/${repo}@${ref}`;
+  const existing = treeCache.get(memoKey);
+  if (existing) return existing;
+  const promise2 = (async () => {
+    const useDiskAux = opts?.diskCache != null && !opts.forceRefresh && opts.nowMs !== void 0 && opts.ttlSeconds !== void 0 && ref !== "HEAD" && ref !== "WORKTREE";
+    const auxKey = `tree:${owner}/${repo}@${ref}`;
+    if (useDiskAux) {
+      const cachedEntries = opts.diskCache.getAuxJson(
+        auxKey,
+        opts.nowMs,
+        opts.ttlSeconds
+      );
+      if (cachedEntries) {
+        return new Map(cachedEntries);
+      }
+    }
     try {
-      const r2 = await input2.octokit.rest.git.getTree({
-        owner: input2.owner,
-        repo: input2.repo,
-        tree_sha: input2.ref,
+      const r2 = await octokit.rest.git.getTree({
+        owner,
+        repo,
+        tree_sha: ref,
         recursive: "1"
       });
       if (r2.data.truncated) {
         warnings.push(
-          `GitHub tree for '${pattern}' at ${input2.ref} was truncated (repo too large); glob may miss files.`
+          `GitHub tree for '${warnContext}' at ${ref} was truncated (repo too large); glob may miss files.`
         );
       }
-      const paths = (r2.data.tree ?? []).filter((item) => item.type === "blob" && typeof item.path === "string").map((item) => normalizePath(item.path)).filter((p2) => matchesGlob(p2, pattern)).sort();
-      return paths;
+      const map2 = /* @__PURE__ */ new Map();
+      for (const item of r2.data.tree ?? []) {
+        if (item.type === "blob" && typeof item.path === "string") {
+          map2.set(normalizePath(item.path), typeof item.sha === "string" ? item.sha : "");
+        }
+      }
+      if (useDiskAux && !r2.data.truncated) {
+        opts.diskCache.setAuxJson(auxKey, [...map2.entries()], opts.nowMs);
+      }
+      return map2;
     } catch (err) {
       warnings.push(
-        `Failed to list repo glob '${pattern}' via Git Tree API: ${err.message}`
+        `Failed to list repo glob '${warnContext}' via Git Tree API: ${err.message}`
       );
+      return null;
+    }
+  })();
+  treeCache.set(memoKey, promise2);
+  return promise2;
+}
+async function listRepoGlobFiles(pattern, input2, warnings, treeCache) {
+  if (input2.octokit?.rest?.git?.getTree && input2.owner && input2.repo && input2.ref) {
+    const treeMap = await getRepoTreeMap(
+      input2.octokit,
+      input2.owner,
+      input2.repo,
+      input2.ref,
+      warnings,
+      treeCache,
+      pattern
+    );
+    if (treeMap) {
+      return [...treeMap.entries()].filter(([p2]) => matchesGlob(p2, pattern)).sort(([a2], [b2]) => a2 < b2 ? -1 : a2 > b2 ? 1 : 0).map(([path28, sha]) => sha ? { path: path28, blobSha: sha } : { path: path28 });
     }
   }
   if (input2.workspaceDir && (0, import_node_fs12.existsSync)(input2.workspaceDir)) {
     const files = enumerateWorkspaceFiles(input2.workspaceDir);
     const matched = files.filter((f2) => matchesGlob(f2, pattern)).sort();
-    if (matched.length > 0) return matched;
+    if (matched.length > 0) return matched.map((path28) => ({ path: path28 }));
   }
   return [];
 }
@@ -94807,6 +95276,7 @@ function writeNormalizedCacheEntry(cache, cacheKey, normalized, meta3, warnings)
       ...meta3.etag ? { etag: meta3.etag } : {},
       ...meta3.lastModified ? { last_modified: meta3.lastModified } : {},
       ...meta3.sourceFingerprint ? { source_fingerprint: meta3.sourceFingerprint } : {},
+      ...meta3.resolvedUrl ? { resolved_url: meta3.resolvedUrl } : {},
       fetched_at: new Date(meta3.nowMs).toISOString(),
       ttl_seconds: meta3.ttlSeconds,
       byte_length: Buffer.byteLength(normalized, "utf-8"),
@@ -94865,7 +95335,7 @@ function canonicalWorkspaceId(workspaceDir) {
   }
   return sha256Hex(canonical).slice(0, 32);
 }
-async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings) {
+async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCache, prefetchedBlobSha) {
   const baseDir = input2.workspaceDir ?? process.cwd();
   if (!isSafeRelativePath(baseDir, repoPath)) {
     warnings.push(`Reference path '${repoPath}' escapes workspace root; skipping.`);
@@ -94875,8 +95345,22 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings) {
   const hasRemoteRef = Boolean(input2.fileReader && input2.owner && input2.repo && input2.ref);
   const isLocalRepo = input2.owner === "local" && input2.repo === "local";
   const isMutableRef = input2.ref === "WORKTREE" || isLocalRepo && input2.ref === "HEAD";
+  let knownBlobSha = prefetchedBlobSha;
+  if (knownBlobSha === void 0 && hasRemoteRef && !isLocalRepo && !isMutableRef && input2.octokit?.rest?.git?.getTree) {
+    const treeMap = await getRepoTreeMap(
+      input2.octokit,
+      input2.owner,
+      input2.repo,
+      input2.ref,
+      warnings,
+      treeCache,
+      normPath
+    );
+    const shaFromTree = treeMap?.get(normPath);
+    if (shaFromTree) knownBlobSha = shaFromTree;
+  }
   const repoSlug = `${input2.owner ?? "local"}/${input2.repo ?? "local"}`;
-  const cacheKey = hasRemoteRef && !isMutableRef && !isLocalRepo ? `repo:${repoSlug}:${normPath}@${input2.ref}` : hasRemoteRef && !isMutableRef && isLocalRepo ? `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}@${input2.ref}` : `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}`;
+  const cacheKey = hasRemoteRef && !isMutableRef && !isLocalRepo ? knownBlobSha ? `repo:${repoSlug}:${normPath}:blob:${knownBlobSha}` : `repo:${repoSlug}:${normPath}@${input2.ref}` : hasRemoteRef && !isMutableRef && isLocalRepo ? `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}@${input2.ref}` : `repo:${repoSlug}:ws:${canonicalWorkspaceId(baseDir)}:${normPath}`;
   const nowMs = input2.nowMs ?? Date.now();
   const ttl = metaOpts.ttl_seconds ?? input2.config.cache.ttl_seconds;
   const docId = metaOpts.id ?? normPath;
@@ -94920,11 +95404,15 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings) {
   if (hasRemoteRef) {
     if (cache && !input2.forceRefresh) {
       const cached2 = cache.get(cacheKey, nowMs, ttl);
-      if (cached2.status === "hit") {
+      if (cached2.status === "hit" || Boolean(knownBlobSha) && cached2.status === "stale") {
         const fp = cached2.meta.source_fingerprint ?? "";
-        const refMatch = !isMutableRef && fp.startsWith(`ref:${input2.ref}:`);
-        const diskMatch = Boolean(diskFingerprint) && fp.startsWith("disk:") && fp === diskFingerprint;
-        if (refMatch || diskMatch) {
+        const blobMatch = Boolean(knownBlobSha) && fp === `blob:${knownBlobSha}`;
+        const refMatch = cached2.status === "hit" && !isMutableRef && fp.startsWith(`ref:${input2.ref}:`);
+        const diskMatch = cached2.status === "hit" && Boolean(diskFingerprint) && fp.startsWith("disk:") && fp === diskFingerprint;
+        if (blobMatch || refMatch || diskMatch) {
+          if (blobMatch && cached2.status === "stale") {
+            cache.touch(cacheKey, { fetched_at: new Date(nowMs).toISOString(), ttl_seconds: ttl });
+          }
           return buildRepoCacheHit(cached2, docId, normPath, metaOpts, input2.config.max_doc_bytes);
         }
       }
@@ -94955,7 +95443,7 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings) {
         return null;
       }
       const remoteSha = sha256Hex(remoteText);
-      const fingerprint2 = isMutableRef && diskFingerprint && diskTextSha === remoteSha ? diskFingerprint : `ref:${input2.ref}:${remoteSha}`;
+      const fingerprint2 = isMutableRef && diskFingerprint && diskTextSha === remoteSha ? diskFingerprint : knownBlobSha ? `blob:${knownBlobSha}` : `ref:${input2.ref}:${remoteSha}`;
       const normalized2 = normalizeDocumentText(remoteText);
       const persisted2 = cache ? writeNormalizedCacheEntry(
         cache,
@@ -95222,13 +95710,13 @@ function pinnedNodeFetch(url2, addresses, headers, signal, maxDecompressedBytes 
     req.end();
   });
 }
-async function fetchWithValidatedRedirects(transport, initialUrl, baseHeaders, conditionalHeaders, signal) {
+async function fetchWithValidatedRedirects(transport, initialUrl, baseHeaders, conditionalHeaders, expectedConditionalOrigin, signal) {
   let currentUrl = initialUrl;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-    const sameOrigin = currentUrl.origin === initialUrl.origin;
+    const sendConditional = currentUrl.origin === expectedConditionalOrigin;
     const reqHeaders = {
       ...baseHeaders,
-      ...sameOrigin ? conditionalHeaders : {}
+      ...sendConditional ? conditionalHeaders : {}
     };
     let res;
     if (transport.fetchImpl === void 0) {
@@ -95264,7 +95752,7 @@ async function fetchWithValidatedRedirects(transport, initialUrl, baseHeaders, c
       currentUrl = nextUrl;
       continue;
     }
-    return res;
+    return { res, finalUrl: currentUrl };
   }
   throw new Error(`Exceeded maximum redirect limit (${MAX_REDIRECTS})`);
 }
@@ -95314,7 +95802,14 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       if (staleMeta.last_modified)
         conditionalHeaders["If-Modified-Since"] = staleMeta.last_modified;
     }
-    const res = await fetchWithValidatedRedirects(
+    let expectedConditionalOrigin = url2.origin;
+    if (staleMeta?.resolved_url) {
+      try {
+        expectedConditionalOrigin = new URL(staleMeta.resolved_url).origin;
+      } catch {
+      }
+    }
+    const { res, finalUrl } = await fetchWithValidatedRedirects(
       {
         ...input2.fetchImpl ? { fetchImpl: input2.fetchImpl } : {},
         ...input2.lookupImpl ? { lookupImpl: input2.lookupImpl } : {}
@@ -95322,6 +95817,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       url2,
       baseHeaders,
       conditionalHeaders,
+      expectedConditionalOrigin,
       controller.signal
     );
     if (res.status === 304 && staleMeta && staleContent !== void 0) {
@@ -95331,6 +95827,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       cache?.touch(cacheKey, {
         fetched_at: new Date(nowMs).toISOString(),
         ttl_seconds: ttl,
+        resolved_url: finalUrl.toString(),
         ...nextEtag !== void 0 ? { etag: nextEtag } : {},
         ...nextLastMod !== void 0 ? { last_modified: nextLastMod } : {}
       });
@@ -95371,6 +95868,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
           kind: "url",
           nowMs,
           ttlSeconds: ttl,
+          resolvedUrl: finalUrl.toString(),
           ...etag ? { etag } : {},
           ...lastModified ? { lastModified } : {}
         },
@@ -95407,7 +95905,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
     clearTimeout(timer);
   }
 }
-async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cache, warnings) {
+async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cache, warnings, knownBlobSha) {
   const normPath = normalizePath(filePath);
   const sourceLabel = `github:${owner}/${repo}/${normPath}@${ref}`;
   const docId = metaOpts.id ?? `github:${owner}/${repo}/${normPath}`;
@@ -95418,7 +95916,11 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
   let staleContent;
   if (cache) {
     const lookup = cache.get(cacheKey, nowMs, ttl);
-    if (lookup.status === "hit" && !input2.forceRefresh) {
+    const blobUnchanged = Boolean(knownBlobSha) && (lookup.status === "hit" || lookup.status === "stale") && lookup.meta.source_fingerprint === knownBlobSha;
+    if ((lookup.status === "hit" || blobUnchanged) && !input2.forceRefresh) {
+      if (lookup.status === "stale") {
+        cache.touch(cacheKey, { fetched_at: new Date(nowMs).toISOString(), ttl_seconds: ttl });
+      }
       return materializeNormalizedDoc(lookup.content, {
         id: docId,
         explicitTitle: metaOpts.title ?? lookup.meta.title,
@@ -95558,11 +96060,15 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
     return null;
   }
 }
-async function loadGithubSource(src, input2, cache, warnings, remainingBudget = input2.config.max_docs) {
+async function loadGithubSource(src, input2, cache, warnings, treeCache, remainingBudget = input2.config.max_docs) {
+  const ghClient = input2.githubOctokit !== void 0 ? input2.githubOctokit : input2.octokit;
+  const memoTreePromise = treeCache.get(`${src.owner}/${src.repo}@${src.ref}`);
   if (!hasGlobMeta(src.path)) {
     if (remainingBudget <= 0) {
       return { docs: [], capHit: true };
     }
+    const existingTree = memoTreePromise ? await memoTreePromise : null;
+    const blobSha = existingTree?.get(normalizePath(src.path)) || void 0;
     const single = await loadGithubFile(
       src.owner,
       src.repo,
@@ -95576,57 +96082,57 @@ async function loadGithubSource(src, input2, cache, warnings, remainingBudget = 
       },
       input2,
       cache,
-      warnings
+      warnings,
+      blobSha
     );
     return { docs: single ? [single] : [], capHit: false };
   }
-  const ghClient = input2.githubOctokit !== void 0 ? input2.githubOctokit : input2.octokit;
   if (!ghClient?.rest?.git?.getTree) {
     warnings.push(
       `Cannot expand GitHub glob '${src.rawSpec}' without an authenticated GitHub client.`
     );
     return { docs: [], capHit: false };
   }
-  try {
-    const treeRes = await ghClient.rest.git.getTree({
-      owner: src.owner,
-      repo: src.repo,
-      tree_sha: src.ref,
-      recursive: "1"
-    });
-    if (treeRes.data.truncated) {
-      warnings.push(
-        `GitHub tree for '${src.rawSpec}' was truncated (repo too large); glob may miss files.`
-      );
+  const nowMs = input2.nowMs ?? Date.now();
+  const ttl = src.ttl_seconds ?? input2.config.cache.ttl_seconds;
+  const treeMap = await getRepoTreeMap(
+    ghClient,
+    src.owner,
+    src.repo,
+    src.ref,
+    warnings,
+    treeCache,
+    src.rawSpec,
+    {
+      diskCache: cache,
+      nowMs,
+      ttlSeconds: ttl,
+      ...input2.forceRefresh !== void 0 ? { forceRefresh: input2.forceRefresh } : {}
     }
-    const matched = (treeRes.data.tree ?? []).filter((item) => item.type === "blob" && typeof item.path === "string").map((item) => normalizePath(item.path)).filter((p2) => matchesGlob(p2, src.path)).sort();
-    const out = [];
-    let capHit = false;
-    for (const p2 of matched) {
-      if (out.length >= remainingBudget) {
-        capHit = true;
-        break;
-      }
-      const doc = await loadGithubFile(
-        src.owner,
-        src.repo,
-        p2,
-        src.ref,
-        {
-          mode: src.mode,
-          ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
-        },
-        input2,
-        cache,
-        warnings
-      );
-      if (doc) out.push(doc);
-    }
-    return { docs: out, capHit };
-  } catch (err) {
-    warnings.push(`Failed to expand GitHub glob '${src.rawSpec}': ${err.message}`);
+  );
+  if (!treeMap) {
     return { docs: [], capHit: false };
   }
+  const matched = [...treeMap.entries()].filter(([p2]) => matchesGlob(p2, src.path)).sort(([a2], [b2]) => a2 < b2 ? -1 : a2 > b2 ? 1 : 0).map(([path28, sha]) => sha ? { path: path28, blobSha: sha } : { path: path28 });
+  return collectWithConcurrency(
+    matched,
+    remainingBudget,
+    DEFAULT_FETCH_CONCURRENCY,
+    (item) => loadGithubFile(
+      src.owner,
+      src.repo,
+      item.path,
+      src.ref,
+      {
+        mode: src.mode,
+        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
+      },
+      input2,
+      cache,
+      warnings,
+      item.blobSha
+    )
+  );
 }
 function deduplicateIds(docs) {
   const reserved = new Set(docs.map((doc) => doc.id));
@@ -95685,9 +96191,34 @@ function allocatePlacements(rawDocs, maxInlineBytes, warnings) {
     cache_status: d2.cache_status
   }));
 }
+function isGlobSource(src) {
+  return src.kind === "repo-glob" || src.kind === "github" && hasGlobMeta(src.path);
+}
+async function loadSingleNormalizedSource(src, input2, cache, warnings, treeCache) {
+  if (src.kind === "repo-file") {
+    return loadRepoFile(
+      src.path,
+      {
+        ...src.id !== void 0 ? { id: src.id } : {},
+        ...src.title !== void 0 ? { title: src.title } : {},
+        mode: src.mode,
+        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
+      },
+      input2,
+      cache,
+      warnings,
+      treeCache
+    );
+  }
+  if (src.kind === "url") {
+    return loadRemoteUrl(src, input2, cache, warnings);
+  }
+  const ghRes = await loadGithubSource(src, input2, cache, warnings, treeCache, 1);
+  return ghRes.docs[0] ?? null;
+}
 async function loadReferences(input2) {
   const cacheDir = resolveReferenceCacheDir(input2.config.cache.dir, input2.workspaceDir);
-  const cache = input2.config.cache.enabled ? new DiskReferenceCache(cacheDir) : null;
+  const cache = input2.config.cache.enabled ? new DiskReferenceCache(cacheDir, input2.config.cache.max_bytes) : null;
   const warnings = [];
   const rawDocs = [];
   if (!input2.config.enabled || input2.config.sources.length === 0) {
@@ -95703,58 +96234,78 @@ async function loadReferences(input2) {
       warnings: []
     };
   }
-  let capHit = false;
+  const normalizedSources = [];
   for (const entry of input2.config.sources) {
+    const src = normalizeSourceInput(entry, warnings);
+    if (src) normalizedSources.push(src);
+  }
+  const treeCache = /* @__PURE__ */ new Map();
+  let capHit = false;
+  let i2 = 0;
+  while (i2 < normalizedSources.length) {
     if (rawDocs.length >= input2.config.max_docs) {
       capHit = true;
       break;
     }
-    const src = normalizeSourceInput(entry, warnings);
-    if (!src) continue;
-    if (src.kind === "repo-file") {
-      const doc = await loadRepoFile(
-        src.path,
-        {
-          ...src.id !== void 0 ? { id: src.id } : {},
-          ...src.title !== void 0 ? { title: src.title } : {},
-          mode: src.mode,
-          ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
-        },
-        input2,
-        cache,
-        warnings
+    const src = normalizedSources[i2];
+    if (!isGlobSource(src)) {
+      const batch = [];
+      while (i2 < normalizedSources.length && !isGlobSource(normalizedSources[i2])) {
+        batch.push(normalizedSources[i2]);
+        i2++;
+      }
+      const remaining = Math.max(0, input2.config.max_docs - rawDocs.length);
+      const batchRes = await collectWithConcurrency(
+        batch,
+        remaining,
+        DEFAULT_FETCH_CONCURRENCY,
+        (item) => loadSingleNormalizedSource(item, input2, cache, warnings, treeCache)
       );
-      if (doc) rawDocs.push(doc);
-    } else if (src.kind === "repo-glob") {
-      const matched = await listRepoGlobFiles(src.glob, input2, warnings);
+      rawDocs.push(...batchRes.docs);
+      if (batchRes.capHit) {
+        capHit = true;
+        break;
+      }
+      continue;
+    }
+    i2++;
+    if (src.kind === "repo-glob") {
+      const matched = await listRepoGlobFiles(src.glob, input2, warnings, treeCache);
       if (matched.length === 0) {
         warnings.push(`Reference glob '${src.glob}' matched 0 files.`);
+        continue;
       }
-      for (const path28 of matched) {
-        if (rawDocs.length >= input2.config.max_docs) {
-          capHit = true;
-          break;
-        }
-        const doc = await loadRepoFile(
-          path28,
+      const remaining = Math.max(0, input2.config.max_docs - rawDocs.length);
+      const globRes = await collectWithConcurrency(
+        matched,
+        remaining,
+        DEFAULT_FETCH_CONCURRENCY,
+        (item) => loadRepoFile(
+          item.path,
           {
             mode: src.mode,
             ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
           },
           input2,
           cache,
-          warnings
-        );
-        if (doc) rawDocs.push(doc);
+          warnings,
+          treeCache,
+          item.blobSha
+        )
+      );
+      rawDocs.push(...globRes.docs);
+      if (globRes.capHit) {
+        capHit = true;
+        break;
       }
-    } else if (src.kind === "url") {
-      const doc = await loadRemoteUrl(src, input2, cache, warnings);
-      if (doc) rawDocs.push(doc);
     } else if (src.kind === "github") {
       const remaining = Math.max(0, input2.config.max_docs - rawDocs.length);
-      const ghRes = await loadGithubSource(src, input2, cache, warnings, remaining);
+      const ghRes = await loadGithubSource(src, input2, cache, warnings, treeCache, remaining);
       rawDocs.push(...ghRes.docs);
-      if (ghRes.capHit) capHit = true;
+      if (ghRes.capHit) {
+        capHit = true;
+        break;
+      }
     }
   }
   if (capHit) {

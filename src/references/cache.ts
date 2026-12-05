@@ -11,7 +11,7 @@
  * importing `src/local/store.ts` so `dist/index.js` stays isolated from `src/local/`.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
@@ -21,6 +21,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -39,11 +40,29 @@ export interface ReferenceCacheMeta {
   content_sha256: string;
   etag?: string;
   last_modified?: string;
+  resolved_url?: string;
   source_fingerprint?: string;
   fetched_at: string;
+  last_accessed_at?: string;
   ttl_seconds: number;
   byte_length: number;
   headings: string[];
+}
+
+export interface PruneCacheOptions {
+  nowMs?: number;
+  stale?: boolean;
+  maxAgeSeconds?: number;
+  activeKeys?: ReadonlySet<string>;
+  isActive?: (meta: ReferenceCacheMeta) => boolean;
+  dryRun?: boolean;
+}
+
+export interface PruneCacheResult {
+  removed_entries: number;
+  removed_blobs: number;
+  freed_bytes: number;
+  removed_ids: string[];
 }
 
 const cacheMetaSchema = z.object({
@@ -55,8 +74,10 @@ const cacheMetaSchema = z.object({
   content_sha256: z.string().min(1),
   etag: z.string().optional(),
   last_modified: z.string().optional(),
+  resolved_url: z.string().optional(),
   source_fingerprint: z.string().optional(),
   fetched_at: z.string().min(1),
+  last_accessed_at: z.string().optional(),
   ttl_seconds: z.number().int().nonnegative(),
   byte_length: z.number().int().nonnegative(),
   headings: z.array(z.string()),
@@ -179,22 +200,45 @@ function assertRegularOrMissingFile(filePath: string): void {
   }
 }
 
-function writeFileNoFollow(filePath: string, data: string): void {
+function writeFileAtomicNoFollow(filePath: string, data: string): void {
   assertRegularOrMissingFile(filePath);
-  // Combine upfront lstat rejection with O_NOFOLLOW at open(2) so cache writes
-  // cannot follow symlinks under concurrent replacement. O_NOFOLLOW is undefined
-  // on Windows; the upfront lstatSync check serves as the guard there.
   const noFollowFlag = constants.O_NOFOLLOW ?? 0;
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  // Open temp file exclusively so symlink swaps or concurrent writers cannot collide.
   const fd = openSync(
-    filePath,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | noFollowFlag,
+    tmpPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollowFlag,
     0o600,
   );
   try {
-    writeFileSync(fd, data, 'utf-8');
-  } finally {
-    closeSync(fd);
+    try {
+      writeFileSync(fd, data, 'utf-8');
+    } finally {
+      closeSync(fd);
+    }
+    assertRegularOrMissingFile(filePath);
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Best-effort temp cleanup after failed atomic write.
+    }
+    throw err;
   }
+}
+
+function safeRegularFileSize(filePath: string): number {
+  try {
+    const st = lstatSync(filePath);
+    return !st.isSymbolicLink() && st.isFile() ? st.size : 0;
+  } catch {
+    return 0; // missing or inaccessible file contributes 0 bytes
+  }
+}
+
+function isValidSha256Hex(value: string): boolean {
+  return /^[0-9a-f]{64}$/.test(value);
 }
 
 function readFileNoFollow(filePath: string): string {
@@ -253,7 +297,10 @@ export function resolveReferenceCacheDir(configuredDir?: string, workspaceDir?: 
 }
 
 export class DiskReferenceCache {
-  constructor(public readonly cacheDir: string) {}
+  constructor(
+    public readonly cacheDir: string,
+    public readonly maxBytes?: number,
+  ) {}
 
   private entryPaths(key: string): { hash: string; metaPath: string; contentPath: string } {
     const hash = sha256Hex(key);
@@ -264,6 +311,21 @@ export class DiskReferenceCache {
     };
   }
 
+  private get blobsDir(): string {
+    return join(this.cacheDir, 'blobs');
+  }
+
+  private get auxDir(): string {
+    return join(this.cacheDir, 'aux');
+  }
+
+  private blobPathForSha(sha: string): string {
+    if (!isValidSha256Hex(sha)) {
+      throw new Error(`Invalid content SHA-256 hash '${sha}'`);
+    }
+    return join(this.blobsDir, `${sha}.txt`);
+  }
+
   get(key: string, nowMs: number = Date.now(), ttlSecondsOverride?: number): CacheLookupResult {
     if (!isSafeExistingCacheDir(this.cacheDir)) {
       return { status: 'miss' };
@@ -271,19 +333,17 @@ export class DiskReferenceCache {
     const { metaPath, contentPath } = this.entryPaths(key);
 
     let metaRaw: string;
-    let content: string;
     try {
       metaRaw = readFileNoFollow(metaPath);
-      content = readFileNoFollow(contentPath);
     } catch (err) {
       const errno = err as NodeJS.ErrnoException;
       if (errno.code !== 'ENOENT') {
         const detail = errno.code ?? (err instanceof Error ? err.message : 'unknown error');
         void logger.warn(
-          `Failed to read reference cache entry for '${key}' (${detail}); treating as miss.`,
+          `Failed to read reference cache metadata for '${key}' (${detail}); treating as miss.`,
         );
       }
-      return { status: 'miss' }; // missing, unreadable, or symlinked entry degrades to miss
+      return { status: 'miss' };
     }
 
     let parsedMeta: unknown;
@@ -301,28 +361,107 @@ export class DiskReferenceCache {
     }
 
     const meta = valid.data as ReferenceCacheMeta;
+    let content: string | null = null;
+    if (isValidSha256Hex(meta.content_sha256) && isSafeExistingCacheDir(this.blobsDir)) {
+      try {
+        content = readFileNoFollow(this.blobPathForSha(meta.content_sha256));
+      } catch (err) {
+        const errno = err as NodeJS.ErrnoException;
+        if (errno.code !== 'ENOENT') {
+          const detail = errno.code ?? (err instanceof Error ? err.message : 'unknown error');
+          void logger.warn(
+            `Failed to read reference cache blob for '${key}' (${detail}); treating as miss.`,
+          );
+          return { status: 'miss' };
+        }
+      }
+    }
+
+    // Backward-compatible read fallback for legacy `<hash>.content` entries.
+    if (content === null) {
+      try {
+        content = readFileNoFollow(contentPath);
+      } catch (err) {
+        const errno = err as NodeJS.ErrnoException;
+        if (errno.code !== 'ENOENT') {
+          const detail = errno.code ?? (err instanceof Error ? err.message : 'unknown error');
+          void logger.warn(
+            `Failed to read reference cache entry for '${key}' (${detail}); treating as miss.`,
+          );
+        }
+        return { status: 'miss' };
+      }
+    }
+
     if (sha256Hex(content) !== meta.content_sha256) {
       void logger.warn(`Reference cache checksum mismatch for '${key}'; treating as miss.`);
       return { status: 'miss' };
     }
 
-    const fetchedMs = Date.parse(meta.fetched_at);
+    // Promote LRU access timestamp whenever `nowMs` advances past the stored timestamp.
+    let effectiveMeta = meta;
+    const lastAccMs = meta.last_accessed_at ? Date.parse(meta.last_accessed_at) : Number.NaN;
+    if (!Number.isFinite(lastAccMs) || nowMs > lastAccMs) {
+      try {
+        const updated: ReferenceCacheMeta = {
+          ...meta,
+          last_accessed_at: new Date(nowMs).toISOString(),
+        };
+        writeFileAtomicNoFollow(metaPath, JSON.stringify(updated, null, 2) + '\n');
+        effectiveMeta = updated;
+      } catch {
+        // Non-fatal on read-only mounted caches.
+      }
+    }
+
+    const fetchedMs = Date.parse(effectiveMeta.fetched_at);
     const ageMs = nowMs - fetchedMs;
-    const effectiveTtlSeconds = ttlSecondsOverride ?? meta.ttl_seconds;
+    const effectiveTtlSeconds = ttlSecondsOverride ?? effectiveMeta.ttl_seconds;
     const fresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs < effectiveTtlSeconds * 1000;
-    return fresh ? { status: 'hit', meta, content } : { status: 'stale', meta, content };
+    return fresh
+      ? { status: 'hit', meta: effectiveMeta, content }
+      : { status: 'stale', meta: effectiveMeta, content };
   }
 
   set(key: string, meta: ReferenceCacheMeta, content: string): boolean {
     try {
       ensureSafeWritableCacheDir(this.cacheDir);
+      ensureSafeWritableCacheDir(this.blobsDir);
       const { metaPath, contentPath } = this.entryPaths(key);
-      assertRegularOrMissingFile(contentPath);
       assertRegularOrMissingFile(metaPath);
-      // Write content before `.meta.json`: `list()` indexes `.meta.json` sidecars,
-      // so `.meta.json` acts as the commit marker and prevents partial entries.
-      writeFileNoFollow(contentPath, content);
-      writeFileNoFollow(metaPath, JSON.stringify(meta, null, 2) + '\n');
+      assertRegularOrMissingFile(contentPath);
+
+      const contentSha = isValidSha256Hex(meta.content_sha256)
+        ? meta.content_sha256
+        : sha256Hex(content);
+      const bPath = this.blobPathForSha(contentSha);
+      assertRegularOrMissingFile(bPath);
+
+      let needBlobWrite = true;
+      try {
+        const existing = readFileNoFollow(bPath);
+        if (sha256Hex(existing) === contentSha) {
+          needBlobWrite = false;
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw err;
+        }
+      }
+      if (needBlobWrite) {
+        writeFileAtomicNoFollow(bPath, content);
+      }
+
+      const fullMeta: ReferenceCacheMeta = {
+        ...meta,
+        content_sha256: contentSha,
+        last_accessed_at: meta.last_accessed_at ?? meta.fetched_at,
+      };
+      writeFileAtomicNoFollow(metaPath, JSON.stringify(fullMeta, null, 2) + '\n');
+
+      if (this.maxBytes !== undefined && this.maxBytes > 0) {
+        this.evictToBudget(this.maxBytes, key);
+      }
       return true;
     } catch (err) {
       void logger.warn(
@@ -335,7 +474,15 @@ export class DiskReferenceCache {
   touch(
     key: string,
     updates: Partial<
-      Pick<ReferenceCacheMeta, 'fetched_at' | 'etag' | 'last_modified' | 'ttl_seconds'>
+      Pick<
+        ReferenceCacheMeta,
+        | 'fetched_at'
+        | 'last_accessed_at'
+        | 'etag'
+        | 'last_modified'
+        | 'resolved_url'
+        | 'ttl_seconds'
+      >
     >,
   ): ReferenceCacheMeta | null {
     if (!isSafeExistingCacheDir(this.cacheDir)) return null;
@@ -347,11 +494,179 @@ export class DiskReferenceCache {
         ...parsed.data,
         ...updates,
       };
-      writeFileNoFollow(metaPath, JSON.stringify(merged, null, 2) + '\n');
+      writeFileAtomicNoFollow(metaPath, JSON.stringify(merged, null, 2) + '\n');
       return merged;
     } catch {
       return null; // touch failure (including symlink rejection) is non-fatal; next run will refresh
     }
+  }
+
+  getAuxJson<T>(key: string, nowMs: number, ttlSeconds: number): T | null {
+    if (!isSafeExistingCacheDir(this.cacheDir) || !isSafeExistingCacheDir(this.auxDir)) {
+      return null;
+    }
+    const filePath = join(this.auxDir, `${sha256Hex(key)}.json`);
+    try {
+      const parsed = JSON.parse(readFileNoFollow(filePath)) as {
+        stored_at_ms?: unknown;
+        value?: T;
+      };
+      if (typeof parsed.stored_at_ms !== 'number') return null;
+      const ageMs = nowMs - parsed.stored_at_ms;
+      if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= ttlSeconds * 1000) {
+        return null;
+      }
+      return parsed.value ?? null;
+    } catch {
+      return null; // missing or malformed aux entry behaves as cache miss
+    }
+  }
+
+  setAuxJson<T>(key: string, value: T, nowMs: number): void {
+    try {
+      ensureSafeWritableCacheDir(this.cacheDir);
+      ensureSafeWritableCacheDir(this.auxDir);
+      const filePath = join(this.auxDir, `${sha256Hex(key)}.json`);
+      writeFileAtomicNoFollow(filePath, JSON.stringify({ stored_at_ms: nowMs, value }));
+    } catch {
+      // Auxiliary tree cache writes are best-effort.
+    }
+  }
+
+  private evictToBudget(maxBytes: number, protectedKey?: string): void {
+    let files: string[];
+    try {
+      files = readdirSync(this.cacheDir);
+    } catch {
+      return; // unreadable cache directory
+    }
+
+    interface LoadedEntry {
+      hash: string;
+      metaPath: string;
+      contentPath: string;
+      meta: ReferenceCacheMeta;
+      metaSize: number;
+      legacySize: number;
+      accessMs: number;
+    }
+
+    const entries: LoadedEntry[] = [];
+    const blobRefCounts = new Map<string, number>();
+    const blobSizes = new Map<string, number>();
+    let totalBytes = 0;
+
+    for (const file of files) {
+      if (!file.endsWith('.meta.json')) continue;
+      const hash = file.slice(0, -'.meta.json'.length);
+      const metaPath = join(this.cacheDir, file);
+      const contentPath = join(this.cacheDir, `${hash}.content`);
+      try {
+        const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (!parsed.success) continue;
+        const meta = parsed.data as ReferenceCacheMeta;
+        const metaSize = safeRegularFileSize(metaPath);
+        const legacySize = safeRegularFileSize(contentPath);
+        totalBytes += metaSize + legacySize;
+
+        const sha = meta.content_sha256;
+        blobRefCounts.set(sha, (blobRefCounts.get(sha) ?? 0) + 1);
+        if (!blobSizes.has(sha) && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
+          const bSize = safeRegularFileSize(this.blobPathForSha(sha));
+          blobSizes.set(sha, bSize);
+          totalBytes += bSize;
+        }
+
+        const accessMs = Date.parse(meta.last_accessed_at ?? meta.fetched_at);
+        entries.push({
+          hash,
+          metaPath,
+          contentPath,
+          meta,
+          metaSize,
+          legacySize,
+          accessMs: Number.isFinite(accessMs) ? accessMs : 0,
+        });
+      } catch {
+        // Ignore corrupt/symlinked entries during LRU scan.
+      }
+    }
+
+    if (totalBytes > maxBytes) {
+      const evictable = entries
+        .filter((e) => e.meta.key !== protectedKey)
+        .sort((a, b) => a.accessMs - b.accessMs);
+
+      for (const e of evictable) {
+        if (totalBytes <= maxBytes) break;
+        try {
+          unlinkSync(e.metaPath);
+          totalBytes -= e.metaSize;
+        } catch {
+          // Best-effort unlink during LRU eviction.
+        }
+        if (e.legacySize > 0) {
+          try {
+            unlinkSync(e.contentPath);
+            totalBytes -= e.legacySize;
+          } catch {
+            // Best-effort unlink of legacy .content file.
+          }
+        }
+        const sha = e.meta.content_sha256;
+        const nextRefs = (blobRefCounts.get(sha) ?? 1) - 1;
+        blobRefCounts.set(sha, nextRefs);
+        if (nextRefs <= 0 && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
+          const bSize = blobSizes.get(sha) ?? 0;
+          try {
+            unlinkSync(this.blobPathForSha(sha));
+            totalBytes -= bSize;
+          } catch {
+            // Blob may already be absent.
+          }
+        }
+      }
+    }
+
+    this.sweepUnreferencedBlobs(
+      new Set(
+        entries
+          .map((e) => e.meta.content_sha256)
+          .filter((sha) => (blobRefCounts.get(sha) ?? 0) > 0),
+      ),
+    );
+  }
+
+  private sweepUnreferencedBlobs(referencedShas: ReadonlySet<string>): {
+    removed: number;
+    freedBytes: number;
+  } {
+    let removed = 0;
+    let freedBytes = 0;
+    if (!isSafeExistingCacheDir(this.blobsDir)) {
+      return { removed, freedBytes };
+    }
+    let blobFiles: string[];
+    try {
+      blobFiles = readdirSync(this.blobsDir);
+    } catch {
+      return { removed, freedBytes };
+    }
+    for (const file of blobFiles) {
+      if (!file.endsWith('.txt')) continue;
+      const sha = file.slice(0, -'.txt'.length);
+      if (referencedShas.has(sha)) continue;
+      const fullPath = join(this.blobsDir, file);
+      const sz = safeRegularFileSize(fullPath);
+      try {
+        unlinkSync(fullPath);
+        removed += 1;
+        freedBytes += sz;
+      } catch {
+        // Best-effort orphan blob cleanup.
+      }
+    }
+    return { removed, freedBytes };
   }
 
   list(): ReferenceCacheMeta[] {
@@ -377,6 +692,169 @@ export class DiskReferenceCache {
     return entries.sort((a, b) => a.source_id.localeCompare(b.source_id));
   }
 
+  totalSizeBytes(): number {
+    if (!isSafeExistingCacheDir(this.cacheDir)) return 0;
+    let total = 0;
+    try {
+      for (const file of readdirSync(this.cacheDir)) {
+        total += safeRegularFileSize(join(this.cacheDir, file));
+      }
+    } catch {
+      return 0;
+    }
+    for (const subDir of [this.blobsDir, this.auxDir]) {
+      if (!isSafeExistingCacheDir(subDir)) continue;
+      try {
+        for (const file of readdirSync(subDir)) {
+          total += safeRegularFileSize(join(subDir, file));
+        }
+      } catch {
+        // Ignore unreadable subdirectory.
+      }
+    }
+    return total;
+  }
+
+  prune(opts: PruneCacheOptions = {}): PruneCacheResult {
+    if (!isSafeExistingCacheDir(this.cacheDir)) {
+      return { removed_entries: 0, removed_blobs: 0, freed_bytes: 0, removed_ids: [] };
+    }
+    let files: string[];
+    try {
+      files = readdirSync(this.cacheDir);
+    } catch {
+      return { removed_entries: 0, removed_blobs: 0, freed_bytes: 0, removed_ids: [] };
+    }
+
+    const nowMs = opts.nowMs ?? Date.now();
+    const pruneStale =
+      opts.stale ??
+      (opts.activeKeys === undefined &&
+        opts.isActive === undefined &&
+        opts.maxAgeSeconds === undefined);
+    const survivingShas = new Set<string>();
+    const metaHashes = new Set<string>();
+    let removedEntries = 0;
+    let removedBlobs = 0;
+    let freedBytes = 0;
+    const removedIds: string[] = [];
+
+    for (const file of files) {
+      if (file.endsWith('.tmp')) {
+        const fullTmp = join(this.cacheDir, file);
+        try {
+          const st = lstatSync(fullTmp);
+          if (!st.isSymbolicLink() && st.isFile() && nowMs - st.mtimeMs >= 60_000) {
+            if (!opts.dryRun) unlinkSync(fullTmp);
+            freedBytes += st.size;
+          }
+        } catch {
+          // Best-effort stale temp sweep.
+        }
+        continue;
+      }
+      if (!file.endsWith('.meta.json')) continue;
+      const hash = file.slice(0, -'.meta.json'.length);
+      metaHashes.add(hash);
+      const metaPath = join(this.cacheDir, file);
+      const contentPath = join(this.cacheDir, `${hash}.content`);
+
+      try {
+        const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (!parsed.success) continue;
+        const meta = parsed.data as ReferenceCacheMeta;
+        const fetchedMs = Date.parse(meta.fetched_at);
+        const ageMs = nowMs - fetchedMs;
+        const isFresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs < meta.ttl_seconds * 1000;
+        const overMaxAge =
+          opts.maxAgeSeconds !== undefined &&
+          (!Number.isFinite(ageMs) || ageMs >= opts.maxAgeSeconds * 1000);
+        const isOrphan =
+          (opts.activeKeys !== undefined && !opts.activeKeys.has(meta.key)) ||
+          (opts.isActive !== undefined && !opts.isActive(meta));
+        const shouldRemove = (pruneStale && !isFresh) || overMaxAge || isOrphan;
+
+        if (!shouldRemove) {
+          survivingShas.add(meta.content_sha256);
+          continue;
+        }
+
+        removedEntries += 1;
+        removedIds.push(meta.source_id);
+        freedBytes += safeRegularFileSize(metaPath) + safeRegularFileSize(contentPath);
+        if (!opts.dryRun) {
+          unlinkSync(metaPath);
+          try {
+            unlinkSync(contentPath);
+          } catch {
+            // Legacy .content may not exist for blob-backed entries.
+          }
+        }
+      } catch {
+        // Ignore symlinked or corrupt sidecars during prune.
+      }
+    }
+
+    // Count/remove orphan legacy .content files without a matching .meta.json
+    for (const file of files) {
+      if (!file.endsWith('.content')) continue;
+      const hash = file.slice(0, -'.content'.length);
+      if (metaHashes.has(hash)) continue;
+      const contentPath = join(this.cacheDir, file);
+      freedBytes += safeRegularFileSize(contentPath);
+      removedBlobs += 1;
+      if (!opts.dryRun) {
+        try {
+          unlinkSync(contentPath);
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+    }
+
+    if (isSafeExistingCacheDir(this.blobsDir)) {
+      try {
+        for (const file of readdirSync(this.blobsDir)) {
+          if (file.endsWith('.tmp')) {
+            const fullTmp = join(this.blobsDir, file);
+            try {
+              const st = lstatSync(fullTmp);
+              if (!st.isSymbolicLink() && st.isFile() && nowMs - st.mtimeMs >= 60_000) {
+                if (!opts.dryRun) unlinkSync(fullTmp);
+                freedBytes += st.size;
+              }
+            } catch {
+              // Best-effort stale blob temp sweep.
+            }
+            continue;
+          }
+          if (!file.endsWith('.txt')) continue;
+          const sha = file.slice(0, -'.txt'.length);
+          if (survivingShas.has(sha)) continue;
+          const fullBlob = join(this.blobsDir, file);
+          freedBytes += safeRegularFileSize(fullBlob);
+          removedBlobs += 1;
+          if (!opts.dryRun) {
+            try {
+              unlinkSync(fullBlob);
+            } catch {
+              // Best-effort orphan blob cleanup.
+            }
+          }
+        }
+      } catch {
+        // Ignore unreadable blobs dir.
+      }
+    }
+
+    return {
+      removed_entries: removedEntries,
+      removed_blobs: removedBlobs,
+      freed_bytes: freedBytes,
+      removed_ids: removedIds,
+    };
+  }
+
   clear(idOrKey?: string): number {
     if (!isSafeExistingCacheDir(this.cacheDir)) return 0;
     let files: string[];
@@ -386,6 +864,7 @@ export class DiskReferenceCache {
       return 0; // unreadable cache directory
     }
     let removed = 0;
+    const survivingShas = new Set<string>();
     for (const file of files) {
       if (!file.endsWith('.meta.json')) continue;
       const hash = file.slice(0, -'.meta.json'.length);
@@ -393,29 +872,38 @@ export class DiskReferenceCache {
       const contentPath = join(this.cacheDir, `${hash}.content`);
 
       let shouldDelete = false;
-      if (idOrKey === undefined || hash === idOrKey) {
-        shouldDelete = true;
-      } else {
-        try {
-          const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+      let parsedSha: string | undefined;
+      try {
+        const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
+        if (parsed.success) {
+          parsedSha = parsed.data.content_sha256;
           if (
-            parsed.success &&
-            (parsed.data.source_id === idOrKey || parsed.data.key === idOrKey)
+            idOrKey === undefined ||
+            hash === idOrKey ||
+            parsed.data.source_id === idOrKey ||
+            parsed.data.key === idOrKey
           ) {
             shouldDelete = true;
           }
-        } catch {
-          // Corrupt or symlinked file matched by idOrKey check: ignore.
+        } else if (idOrKey === undefined || hash === idOrKey) {
+          shouldDelete = true;
+        }
+      } catch {
+        if (idOrKey === undefined || hash === idOrKey) {
+          shouldDelete = true;
         }
       }
 
-      if (!shouldDelete) continue;
+      if (!shouldDelete) {
+        if (parsedSha) survivingShas.add(parsedSha);
+        continue;
+      }
       try {
         unlinkSync(metaPath);
         try {
           unlinkSync(contentPath);
         } catch {
-          // Sibling .content may be absent for orphaned sidecars.
+          // Sibling .content may be absent for blob-backed or orphaned sidecars.
         }
         removed += 1;
       } catch {
@@ -435,6 +923,21 @@ export class DiskReferenceCache {
         }
       }
     }
+    if (idOrKey === undefined && isSafeExistingCacheDir(this.auxDir)) {
+      try {
+        for (const file of readdirSync(this.auxDir)) {
+          if (!file.endsWith('.json')) continue;
+          try {
+            unlinkSync(join(this.auxDir, file));
+          } catch {
+            // Best-effort aux cleanup.
+          }
+        }
+      } catch {
+        // Ignore unreadable aux directory.
+      }
+    }
+    this.sweepUnreferencedBlobs(idOrKey === undefined ? new Set() : survivingShas);
     return removed;
   }
 }

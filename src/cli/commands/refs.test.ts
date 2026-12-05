@@ -1,7 +1,20 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from '../../references/cache.js';
+import { DEFAULT_CONFIG } from '../../config/defaults.js';
+import type { ReviewConfig } from '../../config/types.js';
+import { DiskReferenceCache, sha256Hex } from '../../references/cache.js';
 import type { LoadedReferenceCorpus } from '../../references/loader.js';
-import { renderRefsStatus, renderRefsSync } from './refs.js';
+import {
+  buildActiveCacheMatcher,
+  findContextIncludeOverlaps,
+  narrowSourcesForId,
+  readCachedReferenceById,
+  renderRefsPrune,
+  renderRefsStatus,
+  renderRefsSync,
+} from './refs.js';
 
 describe('vor refs renderers', () => {
   it('renders sync and cache status output cleanly without emoji', () => {
@@ -58,6 +71,12 @@ describe('vor refs renderers', () => {
       configured_sources: 1,
       cache_dir: '/tmp/vor-refs-cache',
       nowMs,
+      cache_bytes: 500,
+      max_cache_bytes: 1000,
+      max_inline_bytes: 20,
+      overlap_warnings: [
+        "Reference source 'docs/std.md' overlaps with context.include entry 'docs/**'.",
+      ],
       entries: [
         {
           version: 1,
@@ -76,5 +95,95 @@ describe('vor refs renderers', () => {
     });
     expect(statusOut).toContain('fresh');
     expect(statusOut).toContain('etag');
+    expect(statusOut).toContain('~8 tok');
+    expect(statusOut).toContain('disk cache: 500B / 1000B (50%)');
+    expect(statusOut).toContain('exceeds max_inline_bytes');
+    expect(statusOut).toContain('Warning: Reference source');
+  });
+
+  it('detects context.include overlaps, narrows show sources, reads cached entries, and prunes orphans', () => {
+    const cfg: ReviewConfig = {
+      ...DEFAULT_CONFIG,
+      context: { ...DEFAULT_CONFIG.context, include: ['AGENTS.md', 'docs/guides/**'] },
+      references: {
+        ...DEFAULT_CONFIG.references,
+        enabled: true,
+        sources: [
+          'AGENTS.md',
+          'docs/guides/api.md',
+          'docs/adr/*.md',
+          'https://example.com/std.md',
+          'github:acme/rules/security.md@main',
+        ],
+      },
+    };
+
+    const overlaps = findContextIncludeOverlaps(cfg);
+    expect(overlaps).toHaveLength(2);
+    expect(overlaps[0]).toContain('AGENTS.md');
+    expect(overlaps[1]).toContain('docs/guides/api.md');
+
+    expect(narrowSourcesForId(cfg, 'docs/guides/api.md')).toEqual(['docs/guides/api.md']);
+    expect(narrowSourcesForId(cfg, 'docs/adr/001.md')).toEqual(['docs/adr/*.md']);
+    expect(narrowSourcesForId(cfg, 'example.com/std.md')).toEqual(['https://example.com/std.md']);
+    expect(narrowSourcesForId(cfg, 'github:acme/rules/security.md')).toEqual([
+      'github:acme/rules/security.md@main',
+    ]);
+    expect(narrowSourcesForId(cfg, 'nonexistent.md')).toBeNull();
+
+    const dir = mkdtempSync(join(tmpdir(), 'vor-refs-cli-test-'));
+    try {
+      const cache = new DiskReferenceCache(dir);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+      cache.set(
+        'url:https://example.com/std.md',
+        {
+          version: 1,
+          key: 'url:https://example.com/std.md',
+          source_id: 'example.com/std.md',
+          title: 'Active URL',
+          kind: 'url',
+          content_sha256: sha256Hex('active'),
+          fetched_at: new Date(t0).toISOString(),
+          ttl_seconds: 3600,
+          byte_length: 6,
+          headings: [],
+        },
+        'active',
+      );
+      cache.set(
+        'url:https://removed.example.com/old.md',
+        {
+          version: 1,
+          key: 'url:https://removed.example.com/old.md',
+          source_id: 'removed.example.com/old.md',
+          title: 'Orphan URL',
+          kind: 'url',
+          content_sha256: sha256Hex('old'),
+          fetched_at: new Date(t0).toISOString(),
+          ttl_seconds: 3600,
+          byte_length: 3,
+          headings: [],
+        },
+        'old',
+      );
+
+      const cached = readCachedReferenceById(cache, 'example.com/std.md', t0 + 1000);
+      expect(cached?.status).toBe('hit');
+      expect(cached?.content).toBe('active');
+      expect(readCachedReferenceById(cache, 'missing.md', t0 + 1000)).toBeNull();
+
+      const pruned = cache.prune({
+        nowMs: t0 + 1000,
+        stale: false,
+        isActive: buildActiveCacheMatcher(cfg),
+      });
+      expect(pruned.removed_ids).toEqual(['removed.example.com/old.md']);
+      const rendered = renderRefsPrune({ ...pruned, cache_dir: dir, dry_run: false });
+      expect(rendered).toContain('Removed 1 cache entry');
+      expect(rendered).toContain('removed.example.com/old.md');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

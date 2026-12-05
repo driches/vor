@@ -15,7 +15,12 @@ import { gzipSync } from 'node:zlib';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import type { FileReader } from '../github/file-reader.js';
 import { DiskReferenceCache } from './cache.js';
-import { type LoadReferencesInput, loadReferences, pinnedNodeFetch } from './loader.js';
+import {
+  DEFAULT_FETCH_CONCURRENCY,
+  type LoadReferencesInput,
+  loadReferences,
+  pinnedNodeFetch,
+} from './loader.js';
 
 describe('loadReferences', () => {
   it('loads repo globs, caches on disk, and splits inline vs on-demand on budget overflow', async () => {
@@ -1452,6 +1457,216 @@ describe('loadReferences', () => {
       expect(res.docs[0]?.title).toBe('Rule docs/a.md');
       expect(res.warnings.some((w) => w.includes('exceeds max size'))).toBe(true);
       expect(res.warnings.some((w) => w.includes('reached max_docs=2'))).toBe(true);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keys repo files by blob SHA across PR commits and memoizes git.getTree per run', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-blob-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-blob-cache-'));
+    try {
+      let activeCommit = 'commit-1';
+      const getTree = vi.fn(async () => ({
+        data: {
+          truncated: false,
+          tree:
+            activeCommit === 'commit-1'
+              ? [
+                  { type: 'blob', path: 'docs/sub/a.md', sha: 'blob-a-v1' },
+                  { type: 'blob', path: 'docs/b.md', sha: 'blob-b-v1' },
+                ]
+              : [
+                  { type: 'blob', path: 'docs/sub/a.md', sha: 'blob-a-v1' },
+                  { type: 'blob', path: 'docs/b.md', sha: 'blob-b-v2' },
+                ],
+        },
+      }));
+      const read = vi.fn(async ({ path, ref }: { path: string; ref: string }) => {
+        if (path === 'docs/sub/a.md') return '# Doc A\nUnchanged body\n';
+        return ref === 'commit-1' ? '# Doc B v1\n' : '# Doc B v2\n';
+      });
+      const fileReader = { read } as unknown as FileReader;
+      const octokit = { rest: { git: { getTree } } } as unknown as NonNullable<
+        LoadReferencesInput['octokit']
+      >;
+
+      const config = {
+        ...DEFAULT_CONFIG.references,
+        enabled: true,
+        sources: ['docs/b.md', 'docs/sub/*.md'],
+        cache: { ...DEFAULT_CONFIG.references.cache, dir: cacheDir },
+      };
+
+      const r1 = await loadReferences({
+        config,
+        owner: 'acme',
+        repo: 'app',
+        ref: 'commit-1',
+        workspaceDir: ws,
+        fileReader,
+        octokit,
+      });
+      // git.getTree called ONCE across both repo-file (docs/b.md) and repo-glob (docs/sub/*.md).
+      expect(getTree).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(r1.cache_stats.misses).toBe(2);
+
+      // Next PR commit: docs/sub/a.md kept blob-a-v1 (cache hit, zero read calls!),
+      // docs/b.md changed to blob-b-v2 (re-fetched).
+      activeCommit = 'commit-2';
+      const r2 = await loadReferences({
+        config,
+        owner: 'acme',
+        repo: 'app',
+        ref: 'commit-2',
+        workspaceDir: ws,
+        fileReader,
+        octokit,
+      });
+      expect(getTree).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(read).toHaveBeenLastCalledWith(
+        expect.objectContaining({ path: 'docs/b.md', ref: 'commit-2' }),
+      );
+      expect(r2.cache_stats.hits).toBe(1);
+      expect(r2.cache_stats.misses).toBe(1);
+      expect(r2.docs.map((d) => d.content)).toEqual(['# Doc B v2', '# Doc A\nUnchanged body']);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('revalidates cross-origin redirects with 304 using stored resolved_url without leaking ETag to redirector', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-redir-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-redir-cache-'));
+    try {
+      const seenHeaders: Array<{ url: string; ifNoneMatch?: string }> = [];
+      let callCount = 0;
+      const fetchImpl = vi.fn(async (rawUrl: string, init?: RequestInit) => {
+        const hdrs = new Headers(init?.headers);
+        seenHeaders.push({
+          url: rawUrl,
+          ...(hdrs.get('if-none-match') ? { ifNoneMatch: hdrs.get('if-none-match')! } : {}),
+        });
+        callCount++;
+        if (rawUrl === 'https://entry.example.com/guide') {
+          return {
+            status: 302,
+            statusText: 'Found',
+            ok: false,
+            headers: new Headers({ location: 'https://cdn.example.net/guide.md' }),
+            body: null,
+          };
+        }
+        if (callCount === 2) {
+          return {
+            status: 200,
+            statusText: 'OK',
+            ok: true,
+            headers: new Headers({ 'content-type': 'text/plain', etag: '"cdn-v1"' }),
+            body: new ReadableStream({
+              start(ctrl) {
+                ctrl.enqueue(new TextEncoder().encode('# CDN Guide\nFrom CDN'));
+                ctrl.close();
+              },
+            }),
+          };
+        }
+        return {
+          status: 304,
+          statusText: 'Not Modified',
+          ok: false,
+          headers: new Headers({ etag: '"cdn-v1"' }),
+          body: null,
+        };
+      }) as unknown as typeof fetch;
+
+      const lookupImpl = vi.fn(async () => [{ address: '93.184.216.34', family: 4 as const }]);
+      const baseCfg = {
+        ...DEFAULT_CONFIG.references,
+        enabled: true,
+        sources: ['https://entry.example.com/guide'],
+        cache: { ...DEFAULT_CONFIG.references.cache, dir: cacheDir, ttl_seconds: 60 },
+      };
+
+      const t0 = Date.parse('2026-12-01T10:00:00.000Z');
+      const r1 = await loadReferences({
+        config: baseCfg,
+        workspaceDir: ws,
+        fetchImpl,
+        lookupImpl,
+        nowMs: t0,
+      });
+      expect(r1.cache_stats.misses).toBe(1);
+      expect(r1.docs[0]?.content).toBe('# CDN Guide\nFrom CDN');
+
+      const r2 = await loadReferences({
+        config: baseCfg,
+        workspaceDir: ws,
+        fetchImpl,
+        lookupImpl,
+        nowMs: t0 + 120_000,
+      });
+      expect(r2.cache_stats.revalidated).toBe(1);
+      expect(r2.docs[0]?.content).toBe('# CDN Guide\nFrom CDN');
+      expect(seenHeaders).toEqual([
+        { url: 'https://entry.example.com/guide' },
+        { url: 'https://cdn.example.net/guide.md' },
+        { url: 'https://entry.example.com/guide' },
+        { url: 'https://cdn.example.net/guide.md', ifNoneMatch: '"cdn-v1"' },
+      ]);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fetches single URL sources with bounded concurrency while preserving source declaration order', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-conc-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-conc-cache-'));
+    try {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const urls = Array.from({ length: 10 }, (_, idx) => `https://docs.example.com/${idx}.md`);
+      const fetchImpl = vi.fn(async (rawUrl: string) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        // Vary delay inversely with index so order checks catch sorting regressions.
+        const idx = Number(rawUrl.match(/\/(\d+)\.md$/)?.[1] ?? 0);
+        await new Promise((r) => setTimeout(r, (10 - idx) * 2));
+        inFlight -= 1;
+        return {
+          status: 200,
+          statusText: 'OK',
+          ok: true,
+          headers: new Headers({ 'content-type': 'text/plain' }),
+          body: new ReadableStream({
+            start(ctrl) {
+              ctrl.enqueue(new TextEncoder().encode(`# Doc ${idx}`));
+              ctrl.close();
+            },
+          }),
+        };
+      }) as unknown as typeof fetch;
+
+      const res = await loadReferences({
+        config: {
+          ...DEFAULT_CONFIG.references,
+          enabled: true,
+          sources: urls,
+          cache: { ...DEFAULT_CONFIG.references.cache, enabled: false, dir: cacheDir },
+        },
+        workspaceDir: ws,
+        fetchImpl,
+        lookupImpl: vi.fn(async () => [{ address: '93.184.216.34', family: 4 as const }]),
+      });
+
+      expect(maxInFlight).toBeGreaterThan(1);
+      expect(maxInFlight).toBeLessThanOrEqual(DEFAULT_FETCH_CONCURRENCY);
+      expect(res.docs.map((d) => d.title)).toEqual(urls.map((_, i) => `Doc ${i}`));
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });

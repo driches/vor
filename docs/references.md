@@ -84,10 +84,10 @@ Large reference libraries do not need to flood every turn's prompt:
 
 ### 1. Persistent disk & CI content cache
 
-Normalized documents and metadata (SHA-256 content hash, `ETag`, `Last-Modified`, source fingerprint, headings, and timestamp) are stored in `references.cache.dir` (defaults to `$VOR_CACHE_DIR/references` or `~/.vor/cache/references`).
+Normalized documents and metadata (SHA-256 content hash, `ETag`, `Last-Modified`, resolved final URL, source fingerprint, headings, and timestamps) are stored in `references.cache.dir` (defaults to `$VOR_CACHE_DIR/references` or `~/.vor/cache/references`). Writes use exclusive temporary files plus atomic rename, deduplicating identical bodies under `blobs/<sha256>.txt` while capping total cache size at `references.cache.max_bytes` (default `52428800` / 50 MiB, enforced with LRU eviction).
 
-- **TTL & conditional revalidation:** Remote HTTP/HTTPS and cross-repo GitHub entries within `ttl_seconds` (default `86400` / 24h) hit disk with zero network calls. Expired URLs send `If-None-Match` / `If-Modified-Since` headers and refresh via `304 Not Modified` without re-downloading.
-- **PR HEAD accuracy & local invalidation:** Repo sources on PRs read the file at PR HEAD via the GitHub API (`git.getTree` + Contents/Blobs). If a referenced file is confirmed absent (`404`) at PR HEAD, Vor skips it with a warning rather than reading an obsolete checkout copy from disk (transient API errors still fall back to the workspace copy). In local CLI/MCP runs against `WORKTREE` or `HEAD`, keys include workspace and `mtime`/size metadata so local edits invalidate immediately.
+- **TTL & conditional revalidation:** Remote HTTP/HTTPS and cross-repo GitHub entries within `ttl_seconds` (default `86400` / 24h) hit disk with zero network calls. Expired URLs send `If-None-Match` / `If-Modified-Since` headers (including after cached cross-origin redirects, without sending ETags to redirector origins) and refresh via `304 Not Modified` without re-downloading.
+- **PR HEAD accuracy, blob-SHA keying, & local invalidation:** Repo sources on PRs resolve the tree once via `git.getTree` and key immutable blobs by Git blob SHA (`:blob:<sha>`), so unchanged standards files hit disk across PR commits with zero file re-fetches. If a referenced file is confirmed absent (`404`) at PR HEAD, Vor skips it with a warning rather than reading an obsolete checkout copy from disk (transient API errors still fall back to the workspace copy). In local CLI/MCP runs against `WORKTREE` or `HEAD`, keys include workspace and `mtime`/size metadata so local edits invalidate immediately.
 - **Offline resilience:** When `stale_on_error: true` (default), transient HTTP/GitHub failures serve the last cached copy with a warning instead of dropping standards or failing the review.
 - **Security guards:** Remote URL fetches resolve DNS and block loopback, private, link-local, and cloud-metadata IPs (including across HTTP redirects). Disk cache reads and writes validate SHA-256 content integrity and reject symlinks (`lstatSync` upfront plus `O_NOFOLLOW` on POSIX). Unauthenticated local reviews pass `githubOctokit: null` to block remote cross-repo `github:` fetches cleanly while still expanding local repo globs.
 
@@ -116,9 +116,10 @@ Inspect, pre-warm, and manage the reference cache locally or in CI:
 ```sh
 vor refs sync                 # load sources and populate disk cache
 vor refs sync --refresh       # bypass fresh TTLs and revalidate all sources
-vor refs status               # inspect cached entries, age, TTL, and ETags
-vor refs show <id>            # print normalized content for one doc
-vor refs clear [--id <id>]    # clear cached entries
+vor refs status               # inspect cached entries, tokens, cache/inline budgets, and overlaps
+vor refs show <id> [--cached] # print normalized content for one doc (offline via --cached)
+vor refs prune [--stale] [--orphans] [--dry-run]  # evict stale/orphaned entries and blobs
+vor refs clear [--id <id>]    # clear cached entries and orphaned blobs
 ```
 
 Cold miss vs warm hit example from `vor refs sync`:
