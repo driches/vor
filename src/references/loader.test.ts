@@ -1672,4 +1672,107 @@ describe('loadReferences', () => {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   });
+
+  it('respects each github glob source TTL when a shared disk tree cache exists', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-refs-tree-ttl-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-refs-tree-ttl-cache-'));
+    try {
+      let version = 1;
+      const getTree = vi.fn(async () => ({
+        data: {
+          truncated: false,
+          tree: [
+            {
+              type: 'blob',
+              path: 'rules/security.md',
+              sha: version === 1 ? 'blob-sec-v1' : 'blob-sec-v2',
+            },
+            {
+              type: 'blob',
+              path: 'guides/api.md',
+              sha: version === 1 ? 'blob-api-v1' : 'blob-api-v2',
+            },
+          ],
+        },
+      }));
+      const getContent = vi.fn(async ({ path }: { path: string }) => {
+        const body = version === 1 ? `# ${path} V1\nOld rule.` : `# ${path} V2\nUpdated rule.`;
+        return {
+          data: {
+            type: 'file',
+            sha: version === 1 ? `blob-${path}-v1` : `blob-${path}-v2`,
+            content: Buffer.from(body, 'utf-8').toString('base64'),
+            encoding: 'base64',
+          },
+          headers: {},
+        };
+      });
+      // Normalize tree blob SHAs to match getContent res.data.sha on v1
+      getTree.mockImplementation(async () => ({
+        data: {
+          truncated: false,
+          tree: [
+            {
+              type: 'blob',
+              path: 'rules/security.md',
+              sha: version === 1 ? 'blob-rules/security.md-v1' : 'blob-rules/security.md-v2',
+            },
+            {
+              type: 'blob',
+              path: 'guides/api.md',
+              sha: version === 1 ? 'blob-guides/api.md-v1' : 'blob-guides/api.md-v2',
+            },
+          ],
+        },
+      }));
+      const octokit = {
+        rest: { git: { getTree }, repos: { getContent } },
+      } as unknown as NonNullable<LoadReferencesInput['octokit']>;
+
+      const t0 = Date.parse('2026-12-01T10:00:00.000Z');
+      const r1 = await loadReferences({
+        config: {
+          ...DEFAULT_CONFIG.references,
+          enabled: true,
+          sources: [
+            { github: 'acme/std/rules/*.md@main' },
+            { github: 'acme/std/guides/*.md@main', ttl_seconds: 0 },
+          ],
+          cache: { ...DEFAULT_CONFIG.references.cache, dir: cacheDir, ttl_seconds: 86_400 },
+        },
+        workspaceDir: ws,
+        githubOctokit: octokit,
+        nowMs: t0,
+      });
+      expect(r1.docs.map((d) => d.content)).toEqual([
+        '# rules/security.md V1\nOld rule.',
+        '# guides/api.md V1\nOld rule.',
+      ]);
+
+      // Advance time and mutate remote contents + tree SHAs:
+      // Source 1 still has fresh 24h TTL (hits cached tree + blob), while Source 2 has ttl_seconds: 0
+      // and must NOT reuse Source 1's disk-cached tree SHA to serve stale V1 content.
+      version = 2;
+      const r2 = await loadReferences({
+        config: {
+          ...DEFAULT_CONFIG.references,
+          enabled: true,
+          sources: [
+            { github: 'acme/std/rules/*.md@main' },
+            { github: 'acme/std/guides/*.md@main', ttl_seconds: 0 },
+          ],
+          cache: { ...DEFAULT_CONFIG.references.cache, dir: cacheDir, ttl_seconds: 86_400 },
+        },
+        workspaceDir: ws,
+        githubOctokit: octokit,
+        nowMs: t0 + 1_000,
+      });
+      expect(r2.docs[0]?.content).toBe('# rules/security.md V1\nOld rule.');
+      expect(r2.docs[1]?.content).toBe('# guides/api.md V2\nUpdated rule.');
+      expect(getTree).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
 });

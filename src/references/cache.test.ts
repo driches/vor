@@ -417,4 +417,45 @@ describe('DiskReferenceCache', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('enforces maxBytes across aux/ files and prunes expired aux entries', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-ref-aux-budget-'));
+    try {
+      const budget = 1024;
+      const cache = new DiskReferenceCache(dir, budget);
+      const t0 = Date.parse('2026-12-01T12:00:00.000Z');
+
+      // Oversized single aux write (> maxBytes) is skipped rather than exceeding budget.
+      const hugeTree = Array.from({ length: 120 }, (_, i) => [`docs/file-${i}.md`, `sha-${i}`]);
+      cache.setAuxJson('tree:huge/repo@main', hugeTree, t0, 3600);
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+
+      // Moderate aux entry fits, then writing a larger doc triggers LRU eviction of the aux entry.
+      const smallTree = Array.from({ length: 10 }, (_, i) => [`docs/f-${i}.md`, `s-${i}`]);
+      cache.setAuxJson('tree:small/repo@main', smallTree, t0, 60);
+      expect(cache.getAuxJson('tree:small/repo@main', t0 + 1000, 60)).toEqual(smallTree);
+
+      const bigDoc = 'X'.repeat(550);
+      expect(
+        cache.set(
+          'k:doc',
+          makeMeta(
+            { key: 'k:doc', source_id: 'doc', fetched_at: new Date(t0 + 2000).toISOString() },
+            bigDoc,
+          ),
+          bigDoc,
+        ),
+      ).toBe(true);
+      expect(cache.totalSizeBytes()).toBeLessThanOrEqual(budget);
+      expect(cache.getAuxJson('tree:small/repo@main', t0 + 2000, 60)).toBeNull();
+
+      // Expired aux entries are removed by prune({ stale: true }).
+      cache.setAuxJson('tree:expiring@main', [['a.md', '1']], t0, 30);
+      expect(readdirSync(join(dir, 'aux'))).toHaveLength(1);
+      cache.prune({ nowMs: t0 + 40_000, stale: true });
+      expect(readdirSync(join(dir, 'aux'))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -216,7 +216,9 @@ function writeFileAtomicNoFollow(filePath: string, data: string): void {
     } finally {
       closeSync(fd);
     }
-    assertRegularOrMissingFile(filePath);
+    // On POSIX, rename(2) atomically replaces the destination path itself
+    // (not its target if swapped to a symlink), so the initial
+    // `assertRegularOrMissingFile` above is the guard before temp creation.
     renameSync(tmpPath, filePath);
   } catch (err) {
     try {
@@ -501,7 +503,11 @@ export class DiskReferenceCache {
     }
   }
 
-  getAuxJson<T>(key: string, nowMs: number, ttlSeconds: number): T | null {
+  getAuxJsonWithMeta<T>(
+    key: string,
+    nowMs: number,
+    ttlSeconds: number,
+  ): { storedAtMs: number; value: T } | null {
     if (!isSafeExistingCacheDir(this.cacheDir) || !isSafeExistingCacheDir(this.auxDir)) {
       return null;
     }
@@ -511,29 +517,48 @@ export class DiskReferenceCache {
         stored_at_ms?: unknown;
         value?: T;
       };
-      if (typeof parsed.stored_at_ms !== 'number') return null;
+      if (typeof parsed.stored_at_ms !== 'number' || parsed.value === undefined) return null;
       const ageMs = nowMs - parsed.stored_at_ms;
       if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= ttlSeconds * 1000) {
         return null;
       }
-      return parsed.value ?? null;
+      return { storedAtMs: parsed.stored_at_ms, value: parsed.value };
     } catch {
       return null; // missing or malformed aux entry behaves as cache miss
     }
   }
 
-  setAuxJson<T>(key: string, value: T, nowMs: number): void {
+  getAuxJson<T>(key: string, nowMs: number, ttlSeconds: number): T | null {
+    return this.getAuxJsonWithMeta<T>(key, nowMs, ttlSeconds)?.value ?? null;
+  }
+
+  setAuxJson<T>(key: string, value: T, nowMs: number, ttlSeconds?: number): void {
     try {
+      const payload = JSON.stringify({
+        stored_at_ms: nowMs,
+        ...(ttlSeconds !== undefined ? { ttl_seconds: ttlSeconds } : {}),
+        value,
+      });
+      if (
+        this.maxBytes !== undefined &&
+        this.maxBytes > 0 &&
+        Buffer.byteLength(payload, 'utf-8') > this.maxBytes
+      ) {
+        return; // Single aux entry exceeds cache budget; skip writing rather than exceeding cap.
+      }
       ensureSafeWritableCacheDir(this.cacheDir);
       ensureSafeWritableCacheDir(this.auxDir);
       const filePath = join(this.auxDir, `${sha256Hex(key)}.json`);
-      writeFileAtomicNoFollow(filePath, JSON.stringify({ stored_at_ms: nowMs, value }));
+      writeFileAtomicNoFollow(filePath, payload);
+      if (this.maxBytes !== undefined && this.maxBytes > 0) {
+        this.evictToBudget(this.maxBytes, undefined, filePath);
+      }
     } catch {
       // Auxiliary tree cache writes are best-effort.
     }
   }
 
-  private evictToBudget(maxBytes: number, protectedKey?: string): void {
+  private evictToBudget(maxBytes: number, protectedKey?: string, protectedAuxPath?: string): void {
     let files: string[];
     try {
       files = readdirSync(this.cacheDir);
@@ -541,7 +566,8 @@ export class DiskReferenceCache {
       return; // unreadable cache directory
     }
 
-    interface LoadedEntry {
+    interface LoadedDocEntry {
+      kind: 'doc';
       hash: string;
       metaPath: string;
       contentPath: string;
@@ -551,7 +577,15 @@ export class DiskReferenceCache {
       accessMs: number;
     }
 
-    const entries: LoadedEntry[] = [];
+    interface LoadedAuxEntry {
+      kind: 'aux';
+      auxPath: string;
+      size: number;
+      accessMs: number;
+    }
+
+    const entries: LoadedDocEntry[] = [];
+    const auxEntries: LoadedAuxEntry[] = [];
     const blobRefCounts = new Map<string, number>();
     const blobSizes = new Map<string, number>();
     let totalBytes = 0;
@@ -579,6 +613,7 @@ export class DiskReferenceCache {
 
         const accessMs = Date.parse(meta.last_accessed_at ?? meta.fetched_at);
         entries.push({
+          kind: 'doc',
           hash,
           metaPath,
           contentPath,
@@ -592,28 +627,62 @@ export class DiskReferenceCache {
       }
     }
 
-    if (totalBytes > maxBytes) {
-      const evictable = entries
-        .filter((e) => e.meta.key !== protectedKey)
-        .sort((a, b) => a.accessMs - b.accessMs);
+    if (isSafeExistingCacheDir(this.auxDir)) {
+      try {
+        for (const file of readdirSync(this.auxDir)) {
+          if (!file.endsWith('.json')) continue;
+          const auxPath = join(this.auxDir, file);
+          const sz = safeRegularFileSize(auxPath);
+          if (sz <= 0) continue;
+          totalBytes += sz;
+          let accessMs = 0;
+          try {
+            const parsed = JSON.parse(readFileNoFollow(auxPath)) as { stored_at_ms?: unknown };
+            if (typeof parsed.stored_at_ms === 'number' && Number.isFinite(parsed.stored_at_ms)) {
+              accessMs = parsed.stored_at_ms;
+            }
+          } catch {
+            // Malformed aux file sorts first (accessMs = 0) so it is evicted first.
+          }
+          auxEntries.push({ kind: 'aux', auxPath, size: sz, accessMs });
+        }
+      } catch {
+        // Ignore unreadable aux directory during LRU scan.
+      }
+    }
 
-      for (const e of evictable) {
+    if (totalBytes > maxBytes) {
+      const evictable: Array<LoadedDocEntry | LoadedAuxEntry> = [
+        ...entries.filter((e) => e.meta.key !== protectedKey),
+        ...auxEntries.filter((a) => a.auxPath !== protectedAuxPath),
+      ].sort((a, b) => a.accessMs - b.accessMs);
+
+      for (const item of evictable) {
         if (totalBytes <= maxBytes) break;
+        if (item.kind === 'aux') {
+          try {
+            unlinkSync(item.auxPath);
+            totalBytes -= item.size;
+          } catch {
+            // Best-effort unlink of aux entry during LRU eviction.
+          }
+          continue;
+        }
         try {
-          unlinkSync(e.metaPath);
-          totalBytes -= e.metaSize;
+          unlinkSync(item.metaPath);
+          totalBytes -= item.metaSize;
         } catch {
           // Best-effort unlink during LRU eviction.
         }
-        if (e.legacySize > 0) {
+        if (item.legacySize > 0) {
           try {
-            unlinkSync(e.contentPath);
-            totalBytes -= e.legacySize;
+            unlinkSync(item.contentPath);
+            totalBytes -= item.legacySize;
           } catch {
             // Best-effort unlink of legacy .content file.
           }
         }
-        const sha = e.meta.content_sha256;
+        const sha = item.meta.content_sha256;
         const nextRefs = (blobRefCounts.get(sha) ?? 1) - 1;
         blobRefCounts.set(sha, nextRefs);
         if (nextRefs <= 0 && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
@@ -779,17 +848,30 @@ export class DiskReferenceCache {
           continue;
         }
 
+        const metaSize = safeRegularFileSize(metaPath);
+        const contentSize = safeRegularFileSize(contentPath);
+        if (!opts.dryRun) {
+          try {
+            unlinkSync(metaPath);
+          } catch {
+            // Preserve blob reference & skip reporting removal if sidecar could not be unlinked.
+            survivingShas.add(meta.content_sha256);
+            continue;
+          }
+          freedBytes += metaSize;
+          if (contentSize > 0) {
+            try {
+              unlinkSync(contentPath);
+              freedBytes += contentSize;
+            } catch {
+              // Legacy .content may be absent or unremovable; only count actually unlinked bytes.
+            }
+          }
+        } else {
+          freedBytes += metaSize + contentSize;
+        }
         removedEntries += 1;
         removedIds.push(meta.source_id);
-        freedBytes += safeRegularFileSize(metaPath) + safeRegularFileSize(contentPath);
-        if (!opts.dryRun) {
-          unlinkSync(metaPath);
-          try {
-            unlinkSync(contentPath);
-          } catch {
-            // Legacy .content may not exist for blob-backed entries.
-          }
-        }
       } catch {
         // Ignore symlinked or corrupt sidecars during prune.
       }
@@ -801,15 +883,16 @@ export class DiskReferenceCache {
       const hash = file.slice(0, -'.content'.length);
       if (metaHashes.has(hash)) continue;
       const contentPath = join(this.cacheDir, file);
-      freedBytes += safeRegularFileSize(contentPath);
-      removedBlobs += 1;
+      const sz = safeRegularFileSize(contentPath);
       if (!opts.dryRun) {
         try {
           unlinkSync(contentPath);
         } catch {
-          // Best-effort cleanup.
+          continue; // Only count removed legacy blobs after unlink succeeds.
         }
       }
+      freedBytes += sz;
+      removedBlobs += 1;
     }
 
     if (isSafeExistingCacheDir(this.blobsDir)) {
@@ -832,18 +915,79 @@ export class DiskReferenceCache {
           const sha = file.slice(0, -'.txt'.length);
           if (survivingShas.has(sha)) continue;
           const fullBlob = join(this.blobsDir, file);
-          freedBytes += safeRegularFileSize(fullBlob);
-          removedBlobs += 1;
+          const sz = safeRegularFileSize(fullBlob);
           if (!opts.dryRun) {
             try {
               unlinkSync(fullBlob);
             } catch {
-              // Best-effort orphan blob cleanup.
+              continue; // Only count removed blobs after unlink succeeds.
             }
           }
+          freedBytes += sz;
+          removedBlobs += 1;
         }
       } catch {
         // Ignore unreadable blobs dir.
+      }
+    }
+
+    if (isSafeExistingCacheDir(this.auxDir)) {
+      try {
+        for (const file of readdirSync(this.auxDir)) {
+          if (file.endsWith('.tmp')) {
+            const fullTmp = join(this.auxDir, file);
+            try {
+              const st = lstatSync(fullTmp);
+              if (!st.isSymbolicLink() && st.isFile() && nowMs - st.mtimeMs >= 60_000) {
+                if (!opts.dryRun) unlinkSync(fullTmp);
+                freedBytes += st.size;
+              }
+            } catch {
+              // Best-effort stale aux temp sweep.
+            }
+            continue;
+          }
+          if (!file.endsWith('.json')) continue;
+          const auxPath = join(this.auxDir, file);
+          let shouldRemoveAux = false;
+          try {
+            const parsed = JSON.parse(readFileNoFollow(auxPath)) as {
+              stored_at_ms?: unknown;
+              ttl_seconds?: unknown;
+            };
+            if (typeof parsed.stored_at_ms !== 'number' || !Number.isFinite(parsed.stored_at_ms)) {
+              shouldRemoveAux = true;
+            } else {
+              const ageMs = nowMs - parsed.stored_at_ms;
+              const effectiveTtlSec =
+                typeof parsed.ttl_seconds === 'number' && Number.isFinite(parsed.ttl_seconds)
+                  ? parsed.ttl_seconds
+                  : 86_400;
+              const expired =
+                pruneStale &&
+                (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= effectiveTtlSec * 1000);
+              const overMaxAge =
+                opts.maxAgeSeconds !== undefined &&
+                (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= opts.maxAgeSeconds * 1000);
+              shouldRemoveAux = expired || overMaxAge;
+            }
+          } catch {
+            shouldRemoveAux = pruneStale || opts.maxAgeSeconds !== undefined;
+          }
+          if (shouldRemoveAux) {
+            const sz = safeRegularFileSize(auxPath);
+            if (!opts.dryRun) {
+              try {
+                unlinkSync(auxPath);
+              } catch {
+                continue; // Only count freed bytes after unlink succeeds.
+              }
+            }
+            freedBytes += sz;
+          }
+        }
+      } catch {
+        // Ignore unreadable aux directory.
       }
     }
 

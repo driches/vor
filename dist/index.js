@@ -94273,7 +94273,6 @@ function writeFileAtomicNoFollow(filePath, data) {
     } finally {
       (0, import_node_fs11.closeSync)(fd);
     }
-    assertRegularOrMissingFile(filePath);
     (0, import_node_fs11.renameSync)(tmpPath, filePath);
   } catch (err) {
     try {
@@ -94507,33 +94506,47 @@ var DiskReferenceCache = class {
       return null;
     }
   }
-  getAuxJson(key, nowMs, ttlSeconds) {
+  getAuxJsonWithMeta(key, nowMs, ttlSeconds) {
     if (!isSafeExistingCacheDir(this.cacheDir) || !isSafeExistingCacheDir(this.auxDir)) {
       return null;
     }
     const filePath = (0, import_node_path25.join)(this.auxDir, `${sha256Hex(key)}.json`);
     try {
       const parsed = JSON.parse(readFileNoFollow(filePath));
-      if (typeof parsed.stored_at_ms !== "number") return null;
+      if (typeof parsed.stored_at_ms !== "number" || parsed.value === void 0) return null;
       const ageMs = nowMs - parsed.stored_at_ms;
       if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= ttlSeconds * 1e3) {
         return null;
       }
-      return parsed.value ?? null;
+      return { storedAtMs: parsed.stored_at_ms, value: parsed.value };
     } catch {
       return null;
     }
   }
-  setAuxJson(key, value, nowMs) {
+  getAuxJson(key, nowMs, ttlSeconds) {
+    return this.getAuxJsonWithMeta(key, nowMs, ttlSeconds)?.value ?? null;
+  }
+  setAuxJson(key, value, nowMs, ttlSeconds) {
     try {
+      const payload = JSON.stringify({
+        stored_at_ms: nowMs,
+        ...ttlSeconds !== void 0 ? { ttl_seconds: ttlSeconds } : {},
+        value
+      });
+      if (this.maxBytes !== void 0 && this.maxBytes > 0 && Buffer.byteLength(payload, "utf-8") > this.maxBytes) {
+        return;
+      }
       ensureSafeWritableCacheDir(this.cacheDir);
       ensureSafeWritableCacheDir(this.auxDir);
       const filePath = (0, import_node_path25.join)(this.auxDir, `${sha256Hex(key)}.json`);
-      writeFileAtomicNoFollow(filePath, JSON.stringify({ stored_at_ms: nowMs, value }));
+      writeFileAtomicNoFollow(filePath, payload);
+      if (this.maxBytes !== void 0 && this.maxBytes > 0) {
+        this.evictToBudget(this.maxBytes, void 0, filePath);
+      }
     } catch {
     }
   }
-  evictToBudget(maxBytes, protectedKey) {
+  evictToBudget(maxBytes, protectedKey, protectedAuxPath) {
     let files;
     try {
       files = (0, import_node_fs11.readdirSync)(this.cacheDir);
@@ -94541,6 +94554,7 @@ var DiskReferenceCache = class {
       return;
     }
     const entries = [];
+    const auxEntries = [];
     const blobRefCounts = /* @__PURE__ */ new Map();
     const blobSizes = /* @__PURE__ */ new Map();
     let totalBytes = 0;
@@ -94565,6 +94579,7 @@ var DiskReferenceCache = class {
         }
         const accessMs = Date.parse(meta3.last_accessed_at ?? meta3.fetched_at);
         entries.push({
+          kind: "doc",
           hash: hash2,
           metaPath,
           contentPath,
@@ -94576,23 +94591,55 @@ var DiskReferenceCache = class {
       } catch {
       }
     }
+    if (isSafeExistingCacheDir(this.auxDir)) {
+      try {
+        for (const file2 of (0, import_node_fs11.readdirSync)(this.auxDir)) {
+          if (!file2.endsWith(".json")) continue;
+          const auxPath = (0, import_node_path25.join)(this.auxDir, file2);
+          const sz = safeRegularFileSize(auxPath);
+          if (sz <= 0) continue;
+          totalBytes += sz;
+          let accessMs = 0;
+          try {
+            const parsed = JSON.parse(readFileNoFollow(auxPath));
+            if (typeof parsed.stored_at_ms === "number" && Number.isFinite(parsed.stored_at_ms)) {
+              accessMs = parsed.stored_at_ms;
+            }
+          } catch {
+          }
+          auxEntries.push({ kind: "aux", auxPath, size: sz, accessMs });
+        }
+      } catch {
+      }
+    }
     if (totalBytes > maxBytes) {
-      const evictable = entries.filter((e2) => e2.meta.key !== protectedKey).sort((a2, b2) => a2.accessMs - b2.accessMs);
-      for (const e2 of evictable) {
+      const evictable = [
+        ...entries.filter((e2) => e2.meta.key !== protectedKey),
+        ...auxEntries.filter((a2) => a2.auxPath !== protectedAuxPath)
+      ].sort((a2, b2) => a2.accessMs - b2.accessMs);
+      for (const item of evictable) {
         if (totalBytes <= maxBytes) break;
+        if (item.kind === "aux") {
+          try {
+            (0, import_node_fs11.unlinkSync)(item.auxPath);
+            totalBytes -= item.size;
+          } catch {
+          }
+          continue;
+        }
         try {
-          (0, import_node_fs11.unlinkSync)(e2.metaPath);
-          totalBytes -= e2.metaSize;
+          (0, import_node_fs11.unlinkSync)(item.metaPath);
+          totalBytes -= item.metaSize;
         } catch {
         }
-        if (e2.legacySize > 0) {
+        if (item.legacySize > 0) {
           try {
-            (0, import_node_fs11.unlinkSync)(e2.contentPath);
-            totalBytes -= e2.legacySize;
+            (0, import_node_fs11.unlinkSync)(item.contentPath);
+            totalBytes -= item.legacySize;
           } catch {
           }
         }
-        const sha = e2.meta.content_sha256;
+        const sha = item.meta.content_sha256;
         const nextRefs = (blobRefCounts.get(sha) ?? 1) - 1;
         blobRefCounts.set(sha, nextRefs);
         if (nextRefs <= 0 && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
@@ -94730,16 +94777,28 @@ var DiskReferenceCache = class {
           survivingShas.add(meta3.content_sha256);
           continue;
         }
+        const metaSize = safeRegularFileSize(metaPath);
+        const contentSize = safeRegularFileSize(contentPath);
+        if (!opts.dryRun) {
+          try {
+            (0, import_node_fs11.unlinkSync)(metaPath);
+          } catch {
+            survivingShas.add(meta3.content_sha256);
+            continue;
+          }
+          freedBytes += metaSize;
+          if (contentSize > 0) {
+            try {
+              (0, import_node_fs11.unlinkSync)(contentPath);
+              freedBytes += contentSize;
+            } catch {
+            }
+          }
+        } else {
+          freedBytes += metaSize + contentSize;
+        }
         removedEntries += 1;
         removedIds.push(meta3.source_id);
-        freedBytes += safeRegularFileSize(metaPath) + safeRegularFileSize(contentPath);
-        if (!opts.dryRun) {
-          (0, import_node_fs11.unlinkSync)(metaPath);
-          try {
-            (0, import_node_fs11.unlinkSync)(contentPath);
-          } catch {
-          }
-        }
       } catch {
       }
     }
@@ -94748,14 +94807,16 @@ var DiskReferenceCache = class {
       const hash2 = file2.slice(0, -".content".length);
       if (metaHashes.has(hash2)) continue;
       const contentPath = (0, import_node_path25.join)(this.cacheDir, file2);
-      freedBytes += safeRegularFileSize(contentPath);
-      removedBlobs += 1;
+      const sz = safeRegularFileSize(contentPath);
       if (!opts.dryRun) {
         try {
           (0, import_node_fs11.unlinkSync)(contentPath);
         } catch {
+          continue;
         }
       }
+      freedBytes += sz;
+      removedBlobs += 1;
     }
     if (isSafeExistingCacheDir(this.blobsDir)) {
       try {
@@ -94776,13 +94837,62 @@ var DiskReferenceCache = class {
           const sha = file2.slice(0, -".txt".length);
           if (survivingShas.has(sha)) continue;
           const fullBlob = (0, import_node_path25.join)(this.blobsDir, file2);
-          freedBytes += safeRegularFileSize(fullBlob);
-          removedBlobs += 1;
+          const sz = safeRegularFileSize(fullBlob);
           if (!opts.dryRun) {
             try {
               (0, import_node_fs11.unlinkSync)(fullBlob);
             } catch {
+              continue;
             }
+          }
+          freedBytes += sz;
+          removedBlobs += 1;
+        }
+      } catch {
+      }
+    }
+    if (isSafeExistingCacheDir(this.auxDir)) {
+      try {
+        for (const file2 of (0, import_node_fs11.readdirSync)(this.auxDir)) {
+          if (file2.endsWith(".tmp")) {
+            const fullTmp = (0, import_node_path25.join)(this.auxDir, file2);
+            try {
+              const st2 = (0, import_node_fs11.lstatSync)(fullTmp);
+              if (!st2.isSymbolicLink() && st2.isFile() && nowMs - st2.mtimeMs >= 6e4) {
+                if (!opts.dryRun) (0, import_node_fs11.unlinkSync)(fullTmp);
+                freedBytes += st2.size;
+              }
+            } catch {
+            }
+            continue;
+          }
+          if (!file2.endsWith(".json")) continue;
+          const auxPath = (0, import_node_path25.join)(this.auxDir, file2);
+          let shouldRemoveAux = false;
+          try {
+            const parsed = JSON.parse(readFileNoFollow(auxPath));
+            if (typeof parsed.stored_at_ms !== "number" || !Number.isFinite(parsed.stored_at_ms)) {
+              shouldRemoveAux = true;
+            } else {
+              const ageMs = nowMs - parsed.stored_at_ms;
+              const effectiveTtlSec = typeof parsed.ttl_seconds === "number" && Number.isFinite(parsed.ttl_seconds) ? parsed.ttl_seconds : 86400;
+              const expired = pruneStale && (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= effectiveTtlSec * 1e3);
+              const overMaxAge = opts.maxAgeSeconds !== void 0 && (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= opts.maxAgeSeconds * 1e3);
+              shouldRemoveAux = expired || overMaxAge;
+            }
+          } catch {
+            shouldRemoveAux = pruneStale || opts.maxAgeSeconds !== void 0;
+          }
+          if (shouldRemoveAux) {
+            const sz = safeRegularFileSize(auxPath);
+            if (!opts.dryRun) {
+              try {
+                (0, import_node_fs11.unlinkSync)(auxPath);
+              } catch {
+                continue;
+              }
+            }
+            freedBytes += sz;
           }
         }
       } catch {
@@ -95175,22 +95285,37 @@ async function collectWithConcurrency(items, remainingBudget, concurrency, loadO
   }
   return { docs, capHit: false };
 }
-async function getRepoTreeMap(octokit, owner, repo, ref, warnings, treeCache, warnContext, opts) {
+async function getRepoTreeWithMeta(octokit, owner, repo, ref, warnings, treeCache, warnContext, opts) {
   if (!octokit?.rest?.git?.getTree || !owner || !repo || !ref) return null;
   const memoKey = `${owner}/${repo}@${ref}`;
-  const existing = treeCache.get(memoKey);
-  if (existing) return existing;
+  const existingPromise = treeCache.get(memoKey);
+  if (existingPromise) {
+    const existing = await existingPromise;
+    if (existing) {
+      const liveInThisRun = !existing.fromDiskCache;
+      const diskStillFresh = !opts?.forceRefresh && opts?.ttlSeconds !== void 0 && opts?.nowMs !== void 0 && opts.nowMs - existing.fetchedAtMs >= 0 && opts.nowMs - existing.fetchedAtMs < opts.ttlSeconds * 1e3;
+      if (liveInThisRun || diskStillFresh) {
+        return existing;
+      }
+    } else {
+      return null;
+    }
+  }
   const promise2 = (async () => {
     const useDiskAux = opts?.diskCache != null && !opts.forceRefresh && opts.nowMs !== void 0 && opts.ttlSeconds !== void 0 && ref !== "HEAD" && ref !== "WORKTREE";
     const auxKey = `tree:${owner}/${repo}@${ref}`;
     if (useDiskAux) {
-      const cachedEntries = opts.diskCache.getAuxJson(
+      const cached2 = opts.diskCache.getAuxJsonWithMeta(
         auxKey,
         opts.nowMs,
         opts.ttlSeconds
       );
-      if (cachedEntries) {
-        return new Map(cachedEntries);
+      if (cached2) {
+        return {
+          map: new Map(cached2.value),
+          fetchedAtMs: cached2.storedAtMs,
+          fromDiskCache: true
+        };
       }
     }
     try {
@@ -95211,10 +95336,11 @@ async function getRepoTreeMap(octokit, owner, repo, ref, warnings, treeCache, wa
           map2.set(normalizePath(item.path), typeof item.sha === "string" ? item.sha : "");
         }
       }
-      if (useDiskAux && !r2.data.truncated) {
-        opts.diskCache.setAuxJson(auxKey, [...map2.entries()], opts.nowMs);
+      const fetchedAtMs = opts?.nowMs ?? Date.now();
+      if (opts?.diskCache && ref !== "HEAD" && ref !== "WORKTREE" && !r2.data.truncated) {
+        opts.diskCache.setAuxJson(auxKey, [...map2.entries()], fetchedAtMs, opts.ttlSeconds);
       }
-      return map2;
+      return { map: map2, fetchedAtMs, fromDiskCache: false };
     } catch (err) {
       warnings.push(
         `Failed to list repo glob '${warnContext}' via Git Tree API: ${err.message}`
@@ -95224,6 +95350,19 @@ async function getRepoTreeMap(octokit, owner, repo, ref, warnings, treeCache, wa
   })();
   treeCache.set(memoKey, promise2);
   return promise2;
+}
+async function getRepoTreeMap(octokit, owner, repo, ref, warnings, treeCache, warnContext, opts) {
+  const res = await getRepoTreeWithMeta(
+    octokit,
+    owner,
+    repo,
+    ref,
+    warnings,
+    treeCache,
+    warnContext,
+    opts
+  );
+  return res?.map ?? null;
 }
 async function listRepoGlobFiles(pattern, input2, warnings, treeCache) {
   if (input2.octokit?.rest?.git?.getTree && input2.owner && input2.repo && input2.ref) {
@@ -96068,7 +96207,10 @@ async function loadGithubSource(src, input2, cache, warnings, treeCache, remaini
       return { docs: [], capHit: true };
     }
     const existingTree = memoTreePromise ? await memoTreePromise : null;
-    const blobSha = existingTree?.get(normalizePath(src.path)) || void 0;
+    const sourceTtl = src.ttl_seconds ?? input2.config.cache.ttl_seconds;
+    const nowMs2 = input2.nowMs ?? Date.now();
+    const treeFreshEnough = existingTree !== null && (!existingTree.fromDiskCache || !input2.forceRefresh && nowMs2 - existingTree.fetchedAtMs >= 0 && nowMs2 - existingTree.fetchedAtMs < sourceTtl * 1e3);
+    const blobSha = treeFreshEnough ? existingTree.map.get(normalizePath(src.path)) || void 0 : void 0;
     const single = await loadGithubFile(
       src.owner,
       src.repo,

@@ -482,7 +482,13 @@ function enumerateWorkspaceFiles(workspaceDir: string): string[] {
   }
 }
 
-type RepoTreeCache = Map<string, Promise<Map<string, string> | null>>;
+interface CachedRepoTree {
+  map: Map<string, string>;
+  fetchedAtMs: number;
+  fromDiskCache: boolean;
+}
+
+type RepoTreeCache = Map<string, Promise<CachedRepoTree | null>>;
 
 interface MatchedRepoFile {
   path: string;
@@ -533,7 +539,7 @@ async function collectWithConcurrency<T>(
   return { docs, capHit: false };
 }
 
-async function getRepoTreeMap(
+async function getRepoTreeWithMeta(
   octokit: Octokit | null | undefined,
   owner: string,
   repo: string,
@@ -547,13 +553,29 @@ async function getRepoTreeMap(
     ttlSeconds?: number;
     forceRefresh?: boolean;
   },
-): Promise<Map<string, string> | null> {
+): Promise<CachedRepoTree | null> {
   if (!octokit?.rest?.git?.getTree || !owner || !repo || !ref) return null;
   const memoKey = `${owner}/${repo}@${ref}`;
-  const existing = treeCache.get(memoKey);
-  if (existing) return existing;
+  const existingPromise = treeCache.get(memoKey);
+  if (existingPromise) {
+    const existing = await existingPromise;
+    if (existing) {
+      const liveInThisRun = !existing.fromDiskCache;
+      const diskStillFresh =
+        !opts?.forceRefresh &&
+        opts?.ttlSeconds !== undefined &&
+        opts?.nowMs !== undefined &&
+        opts.nowMs - existing.fetchedAtMs >= 0 &&
+        opts.nowMs - existing.fetchedAtMs < opts.ttlSeconds * 1000;
+      if (liveInThisRun || diskStillFresh) {
+        return existing;
+      }
+    } else {
+      return null;
+    }
+  }
 
-  const promise = (async () => {
+  const promise = (async (): Promise<CachedRepoTree | null> => {
     const useDiskAux =
       opts?.diskCache != null &&
       !opts.forceRefresh &&
@@ -563,13 +585,17 @@ async function getRepoTreeMap(
       ref !== 'WORKTREE';
     const auxKey = `tree:${owner}/${repo}@${ref}`;
     if (useDiskAux) {
-      const cachedEntries = opts.diskCache!.getAuxJson<Array<[string, string]>>(
+      const cached = opts.diskCache!.getAuxJsonWithMeta<Array<[string, string]>>(
         auxKey,
         opts.nowMs!,
         opts.ttlSeconds!,
       );
-      if (cachedEntries) {
-        return new Map<string, string>(cachedEntries);
+      if (cached) {
+        return {
+          map: new Map<string, string>(cached.value),
+          fetchedAtMs: cached.storedAtMs,
+          fromDiskCache: true,
+        };
       }
     }
 
@@ -591,10 +617,11 @@ async function getRepoTreeMap(
           map.set(normalizePath(item.path), typeof item.sha === 'string' ? item.sha : '');
         }
       }
-      if (useDiskAux && !r.data.truncated) {
-        opts.diskCache!.setAuxJson(auxKey, [...map.entries()], opts.nowMs!);
+      const fetchedAtMs = opts?.nowMs ?? Date.now();
+      if (opts?.diskCache && ref !== 'HEAD' && ref !== 'WORKTREE' && !r.data.truncated) {
+        opts.diskCache.setAuxJson(auxKey, [...map.entries()], fetchedAtMs, opts.ttlSeconds);
       }
-      return map;
+      return { map, fetchedAtMs, fromDiskCache: false };
     } catch (err) {
       warnings.push(
         `Failed to list repo glob '${warnContext}' via Git Tree API: ${(err as Error).message}`,
@@ -605,6 +632,34 @@ async function getRepoTreeMap(
 
   treeCache.set(memoKey, promise);
   return promise;
+}
+
+async function getRepoTreeMap(
+  octokit: Octokit | null | undefined,
+  owner: string,
+  repo: string,
+  ref: string,
+  warnings: string[],
+  treeCache: RepoTreeCache,
+  warnContext: string,
+  opts?: {
+    diskCache?: DiskReferenceCache | null;
+    nowMs?: number;
+    ttlSeconds?: number;
+    forceRefresh?: boolean;
+  },
+): Promise<Map<string, string> | null> {
+  const res = await getRepoTreeWithMeta(
+    octokit,
+    owner,
+    repo,
+    ref,
+    warnings,
+    treeCache,
+    warnContext,
+    opts,
+  );
+  return res?.map ?? null;
 }
 
 async function listRepoGlobFiles(
@@ -1687,7 +1742,17 @@ async function loadGithubSource(
       return { docs: [], capHit: true };
     }
     const existingTree = memoTreePromise ? await memoTreePromise : null;
-    const blobSha = existingTree?.get(normalizePath(src.path)) || undefined;
+    const sourceTtl = src.ttl_seconds ?? input.config.cache.ttl_seconds;
+    const nowMs = input.nowMs ?? Date.now();
+    const treeFreshEnough =
+      existingTree !== null &&
+      (!existingTree.fromDiskCache ||
+        (!input.forceRefresh &&
+          nowMs - existingTree.fetchedAtMs >= 0 &&
+          nowMs - existingTree.fetchedAtMs < sourceTtl * 1000));
+    const blobSha = treeFreshEnough
+      ? existingTree.map.get(normalizePath(src.path)) || undefined
+      : undefined;
     const single = await loadGithubFile(
       src.owner,
       src.repo,
