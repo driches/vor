@@ -580,4 +580,45 @@ describe('evaluateFileArchitecture — ddd bounded contexts & custom rules', () 
     expect(violations[0]?.rule_id).toBe('arch:context-boundary');
     expect(violations[0]?.specifier).toBe('example.com/app/src/modules/billing');
   });
+
+  it('honors !pattern negation in custom rules[].forbid_imports', () => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'custom',
+      layers: {
+        app: { paths: ['src/app/**'] },
+        infra: { paths: ['src/infra/**'] },
+      },
+      rules: [
+        {
+          id: 'no-infra-except-allowed',
+          from: ['src/app/**'],
+          forbid_imports: ['src/infra/**', '!src/infra/allowed.ts'],
+          reason: 'App layer must not import infra directly, except the allowed gateway.',
+        },
+      ],
+    });
+
+    const allowed = evaluateFileArchitecture({
+      filePath: 'src/app/service.ts',
+      content: "import { gateway } from '../infra/allowed';\nexport const g = gateway;\n",
+      spec,
+      resolveCtx: {
+        knownFiles: new Set(['src/app/service.ts', 'src/infra/allowed.ts']),
+      },
+    });
+    expect(allowed).toEqual([]);
+
+    const blocked = evaluateFileArchitecture({
+      filePath: 'src/app/service.ts',
+      content: "import { db } from '../infra/db';\nexport const d = db;\n",
+      spec,
+      resolveCtx: {
+        knownFiles: new Set(['src/app/service.ts', 'src/infra/db.ts']),
+      },
+    });
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.rule_id).toBe('arch:rule:no-infra-except-allowed');
+  });
 });
