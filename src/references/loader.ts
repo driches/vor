@@ -43,6 +43,7 @@ import {
   parseYamlFrontmatter,
   truncateUtf8Bytes,
 } from './text.js';
+import { renderInlineReferenceBlocks } from './prompt.js';
 
 export type ReferenceCacheStatus = 'hit' | 'revalidated' | 'miss' | 'stale-fallback' | 'uncached';
 
@@ -67,6 +68,8 @@ export interface LoadedReferenceCorpus {
   total_inline_bytes: number;
   total_bytes: number;
   corpus_digest: string;
+  /** SHA-256 of rendered inline reference prompt text only (for Layer-2 cache telemetry). */
+  prompt_digest?: string;
   cache_dir: string;
   cache_stats: {
     hits: number;
@@ -2007,6 +2010,7 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
       total_inline_bytes: 0,
       total_bytes: 0,
       corpus_digest: sha256Hex('empty'),
+      prompt_digest: sha256Hex('empty'),
       cache_dir: cacheDir,
       cache_stats: { hits: 0, revalidated: 0, misses: 0, stale_fallbacks: 0, uncached: 0 },
       warnings: [],
@@ -2119,6 +2123,7 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
     .map((d) => `${d.id}:${d.placement}:${d.content_sha256}`)
     .join('\n');
   const corpus_digest = sha256Hex(digestInput || 'empty');
+  const prompt_digest = sha256Hex(renderInlineReferenceBlocks(inline_docs) || 'empty');
 
   return {
     docs,
@@ -2127,6 +2132,7 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
     total_inline_bytes,
     total_bytes,
     corpus_digest,
+    prompt_digest,
     cache_dir: cacheDir,
     cache_stats,
     warnings,

@@ -44,6 +44,7 @@ import {
   type LLMProvider,
   type OpenAICompleteOptions,
   type ProviderId,
+  type SystemPromptBlock,
 } from '../llm/index.js';
 import { makeGetPrDiffTool } from '../tools/get-pr-diff.js';
 import { makeGetPrMetadataTool } from '../tools/get-pr-metadata.js';
@@ -80,7 +81,7 @@ const DEFAULT_TEMPERATURE = 0.5;
  */
 export interface RunAgentInput {
   deps: ToolDeps;
-  systemPrompt: string;
+  systemPrompt: string | readonly SystemPromptBlock[];
   userPrompt: string;
   model: string;
   maxTurns: number;
@@ -551,7 +552,9 @@ function buildToolDefinitions(deps: ToolDeps): ToolDefinition[] {
     makePostInlineCommentTool(deps),
     makePostSummaryTool(deps),
     makeSkipFileTool(deps),
-    ...(deps.references && deps.references.docs.length > 0 ? [makeReadReferenceDocTool(deps)] : []),
+    ...(deps.references && deps.references.on_demand_docs.length > 0
+      ? [makeReadReferenceDocTool(deps)]
+      : []),
     ...(deps.config.image_understanding.enabled ? [makeDescribeImageAtRefTool(deps)] : []),
     ...(deps.worker !== undefined ? [makeWorkerCheckUsageClaimTool(deps)] : []),
   ];

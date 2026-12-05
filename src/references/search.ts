@@ -7,8 +7,8 @@
 import type { LoadedReferenceCorpus } from './loader.js';
 import { truncateUtf8Bytes } from './text.js';
 
-const DEFAULT_SLICE_LINES = 400;
-const MAX_SLICE_BYTES = 24_000;
+const DEFAULT_SLICE_LINES = 120;
+const MAX_SLICE_BYTES = 8_192;
 
 export interface ReferenceCatalogItem {
   id: string;
@@ -57,7 +57,7 @@ export function listReferenceCatalog(corpus: LoadedReferenceCorpus): ReferenceCa
 
 export function readReferenceSlice(
   corpus: LoadedReferenceCorpus,
-  opts: { id: string; start_line?: number; end_line?: number },
+  opts: { id: string; start_line?: number; end_line?: number; max_bytes?: number },
 ): ReadReferenceSliceResult {
   const doc = corpus.docs.find((d) => d.id === opts.id);
   if (!doc) {
@@ -88,6 +88,10 @@ export function readReferenceSlice(
   const requestedEnd = opts.end_line ?? start + DEFAULT_SLICE_LINES - 1;
   const hardEnd = Math.min(totalLines, Math.max(start, requestedEnd));
 
+  const sliceMaxBytes =
+    opts.max_bytes !== undefined
+      ? Math.min(MAX_SLICE_BYTES, Math.max(1, opts.max_bytes))
+      : MAX_SLICE_BYTES;
   const kept: string[] = [];
   let byteCount = 0;
   // Tracks the last kept line; initialized to `start - 1` (not `start`) because
@@ -95,17 +99,17 @@ export function readReferenceSlice(
   // a single truncated first line (`kept.length === 0`) sets `actualEnd = start`.
   let actualEnd = start - 1;
   // `truncated` signals unread content remains (either default slicing stopped
-  // before `totalLines` or `MAX_SLICE_BYTES` cut output short). Clamping an
+  // before `totalLines` or `sliceMaxBytes` cut output short). Clamping an
   // explicit `end_line > totalLines` reaches EOF (`returned_range[1] === total_lines`),
-  // so it is not marked truncated unless `MAX_SLICE_BYTES` stops the loop early.
+  // so it is not marked truncated unless `sliceMaxBytes` stops the loop early.
   let truncated = opts.end_line === undefined && hardEnd < totalLines;
 
   for (let ln = start; ln <= hardEnd; ln++) {
     const lineText = lines[ln - 1] ?? '';
     const lineBytes = Buffer.byteLength(lineText, 'utf-8') + (kept.length > 0 ? 1 : 0);
-    if (byteCount + lineBytes > MAX_SLICE_BYTES) {
+    if (byteCount + lineBytes > sliceMaxBytes) {
       if (kept.length === 0) {
-        kept.push(truncateUtf8Bytes(lineText, MAX_SLICE_BYTES).content);
+        kept.push(truncateUtf8Bytes(lineText, sliceMaxBytes).content);
         actualEnd = ln;
       }
       truncated = true;

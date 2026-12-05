@@ -77,4 +77,52 @@ describe('read_reference_doc tool', () => {
     const missing = await callTool(tool, { id: 'nope' });
     expect(getResultText(missing)).toContain('Available IDs: api, ddd');
   });
+
+  it('returns in_system_prompt pointer for inline docs without consuming byte budget', async () => {
+    const deps = { ...buildFakeDeps(), references: makeCorpus() };
+    const tool = makeReadReferenceDocTool(deps);
+
+    const inlineRes = getResultJson(await callTool(tool, { id: 'api' })) as {
+      ok: boolean;
+      id: string;
+      in_system_prompt: boolean;
+    };
+    expect(inlineRes).toMatchObject({ ok: true, id: 'api', in_system_prompt: true });
+    expect(deps.runContext.referenceBytesRead).toBe(0);
+  });
+
+  it('caps slice size and cumulative bytes read across the run', async () => {
+    const hugeLines = Array.from(
+      { length: 150 },
+      (_, i) => `row ${i + 1}: ${'x'.repeat(200)}`,
+    ).join('\n');
+    const corpus = makeCorpus();
+    const doc = corpus.docs[1]!;
+    doc.content = hugeLines;
+    doc.byte_length = Buffer.byteLength(hugeLines, 'utf-8');
+    corpus.on_demand_docs = [doc];
+
+    const deps = { ...buildFakeDeps(), references: corpus };
+    const tool = makeReadReferenceDocTool(deps);
+
+    for (let i = 0; i < 4; i++) {
+      const res = getResultJson(await callTool(tool, { id: 'ddd', start_line: 1 })) as {
+        ok: boolean;
+        content: string;
+      };
+      expect(res.ok).toBe(true);
+      expect(Buffer.byteLength(res.content, 'utf-8')).toBeLessThanOrEqual(8_192);
+    }
+    expect(deps.runContext.referenceBytesRead).toBeLessThanOrEqual(32_768);
+    expect(deps.runContext.referenceBytesRead).toBeGreaterThan(24_000);
+
+    // Exhaust any tiny remaining byte slack (< 1 KB) and confirm next read is rejected.
+    let exhausted = (await callTool(tool, { id: 'ddd', start_line: 1 })) as { isError?: boolean };
+    if (!exhausted.isError) {
+      exhausted = (await callTool(tool, { id: 'ddd', start_line: 1 })) as { isError?: boolean };
+    }
+    expect(exhausted.isError).toBe(true);
+    expect(getResultText(exhausted)).toContain('budget exhausted');
+    expect(deps.runContext.referenceBytesRead).toBeLessThanOrEqual(32_768);
+  });
 });

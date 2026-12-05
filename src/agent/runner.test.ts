@@ -316,7 +316,7 @@ describe('runAgent', () => {
     );
   });
 
-  it('registers read_reference_doc only when reference docs are loaded', async () => {
+  it('registers read_reference_doc only when on-demand reference docs are loaded', async () => {
     const offProvider = new FakeProvider([makeResponse()]);
     vi.mocked(llmIndex.createProvider).mockReturnValueOnce(offProvider);
     await runAgent(baseInput());
@@ -324,27 +324,59 @@ describe('runAgent', () => {
       false,
     );
 
+    // Inline-only references do NOT register read_reference_doc.
+    const inlineOnlyProvider = new FakeProvider([makeResponse()]);
+    vi.mocked(llmIndex.createProvider).mockReturnValueOnce(inlineOnlyProvider);
+    const inlineDeps = buildFakeDeps();
+    const inlineDoc = {
+      id: 'inline-std',
+      title: 'Inline Std',
+      source: 'docs/inline.md',
+      kind: 'repo' as const,
+      placement: 'inline' as const,
+      content: '# Inline Std',
+      byte_length: 12,
+      content_sha256: 'abc',
+      headings: ['Inline Std'],
+      truncated: false,
+      cache_status: 'hit' as const,
+    };
+    inlineDeps.references = {
+      docs: [inlineDoc],
+      inline_docs: [inlineDoc],
+      on_demand_docs: [],
+      total_inline_bytes: 12,
+      total_bytes: 12,
+      corpus_digest: 'digest',
+      cache_dir: '/tmp',
+      cache_stats: { hits: 1, revalidated: 0, misses: 0, stale_fallbacks: 0, uncached: 0 },
+      warnings: [],
+    };
+    await runAgent({ ...baseInput(), deps: inlineDeps });
+    expect(
+      inlineOnlyProvider.completeCalls[0]!.tools.some((t) => t.name === 'read_reference_doc'),
+    ).toBe(false);
+
     const onProvider = new FakeProvider([makeResponse()]);
     vi.mocked(llmIndex.createProvider).mockReturnValueOnce(onProvider);
     const deps = buildFakeDeps();
+    const onDemandDoc = {
+      id: 'std',
+      title: 'Std',
+      source: 'docs/std.md',
+      kind: 'repo' as const,
+      placement: 'on_demand' as const,
+      content: '# Std',
+      byte_length: 5,
+      content_sha256: 'abc',
+      headings: ['Std'],
+      truncated: false,
+      cache_status: 'hit' as const,
+    };
     deps.references = {
-      docs: [
-        {
-          id: 'std',
-          title: 'Std',
-          source: 'docs/std.md',
-          kind: 'repo',
-          placement: 'on_demand',
-          content: '# Std',
-          byte_length: 5,
-          content_sha256: 'abc',
-          headings: ['Std'],
-          truncated: false,
-          cache_status: 'hit',
-        },
-      ],
+      docs: [onDemandDoc],
       inline_docs: [],
-      on_demand_docs: [],
+      on_demand_docs: [onDemandDoc],
       total_inline_bytes: 0,
       total_bytes: 5,
       corpus_digest: 'digest',

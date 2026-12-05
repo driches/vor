@@ -52,11 +52,22 @@ export interface CanonicalTool {
   input_schema: { type: 'object'; properties: Record<string, unknown>; required?: string[] };
 }
 
+/** A contiguous slice of the system prompt with optional prefix-cache hint. */
+export interface SystemPromptBlock {
+  text: string;
+  /**
+   * Place an Anthropic `cache_control` breakpoint at the end of this block.
+   * Trailing volatile sections leave this unset/false so per-PR edits don't
+   * bust the stable prefix ahead of them.
+   */
+  cache?: boolean;
+}
+
 /** Per-turn knobs the runner passes into every `complete()` call. */
 export interface CompleteOptions {
   model: string;
   maxOutputTokens: number;
-  system: string;
+  system: string | readonly SystemPromptBlock[];
   temperature?: number;
   abortSignal?: AbortSignal;
   /** Anthropic Messages API controls. Ignored by non-Anthropic providers. */

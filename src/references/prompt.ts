@@ -7,7 +7,7 @@
  * turns and runs whenever the reference corpus hasn't changed.
  */
 
-import type { LoadedReferenceCorpus } from './loader.js';
+import type { LoadedReferenceCorpus, LoadedReferenceDoc } from './loader.js';
 
 function escapeMarkdownTableCell(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');
@@ -65,16 +65,34 @@ function sanitizeExternalDocContent(content: string): string {
   return out.join('\n');
 }
 
-export function renderReferencesPrompt(corpus: LoadedReferenceCorpus): string | null {
-  if (corpus.docs.length === 0) return null;
+function inlineDocStabilityRank(doc: LoadedReferenceDoc): number {
+  if (doc.kind === 'url') return 0;
+  if (doc.kind === 'github') {
+    const atIdx = doc.source.lastIndexOf('@');
+    const ref = atIdx > 0 ? doc.source.slice(atIdx + 1) : 'HEAD';
+    // Commit SHAs and explicit version tags are immutable, so place them ahead
+    // of floating branch refs and PR-mutable repository files.
+    const isPinned = /^[0-9a-f]{7,40}$/i.test(ref) || /^v?\d+\.\d+/.test(ref);
+    return isPinned ? 1 : 2;
+  }
+  return 3;
+}
 
-  const lines: string[] = [
-    '### Reference documentation & standards',
-    '',
-    'Follow these authoritative team/organization standards when reviewing changes. Cite the relevant standard by title or document ID when flagging a violation.',
-  ];
+/**
+ * Render only the inline reference blocks in stability order (`url` -> pinned
+ * `github:` -> floating `github:` -> `repo`). Shared with the loader to compute
+ * `prompt_digest` strictly from rendered inline bytes without counting
+ * un-inlined `on_demand` document bodies.
+ */
+export function renderInlineReferenceBlocks(inlineDocs: readonly LoadedReferenceDoc[]): string {
+  if (inlineDocs.length === 0) return '';
+  const ordered = inlineDocs
+    .map((doc, idx) => ({ doc, idx, rank: inlineDocStabilityRank(doc) }))
+    .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+    .map((item) => item.doc);
 
-  for (const doc of corpus.inline_docs) {
+  const lines: string[] = [];
+  for (const doc of ordered) {
     if (doc.kind === 'url' || doc.kind === 'github') {
       lines.push(
         '',
@@ -87,6 +105,22 @@ export function renderReferencesPrompt(corpus: LoadedReferenceCorpus): string | 
     } else {
       lines.push('', `#### ${doc.title} (\`${doc.id}\`)`, '', doc.content);
     }
+  }
+  return lines.join('\n');
+}
+
+export function renderReferencesPrompt(corpus: LoadedReferenceCorpus): string | null {
+  if (corpus.docs.length === 0) return null;
+
+  const lines: string[] = [
+    '### Reference documentation & standards',
+    '',
+    'Follow these authoritative team/organization standards when reviewing changes. Cite the relevant standard by title or document ID when flagging a violation.',
+  ];
+
+  const inlineRendered = renderInlineReferenceBlocks(corpus.inline_docs);
+  if (inlineRendered) {
+    lines.push(inlineRendered);
   }
 
   if (corpus.on_demand_docs.length > 0) {

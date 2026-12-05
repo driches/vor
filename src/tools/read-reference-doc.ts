@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import { MAX_REFERENCE_READ_BYTES, recordReferenceRead } from '../agent/run-context.js';
 import {
   listReferenceCatalog,
   readReferenceSlice,
@@ -17,9 +18,8 @@ export function makeReadReferenceDocTool(deps: ToolDeps) {
   return tool(
     'read_reference_doc',
     'Reads or searches configured team/org reference documentation and engineering standards. ' +
-      'Call with `{ id }` (optionally `start_line`, `end_line`) to read an on-demand reference ' +
-      'document from the catalog, `{ query }` to search across all reference docs, or `{}` to ' +
-      'list all available document IDs.',
+      'Call with `{ query }` first to locate relevant sections, `{ id, start_line, end_line }` ' +
+      'to read an on-demand reference document slice from the catalog, or `{}` to list all available document IDs.',
     {
       id: z.string().min(1).optional().describe('Document ID from the reference docs catalog.'),
       query: z
@@ -37,14 +37,40 @@ export function makeReadReferenceDocTool(deps: ToolDeps) {
       }
 
       if (args.id) {
+        const doc = corpus.docs.find((d) => d.id === args.id);
+        if (!doc) {
+          return textResult(
+            `Reference document '${args.id}' was not found. Available IDs: ${corpus.docs.map((d) => d.id).join(', ')}`,
+            true,
+          );
+        }
+        if (doc.placement === 'inline') {
+          return jsonResult({
+            ok: true,
+            id: doc.id,
+            in_system_prompt: true,
+            note: 'This document is already embedded in your system prompt under "Reference documentation & standards". Refer to the prompt copy instead of re-reading it.',
+          });
+        }
+
+        const remainingBytes = MAX_REFERENCE_READ_BYTES - deps.runContext.referenceBytesRead;
+        if (remainingBytes <= 0) {
+          return textResult(
+            `Per-run reference read budget exhausted (${MAX_REFERENCE_READ_BYTES} bytes). Rely on slices already read or narrow search matches.`,
+            true,
+          );
+        }
+
         const res = readReferenceSlice(corpus, {
           id: args.id,
+          max_bytes: remainingBytes,
           ...(args.start_line !== undefined ? { start_line: args.start_line } : {}),
           ...(args.end_line !== undefined ? { end_line: args.end_line } : {}),
         });
         if (!res.ok) {
           return textResult(`${res.error} Available IDs: ${res.available_ids.join(', ')}`, true);
         }
+        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, 'utf-8'));
         return jsonResult(res);
       }
 

@@ -38,6 +38,16 @@ export interface SummaryRenderInput {
    * from a clean scan unless the summary says so.
    */
   scannerStatus?: ScannerStatus;
+  /**
+   * Non-fatal warnings from loading/truncating reference documentation sources
+   * (failed URLs, absent PR refs, truncated docs). Surfaced in summary so
+   * silently degraded standards remain visible without opening CI logs.
+   */
+  referenceStatus?: ReferenceStatus;
+}
+
+export interface ReferenceStatus {
+  warnings: readonly string[];
 }
 
 export interface ScannerStatus {
@@ -142,6 +152,15 @@ export function renderSummary(input: SummaryRenderInput): RenderedSummary {
     sections.push(
       `_Static tools not run (not installed in this workspace):_ ${notInstalled.join(', ')}`,
     );
+  }
+
+  const refWarnings = formatReferenceWarnings(input.referenceStatus?.warnings ?? []);
+  if (refWarnings) {
+    sections.push('### Reference coverage');
+    sections.push(
+      '_Some configured reference documents could not be loaded cleanly or were truncated:_',
+    );
+    sections.push(refWarnings);
   }
 
   // Coverage notes (only available from the agent's summary)
@@ -328,18 +347,31 @@ function formatScannerCountsLine(comments: readonly PostedComment[]): string | n
 
 /** Errors shown per scanner before collapsing the rest into a count. */
 const MAX_ERRORS_PER_SCANNER = 3;
+const MAX_REFERENCE_WARNINGS = 5;
 const MAX_ERROR_CHARS = 200;
 
 /**
- * Scanner error text is written for the Actions log and can carry linter
- * stderr: multi-line, arbitrarily long, and possibly quoting file content.
+ * Error/warning text can originate from linter stderr or remote HTTP URLs:
+ * multi-line, arbitrarily long, and possibly quoting file/secret content.
  * Before it goes into a PR comment it is masked with the same secret list the
  * logger uses, flattened to one line, stripped of backticks (so it cannot
  * open a code span), and truncated.
  */
-function sanitizeScannerMessage(message: string): string {
+function sanitizeSummaryMessage(message: string): string {
   const flat = redact(message).replace(/`/g, "'").replace(/\s+/g, ' ').trim();
   return flat.length > MAX_ERROR_CHARS ? `${flat.slice(0, MAX_ERROR_CHARS - 1)}…` : flat;
+}
+
+function formatReferenceWarnings(warnings: readonly string[]): string | null {
+  if (warnings.length === 0) return null;
+  const shown = warnings
+    .slice(0, MAX_REFERENCE_WARNINGS)
+    .map((w) => `- ${sanitizeSummaryMessage(w)}`);
+  const extra = warnings.length - MAX_REFERENCE_WARNINGS;
+  if (extra > 0) {
+    shown.push(`- _+${extra} more_`);
+  }
+  return shown.join('\n');
 }
 
 function formatScannerFailures(failures: ScannerStatus['failures']): string | null {
@@ -347,7 +379,7 @@ function formatScannerFailures(failures: ScannerStatus['failures']): string | nu
   const byScanner = new Map<ScannerId, string[]>();
   for (const f of failures) {
     const messages = byScanner.get(f.scanner) ?? [];
-    messages.push(sanitizeScannerMessage(f.message));
+    messages.push(sanitizeSummaryMessage(f.message));
     byScanner.set(f.scanner, messages);
   }
   const lines: string[] = [];

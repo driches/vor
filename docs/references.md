@@ -19,12 +19,13 @@ Normalize & split into two tiers (byte-deterministic order, capped at max_docs /
   └─ mode: on_demand or overflows max_inline_bytes ──────► Compact catalog + headings
   │
   ▼
-Layer 2 — LLM prompt cache (stable prefix, no volatile timestamps or hit/miss stats)
-  ├─ Anthropic: prompt_cache.anthropic_ttl ('5m' or '1h' ephemeral breakpoint)
-  └─ OpenAI: auto-derived low-cardinality prompt_cache_key ('vor:<owner>/<repo>:refs-<digest>')
+Layer 2 — LLM prompt cache (stable prefix first, volatile repo/PR context after)
+  ├─ System blocks: stable base + focus + inline org/repo refs (ordered url -> pinned github -> repo) before volatile architecture/context
+  ├─ Anthropic: prompt_cache.anthropic_ttl ('5m' or '1h' when inline_docs > 0, <= 4 breakpoints total)
+  └─ OpenAI: stable <=64-char repo prompt_cache_key ('vor:<owner>/<repo>') & optional openai_retention ('in_memory' | '24h')
   │
   ▼
-During PR review: agent reads or searches catalog entries via read_reference_doc({ id | query })
+During PR review: when on-demand docs exist, agent searches via read_reference_doc({ query }) and slices narrow line ranges (120 lines / 8 KB, 32 KB run cap)
 ```
 
 ## Choosing between `context.include` and `references`
@@ -76,8 +77,10 @@ Object fields: `id`, `title`, `path`, `glob`, `url`, `github`, `mode` (`auto` | 
 
 Large reference libraries do not need to flood every turn's prompt:
 
-- `inline` / `auto` documents are packed into the system prompt prefix up to `max_inline_bytes` (default `80000` bytes).
-- Documents explicitly marked `mode: on_demand`, or `auto` documents that exceed `max_inline_bytes`, remain indexed in a compact catalog table (ID, title, size, headings) and are read on demand by the agent via `read_reference_doc({ id, start_line, end_line })` or searched with `read_reference_doc({ query })`.
+- `inline` / `auto` documents are packed into the stable system-prompt prefix up to `max_inline_bytes` (default `80000` bytes), ordered from most stable org sources (`url`, then pinned `github:` refs) to repository inline files.
+- Documents explicitly marked `mode: on_demand`, or `auto` documents that exceed `max_inline_bytes`, remain indexed in a compact catalog table (ID, title, size, headings) and are read on demand by the agent via `read_reference_doc({ query })` and bounded `read_reference_doc({ id, start_line, end_line })` slices (`120` lines / `8 KB` per call, `32 KB` per run).
+- When all documents fit inline (`on_demand_docs.length === 0`), `read_reference_doc` is omitted from the tool list; inline IDs also return `{ ok: true, id, in_system_prompt: true }` without duplicating content.
+- Failed URLs, missing refs, and truncations are reported under `### Reference coverage` in the PR review summary.
 - Individual documents are capped at `max_doc_bytes` (default `100000`) and total documents at `max_docs` (default `100`).
 
 ## Two-layer caching
@@ -104,10 +107,10 @@ Persist the cache across GitHub Actions runs with `actions/cache`:
 
 ### 2. LLM prompt caching
 
-The rendered reference section sits in the static system-prompt prefix and never embeds timestamps or cache hit/miss counters, keeping the prefix byte-identical across turns and PRs:
+The rendered reference section sits in the stable system-prompt block (`stable` before volatile `architecture`, `prompt.additions`, and `context.include`) and never embeds timestamps or cache hit/miss counters:
 
-- **Anthropic (`prompt_cache.anthropic_ttl`):** Uses `{ type: 'ephemeral' }` (`5m` default, cache writes billed at `1.25×` base input) or `{ type: 'ephemeral', ttl: '1h' }` when `anthropic_ttl: 1h` is set (cache writes billed at `2×` base input). Choose `1h` when an active repo runs multiple PR reviews within an hour so bursts reuse the cached system prefix; keep `5m` for isolated single PRs. Conversation message breakpoints stay on the `5m` tier.
-- **OpenAI (`prompt_cache.auto_openai_cache_key`):** When enabled and `providers.openai.prompt_cache_key` is unset, automatically derives `vor:<owner>/<repo>:refs-<digest>` from the corpus SHA-256 digest for optimal cache routing. Pair with `providers.openai.prompt_cache_retention: 24h` on supported models.
+- **Anthropic (`prompt_cache.anthropic_ttl`):** Splits `system` into `[stable, volatile]` text blocks (keeping total `cache_control` breakpoints `<= 4` across `tools`, `system`, and the 2 sliding-window message breakpoints) so PR edits to `CLAUDE.md` or `.vor/architecture.yml` do not bust the cached reference prefix. Uses `{ type: 'ephemeral' }` (`5m` default) or `{ type: 'ephemeral', ttl: '1h' }` when `anthropic_ttl: 1h` is set **and** at least one inline reference document is loaded (`inline_docs.length > 0`). Conversation message breakpoints stay on the `5m` tier.
+- **OpenAI (`prompt_cache.auto_openai_cache_key`, `prompt_cache.openai_retention`):** When enabled and `providers.openai.prompt_cache_key` is unset, derives a stable `<= 64`-char repo routing key (`vor:<owner>/<repo>`, SHA-256-shortened when longer than 64 characters) without embedding `corpus_digest`, letting OpenAI longest-prefix matching hit across partial doc edits. Set `prompt_cache.openai_retention: 24h` (or `providers.openai.prompt_cache_retention: 24h`) to request `24h` retention on capable OpenAI models when inline references are active.
 
 ## CLI & MCP tools
 

@@ -1004,5 +1004,76 @@ describe('AnthropicProvider', () => {
       expect(unsplitTurn.usage.cache_creation_tokens).toBe(1000);
       expect(unsplitTurn.usage.cache_creation_1h_tokens).toBeUndefined();
     });
+
+    it('emits [stable, volatile] system blocks keeping total cache_control breakpoints <= 4', async () => {
+      createSpy.mockResolvedValue({
+        id: 'msg_split',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-sonnet-4-6',
+        content: [{ type: 'text', text: 'ok' }],
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 10 },
+      });
+      const provider = new AnthropicProvider('sk-test');
+      const tools: CanonicalTool[] = [
+        {
+          name: 'get_pr_diff',
+          description: 'diff',
+          input_schema: { type: 'object', properties: {} },
+        },
+      ];
+
+      await provider.complete(
+        [
+          { role: 'user', content: 'go' },
+          { role: 'assistant', tool_calls: [{ id: 't1', name: 'get_pr_diff', arguments: {} }] },
+          { role: 'tool', tool_call_id: 't1', content: 'diff-1' },
+          { role: 'assistant', tool_calls: [{ id: 't2', name: 'get_pr_diff', arguments: {} }] },
+          { role: 'tool', tool_call_id: 't2', content: 'diff-2' },
+        ],
+        tools,
+        {
+          model: 'claude-sonnet-4-6',
+          maxOutputTokens: 4096,
+          system: [
+            { text: 'stable org prefix', cache: true },
+            { text: 'volatile repo context', cache: false },
+          ],
+          anthropic: { prompt_cache_ttl: '1h' },
+        },
+      );
+
+      const req = createSpy.mock.calls[0]![0];
+      expect(req.system).toEqual([
+        {
+          type: 'text',
+          text: 'stable org prefix',
+          cache_control: { type: 'ephemeral', ttl: '1h' },
+        },
+        {
+          type: 'text',
+          text: 'volatile repo context',
+        },
+      ]);
+
+      // Count total cache_control breakpoints across tools + system + messages <= 4.
+      const countBreakpoints = (items: unknown[]): number =>
+        items.filter(
+          (item) =>
+            typeof item === 'object' &&
+            item !== null &&
+            'cache_control' in item &&
+            item.cache_control != null,
+        ).length;
+      const toolBp = countBreakpoints(req.tools);
+      const systemBp = countBreakpoints(req.system);
+      const messageBp = (req.messages as Array<{ content: unknown }>).reduce(
+        (sum, m) => sum + (Array.isArray(m.content) ? countBreakpoints(m.content) : 0),
+        0,
+      );
+      expect(toolBp + systemBp + messageBp).toBe(4);
+    });
   });
 });

@@ -40,6 +40,8 @@ export function buildUserPrompt(input: {
   prior_threads?: ReadonlyArray<PriorReviewThread>;
   /** Cap on rendered prior threads. Defaults to MAX_INJECTED_PRIOR_THREADS_DEFAULT. */
   max_prior_threads?: number;
+  /** True when `read_reference_doc` has on-demand reference docs available to consult. */
+  has_on_demand_references?: boolean;
 }): string {
   const parts: string[] = [
     `Review pull request #${input.pull_number} in ${input.owner}/${input.repo}.`,
@@ -76,6 +78,11 @@ export function buildUserPrompt(input: {
 
   parts.push(
     'Start by calling get_pr_metadata, then read_repo_context_file, then list_changed_files.',
+    ...(input.has_on_demand_references
+      ? [
+          'If on-demand reference docs apply to the changed files, search with read_reference_doc({ query }) and read only matching line ranges before finalizing findings.',
+        ]
+      : []),
     'Work through the changes and post each finding via post_inline_comment. End with post_summary.',
   );
   return parts.join('\n');

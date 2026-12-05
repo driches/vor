@@ -624,3 +624,43 @@ describe('renderSummary — scanner status', () => {
     expect(render(undefined)).not.toContain('Static tools not run');
   });
 });
+
+describe('renderSummary — reference status', () => {
+  const render = (referenceStatus: Parameters<typeof renderSummary>[0]['referenceStatus']) =>
+    renderSummary({
+      draft: baseDraft(),
+      keptComments: [],
+      truncatedCount: 0,
+      configEvent: 'COMMENT',
+      modelName: 'm',
+      ...(referenceStatus !== undefined ? { referenceStatus } : {}),
+    }).body;
+
+  it('renders ### Reference coverage with sanitized and capped warnings', () => {
+    registerSecret('ghp_secretref123456789');
+    try {
+      const body = render({
+        warnings: [
+          'Failed URL https://example.com/?token=ghp_secretref123456789 `oops`',
+          'Missing ref docs/a.md',
+          'Missing ref docs/b.md',
+          'Missing ref docs/c.md',
+          'Missing ref docs/d.md',
+          'Missing ref docs/e.md',
+          'Missing ref docs/f.md',
+        ],
+      });
+      expect(body).toContain('### Reference coverage');
+      expect(body).not.toContain('ghp_secretref123456789');
+      expect(body).not.toContain('`oops`');
+      expect(body).toContain('- _+2 more_');
+    } finally {
+      _clearRegisteredSecrets();
+    }
+  });
+
+  it('adds nothing when reference warnings are empty or omitted', () => {
+    expect(render({ warnings: [] })).toBe(render(undefined));
+    expect(render(undefined)).not.toContain('Reference coverage');
+  });
+});

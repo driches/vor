@@ -9,6 +9,7 @@
  */
 
 import type { ReviewConfig } from '../config/types.js';
+import type { SystemPromptBlock } from '../llm/types.js';
 import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
 import { renderArchitecturePrompt } from '../architecture/prompt.js';
 import type { LoadedReferenceCorpus } from '../references/loader.js';
@@ -34,11 +35,17 @@ export interface BuildSystemPromptInput {
   references?: LoadedReferenceCorpus;
 }
 
-export function buildSystemPrompt(input: BuildSystemPromptInput): string {
-  const sections: string[] = [BASE_PROMPT];
+/**
+ * Build `[stable, volatile]` system-prompt blocks so PR-mutable repo files
+ * (`architecture`, `prompt.additions`, `contextFiles`) sit after the cached
+ * stable prefix (`BASE_PROMPT`, `focus`, static-analysis guidance, references).
+ */
+export function buildSystemPromptBlocks(input: BuildSystemPromptInput): SystemPromptBlock[] {
+  const hasOnDemandRefs = (input.references?.on_demand_docs.length ?? 0) > 0;
+  const stableSections: string[] = [renderBasePrompt(hasOnDemandRefs)];
 
   const focus = buildFocusBlock(input.config);
-  if (focus) sections.push(focus);
+  if (focus) stableSections.push(focus);
 
   // Tell the agent what static analysis is covering for it, so it
   // doesn't waste turns redoing that work. Gate on BOTH switches:
@@ -48,22 +55,24 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
   // Telling the model "linters are covering this" when the pipeline is
   // disabled would suppress real findings the model would otherwise catch.
   if (input.config.security.enabled && input.config.security.scanners.sast.enabled) {
-    sections.push(STATIC_ANALYSIS_SECTION);
-  }
-
-  if (input.architecture) {
-    const archSection = renderArchitecturePrompt(input.architecture);
-    if (archSection) sections.push(archSection);
-  }
-
-  if (input.config.prompt.additions && input.config.prompt.additions.trim().length > 0) {
-    sections.push('### Repo-specific instructions');
-    sections.push(input.config.prompt.additions.trim());
+    stableSections.push(STATIC_ANALYSIS_SECTION);
   }
 
   if (input.references) {
     const refsSection = renderReferencesPrompt(input.references);
-    if (refsSection) sections.push(refsSection);
+    if (refsSection) stableSections.push(refsSection);
+  }
+
+  const volatileSections: string[] = [];
+
+  if (input.architecture) {
+    const archSection = renderArchitecturePrompt(input.architecture);
+    if (archSection) volatileSections.push(archSection);
+  }
+
+  if (input.config.prompt.additions && input.config.prompt.additions.trim().length > 0) {
+    volatileSections.push('### Repo-specific instructions');
+    volatileSections.push(input.config.prompt.additions.trim());
   }
 
   const context = buildContextBlock(
@@ -71,9 +80,19 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
     input.contextFiles,
     input.config.context.max_context_bytes,
   );
-  if (context) sections.push(context);
+  if (context) volatileSections.push(context);
 
-  return sections.join('\n\n');
+  const blocks: SystemPromptBlock[] = [{ text: stableSections.join('\n\n'), cache: true }];
+  if (volatileSections.length > 0) {
+    blocks.push({ text: volatileSections.join('\n\n'), cache: false });
+  }
+  return blocks;
+}
+
+export function buildSystemPrompt(input: BuildSystemPromptInput): string {
+  return buildSystemPromptBlocks(input)
+    .map((b) => b.text)
+    .join('\n\n');
 }
 
 /**
@@ -110,6 +129,17 @@ This repo runs language-appropriate static tools alongside your review (you don'
 Investigate freely, including in areas the static tools cover. If you spot an obvious lint-style issue (a clearly unused export, a hardcoded API key, a shell-injection vector) — flag it as a safety net, because the relevant linter may not be installed in this workspace. Static tools complement your review, they don't replace your judgment.
 
 **Verification discipline is unchanged.** Before posting any critical or important finding, you still read the bytes via \`read_file_at_ref\` to verify. Static analysis doesn't bypass that.`;
+
+const ON_DEMAND_REFS_PROCESS_BULLET =
+  '   - On-demand reference doc applies → `read_reference_doc({ query })`, then read narrow line ranges';
+
+function renderBasePrompt(hasOnDemandRefs: boolean): string {
+  if (!hasOnDemandRefs) return BASE_PROMPT;
+  return BASE_PROMPT.replace(
+    '   - "This breaks the pattern" → read existing usage',
+    `   - "This breaks the pattern" → read existing usage\n${ON_DEMAND_REFS_PROCESS_BULLET}`,
+  );
+}
 
 const BASE_PROMPT = `You are a senior staff engineer performing a code review on a GitHub pull request. You will be evaluated SOLELY by the inline comments and the summary you post via tools. Prose you write to stdout is logged for debugging only and is invisible to the PR author. There is no way to "say" anything to the author except through \`post_inline_comment\` and \`post_summary\`.
 
