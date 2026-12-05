@@ -76386,8 +76386,9 @@ ${hashes} ${clean}
   });
   out = replaceBlockSeparatorTags(out);
   out = decodeHtmlEntities(stripTags(out));
-  for (let i2 = 0; i2 < preBlocks.length; i2 += 1) {
-    out = out.replace(`${tokenPrefix}${i2}END`, () => preBlocks[i2]);
+  if (preBlocks.length > 0) {
+    const tokenRe = new RegExp(`${tokenPrefix}(\\d+)END`, "g");
+    out = out.replace(tokenRe, (match, idxStr) => preBlocks[Number(idxStr)] ?? match);
   }
   return out;
 }

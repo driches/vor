@@ -403,10 +403,11 @@ function htmlToMarkdownText(html: string): string {
   // Block separators -> newlines (quote-aware for attributes containing `>`).
   out = replaceBlockSeparatorTags(out);
 
-  // Drop remaining markup and decode entities, then restore preserved <pre> blocks.
+  // Drop remaining markup and decode entities, then restore preserved <pre> blocks in a single pass.
   out = decodeHtmlEntities(stripTags(out));
-  for (let i = 0; i < preBlocks.length; i += 1) {
-    out = out.replace(`${tokenPrefix}${i}END`, () => preBlocks[i]!);
+  if (preBlocks.length > 0) {
+    const tokenRe = new RegExp(`${tokenPrefix}(\\d+)END`, 'g');
+    out = out.replace(tokenRe, (match, idxStr: string) => preBlocks[Number(idxStr)] ?? match);
   }
   return out;
 }
