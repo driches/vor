@@ -89,6 +89,8 @@ export interface ReferenceSourceObject {
   github?: string;
   mode?: ReferenceMode;
   ttl_seconds?: number;
+  /** Optional path glob(s) scoping when this reference is promoted inline on PRs. */
+  applies_to?: string | string[];
 }
 
 export type ReferenceSourceInput = string | ReferenceSourceObject;

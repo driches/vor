@@ -92,7 +92,7 @@ export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
     'read_reference',
     {
       description:
-        'Read a cached reference documentation or standards file by ID (with optional line range) or search across all configured reference docs by keyword.',
+        'Read a cached reference documentation or standards file by ID (with optional section or line range), search within a document with `{ id, query }`, or search across all configured reference docs by keyword.',
       inputSchema: readReferenceInput,
     },
     handlers.read_reference,

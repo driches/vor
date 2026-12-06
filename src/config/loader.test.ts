@@ -467,6 +467,9 @@ references:
       url: https://example.com/api-guide.html
       mode: on_demand
       ttl_seconds: 3600
+      applies_to:
+        - "src/api/**"
+        - "src/routes/*.ts"
   cache:
     dir: .vor/ref-cache
     ttl_seconds: 7200
@@ -502,5 +505,10 @@ references:
       references: { unknown_field: true },
     });
     expect(badKey.success).toBe(false);
+
+    const badAppliesTo = partialConfigSchema.safeParse({
+      references: { sources: [{ path: 'docs/a.md', applies_to: [] }] },
+    });
+    expect(badAppliesTo.success).toBe(false);
   });
 });

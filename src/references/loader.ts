@@ -21,7 +21,7 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Readable, Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import type { Octokit } from '@octokit/rest';
-import { matchesGlob, normalizePath } from '../architecture/glob.js';
+import { matchesAnyGlob, matchesGlob, normalizePath } from '../architecture/glob.js';
 import { isSafeRelativePath } from '../architecture/loader.js';
 import type {
   ReferenceMode,
@@ -38,10 +38,12 @@ import {
 } from './cache.js';
 import {
   extractDocumentHeadings,
+  extractDocumentSections,
   isLikelyBinary,
   normalizeDocumentText,
   parseYamlFrontmatter,
   truncateUtf8Bytes,
+  type DocumentSection,
 } from './text.js';
 import { renderInlineReferenceBlocks } from './prompt.js';
 
@@ -57,6 +59,8 @@ export interface LoadedReferenceDoc {
   byte_length: number;
   content_sha256: string;
   headings: string[];
+  sections?: DocumentSection[];
+  applies_to?: string[];
   truncated: boolean;
   cache_status: ReferenceCacheStatus;
 }
@@ -116,6 +120,8 @@ export interface LoadReferencesInput {
   lookupImpl?: DnsLookupFn;
   forceRefresh?: boolean;
   nowMs?: number;
+  /** Changed PR file paths (relative to repo root) used to scope `applies_to` refs. */
+  changedFiles?: readonly string[];
 }
 
 export type NormalizedSource =
@@ -126,6 +132,7 @@ export type NormalizedSource =
       title?: string;
       mode: ReferenceMode;
       ttl_seconds?: number;
+      applies_to?: string[];
     }
   | {
       kind: 'repo-glob';
@@ -134,6 +141,7 @@ export type NormalizedSource =
       title?: string;
       mode: ReferenceMode;
       ttl_seconds?: number;
+      applies_to?: string[];
     }
   | {
       kind: 'url';
@@ -142,6 +150,7 @@ export type NormalizedSource =
       title?: string;
       mode: ReferenceMode;
       ttl_seconds?: number;
+      applies_to?: string[];
     }
   | {
       kind: 'github';
@@ -154,6 +163,7 @@ export type NormalizedSource =
       title?: string;
       mode: ReferenceMode;
       ttl_seconds?: number;
+      applies_to?: string[];
     };
 
 export const DEFAULT_FETCH_CONCURRENCY = 6;
@@ -236,11 +246,18 @@ export function normalizeSourceInput(
 
   const obj: ReferenceSourceObject = entry;
   const mode: ReferenceMode = obj.mode ?? 'auto';
+  const appliesTo =
+    obj.applies_to === undefined
+      ? undefined
+      : Array.isArray(obj.applies_to)
+        ? obj.applies_to
+        : [obj.applies_to];
   const common = {
     ...(obj.id !== undefined ? { id: obj.id } : {}),
     ...(obj.title !== undefined ? { title: obj.title } : {}),
     mode,
     ...(obj.ttl_seconds !== undefined ? { ttl_seconds: obj.ttl_seconds } : {}),
+    ...(appliesTo && appliesTo.length > 0 ? { applies_to: appliesTo } : {}),
   };
 
   if (obj.url) return { kind: 'url', url: obj.url, ...common };
@@ -714,6 +731,8 @@ interface RawLoadedDoc {
   byte_length: number;
   content_sha256: string;
   headings: string[];
+  sections: DocumentSection[];
+  applies_to?: string[];
   truncated: boolean;
   cache_status: ReferenceCacheStatus;
 }
@@ -723,6 +742,7 @@ function materializeNormalizedDoc(
   opts: {
     id: string;
     explicitTitle?: string;
+    explicitAppliesTo?: string[];
     source: string;
     kind: 'repo' | 'url' | 'github';
     mode: ReferenceMode;
@@ -731,6 +751,11 @@ function materializeNormalizedDoc(
   },
 ): RawLoadedDoc {
   const { content, truncated } = truncateUtf8Bytes(normalized, opts.maxDocBytes);
+  const fm = parseYamlFrontmatter(content);
+  const appliesTo =
+    opts.explicitAppliesTo && opts.explicitAppliesTo.length > 0
+      ? opts.explicitAppliesTo
+      : fm.applies_to;
   return {
     id: opts.id,
     title: inferTitle(opts.explicitTitle, content, opts.source),
@@ -741,6 +766,8 @@ function materializeNormalizedDoc(
     byte_length: Buffer.byteLength(content, 'utf-8'),
     content_sha256: sha256Hex(content),
     headings: extractDocumentHeadings(content),
+    sections: extractDocumentSections(content, opts.source),
+    ...(appliesTo && appliesTo.length > 0 ? { applies_to: appliesTo } : {}),
     truncated,
     cache_status: opts.cacheStatus,
   };
@@ -834,12 +861,13 @@ function buildRepoCacheHit(
   cached: { content: string; meta: ReferenceCacheMeta },
   docId: string,
   normPath: string,
-  metaOpts: { title?: string; mode: ReferenceMode },
+  metaOpts: { title?: string; mode: ReferenceMode; applies_to?: string[] },
   maxDocBytes: number,
 ): RawLoadedDoc {
   return materializeNormalizedDoc(cached.content, {
     id: docId,
     explicitTitle: metaOpts.title ?? cached.meta.title,
+    ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
     source: normPath,
     kind: 'repo',
     mode: metaOpts.mode,
@@ -861,7 +889,13 @@ export function canonicalWorkspaceId(workspaceDir: string): string {
 
 async function loadRepoFile(
   repoPath: string,
-  metaOpts: { id?: string; title?: string; mode: ReferenceMode; ttl_seconds?: number },
+  metaOpts: {
+    id?: string;
+    title?: string;
+    mode: ReferenceMode;
+    ttl_seconds?: number;
+    applies_to?: string[];
+  },
   input: LoadReferencesInput,
   cache: DiskReferenceCache | null,
   warnings: string[],
@@ -1077,6 +1111,7 @@ async function loadRepoFile(
       return materializeNormalizedDoc(normalized, {
         id: docId,
         ...(metaOpts.title !== undefined ? { explicitTitle: metaOpts.title } : {}),
+        ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
         source: normPath,
         kind: 'repo',
         mode: metaOpts.mode,
@@ -1111,6 +1146,7 @@ async function loadRepoFile(
       return materializeNormalizedDoc(staleFallbackEntry.content, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleFallbackEntry.meta.title,
+        ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
         source: normPath,
         kind: 'repo',
         mode: metaOpts.mode,
@@ -1144,6 +1180,7 @@ async function loadRepoFile(
   return materializeNormalizedDoc(normalized, {
     id: docId,
     ...(metaOpts.title !== undefined ? { explicitTitle: metaOpts.title } : {}),
+    ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
     source: normPath,
     kind: 'repo',
     mode: metaOpts.mode,
@@ -1469,6 +1506,7 @@ async function loadRemoteUrl(
       return materializeNormalizedDoc(lookup.content, {
         id: docId,
         explicitTitle: src.title ?? lookup.meta.title,
+        ...(src.applies_to !== undefined ? { explicitAppliesTo: src.applies_to } : {}),
         source: src.url,
         kind: 'url',
         mode: src.mode,
@@ -1532,6 +1570,7 @@ async function loadRemoteUrl(
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: src.title ?? staleMeta.title,
+        ...(src.applies_to !== undefined ? { explicitAppliesTo: src.applies_to } : {}),
         source: src.url,
         kind: 'url',
         mode: src.mode,
@@ -1579,6 +1618,7 @@ async function loadRemoteUrl(
     return materializeNormalizedDoc(normalized, {
       id: docId,
       ...(src.title !== undefined ? { explicitTitle: src.title } : {}),
+      ...(src.applies_to !== undefined ? { explicitAppliesTo: src.applies_to } : {}),
       source: src.url,
       kind: 'url',
       mode: src.mode,
@@ -1593,6 +1633,7 @@ async function loadRemoteUrl(
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: src.title ?? staleMeta.title,
+        ...(src.applies_to !== undefined ? { explicitAppliesTo: src.applies_to } : {}),
         source: src.url,
         kind: 'url',
         mode: src.mode,
@@ -1612,7 +1653,13 @@ async function loadGithubFile(
   repo: string,
   filePath: string,
   ref: string,
-  metaOpts: { id?: string; title?: string; mode: ReferenceMode; ttl_seconds?: number },
+  metaOpts: {
+    id?: string;
+    title?: string;
+    mode: ReferenceMode;
+    ttl_seconds?: number;
+    applies_to?: string[];
+  },
   input: LoadReferencesInput,
   cache: DiskReferenceCache | null,
   warnings: string[],
@@ -1640,6 +1687,7 @@ async function loadGithubFile(
       return materializeNormalizedDoc(lookup.content, {
         id: docId,
         explicitTitle: metaOpts.title ?? lookup.meta.title,
+        ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
         source: sourceLabel,
         kind: 'github',
         mode: metaOpts.mode,
@@ -1660,6 +1708,7 @@ async function loadGithubFile(
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleMeta.title,
+        ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
         source: sourceLabel,
         kind: 'github',
         mode: metaOpts.mode,
@@ -1745,6 +1794,7 @@ async function loadGithubFile(
     return materializeNormalizedDoc(normalized, {
       id: docId,
       ...(metaOpts.title !== undefined ? { explicitTitle: metaOpts.title } : {}),
+      ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
       source: sourceLabel,
       kind: 'github',
       mode: metaOpts.mode,
@@ -1761,6 +1811,7 @@ async function loadGithubFile(
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleMeta.title,
+        ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
         source: sourceLabel,
         kind: 'github',
         mode: metaOpts.mode,
@@ -1776,6 +1827,7 @@ async function loadGithubFile(
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleMeta.title,
+        ...(metaOpts.applies_to !== undefined ? { explicitAppliesTo: metaOpts.applies_to } : {}),
         source: sourceLabel,
         kind: 'github',
         mode: metaOpts.mode,
@@ -1826,6 +1878,7 @@ async function loadGithubSource(
         ...(src.title !== undefined ? { title: src.title } : {}),
         mode: src.mode,
         ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
+        ...(src.applies_to !== undefined ? { applies_to: src.applies_to } : {}),
       },
       input,
       cache,
@@ -1877,6 +1930,7 @@ async function loadGithubSource(
       {
         mode: src.mode,
         ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
+        ...(src.applies_to !== undefined ? { applies_to: src.applies_to } : {}),
       },
       input,
       cache,
@@ -1913,32 +1967,60 @@ function allocatePlacements(
   rawDocs: RawLoadedDoc[],
   maxInlineBytes: number,
   warnings: string[],
+  changedFiles?: readonly string[],
 ): LoadedReferenceDoc[] {
   let inlineBytes = 0;
   const placements = new Array<'inline' | 'on_demand'>(rawDocs.length).fill('on_demand');
 
-  // Pass 1: explicit `mode: 'inline'` sources get priority within budget.
-  for (let i = 0; i < rawDocs.length; i++) {
-    const d = rawDocs[i]!;
-    if (d.mode !== 'inline') continue;
-    if (inlineBytes + d.byte_length <= maxInlineBytes) {
-      placements[i] = 'inline';
-      inlineBytes += d.byte_length;
-    } else {
-      warnings.push(
-        `Reference '${d.id}' (${d.byte_length} bytes) exceeds remaining inline budget (${maxInlineBytes - inlineBytes} bytes); serving on-demand via read_reference_doc.`,
-      );
+  const tryPlaceMode = (predicate: (d: RawLoadedDoc) => boolean, warnOnOverflow: boolean) => {
+    for (let i = 0; i < rawDocs.length; i++) {
+      const d = rawDocs[i]!;
+      if (!predicate(d)) continue;
+      if (inlineBytes + d.byte_length <= maxInlineBytes) {
+        placements[i] = 'inline';
+        inlineBytes += d.byte_length;
+      } else if (warnOnOverflow) {
+        warnings.push(
+          `Reference '${d.id}' (${d.byte_length} bytes) exceeds remaining inline budget (${maxInlineBytes - inlineBytes} bytes); serving on-demand via read_reference_doc.`,
+        );
+      }
     }
-  }
+  };
 
-  // Pass 2: `mode: 'auto'` sources fill remaining inline budget in order; overflow moves on-demand.
-  for (let i = 0; i < rawDocs.length; i++) {
-    const d = rawDocs[i]!;
-    if (d.mode !== 'auto') continue;
-    if (inlineBytes + d.byte_length <= maxInlineBytes) {
-      placements[i] = 'inline';
-      inlineBytes += d.byte_length;
-    }
+  if (changedFiles === undefined) {
+    // Pass 1: explicit `mode: 'inline'` sources get priority within budget.
+    tryPlaceMode((d) => d.mode === 'inline', true);
+    // Pass 2: `mode: 'auto'` sources fill remaining inline budget in order; overflow moves on-demand.
+    tryPlaceMode((d) => d.mode === 'auto', false);
+  } else {
+    const scopeStatus = rawDocs.map((d): 'unscoped' | 'matched' | 'unmatched' => {
+      if (!d.applies_to || d.applies_to.length === 0) return 'unscoped';
+      return changedFiles.some((f) => matchesAnyGlob(f, d.applies_to!)) ? 'matched' : 'unmatched';
+    });
+    // Pack unscoped docs first to keep the system-prompt cache prefix stable,
+    // then promote matching PR-scoped docs. Unmatched scoped docs stay on_demand.
+    const tryByScope = (
+      targetScope: 'unscoped' | 'matched',
+      targetMode: ReferenceMode,
+      warnOnOverflow: boolean,
+    ) => {
+      for (let i = 0; i < rawDocs.length; i++) {
+        const d = rawDocs[i]!;
+        if (scopeStatus[i] !== targetScope || d.mode !== targetMode) continue;
+        if (inlineBytes + d.byte_length <= maxInlineBytes) {
+          placements[i] = 'inline';
+          inlineBytes += d.byte_length;
+        } else if (warnOnOverflow) {
+          warnings.push(
+            `Reference '${d.id}' (${d.byte_length} bytes) exceeds remaining inline budget (${maxInlineBytes - inlineBytes} bytes); serving on-demand via read_reference_doc.`,
+          );
+        }
+      }
+    };
+    tryByScope('unscoped', 'inline', true);
+    tryByScope('unscoped', 'auto', false);
+    tryByScope('matched', 'inline', true);
+    tryByScope('matched', 'auto', false);
   }
 
   return rawDocs.map((d, i) => ({
@@ -1951,6 +2033,8 @@ function allocatePlacements(
     byte_length: d.byte_length,
     content_sha256: d.content_sha256,
     headings: d.headings,
+    sections: d.sections,
+    ...(d.applies_to && d.applies_to.length > 0 ? { applies_to: d.applies_to } : {}),
     truncated: d.truncated,
     cache_status: d.cache_status,
   }));
@@ -1980,6 +2064,7 @@ async function loadSingleNormalizedSource(
         ...(src.title !== undefined ? { title: src.title } : {}),
         mode: src.mode,
         ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
+        ...(src.applies_to !== undefined ? { applies_to: src.applies_to } : {}),
       },
       input,
       cache,
@@ -2072,6 +2157,7 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
             {
               mode: src.mode,
               ...(src.ttl_seconds !== undefined ? { ttl_seconds: src.ttl_seconds } : {}),
+              ...(src.applies_to !== undefined ? { applies_to: src.applies_to } : {}),
             },
             input,
             cache,
@@ -2103,7 +2189,12 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
   }
 
   const uniqueDocs = deduplicateIds(rawDocs);
-  const docs = allocatePlacements(uniqueDocs, input.config.max_inline_bytes, warnings);
+  const docs = allocatePlacements(
+    uniqueDocs,
+    input.config.max_inline_bytes,
+    warnings,
+    input.changedFiles,
+  );
   const inline_docs = docs.filter((d) => d.placement === 'inline');
   const on_demand_docs = docs.filter((d) => d.placement === 'on_demand');
   const total_inline_bytes = inline_docs.reduce((s, d) => s + d.byte_length, 0);

@@ -486,22 +486,235 @@ export function normalizeDocumentText(raw: string, contentType?: string): string
     .trim();
 }
 
-export function parseYamlFrontmatter(text: string): { title?: string; body: string } {
+export interface DocumentSection {
+  level: number;
+  title: string;
+  start_line: number;
+  end_line: number;
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function parseFrontmatterAppliesTo(yaml: string): string[] | undefined {
+  const lines = yaml.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = lines[i]!.match(/^\s*applies_to\s*:\s*(.*)$/);
+    if (!m) continue;
+    const rest = m[1]!.trim();
+    if (rest.startsWith('[') && rest.endsWith(']')) {
+      const items = rest
+        .slice(1, -1)
+        .split(',')
+        .map((s) => unquoteYamlScalar(s))
+        .filter(Boolean);
+      return items.length > 0 ? items : undefined;
+    }
+    if (rest.length > 0) {
+      const scalar = unquoteYamlScalar(rest);
+      return scalar ? [scalar] : undefined;
+    }
+    const items: string[] = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const itemMatch = lines[j]!.match(/^\s*-\s+(.+?)\s*$/);
+      if (itemMatch?.[1]) {
+        const val = unquoteYamlScalar(itemMatch[1]);
+        if (val) items.push(val);
+        continue;
+      }
+      if (lines[j]!.trim() === '') continue;
+      break;
+    }
+    return items.length > 0 ? items : undefined;
+  }
+  return undefined;
+}
+
+export function parseYamlFrontmatter(text: string): {
+  title?: string;
+  applies_to?: string[];
+  body: string;
+  bodyStartLine: number;
+} {
   const lf = text.replace(/\r\n?/g, '\n');
   const m = lf.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
-  if (!m) return { body: lf };
+  if (!m) return { body: lf, bodyStartLine: 1 };
   const yaml = m[1]!;
   const body = lf.slice(m[0].length);
+  const bodyStartLine = 1 + (lf.slice(0, m[0].length).match(/\n/g)?.length ?? 0);
   const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
-  if (!titleMatch?.[1]) return { body };
-  let title = titleMatch[1].trim();
-  if (
-    (title.startsWith('"') && title.endsWith('"')) ||
-    (title.startsWith("'") && title.endsWith("'"))
-  ) {
-    title = title.slice(1, -1).trim();
+  const title = titleMatch?.[1] ? unquoteYamlScalar(titleMatch[1]) : undefined;
+  const appliesTo = parseFrontmatterAppliesTo(yaml);
+  return {
+    ...(title ? { title } : {}),
+    ...(appliesTo ? { applies_to: appliesTo } : {}),
+    body,
+    bodyStartLine,
+  };
+}
+
+function finalizeSectionRanges(
+  starts: Array<{ level: number; title: string; start_line: number }>,
+  totalLines: number,
+): DocumentSection[] {
+  return starts.map((s, i) => {
+    let endLine = totalLines;
+    for (let j = i + 1; j < starts.length; j += 1) {
+      if (starts[j]!.level <= s.level) {
+        endLine = Math.max(s.start_line, starts[j]!.start_line - 1);
+        break;
+      }
+    }
+    return { level: s.level, title: s.title, start_line: s.start_line, end_line: endLine };
+  });
+}
+
+function extractJsonSections(lines: readonly string[], startIdx: number): DocumentSection[] {
+  const starts: Array<{ level: number; title: string; start_line: number }> = [];
+  let depth = 0;
+  let inPathsBlock = false;
+  let inString = false;
+  let escapeNext = false;
+
+  for (let i = startIdx; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    const depthAtLineStart = depth;
+    if (depthAtLineStart === 1) {
+      const topMatch = trimmed.match(/^"([^"]+)"\s*:/);
+      if (topMatch?.[1]) {
+        const key = topMatch[1];
+        starts.push({ level: 1, title: key, start_line: i + 1 });
+        inPathsBlock = key === 'paths';
+      }
+    } else if (depthAtLineStart === 2 && inPathsBlock) {
+      const pathMatch = trimmed.match(/^"([^"]+)"\s*:/);
+      if (pathMatch?.[1]) {
+        starts.push({ level: 2, title: pathMatch[1], start_line: i + 1 });
+      }
+    }
+
+    for (let c = 0; c < line.length; c += 1) {
+      const ch = line[c]!;
+      if (inString) {
+        if (escapeNext) {
+          escapeNext = false;
+        } else if (ch === '\\') {
+          escapeNext = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{') {
+        depth += 1;
+      } else if (ch === '}') {
+        depth = Math.max(0, depth - 1);
+        if (depth <= 1) inPathsBlock = false;
+      }
+    }
   }
-  return { ...(title ? { title } : {}), body };
+  return finalizeSectionRanges(starts, lines.length);
+}
+
+function extractYamlOpenApiSections(lines: readonly string[], startIdx: number): DocumentSection[] {
+  const starts: Array<{ level: number; title: string; start_line: number }> = [];
+  let currentTop = '';
+  for (let i = startIdx; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    const topMatch = line.match(/^(['"]?[A-Za-z0-9_.-]+['"]?)\s*:/);
+    if (topMatch?.[1]) {
+      currentTop = unquoteYamlScalar(topMatch[1]);
+      starts.push({ level: 1, title: currentTop, start_line: i + 1 });
+      continue;
+    }
+    if (currentTop === 'paths') {
+      const routeMatch = line.match(/^\s{1,6}(['"]?\/[^'"\s:]+['"]?)\s*:/);
+      if (routeMatch?.[1]) {
+        starts.push({
+          level: 2,
+          title: unquoteYamlScalar(routeMatch[1]),
+          start_line: i + 1,
+        });
+      }
+    }
+  }
+  return finalizeSectionRanges(starts, lines.length);
+}
+
+/**
+ * Extract structured section outlines (`H1-H4` for Markdown; top-level and
+ * OpenAPI `paths` keys for JSON/YAML docs) with exact 1-based line ranges.
+ */
+export function extractDocumentSections(content: string, sourceHint?: string): DocumentSection[] {
+  const lf = content.replace(/\r\n?/g, '\n');
+  const lines = lf.split('\n');
+  const lowerHint = sourceHint?.toLowerCase() ?? '';
+  const isYamlExt = lowerHint.endsWith('.yaml') || lowerHint.endsWith('.yml');
+  const isMarkdownOrTextExt = /\.(?:md|mdx|markdown|txt)$/i.test(lowerHint);
+  const { body, bodyStartLine } = isYamlExt
+    ? { body: lf, bodyStartLine: 1 }
+    : parseYamlFrontmatter(lf);
+  const startIdx = Math.max(0, bodyStartLine - 1);
+  const bodyTrimmed = body.trimStart();
+
+  if (lowerHint.endsWith('.json') || (bodyTrimmed.startsWith('{') && !isMarkdownOrTextExt)) {
+    return extractJsonSections(lines, startIdx);
+  }
+  if (
+    isYamlExt ||
+    (!isMarkdownOrTextExt &&
+      /^(?:(?:#[^\n]*\n|\s*\n)*)(?:openapi|swagger|asyncapi)\s*:/i.test(bodyTrimmed))
+  ) {
+    return extractYamlOpenApiSections(lines, startIdx);
+  }
+
+  const starts: Array<{ level: number; title: string; start_line: number }> = [];
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
+
+  for (let i = startIdx; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim();
+    if (fenceChar !== null) {
+      const closeRe = fenceChar === '`' ? /^(`{3,})$/ : /^(~{3,})$/;
+      const closeMatch = closeRe.exec(trimmed);
+      if (closeMatch && closeMatch[1]!.length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const openMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (openMatch) {
+      const marker = openMatch[1]!;
+      const info = openMatch[2]!;
+      if (!(marker[0] === '`' && info.includes('`'))) {
+        fenceChar = marker[0] === '~' ? '~' : '`';
+        fenceLen = marker.length;
+        continue;
+      }
+    }
+    const m = trimmed.match(/^(#{1,4})\s+(.+?)\s*#*$/);
+    if (m?.[1] && m[2]) {
+      starts.push({
+        level: m[1].length,
+        title: m[2].trim(),
+        start_line: i + 1,
+      });
+    }
+  }
+  return finalizeSectionRanges(starts, lines.length);
 }
 
 export function extractDocumentHeadings(markdown: string, maxHeadings = 8): string[] {

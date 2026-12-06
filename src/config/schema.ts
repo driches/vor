@@ -210,6 +210,7 @@ export const referenceSourceObjectSchema = z
     github: z.string().min(1).optional(),
     mode: referenceModeSchema.optional(),
     ttl_seconds: z.number().int().nonnegative().optional(),
+    applies_to: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
   })
   .strict();
 

@@ -169,4 +169,63 @@ describe('renderReferencesPrompt', () => {
     expect(idxPinned).toBeLessThan(idxBranch);
     expect(idxBranch).toBeLessThan(idxRepo);
   });
+
+  it('places unscoped inline docs before PR-scoped applies_to docs and renders section line ranges on_demand', () => {
+    const unscopedRepo = {
+      id: 'docs/global.md',
+      title: 'Global Rules',
+      source: 'docs/global.md',
+      kind: 'repo' as const,
+      placement: 'inline' as const,
+      content: 'body:unscoped',
+      byte_length: 'body:unscoped'.length,
+      content_sha256: sha256Hex('body:unscoped'),
+      headings: [],
+      truncated: false,
+      cache_status: 'hit' as const,
+    };
+    const scopedUrl = {
+      id: 'ext-payments',
+      title: 'Payments Guide',
+      source: 'https://example.com/payments.md',
+      kind: 'url' as const,
+      placement: 'inline' as const,
+      content: 'body:scoped',
+      byte_length: 'body:scoped'.length,
+      content_sha256: sha256Hex('body:scoped'),
+      headings: [],
+      applies_to: ['src/payments/**'],
+      truncated: false,
+      cache_status: 'hit' as const,
+    };
+    const onDemandWithSections = {
+      id: 'docs/api.md',
+      title: 'API Guide',
+      source: 'docs/api.md',
+      kind: 'repo' as const,
+      placement: 'on_demand' as const,
+      content: '# Auth\nline2\n## Pagination\nline4',
+      byte_length: 2048,
+      content_sha256: sha256Hex('api'),
+      headings: ['Auth', 'Pagination'],
+      sections: [
+        { level: 1, title: 'Auth', start_line: 1, end_line: 2 },
+        { level: 2, title: 'Pagination', start_line: 3, end_line: 4 },
+      ],
+      truncated: false,
+      cache_status: 'hit' as const,
+    };
+
+    const rendered = renderReferencesPrompt(
+      makeCorpus({
+        docs: [scopedUrl, unscopedRepo, onDemandWithSections],
+        inline_docs: [scopedUrl, unscopedRepo],
+        on_demand_docs: [onDemandWithSections],
+      }),
+    )!;
+
+    expect(rendered.indexOf('body:unscoped')).toBeLessThan(rendered.indexOf('body:scoped'));
+    expect(rendered).toContain('read_reference_doc({ id, section })');
+    expect(rendered).toContain('Auth (L1-2), Pagination (L3-4)');
+  });
 });

@@ -332,6 +332,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
         fileReader,
         octokit,
         githubOctokit: referenceOctokit,
+        changedFiles: prContext.files.map((f) => f.path),
       });
       referenceWarnings.push(...referenceCorpus.warnings);
       for (const w of referenceCorpus.warnings) {
