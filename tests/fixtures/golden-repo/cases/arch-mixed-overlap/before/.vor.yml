@@ -1,0 +1,7 @@
+architecture:
+  enabled: true
+  preset: hexagonal
+  llm_enforcement: true
+  deterministic_enforcement: true
+security:
+  enabled: false

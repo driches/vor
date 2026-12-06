@@ -26,7 +26,13 @@
  * Codex P2 3295113234.
  */
 import type { PostedComment, Category } from '../../src/types.js';
-import type { RunRecord, TruthEntry, ScoreResult, TruthOutcome } from './types.js';
+import type {
+  EvalBreakdownMetrics,
+  RunRecord,
+  TruthEntry,
+  ScoreResult,
+  TruthOutcome,
+} from './types.js';
 
 const LINE_SLACK = 3;
 
@@ -41,6 +47,7 @@ export interface ScoreInput {
   truths: readonly TruthEntry[];
   findings: readonly PostedComment[];
   cost: RunRecord['cost'];
+  reference_doc_reads?: readonly string[];
 }
 
 export function scoreRun(input: ScoreInput): ScoreResult {
@@ -76,23 +83,13 @@ export function scoreRun(input: ScoreInput): ScoreResult {
   const compat: boolean[][] = [];
   for (let t = 0; t < T; t++) {
     const truth = input.truths[t]!;
-    const [truthStart, truthEnd] = truth.line_range;
     const row: boolean[] = [];
     for (let i = 0; i < F; i++) {
       const finding = findings[i]!;
-      // GitHub's PostedComment may carry a multi-line range via `start_line`;
-      // a single-line comment has `start_line` absent and `line` carries the
-      // single anchor. Treat the finding as [findingStart, findingEnd] and
-      // test range overlap with slack on both ends.
-      const findingStart = finding.start_line ?? finding.line;
-      const findingEnd = finding.line;
-      const overlaps =
-        findingStart <= truthEnd + LINE_SLACK && findingEnd >= truthStart - LINE_SLACK;
       const ok =
-        finding.side === 'RIGHT' &&
-        finding.file_path === truth.file &&
-        overlaps &&
-        categoryMatches(truth, finding);
+        findingOverlapsTruth(finding, truth) &&
+        categoryMatches(truth, finding) &&
+        sourceMatches(truth, finding);
       row.push(ok);
     }
     compat.push(row);
@@ -145,6 +142,7 @@ export function scoreRun(input: ScoreInput): ScoreResult {
   const precision = tp + fp === 0 ? 1 : tp / (tp + fp);
   const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
   const cost_per_tp_usd = input.cost.cost_usd / Math.max(tp, 1);
+  const metrics = computeBreakdownMetrics(input, outcomes, unaligned);
 
   return {
     case_id: input.case_id,
@@ -160,7 +158,98 @@ export function scoreRun(input: ScoreInput): ScoreResult {
     unaligned,
     duplicates,
     cost: input.cost,
+    metrics,
   };
+}
+
+function sourceMatches(truth: TruthEntry, finding: PostedComment): boolean {
+  if (truth.expected_source === 'scanner') {
+    return finding.source?.kind === 'scanner';
+  }
+  if (truth.expected_source === 'agent') {
+    return finding.source?.kind !== 'scanner';
+  }
+  return true;
+}
+
+function isArchTruth(truth: TruthEntry): boolean {
+  return truth.category.includes('architecture') || truth.bug_type.startsWith('arch:');
+}
+
+function findingOverlapsTruth(finding: PostedComment, truth: TruthEntry): boolean {
+  if (finding.side !== 'RIGHT' || finding.file_path !== truth.file) return false;
+  const [truthStart, truthEnd] = truth.line_range;
+  const findingStart = finding.start_line ?? finding.line;
+  const findingEnd = finding.line;
+  return findingStart <= truthEnd + LINE_SLACK && findingEnd >= truthStart - LINE_SLACK;
+}
+
+function computeBreakdownMetrics(
+  input: ScoreInput,
+  outcomes: readonly TruthOutcome[],
+  unaligned: readonly PostedComment[],
+): EvalBreakdownMetrics {
+  const detArch = outcomes.filter(
+    (o) => isArchTruth(o.truth) && o.truth.expected_source === 'scanner',
+  );
+  const semArch = outcomes.filter(
+    (o) => isArchTruth(o.truth) && o.truth.expected_source === 'agent',
+  );
+  const matchedScannerOutcomes = outcomes.filter(
+    (o): o is Extract<TruthOutcome, { status: 'matched' }> =>
+      o.status === 'matched' && o.finding.source?.kind === 'scanner',
+  );
+
+  // Count unaligned agent findings that overlap an already-credited scanner truth.
+  // They remain in `unaligned`/`fp` for precision scoring, while this metric tracks
+  // scanner-vs-AI deduplication efficiency.
+  const scanner_ai_duplicates = unaligned.filter(
+    (f) =>
+      f.source?.kind !== 'scanner' &&
+      matchedScannerOutcomes.some(
+        (o) => findingOverlapsTruth(f, o.truth) && categoryMatches(o.truth, f),
+      ),
+  ).length;
+
+  const metrics: EvalBreakdownMetrics = { scanner_ai_duplicates };
+
+  if (detArch.length > 0) {
+    const matched = detArch.filter((o) => o.status === 'matched').length;
+    metrics.deterministic_arch_recall = matched / detArch.length;
+  }
+  if (semArch.length > 0) {
+    const matched = semArch.filter((o) => o.status === 'matched').length;
+    metrics.semantic_arch_recall = matched / semArch.length;
+  }
+
+  const citationOutcomes = outcomes.filter((o) => o.truth.required_citation !== undefined);
+  if (citationOutcomes.length > 0) {
+    const matchedWithCitation = citationOutcomes.filter(
+      (o): o is Extract<TruthOutcome, { status: 'matched' }> => o.status === 'matched',
+    );
+    if (matchedWithCitation.length === 0) {
+      metrics.citation_accuracy = 0;
+    } else {
+      const cited = matchedWithCitation.filter((o) => {
+        const needle = o.truth.required_citation!.toLowerCase();
+        const haystack = [o.finding.title, o.finding.why_it_matters, o.finding.remediation ?? '']
+          .join('\n')
+          .toLowerCase();
+        return haystack.includes(needle);
+      }).length;
+      metrics.citation_accuracy = cited / matchedWithCitation.length;
+    }
+  }
+
+  const expectedDocs = new Set(input.truths.flatMap((t) => t.expected_doc_reads ?? []));
+  if (expectedDocs.size > 0) {
+    const actualDocs = new Set(input.reference_doc_reads ?? []);
+    const hits = [...actualDocs].filter((id) => expectedDocs.has(id)).length;
+    metrics.reference_read_recall = hits / expectedDocs.size;
+    metrics.reference_read_precision = actualDocs.size === 0 ? 0 : hits / actualDocs.size;
+  }
+
+  return metrics;
 }
 
 function categoryMatches(truth: TruthEntry, finding: PostedComment): boolean {

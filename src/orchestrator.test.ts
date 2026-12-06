@@ -47,6 +47,12 @@ interface AgentTurnResponse {
     | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
   >;
   stop_reason: 'end_turn' | 'tool_use';
+  usage?: {
+    input_tokens: number;
+    output_tokens: number;
+    cache_read_input_tokens?: number;
+    cache_creation_input_tokens?: number;
+  };
 }
 
 const agentScript: AgentTurnResponse[] = [];
@@ -129,10 +135,10 @@ vi.mock('@anthropic-ai/sdk', () => {
           stop_reason: next.stop_reason,
           stop_sequence: null,
           usage: {
-            input_tokens: 100,
-            output_tokens: 50,
-            cache_read_input_tokens: 0,
-            cache_creation_input_tokens: 0,
+            input_tokens: next.usage?.input_tokens ?? 100,
+            output_tokens: next.usage?.output_tokens ?? 50,
+            cache_read_input_tokens: next.usage?.cache_read_input_tokens ?? 0,
+            cache_creation_input_tokens: next.usage?.cache_creation_input_tokens ?? 0,
           },
         };
       }),
@@ -2904,6 +2910,101 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
       expect(sysText).toContain('Always follow repo style.');
       expect(sysText).toContain('Keep app entry clean.');
       expect(sysText).not.toContain('Require idempotency keys.');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('populates additive telemetry for usage, cache tokens, and read_reference_doc on dry-run and live runs', async () => {
+    const base = buildBaseDiff();
+    const ws = mkdtempSync(join(tmpdir(), 'vor-orch-telemetry-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-orch-telemetry-cache-'));
+    try {
+      mkdirSync(join(ws, 'docs'), { recursive: true });
+      writeFileSync(join(ws, 'docs/auth.md'), '# Auth Standard\nUse short-lived KMS tokens.\n');
+
+      const vorYml = [
+        'security:',
+        '  enabled: false',
+        'references:',
+        '  enabled: true',
+        '  sources:',
+        '    - id: auth-standard',
+        '      path: docs/auth.md',
+        '      mode: on_demand',
+        '  cache:',
+        `    dir: "${cacheDir}"`,
+      ].join('\n');
+
+      for (const dryRun of [true, false]) {
+        agentScript.length = 0;
+        agentScript.push(
+          {
+            stop_reason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'ref1',
+                name: 'read_reference_doc',
+                input: { id: 'auth-standard' },
+              },
+            ],
+            usage: {
+              input_tokens: 1200,
+              output_tokens: 80,
+              cache_creation_input_tokens: 400,
+              cache_read_input_tokens: 300,
+            },
+          },
+          {
+            stop_reason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'sum1',
+                name: 'post_summary',
+                input: {
+                  strengths: ['Clear and focused changes that are easy to follow.'],
+                  assessment: 'comment',
+                  assessment_reasoning:
+                    'Small observations; telemetry check complete with sufficient detail.',
+                },
+              },
+            ],
+            usage: {
+              input_tokens: 200,
+              output_tokens: 60,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 1500,
+            },
+          },
+        );
+
+        octokitState.diff = base.diff;
+        octokitState.filesApi = base.filesApi;
+        octokitState.contents = new Map([
+          ['.vor.yml', vorYml],
+          ['docs/auth.md', '# Auth Standard\nUse short-lived KMS tokens.\n'],
+        ]);
+
+        const out = await runOrchestrator({
+          ...baseInput({ workspace_dir: ws }),
+          dry_run: dryRun,
+        });
+
+        expect(out.telemetry).toBeDefined();
+        expect(out.telemetry!.usage.input_tokens).toBe(1400);
+        expect(out.telemetry!.usage.output_tokens).toBe(140);
+        expect(out.telemetry!.usage.cache_creation_tokens).toBe(400);
+        expect(out.telemetry!.usage.cache_read_tokens).toBe(1800);
+        expect(out.telemetry!.usage.cost_usd).toBeCloseTo(out.cost_usd, 8);
+        expect(out.telemetry!.tool_calls).toEqual({
+          total: 2,
+          by_tool: { read_reference_doc: 1, post_summary: 1 },
+          reference_doc_reads: ['auth-standard'],
+        });
+      }
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });

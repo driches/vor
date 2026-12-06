@@ -37,7 +37,7 @@ describe('vulnDepPypiTemplate', () => {
     });
     const lines = mutated.split('\n');
     expect(lines[2]).toBe('requests==2.5.0');
-    expect(truth.line_range).toEqual([3, 3]);
+    expect(truth!.line_range).toEqual([3, 3]);
   });
 
   it('matches package names case-insensitively (PEP 503 normalization)', () => {
@@ -170,7 +170,7 @@ describe('vulnDepPypiTemplate', () => {
       version: '2.5.0',
     });
     expect(mutated.split('\n')[0]).toBe('requests==2.5.0');
-    expect(truth.bug_type).toBe('vuln-dep:pypi:requests@2.5.0');
+    expect(truth!.bug_type).toBe('vuln-dep:pypi:requests@2.5.0');
   });
 
   it('treats `~=` (compatible-release) as a valid operator distinct from `==`', () => {
@@ -207,7 +207,7 @@ describe('vulnDepPypiTemplate', () => {
     expect(lines[1]).toBe('flask==2.3.0');
     // New requirement appended at the end.
     expect(lines[2]).toBe('requests==2.5.0');
-    expect(truth.line_range).toEqual([3, 3]);
+    expect(truth!.line_range).toEqual([3, 3]);
   });
 
   it('treats `>=` range as a real mutation when planting the same version pin', () => {
@@ -251,6 +251,6 @@ describe('vulnDepPypiTemplate', () => {
       package: 'requests',
       version: '2.5.0',
     });
-    expect(truth.file).toBe('api/requirements.txt');
+    expect(truth!.file).toBe('api/requirements.txt');
   });
 });

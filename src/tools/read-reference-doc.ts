@@ -54,6 +54,7 @@ export function makeReadReferenceDocTool(deps: ToolDeps) {
           );
         }
         const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
+        recordReferenceRead(deps.runContext, 0, args.id);
         return jsonResult({
           query: args.query,
           id: args.id,
@@ -109,7 +110,7 @@ export function makeReadReferenceDocTool(deps: ToolDeps) {
         if (!res.ok) {
           return textResult(`${res.error} Available IDs: ${res.available_ids.join(', ')}`, true);
         }
-        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, 'utf-8'));
+        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, 'utf-8'), args.id);
         return jsonResult(res);
       }
 

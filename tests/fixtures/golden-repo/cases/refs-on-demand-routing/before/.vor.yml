@@ -1,0 +1,55 @@
+security:
+  enabled: false
+references:
+  enabled: true
+  sources:
+    - id: auth-token-standard
+      title: "Auth Token Standard"
+      path: docs/standards/auth-token-standard.md
+      mode: on_demand
+      applies_to: "src/auth/**"
+    - id: sql-query-standard
+      title: "SQL Query Standard"
+      path: docs/standards/sql-query-standard.md
+      mode: on_demand
+      applies_to: "src/db/**"
+    - id: k8s-deploy
+      title: "Kubernetes Deployment Standard"
+      path: docs/standards/k8s-deploy.md
+      mode: on_demand
+      applies_to: "deploy/**"
+    - id: frontend-a11y
+      title: "Frontend Accessibility Standard"
+      path: docs/standards/frontend-a11y.md
+      mode: on_demand
+      applies_to: "web/**"
+    - id: mobile-push
+      title: "Mobile Push Notification Standard"
+      path: docs/standards/mobile-push.md
+      mode: on_demand
+      applies_to: "mobile/**"
+    - id: billing-webhooks
+      title: "Billing Webhook Retry Standard"
+      path: docs/standards/billing-webhooks.md
+      mode: on_demand
+      applies_to: "src/webhooks/**"
+    - id: ml-feature-store
+      title: "ML Feature Store Naming Standard"
+      path: docs/standards/ml-feature-store.md
+      mode: on_demand
+      applies_to: "ml/**"
+    - id: email-templates
+      title: "Transactional Email Template Standard"
+      path: docs/standards/email-templates.md
+      mode: on_demand
+      applies_to: "src/notifications/**"
+    - id: cli-color-guide
+      title: "CLI Terminal Output Standard"
+      path: docs/standards/cli-color-guide.md
+      mode: on_demand
+      applies_to: "src/cli/**"
+    - id: graphql-federation
+      title: "GraphQL Subgraph Federation Standard"
+      path: docs/standards/graphql-federation.md
+      mode: on_demand
+      applies_to: "src/graphql/**"

@@ -51,12 +51,12 @@ describe('all-cases plant smoke', () => {
     rmSync(goldenRoot, { recursive: true });
   });
 
-  it('discovers at least 20 cases', () => {
+  it('discovers at least 26 cases', () => {
     // Floor, not exact, so adding more cases doesn't require updating this
     // assertion. The goal is to detect "the fixture tree got nuked" or
     // "test runner doesn't see the cases anymore."
     const ids = listCaseIds();
-    expect(ids.length).toBeGreaterThanOrEqual(20);
+    expect(ids.length).toBeGreaterThanOrEqual(26);
   });
 
   it.each(listCaseIds())(
@@ -64,7 +64,7 @@ describe('all-cases plant smoke', () => {
     async (caseId) => {
       const caseDir = join(goldenRoot, 'cases', caseId);
 
-      // Expected plant count from plants.yml (authoring contract).
+      // Expected plant and truth counts from plants.yml (authoring contract).
       const plantsRaw = readFileSync(join(caseDir, 'plants.yml'), 'utf-8');
       const plantsYaml = parseYaml(plantsRaw) as PlantsYaml | null;
       expect(plantsYaml, `case ${caseId}: plants.yml must parse`).not.toBeNull();
@@ -77,6 +77,9 @@ describe('all-cases plant smoke', () => {
         expectedPlantCount,
         `case ${caseId}: plants.yml must declare at least one plant`,
       ).toBeGreaterThan(0);
+      const expectedTruthCount = plantsYaml!.plants.filter(
+        (p) => p.type !== 'compliant-change',
+      ).length;
 
       // Plant — must not throw.
       await runPlants(caseDir);
@@ -85,7 +88,7 @@ describe('all-cases plant smoke', () => {
       // validator (see scripts/eval/case-loader.ts:validateTruthEntry).
       // We pass goldenRoot — loadCase resolves the case dir under it.
       const loaded = loadCase(goldenRoot, caseId);
-      expect(loaded.truths).toHaveLength(expectedPlantCount);
+      expect(loaded.truths).toHaveLength(expectedTruthCount);
 
       // Every truth must carry a non-empty file, an ordered 1-based range,
       // and at least one category — loadCase already enforces this, but

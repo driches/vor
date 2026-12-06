@@ -1,0 +1,10 @@
+architecture:
+  enabled: true
+  preset: hexagonal
+  llm_enforcement: true
+  deterministic_enforcement: false
+  principles:
+    - "Domain entities must own state transitions through explicit behavior methods rather than direct property assignment in application services."
+    - "Outbound port interfaces must accept and return domain types, never ORM or transport models."
+security:
+  enabled: false

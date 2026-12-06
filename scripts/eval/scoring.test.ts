@@ -421,3 +421,139 @@ describe('scoreRun', () => {
     expect(result.unaligned[0]!.file_path).toBe('src/unrelated.ts');
   });
 });
+
+describe('architecture and reference breakdown metrics', () => {
+  it('enforces expected_source constraints and breaks out deterministic vs semantic recall', () => {
+    const detTruth = truth({
+      file: 'src/domain/order.ts',
+      line_range: [1, 1],
+      bug_type: 'arch:layer:domain-to-adapters_out',
+      category: ['architecture'],
+      expected_source: 'scanner',
+    });
+    const semTruth = truth({
+      file: 'src/adapters/in/controller.ts',
+      line_range: [10, 14],
+      bug_type: 'arch:business-logic-in-controller',
+      category: ['architecture'],
+      expected_source: 'agent',
+      plant_id: 1,
+    });
+
+    // Agent finding on line 1 cannot satisfy detTruth (expected_source: 'scanner'),
+    // and scanner finding on line 10 cannot satisfy semTruth (expected_source: 'agent').
+    const wrongProvenance = scoreRun({
+      case_id: 'arch-provenance',
+      config_name: 'cfg',
+      truths: [detTruth, semTruth],
+      findings: [
+        finding({
+          file_path: 'src/domain/order.ts',
+          line: 1,
+          category: 'architecture',
+          source: { kind: 'agent', model: 'claude-sonnet-4-6' },
+        }),
+        finding({
+          file_path: 'src/adapters/in/controller.ts',
+          line: 10,
+          category: 'architecture',
+          source: { kind: 'scanner', scanner: 'architecture', rule_id: 'custom' },
+        }),
+      ],
+      cost,
+    });
+    expect(wrongProvenance.tp).toBe(0);
+    expect(wrongProvenance.fn).toBe(2);
+    expect(wrongProvenance.metrics?.deterministic_arch_recall).toBe(0);
+    expect(wrongProvenance.metrics?.semantic_arch_recall).toBe(0);
+
+    // Matching provenance + co-located agent duplicate on the scanner truth:
+    // overlapping agent comment remains a FP and increments scanner_ai_duplicates.
+    const matched = scoreRun({
+      case_id: 'arch-provenance',
+      config_name: 'cfg',
+      truths: [detTruth, semTruth],
+      findings: [
+        finding({
+          file_path: 'src/domain/order.ts',
+          line: 1,
+          category: 'architecture',
+          source: {
+            kind: 'scanner',
+            scanner: 'architecture',
+            rule_id: 'arch:layer:domain-to-adapters_out',
+          },
+        }),
+        finding({
+          file_path: 'src/domain/order.ts',
+          line: 1,
+          category: 'architecture',
+          source: { kind: 'agent', model: 'claude-sonnet-4-6' },
+        }),
+        finding({
+          file_path: 'src/adapters/in/controller.ts',
+          line: 11,
+          category: 'architecture',
+          source: { kind: 'agent', model: 'claude-sonnet-4-6' },
+        }),
+      ],
+      cost,
+    });
+    expect(matched.tp).toBe(2);
+    expect(matched.fp).toBe(1);
+    expect(matched.metrics?.deterministic_arch_recall).toBe(1);
+    expect(matched.metrics?.semantic_arch_recall).toBe(1);
+    expect(matched.metrics?.scanner_ai_duplicates).toBe(1);
+  });
+
+  it('computes citation_accuracy and reference_read_precision / reference_read_recall', () => {
+    const citedTruth = truth({
+      file: 'src/api/payments.ts',
+      line_range: [12, 12],
+      bug_type: 'ref:adr-001',
+      category: ['api-design'],
+      expected_source: 'agent',
+      required_citation: 'ADR-001',
+      expected_doc_reads: ['auth-standard'],
+    });
+    const uncitedTruth = truth({
+      file: 'src/db/invoices.ts',
+      line_range: [20, 20],
+      bug_type: 'ref:sql-standard',
+      category: ['api-design'],
+      expected_source: 'agent',
+      required_citation: 'sql-standard',
+      expected_doc_reads: ['sql-standard'],
+      plant_id: 1,
+    });
+
+    const result = scoreRun({
+      case_id: 'refs',
+      config_name: 'cfg',
+      truths: [citedTruth, uncitedTruth],
+      findings: [
+        finding({
+          file_path: 'src/api/payments.ts',
+          line: 12,
+          category: 'api-design',
+          title: 'Non-compliant error envelope (ADR-001)',
+          why_it_matters: 'Violates ADR-001 canonical shape.',
+        }),
+        finding({
+          file_path: 'src/db/invoices.ts',
+          line: 20,
+          category: 'api-design',
+          title: 'Unbounded SELECT * query',
+          why_it_matters: 'Missing column projection and LIMIT.',
+        }),
+      ],
+      cost,
+      reference_doc_reads: ['auth-standard', 'k8s-deploy'],
+    });
+
+    expect(result.tp).toBe(2);
+    expect(result.metrics?.citation_accuracy).toBe(0.5);
+    expect(result.metrics?.reference_read_recall).toBe(0.5);
+    expect(result.metrics?.reference_read_precision).toBe(0.5);
+  });
+});

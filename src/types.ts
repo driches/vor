@@ -157,6 +157,24 @@ export interface RepoContextEntry {
   content: string;
 }
 
+export interface AgentToolCallTelemetry {
+  total: number;
+  by_tool: Record<string, number>;
+  reference_doc_reads: string[];
+}
+
+export interface OrchestratorTelemetry {
+  usage: {
+    input_tokens: number;
+    output_tokens: number;
+    cache_creation_tokens: number;
+    cache_creation_1h_tokens: number;
+    cache_read_tokens: number;
+    cost_usd: number;
+  };
+  tool_calls: AgentToolCallTelemetry;
+}
+
 export interface RunAgentResult {
   ended:
     | 'summary_posted'
@@ -193,4 +211,5 @@ export interface RunAgentResult {
     cacheCreation1hTokens: number;
     cacheReadTokens: number;
   }>;
+  toolCalls?: AgentToolCallTelemetry;
 }

@@ -15,10 +15,11 @@ describe('sqlInjectionTemplate', () => {
     expect(lines[1]).toContain('db.query');
     expect(lines[1]).toContain('${userId}');
     expect(lines[1]).toContain('SELECT');
-    expect(truth.bug_type).toBe('sql-injection');
-    expect(truth.severity).toBe('critical');
-    expect(truth.category).toContain('security');
-    expect(truth.line_range[0]).toBe(2);
+    expect(truth).not.toBeNull();
+    expect(truth!.bug_type).toBe('sql-injection');
+    expect(truth!.severity).toBe('critical');
+    expect(truth!.category).toContain('security');
+    expect(truth!.line_range[0]).toBe(2);
   });
 
   it('defaults input_var to "input" when omitted', () => {

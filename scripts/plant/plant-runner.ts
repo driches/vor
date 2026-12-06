@@ -91,7 +91,9 @@ export async function runPlants(caseDir: string): Promise<void> {
     const source = readFileSync(filePath, 'utf-8');
     const result = template.apply(source, plant);
     writeFileSync(filePath, result.mutated);
-    truths.push({ ...result.truth, plant_id: i });
+    if (result.truth !== null) {
+      truths.push({ ...result.truth, plant_id: i });
+    }
   }
 
   writeFileSync(join(caseDir, 'truth.yml'), stringifyYaml({ truths }));

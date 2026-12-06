@@ -9,7 +9,7 @@
  *   Downstream `scoring.ts` and `render-report.ts` read it back.
  * - `ScoreResult` is produced by `scoring.ts` and consumed by `render-report.ts`.
  */
-import type { PostedComment, Severity, Category } from '../../src/types.js';
+import type { AgentToolCallTelemetry, PostedComment, Severity, Category } from '../../src/types.js';
 import type { ReviewConfig } from '../../src/config/types.js';
 import type { ProviderId } from '../../src/llm/types.js';
 
@@ -38,6 +38,12 @@ export interface TruthEntry {
   /** Categories that a finding's `category` may have to count as a match.
    *  E.g. for a secret plant: ['vulnerability', 'security']. */
   category: readonly Category[];
+  /** Optional provenance constraint: deterministic scanner vs LLM agent vs either. */
+  expected_source?: 'scanner' | 'agent' | 'any';
+  /** Optional reference identifier/title/ADR expected to be cited in matched finding text. */
+  required_citation?: string;
+  /** Optional on-demand reference doc IDs expected to be read during review of this truth. */
+  expected_doc_reads?: readonly string[];
 }
 
 /**
@@ -91,6 +97,19 @@ export interface RunRecord {
     }>;
   };
   findings: PostedComment[];
+  tool_calls?: AgentToolCallTelemetry;
+}
+
+/**
+ * Breakdown metrics for architecture enforcement and reference-doc adherence.
+ */
+export interface EvalBreakdownMetrics {
+  deterministic_arch_recall?: number;
+  semantic_arch_recall?: number;
+  scanner_ai_duplicates: number;
+  citation_accuracy?: number;
+  reference_read_precision?: number;
+  reference_read_recall?: number;
 }
 
 /**
@@ -126,4 +145,5 @@ export interface ScoreResult {
    */
   duplicates: PostedComment[];
   cost: RunRecord['cost'];
+  metrics?: EvalBreakdownMetrics;
 }

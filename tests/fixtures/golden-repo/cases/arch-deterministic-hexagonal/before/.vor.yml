@@ -1,0 +1,12 @@
+architecture:
+  enabled: true
+  preset: hexagonal
+  llm_enforcement: false
+  deterministic_enforcement: true
+  contexts:
+    pattern: "src/contexts/*"
+    public_api:
+      - "index.ts"
+      - "public/**"
+security:
+  enabled: false

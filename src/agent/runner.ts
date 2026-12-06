@@ -233,6 +233,8 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   let turns = 0;
   let ended: RunAgentResult['ended'] = 'error';
   let lastError: string | undefined;
+  let toolCallTotal = 0;
+  const toolCallsByName: Record<string, number> = {};
   // Run preflight inside the same try that handles the main loop so a
   // BudgetError thrown from the Haiku call (e.g. tight maxInputTokens cap,
   // or a very large diff) lands in 'budget_exceeded' instead of escaping
@@ -386,6 +388,8 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
       // OpenAI Responses adapter emits them as separate `function_call_output`
       // items. Either way, the runner just appends one tool message per call.
       for (const call of toolCalls) {
+        toolCallTotal += 1;
+        toolCallsByName[call.name] = (toolCallsByName[call.name] ?? 0) + 1;
         const tool = tools.find((t) => t.name === call.name);
         let result: string;
         let isError = false;
@@ -497,6 +501,11 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     outputTokens: totals.outputTokens,
     costUsd,
     perModelCost,
+    toolCalls: {
+      total: toolCallTotal,
+      by_tool: { ...toolCallsByName },
+      reference_doc_reads: [...input.deps.runContext.referenceDocIdsRead].sort(),
+    },
   };
 }
 

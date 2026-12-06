@@ -23,6 +23,7 @@
  * the 5 synthetic cases at Sonnet defaults cost ~$2-5 per pass.
  */
 
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   cpSync,
@@ -37,7 +38,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Octokit } from '@octokit/rest';
-import type { PostedComment } from '../../src/types.js';
+import type { OrchestratorTelemetry, PostedComment } from '../../src/types.js';
 import { runOrchestrator } from '../../src/orchestrator.js';
 import { loadCase } from './case-loader.js';
 import { synthesizeDiff } from './diff-synthesis.js';
@@ -213,6 +214,26 @@ function buildFakeOctokit(opts: {
         createReview: async () => ({ data: { id: 0 } }),
         dismissReview: async () => ({ data: {} }),
       },
+      git: {
+        getTree: async (args: { tree_sha?: string } = {}) => {
+          const isBase = args.tree_sha === 'synthbase';
+          const source = isBase ? opts.beforeBytes : opts.fileBytes;
+          const entries = new Map(source);
+          if (!isBase && opts.configOverride !== undefined) {
+            entries.set('.vor.yml', opts.configOverride);
+          }
+          return {
+            data: {
+              truncated: false,
+              tree: Array.from(entries.entries()).map(([path, content]) => ({
+                path,
+                type: 'blob',
+                sha: createHash('sha256').update(content).digest('hex'),
+              })),
+            },
+          };
+        },
+      },
       repos: {
         getContent: async (args: { path: string; ref?: string }) => {
           // .vor.yml override (for A/B flag injection)
@@ -252,6 +273,7 @@ interface CaseResult {
   turns: number;
   ended: string;
   kept_comments: ReadonlyArray<PostedComment>;
+  telemetry?: OrchestratorTelemetry;
   score: ReturnType<typeof scoreRun>;
 }
 
@@ -311,6 +333,7 @@ async function runOne(caseId: string, goldenRepo: string, args: Args): Promise<C
   //     snapshot, which isn't). Codex P2 #3311481416.
   const workspace = materializeSyntheticWorkspace(goldenRepo, caseId);
   try {
+    const wallStart = Date.now();
     const result = await runOrchestrator({
       owner: 'synthetic',
       repo: caseId,
@@ -325,6 +348,7 @@ async function runOne(caseId: string, goldenRepo: string, args: Args): Promise<C
       workspace_dir: workspace.dir,
       octokitFactory: () => fakeOctokit,
     });
+    const wall_ms = Math.max(1, Date.now() - wallStart);
 
     // Reject the orchestrator's "skipped" outcomes. The entry-level OR check
     // (at least one of ANTHROPIC_API_KEY / OPENAI_API_KEY is set) can't tell
@@ -342,24 +366,31 @@ async function runOne(caseId: string, goldenRepo: string, args: Args): Promise<C
       );
     }
 
-    // OrchestratorOutput now exposes `kept_comments` directly (added so eval
-    // harnesses don't need a side channel into the aggregator).
+    // OrchestratorOutput now exposes `kept_comments` and `telemetry` directly
+    // (added so eval harnesses don't need a side channel into the aggregator).
     const kept = result.kept_comments;
+    const usage = result.telemetry?.usage;
     const score = scoreRun({
       case_id: caseId,
       config_name: args.model ?? 'default',
       truths: c.truths,
       findings: kept,
       cost: {
-        input_tokens: 0,
-        output_tokens: 0,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 0,
+        input_tokens: usage?.input_tokens ?? 0,
+        output_tokens: usage?.output_tokens ?? 0,
+        cache_creation_input_tokens: usage?.cache_creation_tokens ?? 0,
+        ...(usage && usage.cache_creation_1h_tokens > 0
+          ? { cache_creation_1h_input_tokens: usage.cache_creation_1h_tokens }
+          : {}),
+        cache_read_input_tokens: usage?.cache_read_tokens ?? 0,
         turns: result.turns,
-        cost_usd: result.cost_usd,
-        wall_ms: 0,
+        cost_usd: usage?.cost_usd ?? result.cost_usd,
+        wall_ms,
         ended_reason: result.ended,
       },
+      ...(result.telemetry?.tool_calls !== undefined
+        ? { reference_doc_reads: result.telemetry.tool_calls.reference_doc_reads }
+        : {}),
     });
 
     return {
@@ -369,6 +400,7 @@ async function runOne(caseId: string, goldenRepo: string, args: Args): Promise<C
       turns: result.turns,
       ended: result.ended,
       kept_comments: kept,
+      ...(result.telemetry !== undefined ? { telemetry: result.telemetry } : {}),
       score,
     };
   } finally {

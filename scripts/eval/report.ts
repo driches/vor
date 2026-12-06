@@ -90,7 +90,44 @@ export function renderSummaryReport(input: RenderSummaryInput): string {
     lines.push(`| ${row.join(' | ')} |`);
   }
   lines.push('');
+
+  const hasArchOrRefMetrics = input.scores.some((s) => hasBreakdownMetrics(s));
+  if (hasArchOrRefMetrics) {
+    lines.push('## Architecture & Reference Metrics');
+    lines.push('');
+    lines.push(
+      '| Case | Config | Det. Arch R | Sem. Arch R | Scanner/AI Dups | Citation Acc | Ref Read P | Ref Read R |',
+    );
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const s of input.scores) {
+      if (!s.metrics) continue;
+      lines.push(
+        `| ${s.case_id} | ${s.config_name} | ${optPct(s.metrics.deterministic_arch_recall)} | ${optPct(s.metrics.semantic_arch_recall)} | ${s.metrics.scanner_ai_duplicates} | ${optPct(s.metrics.citation_accuracy)} | ${optPct(s.metrics.reference_read_precision)} | ${optPct(s.metrics.reference_read_recall)} |`,
+      );
+    }
+    lines.push('');
+  }
+
   return lines.join('\n');
+}
+
+export { renderSummaryReport as formatReport };
+
+function hasBreakdownMetrics(s: ScoreResult): boolean {
+  const m = s.metrics;
+  if (!m) return false;
+  return (
+    m.deterministic_arch_recall !== undefined ||
+    m.semantic_arch_recall !== undefined ||
+    m.citation_accuracy !== undefined ||
+    m.reference_read_precision !== undefined ||
+    m.reference_read_recall !== undefined ||
+    m.scanner_ai_duplicates > 0
+  );
+}
+
+function optPct(v: number | undefined): string {
+  return v === undefined ? '—' : pct(v);
 }
 
 function formatCell(s: ScoreResult, baseline: ScoreResult): string {

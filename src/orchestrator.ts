@@ -46,7 +46,14 @@ import { runScanners } from './scanners/runner.js';
 import type { ScanFinding, ScannerDeps } from './scanners/types.js';
 import { validateScanFinding } from './scanners/validate.js';
 import { SEVERITY_RANK } from './types.js';
-import type { ChangedFile, PostedComment, ScannerId, Severity } from './types.js';
+import type {
+  ChangedFile,
+  OrchestratorTelemetry,
+  PostedComment,
+  RunAgentResult,
+  ScannerId,
+  Severity,
+} from './types.js';
 import { registerSecret } from './util/secrets.js';
 import { logger } from './util/logger.js';
 
@@ -184,6 +191,11 @@ export interface OrchestratorOutput {
    * ground-truth set without needing a side channel into the aggregator.
    */
   kept_comments: ReadonlyArray<PostedComment>;
+  /**
+   * Additive token, prompt-cache, cost, and tool-call telemetry populated on
+   * completed review runs (both live post and dry run).
+   */
+  telemetry?: OrchestratorTelemetry;
 }
 
 /** Runtime-validate a `provider_override` string from an untrusted source
@@ -969,6 +981,8 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     );
   }
 
+  const telemetry = buildOrchestratorTelemetry(result);
+
   // Dry run: log instead of posting
   if (input.dry_run) {
     await logDryRunReview({
@@ -984,6 +998,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       cost_usd: result.costUsd,
       dry_run: true,
       kept_comments: filtered.kept,
+      telemetry,
     };
   }
 
@@ -1026,6 +1041,42 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     cost_usd: result.costUsd,
     dry_run: false,
     kept_comments: filtered.kept,
+    telemetry,
+  };
+}
+
+function buildOrchestratorTelemetry(result: RunAgentResult): OrchestratorTelemetry {
+  const hasBreakdown = result.perModelCost.length > 0;
+  const input_tokens = hasBreakdown
+    ? result.perModelCost.reduce((sum, m) => sum + m.inputTokens, 0)
+    : result.inputTokens;
+  const output_tokens = hasBreakdown
+    ? result.perModelCost.reduce((sum, m) => sum + m.outputTokens, 0)
+    : result.outputTokens;
+  const cache_creation_tokens = result.perModelCost.reduce(
+    (sum, m) => sum + m.cacheCreationTokens,
+    0,
+  );
+  const cache_creation_1h_tokens = result.perModelCost.reduce(
+    (sum, m) => sum + m.cacheCreation1hTokens,
+    0,
+  );
+  const cache_read_tokens = result.perModelCost.reduce((sum, m) => sum + m.cacheReadTokens, 0);
+  const toolCalls = result.toolCalls ?? { total: 0, by_tool: {}, reference_doc_reads: [] };
+  return {
+    usage: {
+      input_tokens,
+      output_tokens,
+      cache_creation_tokens,
+      cache_creation_1h_tokens,
+      cache_read_tokens,
+      cost_usd: result.costUsd,
+    },
+    tool_calls: {
+      total: toolCalls.total,
+      by_tool: { ...toolCalls.by_tool },
+      reference_doc_reads: [...toolCalls.reference_doc_reads],
+    },
   };
 }
 

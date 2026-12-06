@@ -222,4 +222,38 @@ describe('renderSummaryReport', () => {
     expect(md).toContain('🟡');
     expect(md).not.toContain('⚪');
   });
+
+  it('omits Architecture & Reference Metrics table on legacy runs without breakdown metrics', () => {
+    const md = renderSummaryReport({
+      timestamp: '2026-05-23T15:42:00Z',
+      baseline_config: 'sonnet-only',
+      scores: [score({ config_name: 'sonnet-only' })],
+    });
+    expect(md).not.toContain('## Architecture & Reference Metrics');
+  });
+
+  it('renders Architecture & Reference Metrics table when breakdown metrics are present', () => {
+    const md = renderSummaryReport({
+      timestamp: '2026-05-23T15:42:00Z',
+      baseline_config: 'sonnet-only',
+      scores: [
+        score({
+          case_id: 'arch-deterministic-hexagonal',
+          config_name: 'sonnet-only',
+          metrics: {
+            deterministic_arch_recall: 1,
+            semantic_arch_recall: 0.67,
+            scanner_ai_duplicates: 0,
+            citation_accuracy: 1,
+            reference_read_precision: 0.5,
+            reference_read_recall: 1,
+          },
+        }),
+      ],
+    });
+    expect(md).toContain('## Architecture & Reference Metrics');
+    expect(md).toContain(
+      '| arch-deterministic-hexagonal | sonnet-only | 100% | 67% | 0 | 100% | 50% | 100% |',
+    );
+  });
 });

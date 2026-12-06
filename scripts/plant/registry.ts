@@ -11,6 +11,10 @@ import { nPlusOneQueryTemplate } from './n-plus-one-query.js';
 import { offByOneLoopTemplate } from './off-by-one-loop.js';
 import { missingNullCheckTemplate } from './missing-null-check.js';
 import { syncInAsyncLoopTemplate } from './sync-in-async-loop.js';
+import { archLayerImportTemplate } from './arch-layer-import.js';
+import { archSemanticViolationTemplate } from './arch-semantic-violation.js';
+import { refStandardViolationTemplate } from './ref-standard-violation.js';
+import { compliantChangeTemplate } from './compliant-change.js';
 
 const TEMPLATES: ReadonlyArray<PlantTemplate> = [
   awsAccessKeyTemplate,
@@ -25,6 +29,10 @@ const TEMPLATES: ReadonlyArray<PlantTemplate> = [
   offByOneLoopTemplate,
   missingNullCheckTemplate,
   syncInAsyncLoopTemplate,
+  archLayerImportTemplate,
+  archSemanticViolationTemplate,
+  refStandardViolationTemplate,
+  compliantChangeTemplate,
 ];
 
 const BY_TYPE = new Map<string, PlantTemplate>(TEMPLATES.map((t) => [t.type, t]));
