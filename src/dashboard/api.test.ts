@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { LocalRunRecord } from '../local/types.js';
 import { NothingToReviewError, ReviewSkippedError } from '../local/review.js';
 import { handleApi, type DashboardDeps } from './api.js';
@@ -118,5 +121,21 @@ describe('dashboard API', () => {
 
   it('404s unknown routes', async () => {
     expect((await handleApi('GET', '/api/whatever', undefined, deps())).status).toBe(404);
+  });
+
+  it('merges external .vor/architecture.yml in GET /api/config', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-dash-cfg-'));
+    try {
+      mkdirSync(join(ws, '.vor'), { recursive: true });
+      writeFileSync(join(ws, '.vor/architecture.yml'), 'preset: clean\nseverity: critical\n');
+      const res = await handleApi('GET', '/api/config', undefined, deps({ workspace: ws }));
+      expect(res.status).toBe(200);
+      const body = res.body as { architecture: { enabled: boolean; preset: string; severity: string } };
+      expect(body.architecture.enabled).toBe(true);
+      expect(body.architecture.preset).toBe('clean');
+      expect(body.architecture.severity).toBe('critical');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
   });
 });

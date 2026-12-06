@@ -8,8 +8,14 @@
  * them without introducing a cycle.
  */
 import type { Octokit } from '@octokit/rest';
-import type { Category, ChangedFile, Confidence, ScannerId, Severity } from '../types.js';
-import type { RepoContextEntry } from '../agent/system-prompt.js';
+import type {
+  Category,
+  ChangedFile,
+  Confidence,
+  RepoContextEntry,
+  ScannerId,
+  Severity,
+} from '../types.js';
 import type { SecurityConfig } from '../config/types.js';
 import type { FileReader } from '../github/file-reader.js';
 

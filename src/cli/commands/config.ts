@@ -1,24 +1,100 @@
 import type { Command } from 'commander';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
+import { matchesGlob, normalizePath } from '../../architecture/glob.js';
 import {
+  DEFAULT_ARCH_FILE,
   isSafeRelativePath,
-  parseExternalArchitectureYamlStrict,
+  resolveWorkspaceArchitectureConfig,
   validateArchitectureRules,
 } from '../../architecture/loader.js';
-import { loadConfigFromString, loadConfigStrict } from '../../config/loader.js';
 import type { ReviewConfig } from '../../config/types.js';
 import { unsafeReasoningEffortWarning } from '../../config/warnings.js';
 import { ConfigError } from '../../util/errors.js';
 import { color, out, status } from '../output.js';
 import { workspace } from './shared.js';
 
-function readConfigFile(configPath: string): string | null {
+const REF_GLOB_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'coverage']);
+
+function walkWorkspaceRelPaths(root: string): string[] {
+  const results: string[] = [];
+  const visit = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (REF_GLOB_SKIP_DIRS.has(entry.name)) continue;
+      const abs = join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        visit(abs);
+      } else if (entry.isFile()) {
+        results.push(normalizePath(relative(root, abs)));
+      }
+    }
+  };
+  visit(root);
+  return results;
+}
+
+function validateLocalReferences(ws: string, config: ReviewConfig): string[] {
+  if (!config.references.enabled) return [];
+  const warnings: string[] = [];
+  const seenIds = new Set<string>();
+  const includeSet = new Set(config.context.include.map((p) => normalizePath(p)));
+  let workspaceFiles: string[] | null = null;
+
+  for (const entry of config.references.sources) {
+    let refPath: string | undefined;
+    let refGlob: string | undefined;
+
+    if (typeof entry === 'string') {
+      const trimmed = entry.trim();
+      if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('github:')) {
+        continue;
+      }
+      if (/[*?{}[\]]/.test(trimmed)) {
+        refGlob = trimmed;
+      } else {
+        refPath = trimmed;
+      }
+    } else {
+      if (entry.id !== undefined) {
+        if (seenIds.has(entry.id)) {
+          throw new ConfigError(`Duplicate reference source id '${entry.id}'.`);
+        }
+        seenIds.add(entry.id);
+      }
+      refPath = entry.path;
+      refGlob = entry.glob;
+    }
+
+    if (refPath !== undefined) {
+      if (!isSafeRelativePath(ws, refPath)) {
+        throw new ConfigError(`Reference path '${refPath}' escapes workspace root.`);
+      }
+      if (!existsSync(join(ws, refPath))) {
+        throw new ConfigError(`Referenced file '${refPath}' in references.sources was not found.`);
+      }
+      if (includeSet.has(normalizePath(refPath))) {
+        warnings.push(
+          `Reference source '${refPath}' overlaps with context.include and will be included twice in system prompts.`,
+        );
+      }
+    } else if (refGlob !== undefined) {
+      workspaceFiles ??= walkWorkspaceRelPaths(ws);
+      if (!workspaceFiles.some((f) => matchesGlob(f, refGlob))) {
+        warnings.push(`Reference glob '${refGlob}' matched 0 files in workspace.`);
+      }
+    }
+  }
+
+  return warnings;
+}
+
+function readOptionalFile(filePath: string): string | null {
   try {
-    return readFileSync(join(workspace(), configPath), 'utf-8');
+    return readFileSync(filePath, 'utf-8');
   } catch {
-    return null; // no committed config — defaults apply
+    return null; // absent optional config
   }
 }
 
@@ -40,9 +116,23 @@ export function registerConfig(program: Command): void {
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)', '.vor.yml')
     .option('--json', 'Emit as JSON instead of YAML')
     .action((flags: { config: string; json?: boolean }) => {
-      const raw = readConfigFile(flags.config);
-      if (raw === null) status(color('dim', `No ${flags.config} found — showing defaults.`));
-      const resolved = loadConfigFromString(raw);
+      const ws = workspace();
+      const raw = readOptionalFile(join(ws, flags.config));
+      const resolvedArch = resolveWorkspaceArchitectureConfig({
+        workspaceDir: ws,
+        configPath: flags.config,
+        strict: false,
+      });
+      const resolved: ReviewConfig = {
+        ...resolvedArch.reviewConfig,
+        architecture: resolvedArch.architecture,
+      };
+      if (raw === null) {
+        const suffix = resolved.architecture.enabled
+          ? ` — showing defaults merged with ${DEFAULT_ARCH_FILE}.`
+          : ' — showing defaults.';
+        status(color('dim', `No ${flags.config} found${suffix}`));
+      }
       warnOnUnsafeOverrides(resolved);
       out(flags.json ? JSON.stringify(resolved, null, 2) : stringifyYaml(resolved));
     });
@@ -52,38 +142,37 @@ export function registerConfig(program: Command): void {
     .description('Validate .vor.yml against the schema (exits non-zero on error)')
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)', '.vor.yml')
     .action((flags: { config: string }) => {
-      const raw = readConfigFile(flags.config);
-      if (raw === null) {
+      const ws = workspace();
+      const hasConfig = existsSync(join(ws, flags.config));
+      const hasDefaultArch = existsSync(join(ws, DEFAULT_ARCH_FILE));
+      if (!hasConfig && !hasDefaultArch) {
         status(color('dim', `No ${flags.config} found — defaults are valid.`));
         return;
       }
       try {
-        const cfg = loadConfigStrict(raw);
-        warnOnUnsafeOverrides(cfg);
-        if (cfg.architecture.rules) {
-          const issues = validateArchitectureRules(cfg.architecture.rules);
+        const resolved = resolveWorkspaceArchitectureConfig({
+          workspaceDir: ws,
+          configPath: flags.config,
+          strict: true,
+        });
+        if (resolved.architecture.rules) {
+          const issues = validateArchitectureRules(resolved.architecture.rules);
           if (issues.length > 0) {
             throw new ConfigError(`architecture.rules invalid: ${issues.join('; ')}`);
           }
         }
-        if (cfg.architecture.file) {
-          const ws = workspace();
-          if (!isSafeRelativePath(ws, cfg.architecture.file)) {
-            throw new ConfigError(
-              `architecture.file '${cfg.architecture.file}' escapes workspace root.`,
-            );
-          }
-          const archRaw = readConfigFile(cfg.architecture.file);
-          if (archRaw === null) {
-            throw new ConfigError(
-              `Referenced architecture.file '${cfg.architecture.file}' was not found.`,
-            );
-          }
-          parseExternalArchitectureYamlStrict(archRaw);
+        warnOnUnsafeOverrides(resolved.reviewConfig);
+        for (const warning of validateLocalReferences(ws, resolved.reviewConfig)) {
+          status(color('yellow', warning));
         }
-        status(color('blue', `${flags.config} is valid.`));
+        status(color('blue', `${hasConfig ? flags.config : DEFAULT_ARCH_FILE} is valid.`));
       } catch (err) {
-        status(color('red', `${flags.config} is invalid: ${(err as Error).message}`));
+        status(
+          color(
+            'red',
+            `${hasConfig ? flags.config : DEFAULT_ARCH_FILE} is invalid: ${(err as Error).message}`,
+          ),
+        );
         process.exit(1);
       }
     });

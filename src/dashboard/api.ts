@@ -10,10 +10,8 @@
  *   GET  /api/config        → resolved .vor.yml
  */
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
-import { loadConfigFromString } from '../config/loader.js';
+import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
 import {
   NothingToReviewError,
   ReviewSkippedError,
@@ -79,13 +77,14 @@ export async function handleApi(
   }
 
   if (method === 'GET' && pathname === '/api/config') {
-    let raw: string | null = null;
-    try {
-      raw = readFileSync(join(deps.workspace, '.vor.yml'), 'utf-8');
-    } catch {
-      raw = null;
-    }
-    return { status: 200, body: loadConfigFromString(raw) };
+    const resolved = resolveWorkspaceArchitectureConfig({
+      workspaceDir: deps.workspace,
+      strict: false,
+    });
+    return {
+      status: 200,
+      body: { ...resolved.reviewConfig, architecture: resolved.architecture },
+    };
   }
 
   if (method === 'POST' && pathname === '/api/review') {

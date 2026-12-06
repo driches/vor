@@ -14,11 +14,9 @@ import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
 import { renderArchitecturePrompt } from '../architecture/prompt.js';
 import type { LoadedReferenceCorpus } from '../references/loader.js';
 import { renderReferencesPrompt } from '../references/prompt.js';
+import type { RepoContextEntry } from '../types.js';
 
-export interface RepoContextEntry {
-  file: string;
-  content: string;
-}
+export type { RepoContextEntry };
 
 export interface BuildSystemPromptInput {
   config: ReviewConfig;

@@ -2,11 +2,24 @@ preset: custom
 severity: important
 ignore_tests: true
 
+exclude:
+  - 'assets/ocr/**'
+  - 'scripts/plant/**'
+  - 'scripts/plant.ts'
+  - 'site/**'
+  - '*.config.*'
+  - 'dashboard/*.config.*'
+
 layers:
   util:
     paths:
       - 'src/util/**'
     can_import: [util]
+    forbid_packages:
+      - '@anthropic-ai/sdk'
+      - 'openai'
+      - 'commander'
+      - '@modelcontextprotocol/sdk'
     description: Pure shared utilities (logger, errors, pricing, budget, secrets) with zero internal dependencies.
   types:
     paths:
@@ -21,11 +34,19 @@ layers:
       - 'src/vision/**'
       - 'src/context/**'
     can_import: [adapters, types, util]
+    forbid_packages:
+      - 'commander'
+      - '@modelcontextprotocol/sdk'
     description: Leaf provider, GitHub API, OCR, vision, and blast-radius adapters.
   config:
     paths:
       - 'src/config/**'
     can_import: [config, adapters, types, util]
+    forbid_packages:
+      - '@anthropic-ai/sdk'
+      - 'openai'
+      - 'commander'
+      - '@modelcontextprotocol/sdk'
     description: Schema validation, defaults, and .vor.yml loading.
   domain_engines:
     paths:
@@ -33,7 +54,12 @@ layers:
       - 'src/references/**'
       - 'src/scanners/**'
       - 'src/output/**'
-    cannot_import: [local_surfaces, eval]
+    can_import: [domain_engines, config, adapters, types, util]
+    forbid_packages:
+      - '@anthropic-ai/sdk'
+      - 'openai'
+      - 'commander'
+      - '@modelcontextprotocol/sdk'
     description: Deterministic scanners, architecture/reference engines, and review output formatting.
   agent_runtime:
     paths:
@@ -41,7 +67,10 @@ layers:
       - 'src/tools/**'
       - 'src/orchestrator.ts'
       - 'src/index.ts'
-    cannot_import: [local_surfaces, eval]
+    can_import: [agent_runtime, domain_engines, config, adapters, types, util]
+    forbid_packages:
+      - 'commander'
+      - '@modelcontextprotocol/sdk'
     description: Action entry point, orchestrator, LLM agent loop, and validated agent tools.
   local_surfaces:
     paths:
@@ -49,16 +78,35 @@ layers:
       - 'src/cli/**'
       - 'src/mcp/**'
       - 'src/dashboard/**'
-    cannot_import: [eval]
+    can_import: [local_surfaces, agent_runtime, domain_engines, config, adapters, types, util]
     description: Local CLI, git-backed FakeOctokit, dashboard server, and stdio MCP server (excluded from dist/index.js).
+  dashboard_ui:
+    paths:
+      - 'dashboard/src/**'
+    can_import: [dashboard_ui]
+    description: Local Svelte dashboard browser client.
   eval:
     paths:
       - 'src/eval/**'
+      - 'scripts/eval/**'
+      - 'scripts/golden/**'
+    can_import: [eval, local_surfaces, agent_runtime, domain_engines, config, adapters, types, util]
     description: Local-only evaluation harness; must never be imported by production code.
+  tooling:
+    paths:
+      - 'scripts/build.ts'
+      - 'scripts/verify-dist.ts'
+      - 'scripts/local-review.ts'
+      - 'scripts/smoke-openai.ts'
+      - 'scripts/test-blast-radius.ts'
+    can_import:
+      [tooling, eval, local_surfaces, agent_runtime, domain_engines, config, adapters, types, util]
+    description: Repository build, dist verification, and local developer scripts.
 
 rules:
   - id: no-eval-in-production
-    from: [util, types, adapters, config, domain_engines, agent_runtime, local_surfaces]
+    from:
+      [util, types, adapters, config, domain_engines, agent_runtime, local_surfaces, dashboard_ui]
     forbid_imports: [eval]
     severity: critical
     reason: The eval harness is local-only and must never ship in dist/index.js or dist/cli.js (AGENTS.md §0.5).

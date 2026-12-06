@@ -46995,50 +46995,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative9, options, skipNormalization) {
+    function resolveComponent(base, relative10, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse4(serialize(base, options), options);
-        relative9 = parse4(serialize(relative9, options), options);
+        relative10 = parse4(serialize(relative10, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative9.scheme) {
-        target.scheme = relative9.scheme;
-        target.userinfo = relative9.userinfo;
-        target.host = relative9.host;
-        target.port = relative9.port;
-        target.path = removeDotSegments(relative9.path || "");
-        target.query = relative9.query;
+      if (!options.tolerant && relative10.scheme) {
+        target.scheme = relative10.scheme;
+        target.userinfo = relative10.userinfo;
+        target.host = relative10.host;
+        target.port = relative10.port;
+        target.path = removeDotSegments(relative10.path || "");
+        target.query = relative10.query;
       } else {
-        if (relative9.userinfo !== void 0 || relative9.host !== void 0 || relative9.port !== void 0) {
-          target.userinfo = relative9.userinfo;
-          target.host = relative9.host;
-          target.port = relative9.port;
-          target.path = removeDotSegments(relative9.path || "");
-          target.query = relative9.query;
+        if (relative10.userinfo !== void 0 || relative10.host !== void 0 || relative10.port !== void 0) {
+          target.userinfo = relative10.userinfo;
+          target.host = relative10.host;
+          target.port = relative10.port;
+          target.path = removeDotSegments(relative10.path || "");
+          target.query = relative10.query;
         } else {
-          if (!relative9.path) {
+          if (!relative10.path) {
             target.path = base.path;
-            if (relative9.query !== void 0) {
-              target.query = relative9.query;
+            if (relative10.query !== void 0) {
+              target.query = relative10.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative9.path[0] === "/") {
-              target.path = removeDotSegments(relative9.path);
+            if (relative10.path[0] === "/") {
+              target.path = removeDotSegments(relative10.path);
             } else {
               const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
               if (baseHasAuthority && !base.path) {
-                target.path = "/" + relative9.path;
+                target.path = "/" + relative10.path;
               } else if (!base.path) {
-                target.path = relative9.path;
+                target.path = relative10.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative9.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative10.path;
               }
               target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative9.query;
+            target.query = relative10.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -47046,7 +47046,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative9.fragment;
+      target.fragment = relative10.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -76388,9 +76388,6 @@ function loadConfigWithRawFromString(yaml) {
     raw: result.data
   };
 }
-function loadConfigFromString(yaml) {
-  return loadConfigWithRawFromString(yaml).config;
-}
 function loadConfigStrictWithRaw(yaml) {
   let parsed;
   try {
@@ -82271,9 +82268,77 @@ function unsafeReasoningEffortWarning(model, value) {
 }
 
 // src/cli/commands/config.ts
-function readConfigFile(configPath) {
+var REF_GLOB_SKIP_DIRS = /* @__PURE__ */ new Set([".git", "node_modules", "dist", "build", "coverage"]);
+function walkWorkspaceRelPaths(root) {
+  const results = [];
+  const visit2 = (dir) => {
+    for (const entry of (0, import_node_fs6.readdirSync)(dir, { withFileTypes: true })) {
+      if (REF_GLOB_SKIP_DIRS.has(entry.name)) continue;
+      const abs = (0, import_node_path6.join)(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        visit2(abs);
+      } else if (entry.isFile()) {
+        results.push(normalizePath((0, import_node_path6.relative)(root, abs)));
+      }
+    }
+  };
+  visit2(root);
+  return results;
+}
+function validateLocalReferences(ws, config2) {
+  if (!config2.references.enabled) return [];
+  const warnings = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  const includeSet = new Set(config2.context.include.map((p2) => normalizePath(p2)));
+  let workspaceFiles = null;
+  for (const entry of config2.references.sources) {
+    let refPath;
+    let refGlob;
+    if (typeof entry === "string") {
+      const trimmed = entry.trim();
+      if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("github:")) {
+        continue;
+      }
+      if (/[*?{}[\]]/.test(trimmed)) {
+        refGlob = trimmed;
+      } else {
+        refPath = trimmed;
+      }
+    } else {
+      if (entry.id !== void 0) {
+        if (seenIds.has(entry.id)) {
+          throw new ConfigError(`Duplicate reference source id '${entry.id}'.`);
+        }
+        seenIds.add(entry.id);
+      }
+      refPath = entry.path;
+      refGlob = entry.glob;
+    }
+    if (refPath !== void 0) {
+      if (!isSafeRelativePath(ws, refPath)) {
+        throw new ConfigError(`Reference path '${refPath}' escapes workspace root.`);
+      }
+      if (!(0, import_node_fs6.existsSync)((0, import_node_path6.join)(ws, refPath))) {
+        throw new ConfigError(`Referenced file '${refPath}' in references.sources was not found.`);
+      }
+      if (includeSet.has(normalizePath(refPath))) {
+        warnings.push(
+          `Reference source '${refPath}' overlaps with context.include and will be included twice in system prompts.`
+        );
+      }
+    } else if (refGlob !== void 0) {
+      workspaceFiles ??= walkWorkspaceRelPaths(ws);
+      if (!workspaceFiles.some((f2) => matchesGlob(f2, refGlob))) {
+        warnings.push(`Reference glob '${refGlob}' matched 0 files in workspace.`);
+      }
+    }
+  }
+  return warnings;
+}
+function readOptionalFile2(filePath) {
   try {
-    return (0, import_node_fs6.readFileSync)((0, import_node_path6.join)(workspace(), configPath), "utf-8");
+    return (0, import_node_fs6.readFileSync)(filePath, "utf-8");
   } catch {
     return null;
   }
@@ -82287,45 +82352,56 @@ function warnOnUnsafeOverrides(config2) {
 function registerConfig(program2) {
   const config2 = program2.command("config").description("Inspect the resolved .vor.yml configuration");
   config2.command("show").description("Print the effective config, including any unsafe overrides").option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").option("--json", "Emit as JSON instead of YAML").action((flags) => {
-    const raw = readConfigFile(flags.config);
-    if (raw === null) status(color("dim", `No ${flags.config} found \u2014 showing defaults.`));
-    const resolved = loadConfigFromString(raw);
+    const ws = workspace();
+    const raw = readOptionalFile2((0, import_node_path6.join)(ws, flags.config));
+    const resolvedArch = resolveWorkspaceArchitectureConfig({
+      workspaceDir: ws,
+      configPath: flags.config,
+      strict: false
+    });
+    const resolved = {
+      ...resolvedArch.reviewConfig,
+      architecture: resolvedArch.architecture
+    };
+    if (raw === null) {
+      const suffix = resolved.architecture.enabled ? ` \u2014 showing defaults merged with ${DEFAULT_ARCH_FILE}.` : " \u2014 showing defaults.";
+      status(color("dim", `No ${flags.config} found${suffix}`));
+    }
     warnOnUnsafeOverrides(resolved);
     out(flags.json ? JSON.stringify(resolved, null, 2) : (0, import_yaml5.stringify)(resolved));
   });
   config2.command("validate").description("Validate .vor.yml against the schema (exits non-zero on error)").option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").action((flags) => {
-    const raw = readConfigFile(flags.config);
-    if (raw === null) {
+    const ws = workspace();
+    const hasConfig = (0, import_node_fs6.existsSync)((0, import_node_path6.join)(ws, flags.config));
+    const hasDefaultArch = (0, import_node_fs6.existsSync)((0, import_node_path6.join)(ws, DEFAULT_ARCH_FILE));
+    if (!hasConfig && !hasDefaultArch) {
       status(color("dim", `No ${flags.config} found \u2014 defaults are valid.`));
       return;
     }
     try {
-      const cfg = loadConfigStrict(raw);
-      warnOnUnsafeOverrides(cfg);
-      if (cfg.architecture.rules) {
-        const issues = validateArchitectureRules(cfg.architecture.rules);
+      const resolved = resolveWorkspaceArchitectureConfig({
+        workspaceDir: ws,
+        configPath: flags.config,
+        strict: true
+      });
+      if (resolved.architecture.rules) {
+        const issues = validateArchitectureRules(resolved.architecture.rules);
         if (issues.length > 0) {
           throw new ConfigError(`architecture.rules invalid: ${issues.join("; ")}`);
         }
       }
-      if (cfg.architecture.file) {
-        const ws = workspace();
-        if (!isSafeRelativePath(ws, cfg.architecture.file)) {
-          throw new ConfigError(
-            `architecture.file '${cfg.architecture.file}' escapes workspace root.`
-          );
-        }
-        const archRaw = readConfigFile(cfg.architecture.file);
-        if (archRaw === null) {
-          throw new ConfigError(
-            `Referenced architecture.file '${cfg.architecture.file}' was not found.`
-          );
-        }
-        parseExternalArchitectureYamlStrict(archRaw);
+      warnOnUnsafeOverrides(resolved.reviewConfig);
+      for (const warning2 of validateLocalReferences(ws, resolved.reviewConfig)) {
+        status(color("yellow", warning2));
       }
-      status(color("blue", `${flags.config} is valid.`));
+      status(color("blue", `${hasConfig ? flags.config : DEFAULT_ARCH_FILE} is valid.`));
     } catch (err) {
-      status(color("red", `${flags.config} is invalid: ${err.message}`));
+      status(
+        color(
+          "red",
+          `${hasConfig ? flags.config : DEFAULT_ARCH_FILE} is invalid: ${err.message}`
+        )
+      );
       process.exit(1);
     }
   });
@@ -82333,10 +82409,6 @@ function registerConfig(program2) {
 
 // src/dashboard/server.ts
 var import_node_http = require("node:http");
-
-// src/dashboard/api.ts
-var import_node_fs18 = require("node:fs");
-var import_node_path33 = require("node:path");
 
 // node_modules/universal-user-agent/index.js
 function getUserAgent() {
@@ -115505,13 +115577,14 @@ async function handleApi(method, pathname, body, deps) {
     return { status: 200, body: summarizeRun(record2) };
   }
   if (method === "GET" && pathname === "/api/config") {
-    let raw = null;
-    try {
-      raw = (0, import_node_fs18.readFileSync)((0, import_node_path33.join)(deps.workspace, ".vor.yml"), "utf-8");
-    } catch {
-      raw = null;
-    }
-    return { status: 200, body: loadConfigFromString(raw) };
+    const resolved = resolveWorkspaceArchitectureConfig({
+      workspaceDir: deps.workspace,
+      strict: false
+    });
+    return {
+      status: 200,
+      body: { ...resolved.reviewConfig, architecture: resolved.architecture }
+    };
   }
   if (method === "POST" && pathname === "/api/review") {
     const parsed = reviewBody.safeParse(body ?? {});
@@ -115542,9 +115615,9 @@ async function handleApi(method, pathname, body, deps) {
 }
 
 // src/dashboard/static.ts
+var import_node_fs18 = require("node:fs");
 var import_node_fs19 = require("node:fs");
-var import_node_fs20 = require("node:fs");
-var import_node_path34 = require("node:path");
+var import_node_path33 = require("node:path");
 var import_node_url2 = require("node:url");
 function thisDir() {
   if (typeof require !== "undefined") return __dirname;
@@ -115567,13 +115640,13 @@ function contentTypeFor(path28) {
 }
 function findPackagedAssets() {
   const candidates = [
-    (0, import_node_path34.join)(moduleDir, "dashboard"),
+    (0, import_node_path33.join)(moduleDir, "dashboard"),
     // bundled: dist/cli.js → dist/dashboard
-    (0, import_node_path34.resolve)(moduleDir, "..", "..", "dist", "dashboard")
+    (0, import_node_path33.resolve)(moduleDir, "..", "..", "dist", "dashboard")
     // tsx dev: src/dashboard → dist/dashboard
   ];
   for (const dir of candidates) {
-    if ((0, import_node_fs19.existsSync)((0, import_node_path34.join)(dir, "index.html"))) return dir;
+    if ((0, import_node_fs18.existsSync)((0, import_node_path33.join)(dir, "index.html"))) return dir;
   }
   return null;
 }
@@ -115584,25 +115657,25 @@ function materializeDashboard(version2) {
       "Dashboard assets not found. Build them with `npm run build:dashboard` (or reinstall the published package)."
     );
   }
-  const target = (0, import_node_path34.join)(vorHome(), "dashboard", version2);
-  if (!(0, import_node_fs19.existsSync)((0, import_node_path34.join)(target, "index.html"))) {
-    (0, import_node_fs20.mkdirSync)(target, { recursive: true });
-    (0, import_node_fs19.cpSync)(packaged, target, { recursive: true });
+  const target = (0, import_node_path33.join)(vorHome(), "dashboard", version2);
+  if (!(0, import_node_fs18.existsSync)((0, import_node_path33.join)(target, "index.html"))) {
+    (0, import_node_fs19.mkdirSync)(target, { recursive: true });
+    (0, import_node_fs18.cpSync)(packaged, target, { recursive: true });
   }
   return target;
 }
 function serveStatic(res, rootDir, urlPath) {
   const rel = urlPath === "/" || urlPath === "" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const resolved = (0, import_node_path34.normalize)((0, import_node_path34.join)(rootDir, rel));
-  const root = (0, import_node_path34.normalize)(rootDir);
+  const resolved = (0, import_node_path33.normalize)((0, import_node_path33.join)(rootDir, rel));
+  const root = (0, import_node_path33.normalize)(rootDir);
   let filePath = resolved;
-  if (!resolved.startsWith(root + import_node_path34.sep) && resolved !== root) {
-    filePath = (0, import_node_path34.join)(rootDir, "index.html");
-  } else if (!(0, import_node_fs19.existsSync)(resolved) || !(0, import_node_fs19.statSync)(resolved).isFile()) {
-    filePath = (0, import_node_path34.join)(rootDir, "index.html");
+  if (!resolved.startsWith(root + import_node_path33.sep) && resolved !== root) {
+    filePath = (0, import_node_path33.join)(rootDir, "index.html");
+  } else if (!(0, import_node_fs18.existsSync)(resolved) || !(0, import_node_fs18.statSync)(resolved).isFile()) {
+    filePath = (0, import_node_path33.join)(rootDir, "index.html");
   }
   try {
-    const data = (0, import_node_fs19.readFileSync)(filePath);
+    const data = (0, import_node_fs18.readFileSync)(filePath);
     res.writeHead(200, { "Content-Type": contentTypeFor(filePath) });
     res.end(data);
   } catch {
@@ -125423,8 +125496,7 @@ var StdioServerTransport = class {
 };
 
 // src/mcp/tools.ts
-var import_node_fs21 = require("node:fs");
-var import_node_path35 = require("node:path");
+var import_node_path34 = require("node:path");
 function defaultDeps() {
   return {
     runLocalReview,
@@ -125479,19 +125551,20 @@ function fail(message) {
 function createHandlers(deps) {
   const workspace2 = repoRoot(deps.workspace ?? process.cwd());
   const readWorkspaceConfig = (configPath) => {
-    const root = (0, import_node_path35.resolve)(workspace2);
-    const path28 = (0, import_node_path35.resolve)(root, configPath ?? ".vor.yml");
-    const rel = (0, import_node_path35.relative)(root, path28);
-    const inside = rel !== "" && !rel.startsWith("..") && !(0, import_node_path35.isAbsolute)(rel);
-    let raw = null;
-    if (inside) {
-      try {
-        raw = (0, import_node_fs21.readFileSync)(path28, "utf-8");
-      } catch {
-        raw = null;
-      }
+    const root = (0, import_node_path34.resolve)(workspace2);
+    const relArg = configPath ?? ".vor.yml";
+    const path28 = (0, import_node_path34.resolve)(root, relArg);
+    const rel = (0, import_node_path34.relative)(root, path28);
+    const inside = rel !== "" && !rel.startsWith("..") && !(0, import_node_path34.isAbsolute)(rel);
+    if (!inside) {
+      return DEFAULT_CONFIG;
     }
-    return loadConfigFromString(raw);
+    const resolved = resolveWorkspaceArchitectureConfig({
+      workspaceDir: workspace2,
+      configPath: relArg,
+      strict: false
+    });
+    return { ...resolved.reviewConfig, architecture: resolved.architecture };
   };
   const resolveOctokit = () => {
     if (deps.octokit) return deps.octokit;
@@ -125721,8 +125794,8 @@ function registerMcp(program2) {
 }
 
 // src/cli/commands/refs.ts
-var import_node_fs22 = require("node:fs");
-var import_node_path36 = require("node:path");
+var import_node_fs20 = require("node:fs");
+var import_node_path35 = require("node:path");
 function loadWorkspaceReviewConfigOrExit(ws, configPath) {
   if (!isSafeRelativePath(ws, configPath)) {
     status(color("red", `Config path '${configPath}' escapes workspace root.`));
@@ -125730,7 +125803,7 @@ function loadWorkspaceReviewConfigOrExit(ws, configPath) {
   }
   let raw = null;
   try {
-    raw = (0, import_node_fs22.readFileSync)((0, import_node_path36.resolve)(ws, configPath), "utf-8");
+    raw = (0, import_node_fs20.readFileSync)((0, import_node_path35.resolve)(ws, configPath), "utf-8");
   } catch {
     return DEFAULT_CONFIG;
   }
@@ -126190,8 +126263,8 @@ function registerRefs(program2) {
         parsedMaxAge = n2;
       }
       const staleFlag = flags.stale ?? (flags.orphans || parsedMaxAge !== void 0 ? false : true);
-      const relCache = (0, import_node_path36.relative)((0, import_node_path36.resolve)(ws), (0, import_node_path36.resolve)(cacheDir));
-      const cacheInsideWs = relCache !== "" && !relCache.startsWith("..") && !(0, import_node_path36.isAbsolute)(relCache);
+      const relCache = (0, import_node_path35.relative)((0, import_node_path35.resolve)(ws), (0, import_node_path35.resolve)(cacheDir));
+      const cacheInsideWs = relCache !== "" && !relCache.startsWith("..") && !(0, import_node_path35.isAbsolute)(relCache);
       const res = cache.prune({
         stale: staleFlag,
         ...parsedMaxAge !== void 0 ? { maxAgeSeconds: parsedMaxAge } : {},

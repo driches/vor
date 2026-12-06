@@ -3,8 +3,14 @@
  * Inline comment bodies are rendered separately in github/review-poster.ts.
  */
 
-import type { RunAgentResult } from '../agent/runner.js';
-import type { PostedComment, ReviewDraft, ReviewEvent, ScannerId, Severity } from '../types.js';
+import type {
+  PostedComment,
+  ReviewDraft,
+  ReviewEvent,
+  RunAgentResult,
+  ScannerId,
+  Severity,
+} from '../types.js';
 import { SEVERITY_RANK } from '../types.js';
 import type { ScanFinding, ScanSkip } from '../scanners/types.js';
 import { redact } from '../util/secrets.js';

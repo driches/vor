@@ -31,6 +31,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
+import type { RunAgentResult } from '../types.js';
 import { AgentError, BudgetError } from '../util/errors.js';
 import { Budget } from '../util/budget.js';
 import { logger } from '../util/logger.js';
@@ -121,43 +122,7 @@ export interface RunAgentInput {
   }) => LLMProvider;
 }
 
-export interface RunAgentResult {
-  ended:
-    | 'summary_posted'
-    | 'max_turns'
-    /**
-     * Provider hit the per-request output cap (canonical `stop_reason ===
-     * 'max_tokens'`) before the agent finished. Operationally distinct from
-     * `'max_turns'`: the fix is to bump `budget.max_output_tokens` (and, for
-     * Anthropic, switch the adapter to streaming — see
-     * `SAFE_NON_STREAMING_MAX_TOKENS`), not to bump `max_turns`. PR #20
-     * self-review IMPORTANT #3300818622.
-     */
-    | 'output_truncated'
-    | 'budget_exceeded'
-    | 'aborted'
-    | 'error';
-  error?: string;
-  turns: number;
-  inputTokens: number;
-  outputTokens: number;
-  costUsd: number;
-  /**
-   * Cost breakdown per model used during this run. With worker delegation
-   * enabled, the parent Sonnet driver and any Haiku worker calls accumulate
-   * separately so downstream reporting can show the Sonnet/Haiku split. Sum
-   * equals `costUsd` (modulo float).
-   */
-  perModelCost: Array<{
-    model: string;
-    costUsd: number;
-    inputTokens: number;
-    outputTokens: number;
-    cacheCreationTokens: number;
-    cacheCreation1hTokens: number;
-    cacheReadTokens: number;
-  }>;
-}
+export type { RunAgentResult };
 
 interface ToolDefinition {
   name: string;
