@@ -43,6 +43,7 @@ import {
 } from '../architecture/imports.js';
 import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
 import {
+  DEFAULT_BASELINE_FILE,
   isSafeRelativePath,
   loadArchBaseline,
   parseArchBaselineContent,
@@ -971,21 +972,23 @@ async function loadBaselineForPR(
   removedFiles: ReadonlySet<string>,
   log: Logger,
 ): Promise<Set<string>> {
-  if (!baselineFile) return new Set();
+  // Match whole-repo check parity by falling back to `.vor/arch-baseline.json`
+  // when `architecture.baseline_file` is omitted; addressing #4818956227 (review).
+  const targetPath = baselineFile ?? DEFAULT_BASELINE_FILE;
   const safeBase = deps.workspaceDir || process.cwd();
-  if (!isSafeRelativePath(safeBase, baselineFile)) {
-    void log.warn(`Baseline file '${baselineFile}' escapes workspace root. Ignoring baseline.`);
+  if (!isSafeRelativePath(safeBase, targetPath)) {
+    void log.warn(`Baseline file '${targetPath}' escapes workspace root. Ignoring baseline.`);
     return new Set();
   }
-  const headRes = await readMetadataFile(deps, baselineFile, counters, headTree, removedFiles);
+  const headRes = await readMetadataFile(deps, targetPath, counters, headTree, removedFiles);
   if (headRes.status === 'found') {
-    return parseArchBaselineContent(headRes.content, baselineFile);
+    return parseArchBaselineContent(headRes.content, targetPath);
   }
   if (headRes.status === 'absent') {
     // Do not fall back to workspace disk when PR HEAD confirms the baseline was absent or removed.
     return new Set();
   }
-  return deps.workspaceDir ? loadArchBaseline(deps.workspaceDir, baselineFile) : new Set();
+  return deps.workspaceDir ? loadArchBaseline(deps.workspaceDir, targetPath) : new Set();
 }
 
 export function createArchitectureScanner(

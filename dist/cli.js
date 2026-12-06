@@ -81277,8 +81277,9 @@ function evaluateFileArchitecture(input2) {
   const { imports, meta: meta3 } = extractImports(normFile, input2.content);
   if (imports.length === 0) return [];
   const resolvedImports = resolveImports(imports, normFile, input2.resolveCtx, meta3);
-  const filteredResolved = input2.onlyLines ? resolvedImports.filter((r2) => input2.onlyLines.has(r2.line)) : resolvedImports;
-  if (filteredResolved.length === 0) return [];
+  if (input2.onlyLines && !resolvedImports.some((r2) => input2.onlyLines.has(r2.line))) {
+    return [];
+  }
   const sourceLayer = classifyLayer(normFile, input2.spec);
   const sourceCtx = input2.spec.contexts ? extractContext(normFile, input2.spec.contexts.pattern) : null;
   const violations = [];
@@ -81287,12 +81288,15 @@ function evaluateFileArchitecture(input2) {
     const key = `${v2.rule_id}:${v2.specifier}`;
     const occ = occCounts.get(key) ?? 0;
     occCounts.set(key, occ + 1);
+    if (input2.onlyLines && !input2.onlyLines.has(v2.line)) {
+      return;
+    }
     violations.push({
       ...v2,
       fingerprint: fingerprintOf(v2.rule_id, normFile, v2.specifier, occ)
     });
   };
-  for (const resolved of filteredResolved) {
+  for (const resolved of resolvedImports) {
     const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, input2.spec) : null;
     if (sourceLayer && targetLayer && sourceLayer.name !== targetLayer.name) {
       const forbiddenExplicit = sourceLayer.def.cannot_import?.includes(targetLayer.name) ?? false;
@@ -111297,20 +111301,20 @@ function isFileApplicable(file2, spec) {
   return true;
 }
 async function loadBaselineForPR(deps, baselineFile, counters, headTree, removedFiles, log2) {
-  if (!baselineFile) return /* @__PURE__ */ new Set();
+  const targetPath = baselineFile ?? DEFAULT_BASELINE_FILE;
   const safeBase = deps.workspaceDir || process.cwd();
-  if (!isSafeRelativePath(safeBase, baselineFile)) {
-    void log2.warn(`Baseline file '${baselineFile}' escapes workspace root. Ignoring baseline.`);
+  if (!isSafeRelativePath(safeBase, targetPath)) {
+    void log2.warn(`Baseline file '${targetPath}' escapes workspace root. Ignoring baseline.`);
     return /* @__PURE__ */ new Set();
   }
-  const headRes = await readMetadataFile(deps, baselineFile, counters, headTree, removedFiles);
+  const headRes = await readMetadataFile(deps, targetPath, counters, headTree, removedFiles);
   if (headRes.status === "found") {
-    return parseArchBaselineContent(headRes.content, baselineFile);
+    return parseArchBaselineContent(headRes.content, targetPath);
   }
   if (headRes.status === "absent") {
     return /* @__PURE__ */ new Set();
   }
-  return deps.workspaceDir ? loadArchBaseline(deps.workspaceDir, baselineFile) : /* @__PURE__ */ new Set();
+  return deps.workspaceDir ? loadArchBaseline(deps.workspaceDir, targetPath) : /* @__PURE__ */ new Set();
 }
 function createArchitectureScanner(spec, options = {}) {
   const log2 = options.logger ?? logger;

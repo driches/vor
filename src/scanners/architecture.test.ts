@@ -913,4 +913,47 @@ entries:
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('applies DEFAULT_BASELINE_FILE when baseline_file is unset and preserves full-file occurrence indices for duplicate imports', async () => {
+    const filePath = 'src/domain/order.ts';
+    const existingLine = "import { a } from '../adapters/out/pg_repo';";
+    const addedDuplicateLine = "import { b } from '../adapters/out/pg_repo';";
+    const fullContent = `${existingLine}\n${addedDuplicateLine}\n`;
+
+    // Baseline captured on the original pre-PR single import (`occ = 0`).
+    const specDefaultBaseline = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+    });
+    const baselineCapture = await createArchitectureScanner(specDefaultBaseline).scan(
+      makeDeps([makeChangedFile(filePath, { 1: existingLine })], { [filePath]: existingLine }),
+    );
+    expect(baselineCapture.findings).toHaveLength(1);
+    const baselineJson = JSON.stringify({
+      version: 1,
+      fingerprints: [baselineCapture.findings[0]!.fingerprint],
+    });
+
+    // Adding a duplicate import on line 2 gets occ = 1 (not 0), so even with DEFAULT_BASELINE_FILE
+    // loaded implicitly, line 2 must NOT be suppressed as occurrence 0.
+    const prRes = await createArchitectureScanner(specDefaultBaseline).scan(
+      makeDeps([makeChangedFile(filePath, { 2: addedDuplicateLine })], {
+        [filePath]: fullContent,
+        '.vor/arch-baseline.json': baselineJson,
+      }),
+    );
+    expect(prRes.findings).toHaveLength(1);
+    expect(prRes.findings[0]!.line).toBe(2);
+
+    // Untouched or re-touched line 1 (occ = 0) IS suppressed via DEFAULT_BASELINE_FILE even when
+    // `architecture.baseline_file` is omitted in config.
+    const lineOneRes = await createArchitectureScanner(specDefaultBaseline).scan(
+      makeDeps([makeChangedFile(filePath, { 1: existingLine })], {
+        [filePath]: fullContent,
+        '.vor/arch-baseline.json': baselineJson,
+      }),
+    );
+    expect(lineOneRes.findings).toEqual([]);
+  });
 });
