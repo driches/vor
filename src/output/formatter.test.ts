@@ -544,6 +544,39 @@ describe('renderSummary — binary-file findings (non-inline channel)', () => {
     });
     expect(r.body).toContain('_+3 more_');
   });
+
+  it('renders unanchored rename architecture findings in summary and includes severity in headline', () => {
+    const renameFinding: ScanFinding = {
+      scanner: 'architecture',
+      rule_id: 'arch:layer:domain-to-adapters_out',
+      file_path: 'src/domain/order.ts',
+      line: 3,
+      severity: 'important',
+      category: 'architecture',
+      title: "Layer 'domain' cannot import 'adapters_out'",
+      description: 'Domain imports adapters_out after rename.',
+      confidence: 'high',
+      evidence: {
+        kind: 'architecture',
+        rule: 'arch:layer:domain-to-adapters_out',
+        specifier: '../adapters/out/repo',
+      },
+      fingerprint: 'rename-arch-1',
+    };
+    const r = renderSummary({
+      draft: baseDraft({ summary: undefined }),
+      keptComments: [],
+      truncatedCount: 0,
+      configEvent: 'COMMENT',
+      modelName: 'm',
+      unanchoredFindings: [renameFinding],
+    });
+    expect(r.body).toContain('### Important findings');
+    expect(r.body).toContain('### Architecture findings on renamed files');
+    expect(r.body).toContain('`src/domain/order.ts:3`');
+    expect(r.body).toContain('`arch:layer:domain-to-adapters_out`');
+    expect(r.body).toContain('import `../adapters/out/repo`');
+  });
 });
 
 describe('renderSummary — scanner status', () => {

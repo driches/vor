@@ -82617,8 +82617,33 @@ function matchesRuleFromList(fromList, normFile, sourceLayer) {
   }
   return matchedPositive;
 }
+function isPermittedContextFacade(sourceCtx, targetPath, spec) {
+  if (!spec.contexts) return null;
+  const targetCtx = extractContext(targetPath, spec.contexts.pattern);
+  if (!targetCtx || targetCtx.contextRoot === sourceCtx.contextRoot) return null;
+  if (isSharedContextRoot(targetCtx.contextRoot, spec)) return null;
+  const allowDeps = spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? spec.contexts.allow_dependencies?.[sourceCtx.context];
+  if (allowDeps !== void 0 && !allowDeps.includes(targetCtx.contextRoot) && !allowDeps.includes(targetCtx.context)) {
+    return null;
+  }
+  const publicGlobs = spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
+  const allowPublicApi = spec.contexts.allow_public_api_imports !== false;
+  if (!allowPublicApi) return null;
+  const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
+  const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
+  return isPublicTarget ? targetCtx : null;
+}
 function evaluateResolvedImportRules(params) {
-  const { normFile, sourceLayer, sourceCtx, resolved, spec, viaChain, emitViolation } = params;
+  const {
+    normFile,
+    sourceLayer,
+    sourceCtx,
+    resolved,
+    spec,
+    viaChain,
+    skipContextBoundary,
+    emitViolation
+  } = params;
   const viaNote = viaChain ? ` (via re-export chain \`${viaChain}\`)` : "";
   const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, spec) : null;
   const allowLayerType = resolved.isTypeOnly === true && sourceLayer?.def.allow_type_imports === true;
@@ -82682,7 +82707,7 @@ function evaluateResolvedImportRules(params) {
     }
   }
   const allowContextType = resolved.isTypeOnly === true && spec.contexts?.allow_type_imports === true;
-  if (!allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
+  if (!skipContextBoundary && !allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
     const targetCtx = extractContext(resolved.resolvedPath, spec.contexts.pattern);
     if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
       const isShared = isSharedContextRoot(targetCtx.contextRoot, spec);
@@ -82935,6 +82960,25 @@ function compareEdgeOrder(a2, b2) {
   if (a2.line !== b2.line) return a2.line - b2.line;
   return a2.toFile.localeCompare(b2.toFile);
 }
+function findCycleAnchorEdge(cycleNodes, scc, repEdge) {
+  const firstFrom = cycleNodes[0];
+  const firstTo = cycleNodes[1];
+  if (firstFrom !== void 0 && firstTo !== void 0) {
+    const direct = repEdge.get(`${firstFrom}->${firstTo}`);
+    if (direct) return { fromNode: firstFrom, toNode: firstTo, edge: direct };
+  }
+  const sccSet = new Set(scc);
+  for (const [key, edge] of repEdge.entries()) {
+    const sep6 = key.indexOf("->");
+    if (sep6 === -1) continue;
+    const fromNode = key.slice(0, sep6);
+    const toNode = key.slice(sep6 + 2);
+    if (sccSet.has(fromNode) && sccSet.has(toNode)) {
+      return { fromNode, toNode, edge };
+    }
+  }
+  return void 0;
+}
 function detectCycleViolations(edges, spec) {
   const cyclesCfg = spec.cycles;
   if (!cyclesCfg || !cyclesCfg.contexts && !cyclesCfg.layers && !cyclesCfg.files) {
@@ -82985,22 +83029,22 @@ function detectCycleViolations(edges, spec) {
       const cycleRoots = findShortestCycleInScc(scc, adj);
       const cycleLabels = cycleRoots.map(labelOf);
       const chainText = cycleLabels.join(" -> ");
-      const anchorEdge = repEdge.get(`${cycleRoots[0]}->${cycleRoots[1]}`) ?? [...repEdge.entries()].find(([k2]) => k2.startsWith(`${scc[0]}->`))?.[1];
-      if (!anchorEdge) continue;
+      const anchor2 = findCycleAnchorEdge(cycleRoots, scc, repEdge);
+      if (!anchor2) continue;
       const rule_id = "arch:cycle:context";
       const canonicalSpec = scc.join("->");
       violations.push({
         rule_id,
-        file_path: anchorEdge.fromFile,
-        line: anchorEdge.line,
+        file_path: anchor2.edge.fromFile,
+        line: anchor2.edge.line,
         severity,
         title: `Circular dependency between bounded contexts (${chainText})`,
-        description: `Bounded contexts form a dependency cycle: \`${chainText}\`. Break the cycle via shared kernel contracts, domain events, or an orchestrator module (sample import at \`${anchorEdge.fromFile}:${anchorEdge.line}\`).`,
-        fingerprint: fingerprintOf(rule_id, anchorEdge.fromFile, canonicalSpec, 0),
-        specifier: anchorEdge.specifier,
-        snippet: anchorEdge.snippet,
-        source_context: labelOf(cycleRoots[0]),
-        target_context: labelOf(cycleRoots[1])
+        description: `Bounded contexts form a dependency cycle: \`${chainText}\`. Break the cycle via shared kernel contracts, domain events, or an orchestrator module (sample import at \`${anchor2.edge.fromFile}:${anchor2.edge.line}\`).`,
+        fingerprint: fingerprintOf(rule_id, anchor2.edge.fromFile, canonicalSpec, 0),
+        specifier: anchor2.edge.specifier,
+        snippet: anchor2.edge.snippet,
+        source_context: labelOf(anchor2.fromNode),
+        target_context: labelOf(anchor2.toNode)
       });
     }
   }
@@ -83030,22 +83074,22 @@ function detectCycleViolations(edges, spec) {
     for (const scc of findStronglyConnectedComponents(adj)) {
       const cycleLayers = findShortestCycleInScc(scc, adj);
       const chainText = cycleLayers.join(" -> ");
-      const anchorEdge = repEdge.get(`${cycleLayers[0]}->${cycleLayers[1]}`) ?? [...repEdge.entries()].find(([k2]) => k2.startsWith(`${scc[0]}->`))?.[1];
-      if (!anchorEdge) continue;
+      const anchor2 = findCycleAnchorEdge(cycleLayers, scc, repEdge);
+      if (!anchor2) continue;
       const rule_id = "arch:cycle:layer";
       const canonicalSpec = scc.join("->");
       violations.push({
         rule_id,
-        file_path: anchorEdge.fromFile,
-        line: anchorEdge.line,
+        file_path: anchor2.edge.fromFile,
+        line: anchor2.edge.line,
         severity,
         title: `Circular dependency between architecture layers (${chainText})`,
-        description: `Architecture layers form a dependency cycle: \`${chainText}\`. Layer dependencies must form a DAG (sample import at \`${anchorEdge.fromFile}:${anchorEdge.line}\`).`,
-        fingerprint: fingerprintOf(rule_id, anchorEdge.fromFile, canonicalSpec, 0),
-        specifier: anchorEdge.specifier,
-        snippet: anchorEdge.snippet,
-        source_layer: cycleLayers[0],
-        target_layer: cycleLayers[1]
+        description: `Architecture layers form a dependency cycle: \`${chainText}\`. Layer dependencies must form a DAG (sample import at \`${anchor2.edge.fromFile}:${anchor2.edge.line}\`).`,
+        fingerprint: fingerprintOf(rule_id, anchor2.edge.fromFile, canonicalSpec, 0),
+        specifier: anchor2.edge.specifier,
+        snippet: anchor2.edge.snippet,
+        source_layer: anchor2.fromNode,
+        target_layer: anchor2.toNode
       });
     }
   }
@@ -83126,13 +83170,19 @@ function detectBarrelViolations(edges, spec, directViolations) {
     const sourceLayer = getLayer(edge.fromFile);
     const sourceCtx = getCtx(edge.fromFile);
     const lang = detectArchLanguage(edge.fromFile) ?? "typescript";
+    const initialPublicContexts = /* @__PURE__ */ new Set();
+    if (sourceCtx) {
+      const facadeCtx = isPermittedContextFacade(sourceCtx, edge.toFile, spec);
+      if (facadeCtx) initialPublicContexts.add(facadeCtx.contextRoot);
+    }
     const queue = [
       {
         file: edge.toFile,
         hop: 1,
         chain: [edge.toFile],
         isTypeOnly: edge.isTypeOnly,
-        visited: /* @__PURE__ */ new Set([edge.fromFile, edge.toFile])
+        visited: /* @__PURE__ */ new Set([edge.fromFile, edge.toFile]),
+        enteredPublicContexts: initialPublicContexts
       }
     ];
     for (let head = 0; head < queue.length; head++) {
@@ -83144,6 +83194,8 @@ function detectBarrelViolations(edges, spec, directViolations) {
         const nextChain = [...node2.chain, reEdge.toFile];
         const nextTypeOnly = node2.isTypeOnly || reEdge.isTypeOnly;
         const chainLabel = nextChain.join(" -> ");
+        const targetCtx = getCtx(reEdge.toFile);
+        const skipContextBoundary = targetCtx !== null && node2.enteredPublicContexts.has(targetCtx.contextRoot);
         evaluateResolvedImportRules({
           normFile: edge.fromFile,
           sourceLayer,
@@ -83158,6 +83210,7 @@ function detectBarrelViolations(edges, spec, directViolations) {
           },
           spec,
           viaChain: chainLabel,
+          skipContextBoundary,
           emitViolation: (v2) => {
             const dedupKey = `${v2.rule_id}|${v2.file_path}|${v2.line}|${v2.specifier}|${v2.target_layer ?? v2.target_context ?? ""}`;
             if (seenViolationKeys.has(dedupKey)) return;
@@ -83177,12 +83230,18 @@ function detectBarrelViolations(edges, spec, directViolations) {
           }
         });
         if (node2.hop < maxDepth) {
+          const nextPublicContexts = new Set(node2.enteredPublicContexts);
+          if (sourceCtx) {
+            const enteredFacade = isPermittedContextFacade(sourceCtx, reEdge.toFile, spec);
+            if (enteredFacade) nextPublicContexts.add(enteredFacade.contextRoot);
+          }
           queue.push({
             file: reEdge.toFile,
             hop: node2.hop + 1,
             chain: nextChain,
             isTypeOnly: nextTypeOnly,
-            visited: /* @__PURE__ */ new Set([...node2.visited, reEdge.toFile])
+            visited: /* @__PURE__ */ new Set([...node2.visited, reEdge.toFile]),
+            enteredPublicContexts: nextPublicContexts
           });
         }
       }
@@ -107602,24 +107661,46 @@ function determineStatus(file2) {
   if (file2.from && file2.to && file2.from !== file2.to) return "renamed";
   return "modified";
 }
+function collectBinaryDiffPaths(diff) {
+  const binaryPaths = /* @__PURE__ */ new Set();
+  for (const section of diff.split(/^diff --git /m)) {
+    if (!/^(?:Binary files .+ differ|GIT binary patch)$/m.test(section)) continue;
+    const renameToMatch = /^rename to (.+)$/m.exec(section);
+    if (renameToMatch?.[1]) {
+      binaryPaths.add(renameToMatch[1].trim().replace(/^"|"$/g, ""));
+      continue;
+    }
+    const firstLine = section.split("\n", 1)[0] ?? "";
+    const bIdx = firstLine.lastIndexOf(" b/");
+    if (bIdx !== -1) {
+      binaryPaths.add(
+        firstLine.slice(bIdx + 3).trim().replace(/^"|"$/g, "")
+      );
+    }
+  }
+  return binaryPaths;
+}
 function parseUnifiedDiff(diff) {
   const files = (0, import_parse_diff.default)(diff);
+  const binaryDiffPaths = collectBinaryDiffPaths(diff);
   return files.map((file2) => {
     const path28 = file2.to && file2.to !== "/dev/null" ? file2.to : file2.from ?? "";
     const previousPath = file2.from && file2.from !== file2.to ? file2.from : void 0;
+    const status2 = determineStatus(file2);
     const reviewable = computeReviewableLines(file2.chunks);
     const totalChanges = file2.chunks.reduce((sum, c2) => sum + c2.changes.length, 0);
+    const isBinary = status2 === "renamed" ? binaryDiffPaths.has(path28) : file2.chunks.length === 0 && totalChanges === 0;
     return {
       path: path28,
       ...previousPath ? { previous_path: previousPath } : {},
-      status: determineStatus(file2),
+      status: status2,
       additions: file2.additions,
       deletions: file2.deletions,
       reviewable_lines: reviewable.ranges,
       added_lines: reviewable.addedSet,
       language: detectLanguage(path28),
       is_generated: isGenerated(path28),
-      is_binary: file2.chunks.length === 0 && totalChanges === 0,
+      is_binary: isBinary,
       size_bytes: 0,
       // Filled in by pr-context.ts via the Files API
       head_line_text: reviewable.text
@@ -107666,10 +107747,11 @@ async function fetchPRContext(octokit, ref) {
   const files = filesFromDiff.map((f2) => {
     const apiFile = filesByPath.get(f2.path);
     if (!apiFile) return f2;
+    const isPureRename = (f2.status === "renamed" || apiFile.status === "renamed") && (apiFile.changes ?? 0) === 0;
     return {
       ...f2,
       size_bytes: apiFile.changes ?? 0,
-      is_binary: f2.is_binary || apiFile.patch == null
+      is_binary: f2.is_binary || apiFile.patch == null && !isPureRename
     };
   });
   return { metadata, files, diff };
@@ -107686,7 +107768,11 @@ async function fetchPRFiles(octokit, ref) {
       page
     });
     for (const file2 of r2.data) {
-      out2.set(file2.filename, { changes: file2.changes, patch: file2.patch ?? null });
+      out2.set(file2.filename, {
+        changes: file2.changes,
+        ...typeof file2.status === "string" ? { status: file2.status } : {},
+        patch: file2.patch ?? null
+      });
     }
     if (r2.data.length < 100) break;
     page += 1;
@@ -108022,7 +108108,8 @@ function renderSummary(input2) {
   const sections = [];
   const headlineSeverities = [
     ...input2.keptComments.map((c2) => c2.severity),
-    ...(input2.binaryFindings ?? []).map((f2) => f2.severity)
+    ...(input2.binaryFindings ?? []).map((f2) => f2.severity),
+    ...(input2.unanchoredFindings ?? []).map((f2) => f2.severity)
   ];
   sections.push(`### ${severityHeader(headlineSeverities)}`);
   if (!summary2) {
@@ -108052,6 +108139,13 @@ function renderSummary(input2) {
       "_GitHub can't anchor inline comments on binary files, so these are reported here._"
     );
     sections.push(formatBinaryFindings(input2.binaryFindings));
+  }
+  if (input2.unanchoredFindings && input2.unanchoredFindings.length > 0) {
+    sections.push("### Architecture findings on renamed files");
+    sections.push(
+      "_GitHub can't anchor inline comments on untouched lines of pure file renames, so these are reported here._"
+    );
+    sections.push(formatUnanchoredFindings(input2.unanchoredFindings));
   }
   const scannerFailures = formatScannerFailures(input2.scannerStatus?.failures ?? []);
   if (scannerFailures) {
@@ -108155,6 +108249,25 @@ function formatBinaryFindingLine(f2) {
     return `${sev} ${loc} \u2014 ${f2.title} (pattern \`${f2.evidence.pattern_id}\`, OCR confidence ${Math.round(f2.evidence.ocr_confidence)}%) \u2014 masked match \`${f2.evidence.masked_match}\``;
   }
   return `${sev} ${loc} \u2014 ${f2.title}`;
+}
+function formatUnanchoredFindings(findings) {
+  const MAX = 20;
+  const sorted = [...findings].sort(
+    (a2, b2) => SEVERITY_RANK[b2.severity] - SEVERITY_RANK[a2.severity]
+  );
+  const lines = sorted.slice(0, MAX).map((f2) => `- ${formatUnanchoredFindingLine(f2)}`);
+  if (sorted.length > MAX) {
+    lines.push(`- _+${sorted.length - MAX} more_`);
+  }
+  return lines.join("\n");
+}
+function formatUnanchoredFindingLine(f2) {
+  const loc = `\`${f2.file_path}:${f2.line}\``;
+  const sev = `**${capitalizeSeverity(f2.severity)}**`;
+  if (f2.evidence.kind === "architecture") {
+    return `${sev} ${loc} \u2014 ${f2.title} (\`${f2.rule_id}\`, import \`${f2.evidence.specifier}\`)`;
+  }
+  return `${sev} ${loc} \u2014 ${f2.title} (\`${f2.rule_id}\`)`;
 }
 function capitalizeSeverity(s2) {
   return s2.charAt(0).toUpperCase() + s2.slice(1);
@@ -116963,6 +117076,9 @@ function scannerMinSeverity(id, cfg) {
   const key = SCANNER_CONFIG_KEY[id];
   return cfg.security.scanners[key].min_severity;
 }
+function isUnanchoredRenameArchitectureFinding(finding, file2) {
+  return finding.scanner === "architecture" && file2 !== void 0 && !file2.is_binary && file2.status === "renamed";
+}
 function filterScannerFindingsForPrompt(findings, config2, changedFiles2) {
   const changedFilesMap = new Map(changedFiles2.map((f2) => [f2.path, f2]));
   return findings.filter((finding) => {
@@ -116973,7 +117089,11 @@ function filterScannerFindingsForPrompt(findings, config2, changedFiles2) {
     if (scannerFloor !== void 0 && SEVERITY_RANK[finding.severity] < SEVERITY_RANK[scannerFloor]) {
       return false;
     }
-    return validateScanFinding(finding, { changedFiles: changedFilesMap }).ok;
+    const file2 = changedFilesMap.get(finding.file_path);
+    if (validateScanFinding(finding, { changedFiles: changedFilesMap }).ok) {
+      return true;
+    }
+    return isUnanchoredRenameArchitectureFinding(finding, file2);
   });
 }
 function assertValidProviderOverride(value) {
@@ -117349,6 +117469,7 @@ ${base}` : base;
   const changedFilesMap = new Map(prContext.files.map((f2) => [f2.path, f2]));
   let addedScannerComments = 0;
   const binaryFindings = [];
+  const unanchoredFindings = [];
   for (const finding of scanRunResult.findings) {
     const scannerFloor = scannerMinSeverity(finding.scanner, config2);
     if (scannerFloor !== void 0 && SEVERITY_RANK[finding.severity] < SEVERITY_RANK[scannerFloor]) {
@@ -117370,6 +117491,16 @@ ${base}` : base;
     }
     const valid = validateScanFinding(finding, { changedFiles: changedFilesMap });
     if (!valid.ok) {
+      if (isUnanchoredRenameArchitectureFinding(finding, file2)) {
+        if (SEVERITY_RANK[finding.severity] >= SEVERITY_RANK[config2.severity.floor]) {
+          unanchoredFindings.push(finding);
+        } else {
+          await logger.debug(
+            `Skipping unanchored rename finding from ${finding.scanner} (severity=${finding.severity} below severity.floor=${config2.severity.floor})`
+          );
+        }
+        continue;
+      }
       await logger.debug(`Skipping scanner finding from ${finding.scanner}: ${valid.reason}`);
       continue;
     }
@@ -117380,7 +117511,7 @@ ${base}` : base;
   if (totalScannersRun > 0) {
     const scannerErrors = scanRunResult.perScanner.flatMap((r2) => r2.errors);
     await logger.info(
-      `Scanners finished: ${totalScannersRun} run, ${scanRunResult.findings.length} unique finding(s), ${addedScannerComments} added to review` + (binaryFindings.length > 0 ? `, ${binaryFindings.length} binary-file finding(s) in summary` : "") + (scannerErrors.length > 0 ? `, ${scannerErrors.length} non-fatal error(s)` : "")
+      `Scanners finished: ${totalScannersRun} run, ${scanRunResult.findings.length} unique finding(s), ${addedScannerComments} added to review` + (binaryFindings.length > 0 ? `, ${binaryFindings.length} binary-file finding(s) in summary` : "") + (unanchoredFindings.length > 0 ? `, ${unanchoredFindings.length} unanchored rename finding(s) in summary` : "") + (scannerErrors.length > 0 ? `, ${scannerErrors.length} non-fatal error(s)` : "")
     );
   }
   const caps = {
@@ -117425,6 +117556,7 @@ ${base}` : base;
     agentEnded: result.ended,
     unreviewedPaths: agentScope.unreviewedPaths,
     binaryFindings,
+    unanchoredFindings,
     scannerStatus,
     ...referenceWarnings.length > 0 ? { referenceStatus: { warnings: referenceWarnings } } : {}
   });
@@ -117437,6 +117569,11 @@ ${base}` : base;
   if (!config2.review.post_summary && binaryFindings.length > 0) {
     await logger.warn(
       `review.post_summary is false \u2014 ${binaryFindings.length} binary-file finding(s) have no inline anchor and will not be reported.`
+    );
+  }
+  if (!config2.review.post_summary && unanchoredFindings.length > 0) {
+    await logger.warn(
+      `review.post_summary is false \u2014 ${unanchoredFindings.length} unanchored rename finding(s) have no inline anchor and will not be reported.`
     );
   }
   if (input2.dry_run) {

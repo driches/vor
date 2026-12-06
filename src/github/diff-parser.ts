@@ -86,34 +86,63 @@ function determineStatus(file: parseDiff.File): ChangedFile['status'] {
   return 'modified';
 }
 
+function collectBinaryDiffPaths(diff: string): Set<string> {
+  const binaryPaths = new Set<string>();
+  for (const section of diff.split(/^diff --git /m)) {
+    if (!/^(?:Binary files .+ differ|GIT binary patch)$/m.test(section)) continue;
+    const renameToMatch = /^rename to (.+)$/m.exec(section);
+    if (renameToMatch?.[1]) {
+      binaryPaths.add(renameToMatch[1].trim().replace(/^"|"$/g, ''));
+      continue;
+    }
+    const firstLine = section.split('\n', 1)[0] ?? '';
+    const bIdx = firstLine.lastIndexOf(' b/');
+    if (bIdx !== -1) {
+      binaryPaths.add(
+        firstLine
+          .slice(bIdx + 3)
+          .trim()
+          .replace(/^"|"$/g, ''),
+      );
+    }
+  }
+  return binaryPaths;
+}
+
 /**
  * Parse a unified diff string into our domain `ChangedFile[]`.
  *
- * Note: parse-diff returns binary files with empty `chunks`. We mark those
- * `is_binary: true` so the validator can reject comments on them with a useful
- * hint. (A more reliable signal would be the GitHub Files API which exposes
- * a `patch` field of `null` for binaries; we layer that in pr-context.ts.)
+ * Note: parse-diff returns both binary files and 100%-similarity pure text
+ * renames with empty `chunks`. We only mark renamed files `is_binary: true` when
+ * git emitted a binary diff marker, leaving pure text renames reviewable by
+ * deterministic scanners (`architecture`).
  */
 export function parseUnifiedDiff(diff: string): ChangedFile[] {
   const files = parseDiff(diff);
+  const binaryDiffPaths = collectBinaryDiffPaths(diff);
 
   return files.map((file): ChangedFile => {
     const path = file.to && file.to !== '/dev/null' ? file.to : (file.from ?? '');
     const previousPath = file.from && file.from !== file.to ? file.from : undefined;
+    const status = determineStatus(file);
     const reviewable = computeReviewableLines(file.chunks);
     const totalChanges = file.chunks.reduce((sum, c) => sum + c.changes.length, 0);
+    const isBinary =
+      status === 'renamed'
+        ? binaryDiffPaths.has(path)
+        : file.chunks.length === 0 && totalChanges === 0;
 
     return {
       path,
       ...(previousPath ? { previous_path: previousPath } : {}),
-      status: determineStatus(file),
+      status,
       additions: file.additions,
       deletions: file.deletions,
       reviewable_lines: reviewable.ranges,
       added_lines: reviewable.addedSet,
       language: detectLanguage(path),
       is_generated: isGenerated(path),
-      is_binary: file.chunks.length === 0 && totalChanges === 0,
+      is_binary: isBinary,
       size_bytes: 0, // Filled in by pr-context.ts via the Files API
       head_line_text: reviewable.text,
     };

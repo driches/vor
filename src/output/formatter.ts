@@ -39,6 +39,12 @@ export interface SummaryRenderInput {
    */
   binaryFindings?: readonly ScanFinding[];
   /**
+   * Non-binary scanner findings that cannot be anchored on diff-reviewable
+   * lines (for example pure file renames across architecture boundaries with
+   * zero added lines). Surfaced in the summary so the signal is never lost.
+   */
+  unanchoredFindings?: readonly ScanFinding[];
+  /**
    * Scanners that did not complete and tools that were not run. A scanner
    * that fails or is skipped returns zero findings, which is indistinguishable
    * from a clean scan unless the summary says so.
@@ -97,6 +103,7 @@ export function renderSummary(input: SummaryRenderInput): RenderedSummary {
   const headlineSeverities: Severity[] = [
     ...input.keptComments.map((c) => c.severity),
     ...(input.binaryFindings ?? []).map((f) => f.severity),
+    ...(input.unanchoredFindings ?? []).map((f) => f.severity),
   ];
   sections.push(`### ${severityHeader(headlineSeverities)}`);
 
@@ -143,6 +150,16 @@ export function renderSummary(input: SummaryRenderInput): RenderedSummary {
       "_GitHub can't anchor inline comments on binary files, so these are reported here._",
     );
     sections.push(formatBinaryFindings(input.binaryFindings));
+  }
+
+  // Non-inline findings on pure renames: GitHub cannot anchor inline comments on
+  // untouched lines of renamed files whose `reviewable_lines` are empty.
+  if (input.unanchoredFindings && input.unanchoredFindings.length > 0) {
+    sections.push('### Architecture findings on renamed files');
+    sections.push(
+      "_GitHub can't anchor inline comments on untouched lines of pure file renames, so these are reported here._",
+    );
+    sections.push(formatUnanchoredFindings(input.unanchoredFindings));
   }
 
   const scannerFailures = formatScannerFailures(input.scannerStatus?.failures ?? []);
@@ -307,6 +324,27 @@ function formatBinaryFindingLine(f: ScanFinding): string {
     );
   }
   return `${sev} ${loc} — ${f.title}`;
+}
+
+function formatUnanchoredFindings(findings: readonly ScanFinding[]): string {
+  const MAX = 20;
+  const sorted = [...findings].sort(
+    (a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity],
+  );
+  const lines = sorted.slice(0, MAX).map((f) => `- ${formatUnanchoredFindingLine(f)}`);
+  if (sorted.length > MAX) {
+    lines.push(`- _+${sorted.length - MAX} more_`);
+  }
+  return lines.join('\n');
+}
+
+function formatUnanchoredFindingLine(f: ScanFinding): string {
+  const loc = `\`${f.file_path}:${f.line}\``;
+  const sev = `**${capitalizeSeverity(f.severity)}**`;
+  if (f.evidence.kind === 'architecture') {
+    return `${sev} ${loc} — ${f.title} (\`${f.rule_id}\`, import \`${f.evidence.specifier}\`)`;
+  }
+  return `${sev} ${loc} — ${f.title} (\`${f.rule_id}\`)`;
 }
 
 function capitalizeSeverity(s: Severity): string {

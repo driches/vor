@@ -270,7 +270,46 @@ export interface EvaluateResolvedImportParams {
   spec: ResolvedArchitectureSpec;
   /** Optional annotation for transitive barrel re-export violations (e.g. `src/index.ts -> infra/db.ts`). */
   viaChain?: string;
+  /** Skip bounded-context checks when the consumer legitimately imported through the target context's public facade. */
+  skipContextBoundary?: boolean;
   emitViolation: (v: Omit<ArchViolation, 'fingerprint'>) => void;
+}
+
+/**
+ * Determine whether `targetPath` is a permitted cross-context `public_api` facade
+ * when imported by `sourceCtx` (used to preserve public context facades during barrel tracing).
+ */
+export function isPermittedContextFacade(
+  sourceCtx: ContextMatch,
+  targetPath: string,
+  spec: ResolvedArchitectureSpec,
+): ContextMatch | null {
+  if (!spec.contexts) return null;
+  const targetCtx = extractContext(targetPath, spec.contexts.pattern);
+  if (!targetCtx || targetCtx.contextRoot === sourceCtx.contextRoot) return null;
+  if (isSharedContextRoot(targetCtx.contextRoot, spec)) return null;
+
+  const allowDeps =
+    spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ??
+    spec.contexts.allow_dependencies?.[sourceCtx.context];
+  if (
+    allowDeps !== undefined &&
+    !allowDeps.includes(targetCtx.contextRoot) &&
+    !allowDeps.includes(targetCtx.context)
+  ) {
+    return null;
+  }
+
+  const publicGlobs = spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
+  const allowPublicApi = spec.contexts.allow_public_api_imports !== false;
+  if (!allowPublicApi) return null;
+
+  const isRootEntrypoint = targetCtx.relativePath === '' || targetCtx.relativePath === 'index';
+  const isPublicTarget =
+    matchesTargetPatterns(targetCtx.relativePath, publicGlobs) ||
+    (isRootEntrypoint && allowsRootEntrypoint(publicGlobs));
+
+  return isPublicTarget ? targetCtx : null;
 }
 
 /**
@@ -278,7 +317,16 @@ export interface EvaluateResolvedImportParams {
  * and custom rules. Reused by both direct file evaluation and transitive barrel tracing.
  */
 export function evaluateResolvedImportRules(params: EvaluateResolvedImportParams): void {
-  const { normFile, sourceLayer, sourceCtx, resolved, spec, viaChain, emitViolation } = params;
+  const {
+    normFile,
+    sourceLayer,
+    sourceCtx,
+    resolved,
+    spec,
+    viaChain,
+    skipContextBoundary,
+    emitViolation,
+  } = params;
   const viaNote = viaChain ? ` (via re-export chain \`${viaChain}\`)` : '';
   const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, spec) : null;
   const allowLayerType =
@@ -388,7 +436,13 @@ export function evaluateResolvedImportRules(params: EvaluateResolvedImportParams
   // 4. Bounded-context / module boundary check
   const allowContextType =
     resolved.isTypeOnly === true && spec.contexts?.allow_type_imports === true;
-  if (!allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
+  if (
+    !skipContextBoundary &&
+    !allowContextType &&
+    spec.contexts &&
+    sourceCtx &&
+    resolved.resolvedPath
+  ) {
     const targetCtx = extractContext(resolved.resolvedPath, spec.contexts.pattern);
     if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
       // Check `targetCtx.contextRoot` rather than `resolved.resolvedPath` so a

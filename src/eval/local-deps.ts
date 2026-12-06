@@ -313,20 +313,23 @@ async function loadPRContext(caseDir: string, meta: CaseMeta): Promise<PRContext
   // live run. (parse-diff alone marks binaries imperfectly; the API's null
   // `patch` field is the canonical signal.)
   const filesFromDiff = parseUnifiedDiff(diff);
-  const filesByPath = new Map<string, { changes: number; patch: string | null }>();
+  const filesByPath = new Map<string, { changes: number; status?: string; patch: string | null }>();
   for (const f of filesData.data) {
     filesByPath.set(f.filename, {
       changes: f.changes ?? 0,
+      ...('status' in f && typeof f.status === 'string' ? { status: f.status } : {}),
       patch: f.patch == null ? null : f.patch,
     });
   }
   const files: ChangedFile[] = filesFromDiff.map((f) => {
     const apiFile = filesByPath.get(f.path);
     if (!apiFile) return f;
+    const isPureRename =
+      (f.status === 'renamed' || apiFile.status === 'renamed') && apiFile.changes === 0;
     return {
       ...f,
       size_bytes: apiFile.changes,
-      is_binary: f.is_binary || apiFile.patch == null,
+      is_binary: f.is_binary || (apiFile.patch == null && !isPureRename),
     };
   });
 

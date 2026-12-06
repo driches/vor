@@ -75,10 +75,15 @@ export async function fetchPRContext(octokit: Octokit, ref: DiffRef): Promise<PR
   const files = filesFromDiff.map((f): ChangedFile => {
     const apiFile = filesByPath.get(f.path);
     if (!apiFile) return f;
+    // GitHub omits `patch` on both binary files and 100%-similarity pure text
+    // renames (`status === 'renamed'`, `changes === 0`). Keep `f.is_binary`
+    // authoritative on pure renames so deterministic architecture checks run.
+    const isPureRename =
+      (f.status === 'renamed' || apiFile.status === 'renamed') && (apiFile.changes ?? 0) === 0;
     return {
       ...f,
       size_bytes: apiFile.changes ?? 0,
-      is_binary: f.is_binary || apiFile.patch == null,
+      is_binary: f.is_binary || (apiFile.patch == null && !isPureRename),
     };
   });
 
@@ -88,8 +93,11 @@ export async function fetchPRContext(octokit: Octokit, ref: DiffRef): Promise<PR
 async function fetchPRFiles(
   octokit: Octokit,
   ref: DiffRef,
-): Promise<Map<string, { changes: number; patch: string | undefined | null }>> {
-  const out = new Map<string, { changes: number; patch: string | undefined | null }>();
+): Promise<Map<string, { changes: number; status?: string; patch: string | undefined | null }>> {
+  const out = new Map<
+    string,
+    { changes: number; status?: string; patch: string | undefined | null }
+  >();
   let page = 1;
   while (true) {
     const r = await octokit.rest.pulls.listFiles({
@@ -100,7 +108,11 @@ async function fetchPRFiles(
       page,
     });
     for (const file of r.data) {
-      out.set(file.filename, { changes: file.changes, patch: file.patch ?? null });
+      out.set(file.filename, {
+        changes: file.changes,
+        ...(typeof file.status === 'string' ? { status: file.status } : {}),
+        patch: file.patch ?? null,
+      });
     }
     if (r.data.length < 100) break;
     page += 1;

@@ -1208,4 +1208,54 @@ describe('explainFileArchitecture', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('preserves permitted public_api context facades when barrel_depth > 0 while catching helper laundering', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-repo-facade-barrel-'));
+    try {
+      mkdirSync(join(ws, 'src/modules/orders'), { recursive: true });
+      mkdirSync(join(ws, 'src/modules/billing/internal'), { recursive: true });
+      mkdirSync(join(ws, 'src/helpers'), { recursive: true });
+
+      // Valid cross-context import through billing's public API index.ts which re-exports internal/invoice.ts
+      writeFileSync(
+        join(ws, 'src/modules/orders/use.ts'),
+        "import { Invoice } from '../billing/index';\nexport const u = Invoice;\n",
+      );
+      writeFileSync(
+        join(ws, 'src/modules/billing/index.ts'),
+        "export { Invoice } from './internal/invoice';\n",
+      );
+      writeFileSync(
+        join(ws, 'src/modules/billing/internal/invoice.ts'),
+        'export const Invoice = 1;\n',
+      );
+
+      const spec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'modular-monolith',
+        root: 'src',
+        barrel_depth: 1,
+      });
+      const validFacadeRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      expect(validFacadeRes.violations).toEqual([]);
+
+      // Now add unmapped helper barrel laundering billing's internal module into orders
+      writeFileSync(
+        join(ws, 'src/helpers/launder.ts'),
+        "export { Invoice } from '../modules/billing/internal/invoice';\n",
+      );
+      writeFileSync(
+        join(ws, 'src/modules/orders/sneaky.ts'),
+        "import { Invoice } from '../../helpers/launder';\nexport const s = Invoice;\n",
+      );
+
+      const launderRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      expect(launderRes.violations).toHaveLength(1);
+      expect(launderRes.violations[0]?.rule_id).toBe('arch:context-boundary');
+      expect(launderRes.violations[0]?.file_path).toBe('src/modules/orders/sneaky.ts');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

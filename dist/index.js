@@ -80545,7 +80545,16 @@ function matchesRuleFromList(fromList, normFile, sourceLayer) {
   return matchedPositive;
 }
 function evaluateResolvedImportRules(params) {
-  const { normFile, sourceLayer, sourceCtx, resolved, spec, viaChain, emitViolation } = params;
+  const {
+    normFile,
+    sourceLayer,
+    sourceCtx,
+    resolved,
+    spec,
+    viaChain,
+    skipContextBoundary,
+    emitViolation
+  } = params;
   const viaNote = viaChain ? ` (via re-export chain \`${viaChain}\`)` : "";
   const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, spec) : null;
   const allowLayerType = resolved.isTypeOnly === true && sourceLayer?.def.allow_type_imports === true;
@@ -80609,7 +80618,7 @@ function evaluateResolvedImportRules(params) {
     }
   }
   const allowContextType = resolved.isTypeOnly === true && spec.contexts?.allow_type_imports === true;
-  if (!allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
+  if (!skipContextBoundary && !allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
     const targetCtx = extractContext(resolved.resolvedPath, spec.contexts.pattern);
     if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
       const isShared = isSharedContextRoot(targetCtx.contextRoot, spec);
@@ -88814,24 +88823,46 @@ function determineStatus(file2) {
   if (file2.from && file2.to && file2.from !== file2.to) return "renamed";
   return "modified";
 }
+function collectBinaryDiffPaths(diff) {
+  const binaryPaths = /* @__PURE__ */ new Set();
+  for (const section of diff.split(/^diff --git /m)) {
+    if (!/^(?:Binary files .+ differ|GIT binary patch)$/m.test(section)) continue;
+    const renameToMatch = /^rename to (.+)$/m.exec(section);
+    if (renameToMatch?.[1]) {
+      binaryPaths.add(renameToMatch[1].trim().replace(/^"|"$/g, ""));
+      continue;
+    }
+    const firstLine = section.split("\n", 1)[0] ?? "";
+    const bIdx = firstLine.lastIndexOf(" b/");
+    if (bIdx !== -1) {
+      binaryPaths.add(
+        firstLine.slice(bIdx + 3).trim().replace(/^"|"$/g, "")
+      );
+    }
+  }
+  return binaryPaths;
+}
 function parseUnifiedDiff(diff) {
   const files = (0, import_parse_diff.default)(diff);
+  const binaryDiffPaths = collectBinaryDiffPaths(diff);
   return files.map((file2) => {
     const path28 = file2.to && file2.to !== "/dev/null" ? file2.to : file2.from ?? "";
     const previousPath = file2.from && file2.from !== file2.to ? file2.from : void 0;
+    const status = determineStatus(file2);
     const reviewable = computeReviewableLines(file2.chunks);
     const totalChanges = file2.chunks.reduce((sum, c2) => sum + c2.changes.length, 0);
+    const isBinary = status === "renamed" ? binaryDiffPaths.has(path28) : file2.chunks.length === 0 && totalChanges === 0;
     return {
       path: path28,
       ...previousPath ? { previous_path: previousPath } : {},
-      status: determineStatus(file2),
+      status,
       additions: file2.additions,
       deletions: file2.deletions,
       reviewable_lines: reviewable.ranges,
       added_lines: reviewable.addedSet,
       language: detectLanguage(path28),
       is_generated: isGenerated(path28),
-      is_binary: file2.chunks.length === 0 && totalChanges === 0,
+      is_binary: isBinary,
       size_bytes: 0,
       // Filled in by pr-context.ts via the Files API
       head_line_text: reviewable.text
@@ -88878,10 +88909,11 @@ async function fetchPRContext(octokit, ref) {
   const files = filesFromDiff.map((f2) => {
     const apiFile = filesByPath.get(f2.path);
     if (!apiFile) return f2;
+    const isPureRename = (f2.status === "renamed" || apiFile.status === "renamed") && (apiFile.changes ?? 0) === 0;
     return {
       ...f2,
       size_bytes: apiFile.changes ?? 0,
-      is_binary: f2.is_binary || apiFile.patch == null
+      is_binary: f2.is_binary || apiFile.patch == null && !isPureRename
     };
   });
   return { metadata, files, diff };
@@ -88898,7 +88930,11 @@ async function fetchPRFiles(octokit, ref) {
       page
     });
     for (const file2 of r2.data) {
-      out.set(file2.filename, { changes: file2.changes, patch: file2.patch ?? null });
+      out.set(file2.filename, {
+        changes: file2.changes,
+        ...typeof file2.status === "string" ? { status: file2.status } : {},
+        patch: file2.patch ?? null
+      });
     }
     if (r2.data.length < 100) break;
     page += 1;
@@ -89234,7 +89270,8 @@ function renderSummary(input2) {
   const sections = [];
   const headlineSeverities = [
     ...input2.keptComments.map((c2) => c2.severity),
-    ...(input2.binaryFindings ?? []).map((f2) => f2.severity)
+    ...(input2.binaryFindings ?? []).map((f2) => f2.severity),
+    ...(input2.unanchoredFindings ?? []).map((f2) => f2.severity)
   ];
   sections.push(`### ${severityHeader(headlineSeverities)}`);
   if (!summary2) {
@@ -89264,6 +89301,13 @@ function renderSummary(input2) {
       "_GitHub can't anchor inline comments on binary files, so these are reported here._"
     );
     sections.push(formatBinaryFindings(input2.binaryFindings));
+  }
+  if (input2.unanchoredFindings && input2.unanchoredFindings.length > 0) {
+    sections.push("### Architecture findings on renamed files");
+    sections.push(
+      "_GitHub can't anchor inline comments on untouched lines of pure file renames, so these are reported here._"
+    );
+    sections.push(formatUnanchoredFindings(input2.unanchoredFindings));
   }
   const scannerFailures = formatScannerFailures(input2.scannerStatus?.failures ?? []);
   if (scannerFailures) {
@@ -89367,6 +89411,25 @@ function formatBinaryFindingLine(f2) {
     return `${sev} ${loc} \u2014 ${f2.title} (pattern \`${f2.evidence.pattern_id}\`, OCR confidence ${Math.round(f2.evidence.ocr_confidence)}%) \u2014 masked match \`${f2.evidence.masked_match}\``;
   }
   return `${sev} ${loc} \u2014 ${f2.title}`;
+}
+function formatUnanchoredFindings(findings) {
+  const MAX = 20;
+  const sorted = [...findings].sort(
+    (a2, b2) => SEVERITY_RANK[b2.severity] - SEVERITY_RANK[a2.severity]
+  );
+  const lines = sorted.slice(0, MAX).map((f2) => `- ${formatUnanchoredFindingLine(f2)}`);
+  if (sorted.length > MAX) {
+    lines.push(`- _+${sorted.length - MAX} more_`);
+  }
+  return lines.join("\n");
+}
+function formatUnanchoredFindingLine(f2) {
+  const loc = `\`${f2.file_path}:${f2.line}\``;
+  const sev = `**${capitalizeSeverity(f2.severity)}**`;
+  if (f2.evidence.kind === "architecture") {
+    return `${sev} ${loc} \u2014 ${f2.title} (\`${f2.rule_id}\`, import \`${f2.evidence.specifier}\`)`;
+  }
+  return `${sev} ${loc} \u2014 ${f2.title} (\`${f2.rule_id}\`)`;
 }
 function capitalizeSeverity(s2) {
   return s2.charAt(0).toUpperCase() + s2.slice(1);
@@ -99204,6 +99267,9 @@ function scannerMinSeverity(id, cfg) {
   const key = SCANNER_CONFIG_KEY[id];
   return cfg.security.scanners[key].min_severity;
 }
+function isUnanchoredRenameArchitectureFinding(finding, file2) {
+  return finding.scanner === "architecture" && file2 !== void 0 && !file2.is_binary && file2.status === "renamed";
+}
 function filterScannerFindingsForPrompt(findings, config2, changedFiles) {
   const changedFilesMap = new Map(changedFiles.map((f2) => [f2.path, f2]));
   return findings.filter((finding) => {
@@ -99214,7 +99280,11 @@ function filterScannerFindingsForPrompt(findings, config2, changedFiles) {
     if (scannerFloor !== void 0 && SEVERITY_RANK[finding.severity] < SEVERITY_RANK[scannerFloor]) {
       return false;
     }
-    return validateScanFinding(finding, { changedFiles: changedFilesMap }).ok;
+    const file2 = changedFilesMap.get(finding.file_path);
+    if (validateScanFinding(finding, { changedFiles: changedFilesMap }).ok) {
+      return true;
+    }
+    return isUnanchoredRenameArchitectureFinding(finding, file2);
   });
 }
 function assertValidProviderOverride(value) {
@@ -99590,6 +99660,7 @@ ${base}` : base;
   const changedFilesMap = new Map(prContext.files.map((f2) => [f2.path, f2]));
   let addedScannerComments = 0;
   const binaryFindings = [];
+  const unanchoredFindings = [];
   for (const finding of scanRunResult.findings) {
     const scannerFloor = scannerMinSeverity(finding.scanner, config2);
     if (scannerFloor !== void 0 && SEVERITY_RANK[finding.severity] < SEVERITY_RANK[scannerFloor]) {
@@ -99611,6 +99682,16 @@ ${base}` : base;
     }
     const valid = validateScanFinding(finding, { changedFiles: changedFilesMap });
     if (!valid.ok) {
+      if (isUnanchoredRenameArchitectureFinding(finding, file2)) {
+        if (SEVERITY_RANK[finding.severity] >= SEVERITY_RANK[config2.severity.floor]) {
+          unanchoredFindings.push(finding);
+        } else {
+          await logger.debug(
+            `Skipping unanchored rename finding from ${finding.scanner} (severity=${finding.severity} below severity.floor=${config2.severity.floor})`
+          );
+        }
+        continue;
+      }
       await logger.debug(`Skipping scanner finding from ${finding.scanner}: ${valid.reason}`);
       continue;
     }
@@ -99621,7 +99702,7 @@ ${base}` : base;
   if (totalScannersRun > 0) {
     const scannerErrors = scanRunResult.perScanner.flatMap((r2) => r2.errors);
     await logger.info(
-      `Scanners finished: ${totalScannersRun} run, ${scanRunResult.findings.length} unique finding(s), ${addedScannerComments} added to review` + (binaryFindings.length > 0 ? `, ${binaryFindings.length} binary-file finding(s) in summary` : "") + (scannerErrors.length > 0 ? `, ${scannerErrors.length} non-fatal error(s)` : "")
+      `Scanners finished: ${totalScannersRun} run, ${scanRunResult.findings.length} unique finding(s), ${addedScannerComments} added to review` + (binaryFindings.length > 0 ? `, ${binaryFindings.length} binary-file finding(s) in summary` : "") + (unanchoredFindings.length > 0 ? `, ${unanchoredFindings.length} unanchored rename finding(s) in summary` : "") + (scannerErrors.length > 0 ? `, ${scannerErrors.length} non-fatal error(s)` : "")
     );
   }
   const caps = {
@@ -99666,6 +99747,7 @@ ${base}` : base;
     agentEnded: result.ended,
     unreviewedPaths: agentScope.unreviewedPaths,
     binaryFindings,
+    unanchoredFindings,
     scannerStatus,
     ...referenceWarnings.length > 0 ? { referenceStatus: { warnings: referenceWarnings } } : {}
   });
@@ -99678,6 +99760,11 @@ ${base}` : base;
   if (!config2.review.post_summary && binaryFindings.length > 0) {
     await logger.warn(
       `review.post_summary is false \u2014 ${binaryFindings.length} binary-file finding(s) have no inline anchor and will not be reported.`
+    );
+  }
+  if (!config2.review.post_summary && unanchoredFindings.length > 0) {
+    await logger.warn(
+      `review.post_summary is false \u2014 ${unanchoredFindings.length} unanchored rename finding(s) have no inline anchor and will not be reported.`
     );
   }
   if (input2.dry_run) {

@@ -14,6 +14,7 @@ import {
   classifyLayer,
   evaluateResolvedImportRules,
   fingerprintOf,
+  isPermittedContextFacade,
   isSharedContextRoot,
   type ArchViolation,
   type LayerMatch,
@@ -173,6 +174,32 @@ function compareEdgeOrder(a: ArchEdge, b: ArchEdge): number {
   return a.toFile.localeCompare(b.toFile);
 }
 
+function findCycleAnchorEdge(
+  cycleNodes: readonly string[],
+  scc: readonly string[],
+  repEdge: ReadonlyMap<string, ArchEdge>,
+): { fromNode: string; toNode: string; edge: ArchEdge } | undefined {
+  const firstFrom = cycleNodes[0];
+  const firstTo = cycleNodes[1];
+  if (firstFrom !== undefined && firstTo !== undefined) {
+    const direct = repEdge.get(`${firstFrom}->${firstTo}`);
+    if (direct) return { fromNode: firstFrom, toNode: firstTo, edge: direct };
+  }
+  const sccSet = new Set(scc);
+  // When BFS falls back without closing at cycleNodes[0]->cycleNodes[1], derive
+  // source/target labels directly from the matched SCC edge key; addressing #4819259252 (review).
+  for (const [key, edge] of repEdge.entries()) {
+    const sep = key.indexOf('->');
+    if (sep === -1) continue;
+    const fromNode = key.slice(0, sep);
+    const toNode = key.slice(sep + 2);
+    if (sccSet.has(fromNode) && sccSet.has(toNode)) {
+      return { fromNode, toNode, edge };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Run Tarjan SCC detection over resolved internal dependency edges for
  * configured `cycles.contexts`, `cycles.layers`, and `cycles.files`.
@@ -242,26 +269,24 @@ export function detectCycleViolations(
       const cycleRoots = findShortestCycleInScc(scc, adj);
       const cycleLabels = cycleRoots.map(labelOf);
       const chainText = cycleLabels.join(' -> ');
-      const anchorEdge =
-        repEdge.get(`${cycleRoots[0]!}->${cycleRoots[1]!}`) ??
-        [...repEdge.entries()].find(([k]) => k.startsWith(`${scc[0]!}->`))?.[1];
-      if (!anchorEdge) continue;
+      const anchor = findCycleAnchorEdge(cycleRoots, scc, repEdge);
+      if (!anchor) continue;
       const rule_id = 'arch:cycle:context';
       const canonicalSpec = scc.join('->');
       violations.push({
         rule_id,
-        file_path: anchorEdge.fromFile,
-        line: anchorEdge.line,
+        file_path: anchor.edge.fromFile,
+        line: anchor.edge.line,
         severity,
         title: `Circular dependency between bounded contexts (${chainText})`,
         description:
           `Bounded contexts form a dependency cycle: \`${chainText}\`. Break the cycle via ` +
-          `shared kernel contracts, domain events, or an orchestrator module (sample import at \`${anchorEdge.fromFile}:${anchorEdge.line}\`).`,
-        fingerprint: fingerprintOf(rule_id, anchorEdge.fromFile, canonicalSpec, 0),
-        specifier: anchorEdge.specifier,
-        snippet: anchorEdge.snippet,
-        source_context: labelOf(cycleRoots[0]!),
-        target_context: labelOf(cycleRoots[1]!),
+          `shared kernel contracts, domain events, or an orchestrator module (sample import at \`${anchor.edge.fromFile}:${anchor.edge.line}\`).`,
+        fingerprint: fingerprintOf(rule_id, anchor.edge.fromFile, canonicalSpec, 0),
+        specifier: anchor.edge.specifier,
+        snippet: anchor.edge.snippet,
+        source_context: labelOf(anchor.fromNode),
+        target_context: labelOf(anchor.toNode),
       });
     }
   }
@@ -294,26 +319,24 @@ export function detectCycleViolations(
     for (const scc of findStronglyConnectedComponents(adj)) {
       const cycleLayers = findShortestCycleInScc(scc, adj);
       const chainText = cycleLayers.join(' -> ');
-      const anchorEdge =
-        repEdge.get(`${cycleLayers[0]!}->${cycleLayers[1]!}`) ??
-        [...repEdge.entries()].find(([k]) => k.startsWith(`${scc[0]!}->`))?.[1];
-      if (!anchorEdge) continue;
+      const anchor = findCycleAnchorEdge(cycleLayers, scc, repEdge);
+      if (!anchor) continue;
       const rule_id = 'arch:cycle:layer';
       const canonicalSpec = scc.join('->');
       violations.push({
         rule_id,
-        file_path: anchorEdge.fromFile,
-        line: anchorEdge.line,
+        file_path: anchor.edge.fromFile,
+        line: anchor.edge.line,
         severity,
         title: `Circular dependency between architecture layers (${chainText})`,
         description:
           `Architecture layers form a dependency cycle: \`${chainText}\`. Layer dependencies ` +
-          `must form a DAG (sample import at \`${anchorEdge.fromFile}:${anchorEdge.line}\`).`,
-        fingerprint: fingerprintOf(rule_id, anchorEdge.fromFile, canonicalSpec, 0),
-        specifier: anchorEdge.specifier,
-        snippet: anchorEdge.snippet,
-        source_layer: cycleLayers[0]!,
-        target_layer: cycleLayers[1]!,
+          `must form a DAG (sample import at \`${anchor.edge.fromFile}:${anchor.edge.line}\`).`,
+        fingerprint: fingerprintOf(rule_id, anchor.edge.fromFile, canonicalSpec, 0),
+        specifier: anchor.edge.specifier,
+        snippet: anchor.edge.snippet,
+        source_layer: anchor.fromNode,
+        target_layer: anchor.toNode,
       });
     }
   }
@@ -423,6 +446,14 @@ export function detectBarrelViolations(
       chain: string[];
       isTypeOnly: boolean;
       visited: Set<string>;
+      /** Target contexts legitimately entered via their `public_api` facade along this chain. */
+      enteredPublicContexts: Set<string>;
+    }
+
+    const initialPublicContexts = new Set<string>();
+    if (sourceCtx) {
+      const facadeCtx = isPermittedContextFacade(sourceCtx, edge.toFile, spec);
+      if (facadeCtx) initialPublicContexts.add(facadeCtx.contextRoot);
     }
 
     const queue: TraversalNode[] = [
@@ -432,6 +463,7 @@ export function detectBarrelViolations(
         chain: [edge.toFile],
         isTypeOnly: edge.isTypeOnly,
         visited: new Set([edge.fromFile, edge.toFile]),
+        enteredPublicContexts: initialPublicContexts,
       },
     ];
 
@@ -445,6 +477,14 @@ export function detectBarrelViolations(
         const nextChain = [...node.chain, reEdge.toFile];
         const nextTypeOnly = node.isTypeOnly || reEdge.isTypeOnly;
         const chainLabel = nextChain.join(' -> ');
+
+        // Preserve bounded-context facade encapsulation: if the consumer imported
+        // through context `B`'s allowed public API (or transitively entered `B`'s
+        // public API), internal re-exports inside `B` do not violate `B`'s public API;
+        // addressing #4819240466 (review).
+        const targetCtx = getCtx(reEdge.toFile);
+        const skipContextBoundary =
+          targetCtx !== null && node.enteredPublicContexts.has(targetCtx.contextRoot);
 
         evaluateResolvedImportRules({
           normFile: edge.fromFile,
@@ -460,6 +500,7 @@ export function detectBarrelViolations(
           },
           spec,
           viaChain: chainLabel,
+          skipContextBoundary,
           emitViolation: (v) => {
             const dedupKey = `${v.rule_id}|${v.file_path}|${v.line}|${v.specifier}|${v.target_layer ?? v.target_context ?? ''}`;
             if (seenViolationKeys.has(dedupKey)) return;
@@ -480,12 +521,18 @@ export function detectBarrelViolations(
         });
 
         if (node.hop < maxDepth) {
+          const nextPublicContexts = new Set(node.enteredPublicContexts);
+          if (sourceCtx) {
+            const enteredFacade = isPermittedContextFacade(sourceCtx, reEdge.toFile, spec);
+            if (enteredFacade) nextPublicContexts.add(enteredFacade.contextRoot);
+          }
           queue.push({
             file: reEdge.toFile,
             hop: node.hop + 1,
             chain: nextChain,
             isTypeOnly: nextTypeOnly,
             visited: new Set([...node.visited, reEdge.toFile]),
+            enteredPublicContexts: nextPublicContexts,
           });
         }
       }
