@@ -114542,18 +114542,19 @@ ${base}` : base;
   }
   filtered.dropped = aggregator.acceptedComments.length - filtered.kept.length;
   const scannerStatus = {
-    failures: scanOutcome.status === "rejected" ? [
-      ...scanners.map((s2) => ({
-        scanner: s2.id,
-        message: `scanner pipeline failed: ${scanOutcome.reason.message}`
-      })),
-      ...parallelScanResult.perScanner.flatMap(
-        (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
-      ),
-      ...archPrepassResult?.perScanner.flatMap(
-        (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
-      ) ?? []
-    ] : scanRunResult.perScanner.flatMap(
+    failures: scanOutcome.status === "rejected" ? (
+      // parallelScanResult is always empty on rejected scanOutcome; report scanner
+      // pipeline failure + any archPrepass errors only. addressing #4818938249 (review).
+      [
+        ...scanners.map((s2) => ({
+          scanner: s2.id,
+          message: `scanner pipeline failed: ${scanOutcome.reason.message}`
+        })),
+        ...archPrepassResult?.perScanner.flatMap(
+          (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
+        ) ?? []
+      ]
+    ) : scanRunResult.perScanner.flatMap(
       (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
     ),
     skipped: scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])
@@ -115017,7 +115018,8 @@ function summarizeRun(record2) {
       category: c2.category,
       title: c2.title,
       why: c2.why_it_matters,
-      ...c2.suggestion !== void 0 ? { suggestion: c2.suggestion } : {}
+      ...c2.suggestion !== void 0 ? { suggestion: c2.suggestion } : {},
+      ...c2.remediation !== void 0 ? { remediation: c2.remediation } : {}
     }))
   };
 }
@@ -125803,6 +125805,10 @@ function renderRunRecord(record2) {
       const tag = color(SEVERITY_COLOR2[sev], `[${sev}]`);
       lines.push(`${tag} ${color("bold", c2.title)}  ${color("dim", `${c2.file_path}:${c2.line}`)}`);
       lines.push(`  ${c2.why_it_matters}`);
+      if (c2.remediation) {
+        lines.push(color("dim", "  suggested refactor:"));
+        for (const rline of c2.remediation.split("\n")) lines.push(color("dim", `    ${rline}`));
+      }
       if (c2.suggestion) {
         lines.push(color("dim", "  suggested fix:"));
         for (const sline of c2.suggestion.split("\n")) lines.push(color("dim", `    ${sline}`));

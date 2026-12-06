@@ -155,6 +155,15 @@ section {
   color: var(--text);
 }
 
+.remediation {
+  margin: 0.5rem 0 0;
+  padding: 0.45rem 0.6rem;
+  background: #0c0e12;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
 .suggestion {
   margin: 0.5rem 0 0;
   padding: 0.5rem 0.6rem;

@@ -97504,18 +97504,19 @@ ${base}` : base;
   }
   filtered.dropped = aggregator.acceptedComments.length - filtered.kept.length;
   const scannerStatus = {
-    failures: scanOutcome.status === "rejected" ? [
-      ...scanners.map((s2) => ({
-        scanner: s2.id,
-        message: `scanner pipeline failed: ${scanOutcome.reason.message}`
-      })),
-      ...parallelScanResult.perScanner.flatMap(
-        (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
-      ),
-      ...archPrepassResult?.perScanner.flatMap(
-        (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
-      ) ?? []
-    ] : scanRunResult.perScanner.flatMap(
+    failures: scanOutcome.status === "rejected" ? (
+      // parallelScanResult is always empty on rejected scanOutcome; report scanner
+      // pipeline failure + any archPrepass errors only. addressing #4818938249 (review).
+      [
+        ...scanners.map((s2) => ({
+          scanner: s2.id,
+          message: `scanner pipeline failed: ${scanOutcome.reason.message}`
+        })),
+        ...archPrepassResult?.perScanner.flatMap(
+          (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
+        ) ?? []
+      ]
+    ) : scanRunResult.perScanner.flatMap(
       (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
     ),
     skipped: scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])

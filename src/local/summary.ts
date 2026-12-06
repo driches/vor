@@ -14,6 +14,7 @@ export interface RunFinding {
   title: string;
   why: string;
   suggestion?: string;
+  remediation?: string;
 }
 
 export interface RunSummary {
@@ -52,6 +53,7 @@ export function summarizeRun(record: LocalRunRecord): RunSummary {
       title: c.title,
       why: c.why_it_matters,
       ...(c.suggestion !== undefined ? { suggestion: c.suggestion } : {}),
+      ...(c.remediation !== undefined ? { remediation: c.remediation } : {}),
     })),
   };
 }

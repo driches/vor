@@ -60,6 +60,26 @@ describe('CLI render', () => {
     expect(text).toContain('1 critical');
   });
 
+  it('renders multi-file architecture remediation when present', () => {
+    const text = renderRunRecord(
+      record([
+        {
+          severity: 'important',
+          file_path: 'src/domain/order.ts',
+          line: 10,
+          side: 'RIGHT',
+          category: 'architecture',
+          title: 'Domain couples to DB',
+          why_it_matters: 'Bypasses repository abstraction.',
+          remediation: 'Extract OrderPort in domain/ports.ts and move query to adapters/.',
+          confidence: 'high',
+        },
+      ]),
+    );
+    expect(text).toContain('suggested refactor:');
+    expect(text).toContain('Extract OrderPort in domain/ports.ts');
+  });
+
   it('renders a one-line summary', () => {
     const line = renderRunOneLine(record([]));
     expect(line).toContain('run-1');

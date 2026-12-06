@@ -877,14 +877,13 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   const scannerStatus = {
     failures:
       scanOutcome.status === 'rejected'
-        ? [
+        ? // parallelScanResult is always empty on rejected scanOutcome; report scanner
+          // pipeline failure + any archPrepass errors only. addressing #4818938249 (review).
+          [
             ...scanners.map((s) => ({
               scanner: s.id,
               message: `scanner pipeline failed: ${(scanOutcome.reason as Error).message}`,
             })),
-            ...parallelScanResult.perScanner.flatMap((r) =>
-              r.errors.map((e) => ({ scanner: r.scanner, message: e.message })),
-            ),
             ...(archPrepassResult?.perScanner.flatMap((r) =>
               r.errors.map((e) => ({ scanner: r.scanner, message: e.message })),
             ) ?? []),
