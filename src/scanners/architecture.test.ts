@@ -956,4 +956,82 @@ entries:
     );
     expect(lineOneRes.findings).toEqual([]);
   });
+
+  it('hydrates npm/pnpm, Cargo, Dart, and Python workspace manifests from PR HEAD', async () => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'custom',
+      layers: {
+        domain: {
+          paths: ['packages/domain/**', 'crates/domain/**', 'dart_app/**', 'services/api/**'],
+          can_import: ['domain'],
+        },
+        infra: {
+          paths: ['packages/infra/**', 'crates/infra/**', 'dart_infra/**', 'services/infra/**'],
+          can_import: ['infra', 'domain'],
+        },
+      },
+    });
+    const scanner = createArchitectureScanner(spec);
+
+    const files = {
+      'package.json': JSON.stringify({ name: 'mono', private: true, workspaces: ['packages/*'] }),
+      'packages/infra/package.json': JSON.stringify({
+        name: '@acme/infra',
+        exports: { '.': './dist/index.js' },
+      }),
+      'packages/infra/src/index.ts': 'export const repo = 1;\n',
+      'packages/domain/src/order.ts': "import { repo } from '@acme/infra';\n",
+
+      'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\n',
+      'crates/infra/Cargo.toml': '[package]\nname = "rs-infra"\n',
+      'crates/infra/src/lib.rs': 'pub mod db;\n',
+      'crates/infra/src/db.rs': 'pub fn conn() {}\n',
+      'crates/domain/Cargo.toml': '[package]\nname = "rs-domain"\n',
+      'crates/domain/src/lib.rs': 'use rs_infra::db;\n',
+
+      'dart_app/pubspec.yaml':
+        'name: dart_app\ndependencies:\n  dart_infra:\n    path: ../dart_infra\n',
+      'dart_infra/pubspec.yaml': 'name: dart_infra\n',
+      'dart_infra/lib/repo.dart': 'class Repo {}\n',
+      'dart_app/lib/order.dart': "import 'package:dart_infra/repo.dart';\n",
+
+      'pyproject.toml': '[tool.setuptools.packages.find]\nwhere = ["services/infra/src"]\n',
+      'services/infra/src/pg_adapter/__init__.py': '',
+      'services/api/order.py': 'import pg_adapter\n',
+    };
+
+    const changed: ChangedFile[] = [
+      makeChangedFile('packages/domain/src/order.ts', { 1: files['packages/domain/src/order.ts'] }),
+      makeChangedFile('crates/domain/src/lib.rs', { 1: files['crates/domain/src/lib.rs'] }),
+      makeChangedFile('dart_app/lib/order.dart', { 1: files['dart_app/lib/order.dart'] }),
+      makeChangedFile('services/api/order.py', { 1: files['services/api/order.py'] }),
+    ];
+
+    const deps = makeDeps(changed, files);
+    // Stub implements only `git.getTree`, which `fetchHeadTreeFiles` uses to discover workspace manifests.
+    deps.octokit = {
+      rest: {
+        git: {
+          getTree: vi.fn(async () => ({
+            data: {
+              truncated: false,
+              tree: Object.keys(files).map((path) => ({ type: 'blob', path })),
+            },
+          })),
+        },
+      },
+    } as unknown as ScannerDeps['octokit'];
+
+    const res = await scanner.scan(deps);
+    expect(res.findings).toHaveLength(4);
+    expect(res.findings.every((f) => f.rule_id === 'arch:layer:domain-to-infra')).toBe(true);
+    expect(res.findings.map((f) => f.file_path).sort()).toEqual([
+      'crates/domain/src/lib.rs',
+      'dart_app/lib/order.dart',
+      'packages/domain/src/order.ts',
+      'services/api/order.py',
+    ]);
+  });
 });

@@ -994,4 +994,52 @@ describe('explainFileArchitecture', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('flags cross-package violations across npm/pnpm workspaces in repo checks', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-repo-scan-npm-ws-'));
+    try {
+      mkdirSync(join(ws, 'packages/domain/src'), { recursive: true });
+      mkdirSync(join(ws, 'packages/infra/src'), { recursive: true });
+      writeFileSync(
+        join(ws, 'package.json'),
+        JSON.stringify({ name: 'mono', private: true, workspaces: ['packages/*'] }),
+      );
+      writeFileSync(
+        join(ws, 'packages/infra/package.json'),
+        JSON.stringify({ name: '@acme/infra', main: './dist/index.js' }),
+      );
+      writeFileSync(join(ws, 'packages/infra/src/index.ts'), 'export const pg = 1;\n');
+      writeFileSync(
+        join(ws, 'packages/domain/package.json'),
+        JSON.stringify({ name: '@acme/domain' }),
+      );
+      writeFileSync(
+        join(ws, 'packages/domain/src/order.ts'),
+        "import { pg } from '@acme/infra';\nexport const n = pg;\n",
+      );
+
+      const spec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'custom',
+        layers: {
+          domain: { paths: ['packages/domain/**'], can_import: ['domain'] },
+          infra: { paths: ['packages/infra/**'], can_import: ['infra', 'domain'] },
+        },
+      });
+
+      const explained = explainFileArchitecture(ws, 'packages/domain/src/order.ts', spec);
+      expect(explained.imports[0]?.resolved_path).toBe('packages/infra/src/index.ts');
+      expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
+        'arch:layer:domain-to-infra',
+      ]);
+
+      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      expect(repoRes.passed).toBe(false);
+      expect(repoRes.violations).toHaveLength(1);
+      expect(repoRes.violations[0]?.rule_id).toBe('arch:layer:domain-to-infra');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

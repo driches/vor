@@ -13,7 +13,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 import { evaluateFileArchitecture } from '../architecture/evaluator.js';
-import { isTestFile, matchesAnyGlob, normalizePath } from '../architecture/glob.js';
+import { isTestFile, matchesAnyGlob, matchesGlob, normalizePath } from '../architecture/glob.js';
 import {
   buildCSharpNamespaceMap,
   detectArchLanguage,
@@ -21,6 +21,7 @@ import {
   extractImports,
   extractKotlinDeclarations,
   extractTsConfigExtends,
+  extractTsConfigReferences,
   findJvmPackageDirsInTree,
   findJvmSourceRoot,
   listAncestorDirs,
@@ -30,7 +31,6 @@ import {
   parseGoModModule,
   parseGoModReplaces,
   parseGoWork,
-  parsePubspecName,
   parseTsConfigContent,
   resolveImport,
   resolveTsConfigForFile,
@@ -41,6 +41,15 @@ import {
   type TsConfigPaths,
   type WorkspaceResolveContext,
 } from '../architecture/imports.js';
+import {
+  parsePackageJsonInfo,
+  parsePnpmWorkspacePatterns,
+  parsePubspecInfo,
+  parsePyprojectRoots,
+  type PackageSubpathImports,
+  type PubspecInfo,
+  type WorkspaceNodePackage,
+} from '../architecture/workspaces.js';
 import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
 import {
   DEFAULT_BASELINE_FILE,
@@ -62,6 +71,7 @@ import {
 
 const SCANNER_ID: ScannerId = 'architecture';
 const MAX_GO_WORKSPACE_MODULES = 64;
+const MAX_WORKSPACE_MANIFESTS = 64;
 
 export type Logger = Pick<typeof defaultLogger, 'debug' | 'notice' | 'warn'>;
 
@@ -158,24 +168,27 @@ async function hydrateTsConfigFromHead(
 ): Promise<ReturnType<typeof parseTsConfigContent>> {
   const preloaded = new Map<string, string | null>();
 
-  // Pre-fetch up to two relative `extends` hops from PR HEAD (falling back to
-  // the local checkout only on transient read errors, never when HEAD confirms
-  // the extended config is absent) so synchronous `parseTsConfigContent` uses
-  // aliases from the reviewed commit rather than an older checkout.
+  // Pre-fetch up to 5 relative `extends` and solution `references` hops from
+  // PR HEAD (falling back to local checkout only on transient read errors) so
+  // synchronous `parseTsConfigContent` resolves monorepo aliases and `${configDir}` cleanly.
   const queue: Array<{ raw: string; dir: string; depth: number }> = [
     { raw: headRaw, dir: configDir, depth: 0 },
   ];
   while (queue.length > 0) {
     const item = queue.shift()!;
-    if (item.depth >= 2) continue;
-    for (const extPath of extractTsConfigExtends(item.raw)) {
+    if (item.depth >= 5) continue;
+    const hops = [...extractTsConfigExtends(item.raw), ...extractTsConfigReferences(item.raw)];
+    for (const hopPath of hops) {
       const joined = normalizePath(
-        item.dir && item.dir !== '.' ? posix.join(item.dir, extPath) : extPath,
+        item.dir && item.dir !== '.' ? posix.join(item.dir, hopPath) : hopPath,
       );
-      if (!joined || joined === '..' || joined.startsWith('../') || preloaded.has(joined)) {
+      if (!joined || joined === '..' || joined.startsWith('../')) {
         continue;
       }
-      const candidates = joined.endsWith('.json') ? [joined] : [joined, `${joined}.json`];
+      const candidates = joined.endsWith('.json')
+        ? [joined]
+        : [joined, `${joined}.json`, joined === '.' ? 'tsconfig.json' : `${joined}/tsconfig.json`];
+      if (candidates.every((c) => preloaded.has(c))) continue;
       let foundRaw: string | null = null;
       let foundPath = joined;
       for (const candidate of candidates) {
@@ -474,37 +487,6 @@ async function probeHeadKotlinSymbols(
   }
 }
 
-async function hydrateManifestMapFromHead(
-  deps: ScannerDeps,
-  filePaths: readonly string[],
-  manifestName: string,
-  parse: (raw: string) => string | undefined,
-  counters: ScanCounters,
-  headTree: ReadonlySet<string> | null,
-  removedFiles: ReadonlySet<string>,
-): Promise<Map<string, string | null>> {
-  const ancestorDirs = new Set<string>(['']);
-  for (const filePath of filePaths) {
-    for (const dir of listAncestorDirs(filePath)) {
-      ancestorDirs.add(dir);
-    }
-  }
-
-  const byDir = new Map<string, string | null>();
-  for (const dir of ancestorDirs) {
-    if (deps.signal.aborted) break;
-    const manifestPath = dir ? `${dir}/${manifestName}` : manifestName;
-    const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
-    if (res.status === 'found') {
-      byDir.set(dir, parse(res.content) ?? '');
-    } else if (res.status === 'absent') {
-      byDir.set(dir, null);
-    }
-  }
-
-  return byDir;
-}
-
 async function hydrateResolveContext(
   deps: ScannerDeps,
   applicable: readonly ChangedFile[],
@@ -538,6 +520,7 @@ async function hydrateResolveContext(
   }
 
   const tsJsPaths: string[] = [];
+  const pythonPaths: string[] = [];
   const goPaths: string[] = [];
   const dartPaths: string[] = [];
   const rustPaths: string[] = [];
@@ -545,6 +528,8 @@ async function hydrateResolveContext(
     const lang = detectArchLanguage(f.path);
     if (lang === 'typescript' || lang === 'javascript') {
       tsJsPaths.push(f.path);
+    } else if (lang === 'python') {
+      pythonPaths.push(f.path);
     } else if (lang === 'go') {
       goPaths.push(f.path);
     } else if (lang === 'dart') {
@@ -565,8 +550,15 @@ async function hydrateResolveContext(
     const byDir = new Map<string, TsConfigPaths | null>();
     for (const dir of ancestorDirs) {
       if (deps.signal.aborted) break;
-      const configPath = dir ? `${dir}/tsconfig.json` : 'tsconfig.json';
-      const res = await readMetadataFile(deps, configPath, counters, headTree, removedFiles);
+      const tsPath = dir ? `${dir}/tsconfig.json` : 'tsconfig.json';
+      let res = await readMetadataFile(deps, tsPath, counters, headTree, removedFiles);
+      if (res.status !== 'found') {
+        const jsPath = dir ? `${dir}/jsconfig.json` : 'jsconfig.json';
+        const jsRes = await readMetadataFile(deps, jsPath, counters, headTree, removedFiles);
+        if (jsRes.status === 'found') {
+          res = jsRes;
+        }
+      }
       if (res.status === 'found') {
         const parsed = await hydrateTsConfigFromHead(
           deps,
@@ -576,7 +568,7 @@ async function hydrateResolveContext(
           removedFiles,
           dir,
         );
-        // Preserve an existing tsconfig without `baseUrl`/`paths` as a project
+        // Preserve an existing tsconfig/jsconfig without `baseUrl`/`paths` as a project
         // boundary so nested files do not inherit an unrelated root config.
         byDir.set(dir, parsed ?? { paths: {} });
         if (dir === '') {
@@ -594,6 +586,134 @@ async function hydrateResolveContext(
 
     if (byDir.size > 0) {
       ctx.tsconfigsByDir = byDir;
+    }
+
+    // Hydrate ancestor `package.json` `#imports` + monorepo workspace packages from PR HEAD.
+    const pkgJsonByDir = new Map<string, ReturnType<typeof parsePackageJsonInfo> | null>();
+    const pkgImportsByDir = new Map<string, PackageSubpathImports | null>();
+    for (const dir of ancestorDirs) {
+      if (deps.signal.aborted) break;
+      const pkgPath = dir ? `${dir}/package.json` : 'package.json';
+      const pkgRes = await readMetadataFile(deps, pkgPath, counters, headTree, removedFiles);
+      if (pkgRes.status === 'found') {
+        const parsed = parsePackageJsonInfo(pkgRes.content) ?? null;
+        pkgJsonByDir.set(dir, parsed);
+        pkgImportsByDir.set(dir, parsed?.imports ? { dir, imports: parsed.imports } : null);
+      } else if (pkgRes.status === 'absent') {
+        pkgJsonByDir.set(dir, null);
+        pkgImportsByDir.set(dir, null);
+      }
+    }
+    if (pkgImportsByDir.size > 0) {
+      ctx.packageImportsByDir = pkgImportsByDir;
+    }
+
+    const rootPkg = pkgJsonByDir.get('');
+    const rootPkgConfirmed = pkgJsonByDir.has('');
+    const wsPatterns = [...(rootPkg?.workspaces ?? [])];
+    let pnpmConfirmed = false;
+    if (!deps.signal.aborted) {
+      const pnpmRes = await readMetadataFile(
+        deps,
+        'pnpm-workspace.yaml',
+        counters,
+        headTree,
+        removedFiles,
+      );
+      if (pnpmRes.status === 'found') {
+        pnpmConfirmed = true;
+        wsPatterns.push(...parsePnpmWorkspacePatterns(pnpmRes.content));
+      } else if (pnpmRes.status === 'absent') {
+        pnpmConfirmed = true;
+      }
+    }
+
+    if (wsPatterns.length === 0) {
+      if (rootPkgConfirmed && pnpmConfirmed) {
+        delete ctx.nodeWorkspacePackages;
+      }
+    } else if (headTree && !deps.signal.aborted) {
+      const positives = wsPatterns
+        .filter((p) => !p.startsWith('!'))
+        .map((p) => p.replace(/\/+$/, ''));
+      const negatives = wsPatterns
+        .filter((p) => p.startsWith('!'))
+        .map((p) => p.slice(1).replace(/\/+$/, ''))
+        .filter(Boolean);
+      const memberDirs: string[] = [];
+      for (const file of headTree) {
+        if (file === 'package.json' || !file.endsWith('/package.json')) continue;
+        const dir = posix.dirname(file);
+        if (
+          positives.some((p) => matchesGlob(dir, p)) &&
+          !negatives.some((p) => matchesGlob(dir, p))
+        ) {
+          memberDirs.push(dir);
+        }
+      }
+      const pkgMap = new Map<string, WorkspaceNodePackage>();
+      for (const dir of memberDirs.sort().slice(0, MAX_WORKSPACE_MANIFESTS)) {
+        if (deps.signal.aborted) break;
+        let parsed = pkgJsonByDir.get(dir);
+        if (parsed === undefined) {
+          const mRes = await readMetadataFile(
+            deps,
+            `${dir}/package.json`,
+            counters,
+            headTree,
+            removedFiles,
+          );
+          parsed = mRes.status === 'found' ? (parsePackageJsonInfo(mRes.content) ?? null) : null;
+        }
+        if (parsed?.name && !pkgMap.has(parsed.name)) {
+          pkgMap.set(parsed.name, {
+            name: parsed.name,
+            dir,
+            ...(parsed.main ? { main: parsed.main } : {}),
+            ...(parsed.exports ? { exports: parsed.exports } : {}),
+          });
+        }
+      }
+      if (pkgMap.size > 0) {
+        ctx.nodeWorkspacePackages = pkgMap;
+      }
+    }
+  }
+
+  if (pythonPaths.length > 0) {
+    const ancestorDirs = new Set<string>(['']);
+    for (const filePath of pythonPaths) {
+      for (const dir of listAncestorDirs(filePath)) {
+        ancestorDirs.add(dir);
+      }
+    }
+    const pyprojectFiles = new Set<string>();
+    for (const dir of ancestorDirs) {
+      pyprojectFiles.add(dir ? `${dir}/pyproject.toml` : 'pyproject.toml');
+    }
+    if (headTree) {
+      for (const f of headTree) {
+        if (f === 'pyproject.toml' || f.endsWith('/pyproject.toml')) {
+          pyprojectFiles.add(f);
+        }
+      }
+    }
+    const pyRoots = new Set<string>(ctx.pythonRoots ?? []);
+    let readPyprojects = 0;
+    for (const relPath of pyprojectFiles) {
+      if (deps.signal.aborted || readPyprojects >= 32) break;
+      readPyprojects += 1;
+      const res = await readMetadataFile(deps, relPath, counters, headTree, removedFiles);
+      if (res.status === 'found') {
+        const dir = posix.dirname(relPath);
+        const manifestDir = dir === '.' ? '' : dir;
+        for (const r of parsePyprojectRoots(res.content, manifestDir)) {
+          pyRoots.add(r);
+        }
+      }
+    }
+    if (pyRoots.size > 0) {
+      ctx.pythonRoots = [...pyRoots];
     }
   }
 
@@ -664,18 +784,63 @@ async function hydrateResolveContext(
   }
 
   if (dartPaths.length > 0) {
-    const byDir = await hydrateManifestMapFromHead(
-      deps,
-      dartPaths,
-      'pubspec.yaml',
-      parsePubspecName,
-      counters,
-      headTree,
-      removedFiles,
-    );
-    if (byDir.size > 0) {
-      ctx.dartPackagesByDir = byDir;
+    const ancestorDirs = new Set<string>(['']);
+    for (const filePath of dartPaths) {
+      for (const dir of listAncestorDirs(filePath)) {
+        ancestorDirs.add(dir);
+      }
     }
+
+    const byDir = new Map<string, string | null>();
+    const pubspecsByDir = new Map<string, PubspecInfo | null>();
+    const dartWsMap = new Map<string, string>();
+    const siblingDirs = new Set<string>();
+
+    for (const dir of ancestorDirs) {
+      if (deps.signal.aborted) break;
+      const manifestPath = dir ? `${dir}/pubspec.yaml` : 'pubspec.yaml';
+      const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
+      if (res.status === 'found') {
+        const info = parsePubspecInfo(res.content, dir);
+        pubspecsByDir.set(dir, info);
+        byDir.set(dir, info.name ?? '');
+        if (
+          info.name &&
+          (info.workspaceDirs.length > 0 || info.pathDeps.length > 0) &&
+          !dartWsMap.has(info.name)
+        ) {
+          dartWsMap.set(info.name, dir);
+        }
+        for (const wsDir of info.workspaceDirs) siblingDirs.add(wsDir);
+        for (const dep of info.pathDeps) {
+          if (!dartWsMap.has(dep.name)) dartWsMap.set(dep.name, dep.dir);
+          siblingDirs.add(dep.dir);
+        }
+      } else if (res.status === 'absent') {
+        pubspecsByDir.set(dir, null);
+        byDir.set(dir, null);
+      }
+    }
+
+    let hydratedSiblings = 0;
+    for (const dir of siblingDirs) {
+      if (deps.signal.aborted || hydratedSiblings >= MAX_WORKSPACE_MANIFESTS) break;
+      if (pubspecsByDir.has(dir)) continue;
+      hydratedSiblings += 1;
+      const manifestPath = dir ? `${dir}/pubspec.yaml` : 'pubspec.yaml';
+      const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
+      if (res.status === 'found') {
+        const info = parsePubspecInfo(res.content, dir);
+        pubspecsByDir.set(dir, info);
+        byDir.set(dir, info.name ?? '');
+        if (info.name && !dartWsMap.has(info.name)) dartWsMap.set(info.name, dir);
+      }
+    }
+
+    if (byDir.size > 0) ctx.dartPackagesByDir = byDir;
+    if (pubspecsByDir.size > 0) ctx.dartPubspecsByDir = pubspecsByDir;
+    ctx.dartWorkspacePackages = dartWsMap;
+
     const rootDart = byDir.get('');
     if (rootDart !== undefined) {
       if (rootDart) ctx.dartPackage = rootDart;
@@ -702,7 +867,58 @@ async function hydrateResolveContext(
         byDir.set(dir, null);
       }
     }
+
+    // Hydrate workspace member & `path = "..."` dependency Cargo.toml manifests from PR HEAD.
+    const cargoWsDirs = new Set<string>();
+    for (const manifest of byDir.values()) {
+      if (!manifest) continue;
+      for (const dep of manifest.pathDeps ?? []) cargoWsDirs.add(dep.depDir);
+      if (manifest.workspaceMembers && headTree) {
+        const excludes = manifest.workspaceExclude ?? [];
+        for (const f of headTree) {
+          if (!f.endsWith('/Cargo.toml')) continue;
+          const dir = posix.dirname(f);
+          if (
+            manifest.workspaceMembers.some((p) => matchesGlob(dir, p)) &&
+            !excludes.some((ex) => matchesGlob(dir, ex))
+          ) {
+            cargoWsDirs.add(dir);
+          }
+        }
+      }
+    }
+    let hydratedCrates = 0;
+    for (const dir of cargoWsDirs) {
+      if (deps.signal.aborted || hydratedCrates >= MAX_WORKSPACE_MANIFESTS) break;
+      if (byDir.has(dir)) continue;
+      hydratedCrates += 1;
+      const manifestPath = dir ? `${dir}/Cargo.toml` : 'Cargo.toml';
+      const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
+      if (res.status === 'found') {
+        byDir.set(dir, parseCargoManifest(res.content, dir));
+      } else if (res.status === 'absent') {
+        byDir.set(dir, null);
+      }
+    }
+
+    const cargoCrates = new Map<string, { dir: string; rootFile: string }>();
+    for (const [dir, manifest] of byDir) {
+      if (!manifest?.isPackage) continue;
+      const rawName = manifest.libName ?? manifest.packageName;
+      if (!rawName) continue;
+      const crateName = rawName.trim().replace(/-/g, '_');
+      if (!crateName) continue;
+      const explicitLib = manifest.explicitTargets.find((t) => t.kind === 'lib');
+      if (explicitLib) {
+        cargoCrates.set(crateName, { dir: explicitLib.dir, rootFile: explicitLib.rootFile });
+      } else if (manifest.autolib || manifest.hasLibTable) {
+        const libDir = dir ? `${dir}/src` : 'src';
+        const libRoot = dir ? `${dir}/src/lib.rs` : 'src/lib.rs';
+        cargoCrates.set(crateName, { dir: libDir, rootFile: libRoot });
+      }
+    }
     if (byDir.size > 0) {
+      ctx.cargoWorkspaceCrates = cargoCrates;
       ctx.cargoManifestsByDir = byDir;
     }
 
