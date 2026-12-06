@@ -305,4 +305,56 @@ describe('loadCase', () => {
     expect(c1.beforeFiles.map((f) => f.path)).toEqual(['src/a.ts', 'src/b.ts', 'src/z.ts']);
     rmSync(root, { recursive: true });
   });
+
+  it('accepts valid expected_source, required_citation, and expected_doc_reads and rejects invalid ones', () => {
+    const valid = makeCase({
+      truthYaml: [
+        'truths:',
+        '  - file: src/auth.ts',
+        '    line_range: [3, 4]',
+        '    bug_type: ref:auth-token-standard',
+        '    severity: important',
+        '    plant_id: 0',
+        '    category: [correctness, architecture]',
+        '    expected_source: agent',
+        '    required_citation: auth-token-standard',
+        '    expected_doc_reads: [auth-token-standard]',
+      ].join('\n'),
+    });
+    const loaded = loadCase(valid.dir, 'example');
+    expect(loaded.truths[0]?.expected_source).toBe('agent');
+    expect(loaded.truths[0]?.required_citation).toBe('auth-token-standard');
+    expect(loaded.truths[0]?.expected_doc_reads).toEqual(['auth-token-standard']);
+    rmSync(valid.dir, { recursive: true });
+
+    const badSource = makeCase({
+      truthYaml: [
+        'truths:',
+        '  - file: src/auth.ts',
+        '    line_range: [1, 1]',
+        '    bug_type: arch:layer',
+        '    severity: important',
+        '    plant_id: 0',
+        '    category: [architecture]',
+        '    expected_source: robot',
+      ].join('\n'),
+    });
+    expect(() => loadCase(badSource.dir, 'example')).toThrow(/expected_source/);
+    rmSync(badSource.dir, { recursive: true });
+
+    const badDocs = makeCase({
+      truthYaml: [
+        'truths:',
+        '  - file: src/auth.ts',
+        '    line_range: [1, 1]',
+        '    bug_type: ref:foo',
+        '    severity: important',
+        '    plant_id: 0',
+        '    category: [correctness]',
+        '    expected_doc_reads: ["ok", ""]',
+      ].join('\n'),
+    });
+    expect(() => loadCase(badDocs.dir, 'example')).toThrow(/expected_doc_reads/);
+    rmSync(badDocs.dir, { recursive: true });
+  });
 });

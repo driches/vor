@@ -13,10 +13,11 @@ describe('pemPrivateKeyTemplate', () => {
     const lines = mutated.split('\n');
     expect(lines).toContain('-----BEGIN PRIVATE KEY-----');
     expect(lines).toContain('-----END PRIVATE KEY-----');
-    expect(truth.file).toBe('src/keys/signing.ts');
-    expect(truth.bug_type).toBe('secret:pem-private-key');
-    expect(truth.severity).toBe('critical');
-    expect(truth.category).toEqual(['vulnerability', 'security']);
+    expect(truth).not.toBeNull();
+    expect(truth!.file).toBe('src/keys/signing.ts');
+    expect(truth!.bug_type).toBe('secret:pem-private-key');
+    expect(truth!.severity).toBe('critical');
+    expect(truth!.category).toEqual(['vulnerability', 'security']);
   });
 
   it('reports a 4-line truth range spanning header → footer', () => {
@@ -36,7 +37,7 @@ describe('pemPrivateKeyTemplate', () => {
       file: 'x.ts',
       line: 2,
     });
-    expect(truth.line_range).toEqual([3, 6]);
+    expect(truth!.line_range).toEqual([3, 6]);
     // Sanity-check the actual lines at the reported range.
     const lines = mutated.split('\n');
     expect(lines[2]).toBe('-----BEGIN PRIVATE KEY-----');

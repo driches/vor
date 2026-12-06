@@ -25,6 +25,10 @@ describe('plant template registry', () => {
     expect(getTemplate('off-by-one-loop').type).toBe('off-by-one-loop');
     expect(getTemplate('missing-null-check').type).toBe('missing-null-check');
     expect(getTemplate('sync-in-async-loop').type).toBe('sync-in-async-loop');
+    expect(getTemplate('arch-layer-import').type).toBe('arch-layer-import');
+    expect(getTemplate('arch-semantic-violation').type).toBe('arch-semantic-violation');
+    expect(getTemplate('ref-standard-violation').type).toBe('ref-standard-violation');
+    expect(getTemplate('compliant-change').type).toBe('compliant-change');
   });
 
   it('throws when given an unknown type, listing available ones', () => {
@@ -32,13 +36,17 @@ describe('plant template registry', () => {
     expect(() => getTemplate('not-a-real-plant-type')).toThrow(/not-a-real-plant-type/);
   });
 
-  it('lists exactly the v1.1 template types', () => {
+  it('lists all registered template types', () => {
     expect(listTemplateTypes().sort()).toEqual([
+      'arch-layer-import',
+      'arch-semantic-violation',
+      'compliant-change',
       'eval-user-input',
       'missing-null-check',
       'n-plus-one-query',
       'off-by-one-loop',
       'path-traversal',
+      'ref-standard-violation',
       'secret:aws-access-key',
       'secret:github-pat',
       'secret:pem-private-key',

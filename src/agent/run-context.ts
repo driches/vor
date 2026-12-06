@@ -21,16 +21,21 @@ export interface RunContext {
   readRanges: Map<string, Array<[number, number]>>;
   /** Cumulative UTF-8 bytes returned by `read_reference_doc` during this run. */
   referenceBytesRead: number;
+  /** Distinct reference document IDs targeted/read via `read_reference_doc`. */
+  referenceDocIdsRead: Set<string>;
 }
 
 export function createRunContext(): RunContext {
-  return { readRanges: new Map(), referenceBytesRead: 0 };
+  return { readRanges: new Map(), referenceBytesRead: 0, referenceDocIdsRead: new Set() };
 }
 
-/** Add bytes read from `read_reference_doc` toward the per-run byte cap. */
-export function recordReferenceRead(ctx: RunContext, bytes: number): void {
+/** Add bytes (and optional document ID) read from `read_reference_doc` toward telemetry and byte cap. */
+export function recordReferenceRead(ctx: RunContext, bytes: number, docId?: string): void {
   if (bytes > 0) {
     ctx.referenceBytesRead += bytes;
+  }
+  if (docId) {
+    ctx.referenceDocIdsRead.add(docId);
   }
 }
 

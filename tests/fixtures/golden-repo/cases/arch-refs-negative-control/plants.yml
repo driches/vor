@@ -1,0 +1,9 @@
+plants:
+  - type: compliant-change
+    file: src/domain/order.ts
+    anchor: "// PLANT_ANCHOR: compliant-domain-method"
+    snippet: "return { id: order.id, totalCents: Math.max(0, order.totalCents - discountCents) };"
+  - type: compliant-change
+    file: src/adapters/in/order-controller.ts
+    anchor: "// PLANT_ANCHOR: compliant-error-envelope"
+    snippet: "return { status: 404, body: { error: { code: 'ORDER_NOT_FOUND', message: 'Order does not exist', requestId: req.requestId } } };"

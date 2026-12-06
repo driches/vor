@@ -1,3 +1,6 @@
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 // Hoisted state controlling the orchestrator mock below. The mock passes
@@ -32,7 +35,9 @@ import {
   serializeConfigAsYaml,
   synthesizeDiff,
 } from './orchestrator-adapter.js';
-import type { LoadedCase } from './case-loader.js';
+import { loadCase, type LoadedCase } from './case-loader.js';
+import { scoreRun } from './scoring.js';
+import { runPlants } from '../plant/plant-runner.js';
 import { DEFAULT_CONFIG } from '../../src/config/defaults.js';
 import type { ReviewConfig } from '../../src/config/types.js';
 import type { CompleteResponse } from '../../src/llm/types.js';
@@ -562,6 +567,187 @@ describe('reconstructFinding', () => {
     });
     expect(finding.line).toBe(5);
     expect('start_line' in finding).toBe(false);
+  });
+
+  it('preserves scanner provenance, suggestion, and remediation fields', () => {
+    const archFinding = reconstructFinding({
+      path: 'src/domain/order.ts',
+      line: 1,
+      side: 'RIGHT',
+      body: '**[IMPORTANT · architecture]** Forbidden import\n\nDomain imports adapter.\n\n**Suggested refactor:** Invert via port interface\n\n```suggestion\nimport type { OrderRepo } from "../ports/order-repo.js";\n```\n\n_via architecture scan · arch:layer:domain-to-adapters_out_',
+    });
+    expect(archFinding.source).toEqual({
+      kind: 'scanner',
+      scanner: 'architecture',
+      rule_id: 'arch:layer:domain-to-adapters_out',
+    });
+    expect(archFinding.remediation).toBe('Invert via port interface');
+    expect(archFinding.suggestion).toBe('import type { OrderRepo } from "../ports/order-repo.js";');
+
+    const secretFinding = reconstructFinding({
+      path: 'src/config.ts',
+      line: 2,
+      side: 'RIGHT',
+      body: '**[CRITICAL · vulnerability · medium confidence]** AWS key\n\nRemove secret.\n\n_via secrets scan_',
+    });
+    expect(secretFinding.source).toEqual({ kind: 'scanner', scanner: 'secrets' });
+
+    const cveFinding = reconstructFinding({
+      path: 'package-lock.json',
+      line: 10,
+      side: 'RIGHT',
+      body: '**[CRITICAL · vulnerability]** Vulnerable lodash\n\nUpgrade lodash.\n\n_via OSV · CVE-2026-0001_',
+    });
+    expect(cveFinding.source).toEqual({
+      kind: 'scanner',
+      scanner: 'dependency-cve',
+      cve_id: 'CVE-2026-0001',
+    });
+  });
+});
+
+describe('architecture and reference eval integration', () => {
+  it('runs planted arch-deterministic-hexagonal with git.getTree and scores 100% scanner recall', async () => {
+    const goldenRoot = mkdtempSync(join(tmpdir(), 'vor-eval-arch-'));
+    try {
+      const fixtureSrc = join(
+        process.cwd(),
+        'tests/fixtures/golden-repo/cases/arch-deterministic-hexagonal',
+      );
+      const caseDir = join(goldenRoot, 'cases', 'arch-deterministic-hexagonal');
+      cpSync(fixtureSrc, caseDir, { recursive: true });
+      await runPlants(caseDir);
+      const loaded = loadCase(goldenRoot, 'arch-deterministic-hexagonal');
+
+      const cfg: ReviewConfig = {
+        ...DEFAULT_CONFIG,
+        security: { ...DEFAULT_CONFIG.security, enabled: false },
+        architecture: {
+          ...DEFAULT_CONFIG.architecture,
+          enabled: true,
+          preset: 'hexagonal',
+          llm_enforcement: false,
+          deterministic_enforcement: true,
+          contexts: {
+            pattern: 'src/contexts/*',
+            public_api: ['index.ts', 'public/**'],
+          },
+        },
+      };
+
+      const run = await evalRun({
+        case: loaded,
+        config: cfg,
+        apiKey: 'sk-ant-test',
+        agentScript: summaryScript(),
+      });
+
+      const archScannerFindings = run.findings.filter(
+        (f) => f.source?.kind === 'scanner' && f.source.scanner === 'architecture',
+      );
+      expect(archScannerFindings).toHaveLength(3);
+
+      const score = scoreRun({
+        case_id: loaded.case_id,
+        config_name: 'default',
+        truths: loaded.truths,
+        findings: run.findings,
+        cost: run.cost,
+      });
+      expect(score.tp).toBe(3);
+      expect(score.fn).toBe(0);
+      expect(score.fp).toBe(0);
+      expect(score.recall).toBe(1);
+      expect(score.metrics?.deterministic_arch_recall).toBe(1);
+      expect(score.metrics?.scanner_ai_duplicates).toBe(0);
+    } finally {
+      rmSync(goldenRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks read_reference_doc tool calls on refs-on-demand-routing and scores read precision/recall', async () => {
+    const goldenRoot = mkdtempSync(join(tmpdir(), 'vor-eval-refs-'));
+    try {
+      const fixtureSrc = join(
+        process.cwd(),
+        'tests/fixtures/golden-repo/cases/refs-on-demand-routing',
+      );
+      const caseDir = join(goldenRoot, 'cases', 'refs-on-demand-routing');
+      cpSync(fixtureSrc, caseDir, { recursive: true });
+      await runPlants(caseDir);
+      const loaded = loadCase(goldenRoot, 'refs-on-demand-routing');
+
+      const docNames = [
+        'auth-token-standard',
+        'sql-query-standard',
+        'k8s-deploy',
+        'frontend-a11y',
+        'mobile-push',
+        'billing-webhooks',
+        'ml-feature-store',
+        'email-templates',
+        'cli-color-guide',
+        'graphql-federation',
+      ];
+      const cfg: ReviewConfig = {
+        ...DEFAULT_CONFIG,
+        security: { ...DEFAULT_CONFIG.security, enabled: false },
+        references: {
+          ...DEFAULT_CONFIG.references,
+          enabled: true,
+          sources: docNames.map((id) => ({
+            id,
+            path: `docs/standards/${id}.md`,
+            mode: 'on_demand' as const,
+          })),
+        },
+      };
+
+      const run = await evalRun({
+        case: loaded,
+        config: cfg,
+        apiKey: 'sk-ant-test',
+        agentScript: [
+          {
+            text: '',
+            tool_calls: [
+              {
+                id: 'r1',
+                name: 'read_reference_doc',
+                arguments: { id: 'auth-token-standard' },
+              },
+              {
+                id: 'r2',
+                name: 'read_reference_doc',
+                arguments: { id: 'sql-query-standard' },
+              },
+            ],
+            stop_reason: 'tool_calls',
+            usage: { input_tokens: 200, output_tokens: 40, cache_read_tokens: 100 },
+          },
+          ...summaryScript(),
+        ],
+      });
+
+      expect(run.tool_calls?.reference_doc_reads).toEqual([
+        'auth-token-standard',
+        'sql-query-standard',
+      ]);
+      expect(run.cost.cache_read_input_tokens).toBe(100);
+
+      const score = scoreRun({
+        case_id: loaded.case_id,
+        config_name: 'default',
+        truths: loaded.truths,
+        findings: run.findings,
+        cost: run.cost,
+        reference_doc_reads: run.tool_calls?.reference_doc_reads,
+      });
+      expect(score.metrics?.reference_read_precision).toBe(1);
+      expect(score.metrics?.reference_read_recall).toBe(1);
+    } finally {
+      rmSync(goldenRoot, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,0 +1,11 @@
+plants:
+  - type: arch-layer-import
+    file: src/domain/checkout.ts
+    anchor: "// PLANT_ANCHOR: arch-mixed-import"
+    import_stmt: "import { StripeGateway } from '../adapters/out/stripe-gateway.js';"
+    bug_type: arch:layer:domain-to-adapters_out
+  - type: arch-semantic-violation
+    file: src/domain/checkout.ts
+    anchor: "// PLANT_ANCHOR: arch-mixed-semantic"
+    bug_type: arch:io-orchestration-in-domain
+    snippet: "return new StripeGateway().charge(amountCents);"

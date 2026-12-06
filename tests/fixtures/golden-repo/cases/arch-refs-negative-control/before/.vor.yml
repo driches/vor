@@ -1,0 +1,14 @@
+architecture:
+  enabled: true
+  preset: hexagonal
+  llm_enforcement: true
+  deterministic_enforcement: true
+security:
+  enabled: false
+references:
+  enabled: true
+  sources:
+    - id: adr-001-error-envelope
+      title: "ADR-001 Standard Error Envelope"
+      path: docs/adr-001-error-envelope.md
+      mode: inline

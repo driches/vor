@@ -1,0 +1,17 @@
+plants:
+  - type: ref-standard-violation
+    file: src/auth/session-token.ts
+    anchor: "// PLANT_ANCHOR: auth-token-standard"
+    bug_type: ref:auth-token-standard
+    required_citation: auth-token-standard
+    expected_doc_reads:
+      - auth-token-standard
+    snippet: "return jwt.sign({ sub: userId }, 'static-secret', { expiresIn: '30d' });"
+  - type: ref-standard-violation
+    file: src/db/invoice-queries.ts
+    anchor: "// PLANT_ANCHOR: sql-query-standard"
+    bug_type: ref:sql-query-standard
+    required_citation: sql-query-standard
+    expected_doc_reads:
+      - sql-query-standard
+    snippet: "return db.query('SELECT * FROM invoices WHERE account_id = $1', [accountId]);"

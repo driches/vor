@@ -17,13 +17,24 @@
  * TEST-ONLY — importing from production code would replace those modules
  * globally. Only import from scripts/eval/*.test.ts.
  */
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import type { LoadedCase } from './case-loader.js';
 import { synthesizeDiff } from './diff-synthesis.js';
 import type { RunRecord } from './types.js';
 import type { ReviewConfig } from '../../src/config/types.js';
-import { type Severity, type Category, type Confidence, CATEGORIES } from '../../src/types.js';
+import {
+  type AgentToolCallTelemetry,
+  type Severity,
+  type Category,
+  type Confidence,
+  type FindingSource,
+  CATEGORIES,
+} from '../../src/types.js';
 import { costFromUsage, MODEL_PRICING } from '../../src/util/pricing.js';
 import {
   inferProviderFromModel,
@@ -69,6 +80,7 @@ function computeCostUsd(cost: AdapterState['costAccum'], model: string): number 
 
 interface AdapterState {
   caseFiles: Map<string, string>;
+  beforeFiles: Map<string, string>;
   caseDiff: string;
   filesApi: Array<{ filename: string; changes: number; patch: string | null | undefined }>;
   createReviewCalls: Array<{ args: Record<string, unknown> }>;
@@ -91,6 +103,7 @@ interface AdapterState {
 // comment 3294915014.
 const state: AdapterState = {
   caseFiles: new Map(),
+  beforeFiles: new Map(),
   caseDiff: '',
   filesApi: [],
   createReviewCalls: [],
@@ -210,9 +223,25 @@ vi.mock('@octokit/rest', () => {
             ...args: unknown[]
           ) => Promise<unknown>,
         },
+        git: {
+          getTree: vi.fn(async (args: { tree_sha?: string } = {}) => {
+            const source = args.tree_sha === 'evalbase' ? state.beforeFiles : state.caseFiles;
+            return {
+              data: {
+                truncated: false,
+                tree: Array.from(source.entries()).map(([path, content]) => ({
+                  path,
+                  type: 'blob',
+                  sha: createHash('sha256').update(content).digest('hex'),
+                })),
+              },
+            };
+          }) as unknown as (...args: unknown[]) => Promise<unknown>,
+        },
         repos: {
-          getContent: vi.fn(async (args: { path: string }) => {
-            const content = state.caseFiles.get(args.path);
+          getContent: vi.fn(async (args: { path: string; ref?: string }) => {
+            const source = args.ref === 'evalbase' ? state.beforeFiles : state.caseFiles;
+            const content = source.get(args.path);
             if (content == null) {
               const err = Object.assign(new Error('Not Found'), { status: 404 });
               throw err;
@@ -262,6 +291,7 @@ export interface EvalRunInput {
 export interface EvalRunOutput {
   findings: RunRecord['findings'];
   cost: RunRecord['cost'];
+  tool_calls?: AgentToolCallTelemetry;
 }
 
 export async function evalRun(input: EvalRunInput): Promise<EvalRunOutput> {
@@ -285,6 +315,7 @@ export async function evalRun(input: EvalRunInput): Promise<EvalRunOutput> {
     );
   }
   runActive = true;
+  let workspaceDir: string | undefined;
   try {
     // Resolve the provider once so we know which side of the apiKey slot to
     // populate and which provider id to stamp on the FakeProvider. Same
@@ -296,6 +327,7 @@ export async function evalRun(input: EvalRunInput): Promise<EvalRunOutput> {
 
     // Reset shared state for this run.
     state.caseFiles = new Map(input.case.files.map((f) => [f.path, f.content]));
+    state.beforeFiles = new Map(input.case.beforeFiles.map((f) => [f.path, f.content]));
     const { diff, filesApi } = synthesizeDiff(input.case);
     state.caseDiff = diff;
     state.filesApi = filesApi;
@@ -327,6 +359,13 @@ export async function evalRun(input: EvalRunInput): Promise<EvalRunOutput> {
     sandboxedConfig.experimental.worker_delegation.enabled = false;
     state.caseFiles.set('.vor.yml', serializeConfigAsYaml(sandboxedConfig));
 
+    workspaceDir = mkdtempSync(join(tmpdir(), 'vor-eval-adapter-'));
+    for (const [relPath, content] of state.caseFiles) {
+      const dest = join(workspaceDir, relPath);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content, 'utf-8');
+    }
+
     const wallStart = Date.now();
     // Do NOT swallow runOrchestrator exceptions. Converting them into a
     // synthetic `ended_reason: 'error: ...'` and continuing would let the
@@ -348,7 +387,7 @@ export async function evalRun(input: EvalRunInput): Promise<EvalRunOutput> {
       github_token: 'gh-test',
       config_path: '.vor.yml',
       dry_run: false,
-      workspace_dir: '/tmp/eval',
+      workspace_dir: workspaceDir,
       // Inject the scripted FakeProvider. The orchestrator forwards this to
       // runAgent which uses it instead of `createProvider`. Real vendor SDKs
       // are never instantiated in eval runs.
@@ -357,35 +396,45 @@ export async function evalRun(input: EvalRunInput): Promise<EvalRunOutput> {
     const endedReason = out.ended;
     const wall_ms = Math.max(1, Date.now() - wallStart);
 
-    // Flatten comments across ALL createReview calls. Production posts exactly
-    // one review per run, but a future refactor that splits posting (e.g. AI
-    // vs scanner findings into separate reviews) would silently drop everything
-    // past the first call if we only read `createReviewCalls[0]`, causing
-    // artificially low TPs without any signal. See PR #10 comment 3295052517.
-    const allComments = state.createReviewCalls.flatMap(
-      (call) => (call.args as { comments?: Array<Record<string, unknown>> }).comments ?? [],
-    );
-    const findings: RunRecord['findings'] = allComments.map(reconstructFinding);
+    // Consume `out.kept_comments` directly so structured provenance (`source`),
+    // `remediation`, and `suggestion` survive untouched into scoring without
+    // lossy markdown round-tripping.
+    const findings: RunRecord['findings'] = [...out.kept_comments];
 
     return {
       findings,
       cost: {
         provider: providerId,
-        input_tokens: state.costAccum.input_tokens,
-        output_tokens: state.costAccum.output_tokens,
-        cache_read_input_tokens: state.costAccum.cache_read_input_tokens,
-        cache_creation_input_tokens: state.costAccum.cache_creation_input_tokens,
-        ...(state.costAccum.cache_creation_1h_input_tokens > 0
-          ? { cache_creation_1h_input_tokens: state.costAccum.cache_creation_1h_input_tokens }
+        input_tokens: out.telemetry?.usage.input_tokens ?? state.costAccum.input_tokens,
+        output_tokens: out.telemetry?.usage.output_tokens ?? state.costAccum.output_tokens,
+        cache_read_input_tokens:
+          out.telemetry?.usage.cache_read_tokens ?? state.costAccum.cache_read_input_tokens,
+        cache_creation_input_tokens:
+          out.telemetry?.usage.cache_creation_tokens ?? state.costAccum.cache_creation_input_tokens,
+        ...((out.telemetry?.usage.cache_creation_1h_tokens ??
+          state.costAccum.cache_creation_1h_input_tokens) > 0
+          ? {
+              cache_creation_1h_input_tokens:
+                out.telemetry?.usage.cache_creation_1h_tokens ??
+                state.costAccum.cache_creation_1h_input_tokens,
+            }
           : {}),
         turns: state.costAccum.turns,
         cost_usd: computeCostUsd(state.costAccum, input.config.model),
         wall_ms,
         ended_reason: endedReason,
       },
+      ...(out.telemetry?.tool_calls !== undefined ? { tool_calls: out.telemetry.tool_calls } : {}),
     };
   } finally {
     runActive = false;
+    if (workspaceDir) {
+      try {
+        rmSync(workspaceDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort temp workspace cleanup; OS tmpdir reclaims orphans.
+      }
+    }
   }
 }
 
@@ -415,6 +464,9 @@ export function reconstructFinding(c: Record<string, unknown>): RunRecord['findi
     category: parsed.category,
     title: parsed.title,
     why_it_matters: parsed.why_it_matters,
+    ...(parsed.suggestion !== undefined ? { suggestion: parsed.suggestion } : {}),
+    ...(parsed.remediation !== undefined ? { remediation: parsed.remediation } : {}),
+    ...(parsed.source !== undefined ? { source: parsed.source } : {}),
     confidence: parsed.confidence,
   } satisfies RunRecord['findings'][number];
 }
@@ -448,6 +500,9 @@ function parseRenderedComment(body: string): {
   confidence: Confidence;
   title: string;
   why_it_matters: string;
+  suggestion?: string;
+  remediation?: string;
+  source?: FindingSource;
 } {
   const headingMatch = body.match(/^\*\*\[([^\]]+)\]\*\*\s*(.*)$/m);
   let severity: Severity = 'minor';
@@ -477,21 +532,77 @@ function parseRenderedComment(body: string): {
       else if (/medium\s+confidence/i.test(seg)) confidence = 'medium';
     }
   }
-  // Body after the heading line. The first non-empty paragraph is why_it_matters.
+  // Body after the heading line. Extract optional provenance, suggestion, and
+  // remediation trailers, then recover why_it_matters from the leading prose.
   let why_it_matters = '';
+  let suggestion: string | undefined;
+  let remediation: string | undefined;
+  let source: FindingSource | undefined;
   if (headingMatch) {
-    const afterHeading = body.slice(headingMatch.index! + headingMatch[0].length);
-    // Strip optional ```suggestion / provenance trailer for the "why" capture.
-    const stripped = afterHeading
-      .replace(/\n\n```suggestion[\s\S]*?```/g, '')
-      .replace(/\n\n_via [^_]+_\s*$/g, '');
-    const paragraphs = stripped
+    let afterHeading = body.slice(headingMatch.index! + headingMatch[0].length);
+    const provMatch = afterHeading.match(/\n\n_via ([^\n]+)_\s*$/);
+    if (provMatch) {
+      source = parseProvenanceTag(provMatch[1]!);
+      afterHeading = afterHeading.slice(0, provMatch.index);
+    }
+    const suggMatch = afterHeading.match(/\n\n```suggestion\n([\s\S]*?)\n?```/);
+    if (suggMatch) {
+      suggestion = suggMatch[1]!;
+      afterHeading = afterHeading.replace(/\n\n```suggestion\n[\s\S]*?```/, '');
+    }
+    const remMatch = afterHeading.match(/\n\n\*\*Suggested refactor:\*\*\s*([\s\S]+)$/);
+    if (remMatch) {
+      remediation = remMatch[1]!.trim();
+      afterHeading = afterHeading.slice(0, remMatch.index);
+    }
+    const paragraphs = afterHeading
       .split(/\n{2,}/)
       .map((p) => p.trim())
       .filter(Boolean);
     why_it_matters = paragraphs[0] ?? '';
   }
-  return { severity, category, confidence, title, why_it_matters };
+  return {
+    severity,
+    category,
+    confidence,
+    title,
+    why_it_matters,
+    ...(suggestion !== undefined ? { suggestion } : {}),
+    ...(remediation !== undefined ? { remediation } : {}),
+    ...(source !== undefined ? { source } : {}),
+  };
+}
+
+function parseProvenanceTag(tag: string): FindingSource | undefined {
+  const trimmed = tag.trim();
+  if (trimmed === 'architecture scan') {
+    return { kind: 'scanner', scanner: 'architecture' };
+  }
+  if (trimmed.startsWith('architecture scan · ')) {
+    const rule_id = trimmed.slice('architecture scan · '.length).trim();
+    return { kind: 'scanner', scanner: 'architecture', ...(rule_id ? { rule_id } : {}) };
+  }
+  if (trimmed === 'OSV' || trimmed.startsWith('OSV · ')) {
+    const id = trimmed.startsWith('OSV · ') ? trimmed.slice('OSV · '.length).trim() : '';
+    if (id.startsWith('CVE-')) return { kind: 'scanner', scanner: 'dependency-cve', cve_id: id };
+    if (id.startsWith('GHSA-')) return { kind: 'scanner', scanner: 'dependency-cve', ghsa_id: id };
+    return {
+      kind: 'scanner',
+      scanner: 'dependency-cve',
+      ...(id ? { rule_id: `osv:${id}` } : {}),
+    };
+  }
+  if (trimmed === 'secrets scan') return { kind: 'scanner', scanner: 'secrets' };
+  if (trimmed === 'SAST') return { kind: 'scanner', scanner: 'sast' };
+  if (trimmed === 'container scan') return { kind: 'scanner', scanner: 'container-cve' };
+  if (trimmed === 'coverage scan') return { kind: 'scanner', scanner: 'coverage-delta' };
+  if (trimmed === 'debris scan') return { kind: 'scanner', scanner: 'debris' };
+  if (trimmed === 'migration safety scan') return { kind: 'scanner', scanner: 'migration-safety' };
+  if (trimmed === 'dependency hygiene scan') {
+    return { kind: 'scanner', scanner: 'dependency-hygiene' };
+  }
+  if (trimmed === 'image OCR scan') return { kind: 'scanner', scanner: 'image-ocr' };
+  return undefined;
 }
 
 // exported for tests

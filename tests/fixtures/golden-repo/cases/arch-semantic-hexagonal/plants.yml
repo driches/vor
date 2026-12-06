@@ -1,0 +1,16 @@
+plants:
+  - type: arch-semantic-violation
+    file: src/adapters/in/order-controller.ts
+    anchor: "// PLANT_ANCHOR: controller-business-logic"
+    bug_type: arch:business-logic-in-controller
+    snippet: "const discountedCents = req.tier === 'vip' && req.totalCents > 5000 ? Math.round(req.totalCents * 0.85) : req.totalCents;\n  if (discountedCents > req.creditLimitCents) {\n    throw new Error('Credit limit exceeded');\n  }"
+  - type: arch-semantic-violation
+    file: src/ports/out/order-repository.ts
+    anchor: "// PLANT_ANCHOR: orm-entity-in-port"
+    bug_type: arch:orm-entity-in-port
+    snippet: "save(entity: OrderOrmEntity): Promise<OrderOrmEntity>;"
+  - type: arch-semantic-violation
+    file: src/application/ship-order.ts
+    anchor: "// PLANT_ANCHOR: anemic-aggregate-mutation"
+    bug_type: arch:anemic-aggregate-mutation
+    snippet: "order.status = 'SHIPPED';\n  order.shippedAt = new Date();"

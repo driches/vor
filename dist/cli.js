@@ -104054,11 +104054,14 @@ function makeListChangedFilesTool(deps) {
 // src/agent/run-context.ts
 var MAX_REFERENCE_READ_BYTES = 32768;
 function createRunContext() {
-  return { readRanges: /* @__PURE__ */ new Map(), referenceBytesRead: 0 };
+  return { readRanges: /* @__PURE__ */ new Map(), referenceBytesRead: 0, referenceDocIdsRead: /* @__PURE__ */ new Set() };
 }
-function recordReferenceRead(ctx, bytes) {
+function recordReferenceRead(ctx, bytes, docId) {
   if (bytes > 0) {
     ctx.referenceBytesRead += bytes;
+  }
+  if (docId) {
+    ctx.referenceDocIdsRead.add(docId);
   }
 }
 function recordHeadRead(ctx, path28, startLine, endLine) {
@@ -105469,6 +105472,9 @@ function makeReadReferenceDocTool(deps) {
           );
         }
         const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
+        if (doc.placement !== "inline") {
+          recordReferenceRead(deps.runContext, 0, args.id);
+        }
         return jsonResult({
           query: args.query,
           id: args.id,
@@ -105518,11 +105524,16 @@ function makeReadReferenceDocTool(deps) {
         if (!res.ok) {
           return textResult(`${res.error} Available IDs: ${res.available_ids.join(", ")}`, true);
         }
-        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, "utf-8"));
+        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, "utf-8"), args.id);
         return jsonResult(res);
       }
       if (args.query) {
         const matches = searchReferenceCorpus(corpus, args.query);
+        for (const hit of matches) {
+          if (hit.placement !== "inline") {
+            recordReferenceRead(deps.runContext, 0, hit.id);
+          }
+        }
         return jsonResult({
           query: args.query,
           match_count: matches.length,
@@ -106484,6 +106495,8 @@ async function runAgent(input2) {
   let turns = 0;
   let ended = "error";
   let lastError;
+  let toolCallTotal = 0;
+  const toolCallsByName = {};
   let preflightBudgetExceeded = false;
   let wrapUpRequested = false;
   if (worker !== void 0 && anthropicClient !== void 0) {
@@ -106586,6 +106599,8 @@ async function runAgent(input2) {
         break;
       }
       for (const call of toolCalls) {
+        toolCallTotal += 1;
+        toolCallsByName[call.name] = (toolCallsByName[call.name] ?? 0) + 1;
         const tool2 = tools.find((t2) => t2.name === call.name);
         let result;
         let isError = false;
@@ -106670,7 +106685,12 @@ async function runAgent(input2) {
     inputTokens: totals.inputTokens,
     outputTokens: totals.outputTokens,
     costUsd,
-    perModelCost
+    perModelCost,
+    toolCalls: {
+      total: toolCallTotal,
+      by_tool: { ...toolCallsByName },
+      reference_doc_reads: [...input2.deps.runContext.referenceDocIdsRead].sort()
+    }
   };
 }
 function buildToolDefinitions(deps) {
@@ -117576,6 +117596,7 @@ ${base}` : base;
       `review.post_summary is false \u2014 ${unanchoredFindings.length} unanchored rename finding(s) have no inline anchor and will not be reported.`
     );
   }
+  const telemetry = buildOrchestratorTelemetry(result);
   if (input2.dry_run) {
     await logDryRunReview({
       event: rendered.event,
@@ -117589,7 +117610,8 @@ ${base}` : base;
       turns: result.turns,
       cost_usd: result.costUsd,
       dry_run: true,
-      kept_comments: filtered.kept
+      kept_comments: filtered.kept,
+      telemetry
     };
   }
   if (config2.review.sticky) {
@@ -117625,7 +117647,38 @@ ${base}` : base;
     turns: result.turns,
     cost_usd: result.costUsd,
     dry_run: false,
-    kept_comments: filtered.kept
+    kept_comments: filtered.kept,
+    telemetry
+  };
+}
+function buildOrchestratorTelemetry(result) {
+  const hasBreakdown = result.perModelCost.length > 0;
+  const input_tokens = hasBreakdown ? result.perModelCost.reduce((sum, m2) => sum + m2.inputTokens, 0) : result.inputTokens;
+  const output_tokens = hasBreakdown ? result.perModelCost.reduce((sum, m2) => sum + m2.outputTokens, 0) : result.outputTokens;
+  const cache_creation_tokens = result.perModelCost.reduce(
+    (sum, m2) => sum + m2.cacheCreationTokens,
+    0
+  );
+  const cache_creation_1h_tokens = result.perModelCost.reduce(
+    (sum, m2) => sum + m2.cacheCreation1hTokens,
+    0
+  );
+  const cache_read_tokens = result.perModelCost.reduce((sum, m2) => sum + m2.cacheReadTokens, 0);
+  const toolCalls = result.toolCalls ?? { total: 0, by_tool: {}, reference_doc_reads: [] };
+  return {
+    usage: {
+      input_tokens,
+      output_tokens,
+      cache_creation_tokens,
+      cache_creation_1h_tokens,
+      cache_read_tokens,
+      cost_usd: result.costUsd
+    },
+    tool_calls: {
+      total: toolCalls.total,
+      by_tool: { ...toolCalls.by_tool },
+      reference_doc_reads: [...toolCalls.reference_doc_reads]
+    }
   };
 }
 async function loadConfig(input2, fileReader, headSha) {

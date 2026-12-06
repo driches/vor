@@ -1,0 +1,18 @@
+plants:
+  - type: arch-layer-import
+    file: src/domain/order.ts
+    anchor: "// PLANT_ANCHOR: arch-layer-import"
+    import_stmt: "import { SqlOrderRepo } from '../adapters/out/sql-order-repo.js';"
+    usage_line: "export const defaultRepo = new SqlOrderRepo();"
+    bug_type: arch:layer:domain-to-adapters_out
+  - type: arch-layer-import
+    file: src/domain/pricing.ts
+    anchor: "// PLANT_ANCHOR: arch-forbidden-orm"
+    import_stmt: "import { Column } from 'typeorm';"
+    bug_type: arch:forbidden-package:domain
+  - type: arch-layer-import
+    file: src/contexts/orders/domain/order-service.ts
+    anchor: "// PLANT_ANCHOR: arch-context-boundary"
+    import_stmt: "import { recordLedgerEntry } from '../../billing/internal/ledger.js';"
+    usage_line: "export function syncLedger(): void { recordLedgerEntry(); }"
+    bug_type: arch:context-boundary

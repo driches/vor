@@ -1,0 +1,13 @@
+security:
+  enabled: false
+references:
+  enabled: true
+  sources:
+    - id: adr-001-error-envelope
+      title: "ADR-001 Standard Error Envelope"
+      path: docs/adr-001-error-envelope.md
+      mode: inline
+    - id: api-idempotency
+      title: "API Idempotency Standard"
+      path: docs/api-idempotency.md
+      mode: inline

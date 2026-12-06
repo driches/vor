@@ -54,6 +54,12 @@ export function makeReadReferenceDocTool(deps: ToolDeps) {
           );
         }
         const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
+        // Skip inline docs so already-embedded system prompt references don't count
+        // against on-demand retrieval precision; track on-demand targeted searches
+        // (even 0-hit queries) and global-search hits uniformly. addressing #4819362793 (review).
+        if (doc.placement !== 'inline') {
+          recordReferenceRead(deps.runContext, 0, args.id);
+        }
         return jsonResult({
           query: args.query,
           id: args.id,
@@ -109,12 +115,17 @@ export function makeReadReferenceDocTool(deps: ToolDeps) {
         if (!res.ok) {
           return textResult(`${res.error} Available IDs: ${res.available_ids.join(', ')}`, true);
         }
-        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, 'utf-8'));
+        recordReferenceRead(deps.runContext, Buffer.byteLength(res.content, 'utf-8'), args.id);
         return jsonResult(res);
       }
 
       if (args.query) {
         const matches = searchReferenceCorpus(corpus, args.query);
+        for (const hit of matches) {
+          if (hit.placement !== 'inline') {
+            recordReferenceRead(deps.runContext, 0, hit.id);
+          }
+        }
         return jsonResult({
           query: args.query,
           match_count: matches.length,

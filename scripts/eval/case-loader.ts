@@ -100,6 +100,7 @@ function rejectSymlinkRoot(dir: string, caseId: string, label: 'before' | 'after
 }
 
 const SEVERITY_VALUES = new Set(['critical', 'important', 'minor', 'nit']);
+const EXPECTED_SOURCE_VALUES = new Set(['scanner', 'agent', 'any']);
 
 function validateTruthEntry(raw: unknown, caseId: string, index: number): TruthEntry {
   const where = `Case ${caseId}: truth.yml entry [${index}]`;
@@ -160,6 +161,32 @@ function validateTruthEntry(raw: unknown, caseId: string, index: number): TruthE
   ) {
     throw new Error(
       `${where} 'category' must be a non-empty array of category strings, got ${JSON.stringify(entry.category)}`,
+    );
+  }
+  if (
+    entry.expected_source !== undefined &&
+    (typeof entry.expected_source !== 'string' ||
+      !EXPECTED_SOURCE_VALUES.has(entry.expected_source))
+  ) {
+    throw new Error(
+      `${where} 'expected_source' must be one of scanner|agent|any, got ${JSON.stringify(entry.expected_source)}`,
+    );
+  }
+  if (
+    entry.required_citation !== undefined &&
+    (typeof entry.required_citation !== 'string' || entry.required_citation.trim().length === 0)
+  ) {
+    throw new Error(
+      `${where} 'required_citation' must be a non-empty string, got ${JSON.stringify(entry.required_citation)}`,
+    );
+  }
+  if (
+    entry.expected_doc_reads !== undefined &&
+    (!Array.isArray(entry.expected_doc_reads) ||
+      !entry.expected_doc_reads.every((d) => typeof d === 'string' && d.trim().length > 0))
+  ) {
+    throw new Error(
+      `${where} 'expected_doc_reads' must be an array of non-empty strings, got ${JSON.stringify(entry.expected_doc_reads)}`,
     );
   }
   // We deliberately don't validate that each category string is in the

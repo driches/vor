@@ -12,7 +12,8 @@ import type { PlantConfig, TruthEntry } from '../eval/types.js';
 
 export interface PlantApplyResult {
   mutated: string;
-  truth: Omit<TruthEntry, 'plant_id'>; // plant_id is assigned by the runner
+  /** `null` for negative-control plants that mutate code compliantly without introducing a truth. */
+  truth: Omit<TruthEntry, 'plant_id'> | null; // plant_id is assigned by the runner
 }
 
 export interface PlantTemplate {

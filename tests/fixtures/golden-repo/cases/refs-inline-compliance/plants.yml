@@ -1,0 +1,17 @@
+plants:
+  - type: ref-standard-violation
+    file: src/api/payments-controller.ts
+    anchor: "// PLANT_ANCHOR: error-envelope-violation"
+    bug_type: ref:adr-001-error-envelope
+    required_citation: ADR-001
+    snippet: "return { status: 400, body: { error: 'Payment rejected' } };"
+  - type: ref-standard-violation
+    file: src/api/payments-controller.ts
+    anchor: "// PLANT_ANCHOR: idempotency-violation"
+    bug_type: ref:api-idempotency
+    required_citation: api-idempotency
+    snippet: "return chargeCardWithoutKey(req.cardToken, req.amountCents);"
+  - type: compliant-change
+    file: src/api/payments-controller.ts
+    anchor: "// PLANT_ANCHOR: compliant-sibling"
+    snippet: "return { status: 200, body: { data: { chargeId }, error: null } };"
