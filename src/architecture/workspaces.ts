@@ -69,6 +69,12 @@ function cleanRelSubpath(raw: string): string | undefined {
   return normalized;
 }
 
+function cleanHashImportTarget(raw: string): string | undefined {
+  const normalized = raw.replace(/\\/g, '/').trim();
+  if (!normalized || normalized.startsWith('/')) return undefined;
+  return normalized;
+}
+
 export function rebaseRepoRelativePath(baseDir: string, relTarget: string): string | undefined {
   const clean = relTarget.replace(/\\/g, '/').trim();
   if (!clean || clean.startsWith('/')) return undefined;
@@ -79,9 +85,14 @@ export function rebaseRepoRelativePath(baseDir: string, relTarget: string): stri
   return norm;
 }
 
-function collectExportConditionTargets(val: unknown, out: string[], seen: Set<string>): void {
+function collectExportConditionTargets(
+  val: unknown,
+  out: string[],
+  seen: Set<string>,
+  requirePrefix: '.' | '#',
+): void {
   if (typeof val === 'string') {
-    const clean = cleanRelSubpath(val);
+    const clean = requirePrefix === '#' ? cleanHashImportTarget(val) : cleanRelSubpath(val);
     if (clean && !seen.has(clean)) {
       seen.add(clean);
       out.push(clean);
@@ -90,7 +101,7 @@ function collectExportConditionTargets(val: unknown, out: string[], seen: Set<st
   }
   if (Array.isArray(val)) {
     for (const item of val) {
-      collectExportConditionTargets(item, out, seen);
+      collectExportConditionTargets(item, out, seen, requirePrefix);
     }
     return;
   }
@@ -100,12 +111,12 @@ function collectExportConditionTargets(val: unknown, out: string[], seen: Set<st
     for (const key of CONDITION_PRIORITY) {
       if (Object.hasOwn(rec, key)) {
         visited.add(key);
-        collectExportConditionTargets(rec[key], out, seen);
+        collectExportConditionTargets(rec[key], out, seen, requirePrefix);
       }
     }
     for (const [k, v] of Object.entries(rec)) {
       if (!visited.has(k)) {
-        collectExportConditionTargets(v, out, seen);
+        collectExportConditionTargets(v, out, seen, requirePrefix);
       }
     }
   }
@@ -128,7 +139,7 @@ function normalizeConditionTargetMap(
 
   if (!isSubpathKeys && requirePrefix === '.') {
     const targets: string[] = [];
-    collectExportConditionTargets(rec, targets, new Set<string>());
+    collectExportConditionTargets(rec, targets, new Set<string>(), requirePrefix);
     if (targets.length > 0) {
       result['.'] = targets;
     }
@@ -139,7 +150,7 @@ function normalizeConditionTargetMap(
     if (requirePrefix === '.' && key !== '.' && !key.startsWith('./')) continue;
     if (requirePrefix === '#' && !key.startsWith('#')) continue;
     const targets: string[] = [];
-    collectExportConditionTargets(val, targets, new Set<string>());
+    collectExportConditionTargets(val, targets, new Set<string>(), requirePrefix);
     if (targets.length > 0) {
       result[key] = targets;
     }
@@ -340,31 +351,37 @@ export function resolveNodeWorkspaceSpecifier(
   return expandedTargets[0];
 }
 
+export type HashImportResolution =
+  | { kind: 'file'; path: string }
+  | { kind: 'package'; specifier: string };
+
 export function resolvePackageHashImport(
   specifier: string,
   pkgImports: PackageSubpathImports,
   existsFile: (repoRelPath: string) => boolean,
   resolveCandidate: (basePath: string) => string,
-): string | undefined {
+): HashImportResolution | undefined {
   const targets = matchPackageSubpathPattern(specifier, pkgImports.imports);
   if (targets.length === 0) return undefined;
 
-  const joinedList: string[] = [];
+  let fallback: HashImportResolution | undefined;
   for (const target of targets) {
-    if (target.startsWith('./') || !target.startsWith('#')) {
+    if (target.startsWith('#')) continue;
+    if (target.startsWith('./') || target.startsWith('../')) {
       const joined = normalizePath(pkgImports.dir ? posix.join(pkgImports.dir, target) : target);
-      if (joined && joined !== '..' && !joined.startsWith('../')) {
-        joinedList.push(joined);
+      if (!joined || joined === '..' || joined.startsWith('../')) continue;
+      const resolved = resolveCandidate(joined);
+      if (existsFile(resolved)) {
+        return { kind: 'file', path: resolved };
       }
+      fallback ??= { kind: 'file', path: resolved };
+      continue;
     }
+    // Bare target (e.g. `#db -> pg` or `@acme/infra`): route through package/workspace resolution.
+    return { kind: 'package', specifier: target };
   }
 
-  for (const joined of joinedList) {
-    const resolved = resolveCandidate(joined);
-    if (existsFile(resolved)) return resolved;
-  }
-
-  return joinedList[0];
+  return fallback;
 }
 
 export function parsePubspecInfo(raw: string, pubspecDir = ''): PubspecInfo {
@@ -419,6 +436,7 @@ export function parsePubspecInfo(raw: string, pubspecDir = ''): PubspecInfo {
     };
   } catch {
     return {
+      // Malformed YAML pubspec falls back cleanly to regex-based name lookup.
       ...(fallbackNameMatch?.[1] ? { name: fallbackNameMatch[1].trim() } : {}),
       workspaceDirs: [],
       pathDeps: [],
@@ -507,7 +525,13 @@ export function parsePyprojectRoots(raw: string, manifestDir = ''): string[] {
       for (const pkgPath of parseTomlStringList(rawVal)) {
         const clean = pkgPath.replace(/\\/g, '/').replace(/\/+$/, '');
         const slash = clean.lastIndexOf('/');
-        pushRoot(slash === -1 ? '.' : clean.slice(0, slash));
+        // A bare package name like "mypackage" at repo root already resolves via root '';
+        // only push '.' for nested subproject manifests (e.g. services/billing/pyproject.toml).
+        if (slash !== -1) {
+          pushRoot(clean.slice(0, slash));
+        } else if (manifestDir) {
+          pushRoot('.');
+        }
       }
     } else if (section === 'tool.poetry' && key === 'packages') {
       for (const m of rawVal.matchAll(/\bfrom\s*=\s*(['"])([^'"]+)\1/g)) {

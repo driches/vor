@@ -3293,7 +3293,7 @@ export function parseCargoManifest(raw: string, manifestDir = ''): CargoManifest
   let section: 'none' | 'package' | 'target' | 'workspace' | 'deps' | 'dep_table' | 'other' =
     'none';
   let currentTarget: { kind: TomlTargetKind; path?: string; name?: string } | null = null;
-  let currentDep: { alias: string; path?: string; pkg?: string } | null = null;
+  let currentDep: { alias: string; path?: string } | null = null;
   const normManifestDir = manifestDir ? normalizePath(manifestDir) : '';
   const workspaceMembers: string[] = [];
   const workspaceExclude: string[] = [];
@@ -3470,9 +3470,6 @@ export function parseCargoManifest(raw: string, manifestDir = ''): CargoManifest
       if (key === 'path') {
         const s = parseTomlStringValue(rawVal);
         if (s !== undefined) currentDep.path = s;
-      } else if (key === 'package') {
-        const s = parseTomlStringValue(rawVal);
-        if (s !== undefined) currentDep.pkg = s;
       }
     }
   }
@@ -3577,6 +3574,7 @@ function discoverDirsMatchingPatterns(
     try {
       entries = readdirSync(absDir, { withFileTypes: true });
     } catch {
+      // Unreadable/permission-restricted workspace subtree; skip without aborting scan.
       return;
     }
     for (const entry of entries) {
@@ -3630,6 +3628,8 @@ function resolvePackageImportsForFile(
   for (const dir of listAncestorDirs(sourceFilePath)) {
     if (ctx.packageImportsByDir?.has(dir)) {
       const entry = ctx.packageImportsByDir.get(dir);
+      // `null` means no package.json exists at PR HEAD in `dir`; any object
+      // (even with empty `imports: {}`) marks the nearest package boundary and stops upward lookup.
       if (entry === null) continue;
       if (entry) return entry;
     }
@@ -3651,11 +3651,9 @@ function resolvePackageImportsForFile(
       continue;
     }
     const parsed = parsePackageJsonInfo(raw);
-    const val: PackageSubpathImports | null = parsed?.imports
-      ? { dir, imports: parsed.imports }
-      : null;
+    const val: PackageSubpathImports = { dir, imports: parsed?.imports ?? {} };
     diskCache.set(dir, val);
-    if (val) return val;
+    return val;
   }
   return undefined;
 }
@@ -3702,6 +3700,8 @@ function resolveDartPubspecForFile(
   return undefined;
 }
 
+const PYTHON_MONOREPO_CONTAINERS = new Set(['services', 'apps', 'packages', 'libs']);
+
 function collectPythonRootsFromKnownFiles(files: ReadonlySet<string>): string[] {
   const roots = new Set<string>();
   for (const rawFile of files) {
@@ -3718,6 +3718,18 @@ function collectPythonRootsFromKnownFiles(files: ReadonlySet<string>): string[] 
     }
     if (segs[0] === 'backend' && segs.length >= 2 && !files.has('backend/__init__.py')) {
       roots.add('backend');
+    }
+    if (
+      segs[0] &&
+      PYTHON_MONOREPO_CONTAINERS.has(segs[0]) &&
+      segs.length >= 4 &&
+      segs.at(-1) === '__init__.py' &&
+      segs[2] !== 'src'
+    ) {
+      const serviceRoot = `${segs[0]}/${segs[1]}`;
+      if (!files.has(`${serviceRoot}/__init__.py`)) {
+        roots.add(serviceRoot);
+      }
     }
   }
   return [...roots].sort();
@@ -4921,7 +4933,19 @@ export function resolveImport(
             (p) => existsRepoFile(p, ctx),
             (b) => resolveTsJsCandidate(b, ctx),
           );
-          if (hit) return { ...base, resolvedPath: hit };
+          if (hit?.kind === 'file') return { ...base, resolvedPath: hit.path };
+          if (hit?.kind === 'package') {
+            if (ctx.nodeWorkspacePackages && ctx.nodeWorkspacePackages.size > 0) {
+              const wsHit = resolveNodeWorkspaceSpecifier(
+                hit.specifier,
+                ctx.nodeWorkspacePackages,
+                (p) => existsRepoFile(p, ctx),
+                (b) => resolveTsJsCandidate(b, ctx),
+              );
+              if (wsHit) return { ...base, resolvedPath: wsHit };
+            }
+            return { ...base, packageName: extractNpmPackageName(hit.specifier) };
+          }
         }
       }
       const tsconfig = resolveTsConfigForFile(normSource, ctx);
@@ -5111,10 +5135,27 @@ export function resolveImport(
           (d) => d.crateName === normalizedCrate,
         );
         if (pathDep) {
-          const depDir = pathDep.depDir ? `${pathDep.depDir}/src` : 'src';
-          const depRoot = pathDep.depDir ? `${pathDep.depDir}/src/lib.rs` : 'src/lib.rs';
-          const wsEntry = ctx.cargoWorkspaceCrates?.get(normalizedCrate);
-          const target: RustCrateTarget = wsEntry ?? { dir: depDir, rootFile: depRoot };
+          let depManifest = ctx.cargoManifestsByDir?.get(pathDep.depDir) ?? undefined;
+          if (depManifest === undefined && ctx.workspaceDir) {
+            const depRaw = readOptionalFile(
+              ctx.workspaceDir,
+              pathDep.depDir ? `${pathDep.depDir}/Cargo.toml` : 'Cargo.toml',
+            );
+            if (depRaw !== null) {
+              depManifest = parseCargoManifest(depRaw, pathDep.depDir);
+            }
+          }
+          const depLib = depManifest
+            ? resolveRustLibTargetFromManifest(depManifest, pathDep.depDir, (p) =>
+                existsRepoFile(p, ctx),
+              )
+            : undefined;
+          const target: RustCrateTarget = depLib
+            ? { dir: depLib.dir, rootFile: depLib.rootFile }
+            : {
+                dir: pathDep.depDir ? `${pathDep.depDir}/src` : 'src',
+                rootFile: pathDep.depDir ? `${pathDep.depDir}/src/lib.rs` : 'src/lib.rs',
+              };
           const rest = segments.slice(1).join('/');
           const joined = normalizePath(
             rest ? (target.dir ? `${target.dir}/${rest}` : rest) : target.dir,

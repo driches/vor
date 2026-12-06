@@ -75737,6 +75737,11 @@ function cleanRelSubpath(raw) {
   }
   return normalized;
 }
+function cleanHashImportTarget(raw) {
+  const normalized = raw.replace(/\\/g, "/").trim();
+  if (!normalized || normalized.startsWith("/")) return void 0;
+  return normalized;
+}
 function rebaseRepoRelativePath(baseDir, relTarget) {
   const clean = relTarget.replace(/\\/g, "/").trim();
   if (!clean || clean.startsWith("/")) return void 0;
@@ -75746,9 +75751,9 @@ function rebaseRepoRelativePath(baseDir, relTarget) {
   if (norm === ".." || norm.startsWith("../")) return void 0;
   return norm;
 }
-function collectExportConditionTargets(val, out, seen) {
+function collectExportConditionTargets(val, out, seen, requirePrefix) {
   if (typeof val === "string") {
-    const clean = cleanRelSubpath(val);
+    const clean = requirePrefix === "#" ? cleanHashImportTarget(val) : cleanRelSubpath(val);
     if (clean && !seen.has(clean)) {
       seen.add(clean);
       out.push(clean);
@@ -75757,7 +75762,7 @@ function collectExportConditionTargets(val, out, seen) {
   }
   if (Array.isArray(val)) {
     for (const item of val) {
-      collectExportConditionTargets(item, out, seen);
+      collectExportConditionTargets(item, out, seen, requirePrefix);
     }
     return;
   }
@@ -75767,12 +75772,12 @@ function collectExportConditionTargets(val, out, seen) {
     for (const key of CONDITION_PRIORITY) {
       if (Object.hasOwn(rec, key)) {
         visited.add(key);
-        collectExportConditionTargets(rec[key], out, seen);
+        collectExportConditionTargets(rec[key], out, seen, requirePrefix);
       }
     }
     for (const [k2, v2] of Object.entries(rec)) {
       if (!visited.has(k2)) {
-        collectExportConditionTargets(v2, out, seen);
+        collectExportConditionTargets(v2, out, seen, requirePrefix);
       }
     }
   }
@@ -75788,7 +75793,7 @@ function normalizeConditionTargetMap(rawMap, requirePrefix) {
   const result = {};
   if (!isSubpathKeys && requirePrefix === ".") {
     const targets = [];
-    collectExportConditionTargets(rec, targets, /* @__PURE__ */ new Set());
+    collectExportConditionTargets(rec, targets, /* @__PURE__ */ new Set(), requirePrefix);
     if (targets.length > 0) {
       result["."] = targets;
     }
@@ -75798,7 +75803,7 @@ function normalizeConditionTargetMap(rawMap, requirePrefix) {
     if (requirePrefix === "." && key !== "." && !key.startsWith("./")) continue;
     if (requirePrefix === "#" && !key.startsWith("#")) continue;
     const targets = [];
-    collectExportConditionTargets(val, targets, /* @__PURE__ */ new Set());
+    collectExportConditionTargets(val, targets, /* @__PURE__ */ new Set(), requirePrefix);
     if (targets.length > 0) {
       result[key] = targets;
     }
@@ -75957,20 +75962,22 @@ function resolveNodeWorkspaceSpecifier(specifier, packages, existsFile, resolveC
 function resolvePackageHashImport(specifier, pkgImports, existsFile, resolveCandidate) {
   const targets = matchPackageSubpathPattern(specifier, pkgImports.imports);
   if (targets.length === 0) return void 0;
-  const joinedList = [];
+  let fallback;
   for (const target of targets) {
-    if (target.startsWith("./") || !target.startsWith("#")) {
+    if (target.startsWith("#")) continue;
+    if (target.startsWith("./") || target.startsWith("../")) {
       const joined = normalizePath(pkgImports.dir ? import_node_path.posix.join(pkgImports.dir, target) : target);
-      if (joined && joined !== ".." && !joined.startsWith("../")) {
-        joinedList.push(joined);
+      if (!joined || joined === ".." || joined.startsWith("../")) continue;
+      const resolved = resolveCandidate(joined);
+      if (existsFile(resolved)) {
+        return { kind: "file", path: resolved };
       }
+      fallback ??= { kind: "file", path: resolved };
+      continue;
     }
+    return { kind: "package", specifier: target };
   }
-  for (const joined of joinedList) {
-    const resolved = resolveCandidate(joined);
-    if (existsFile(resolved)) return resolved;
-  }
-  return joinedList[0];
+  return fallback;
 }
 function parsePubspecInfo(raw, pubspecDir = "") {
   const fallbackNameMatch = raw.match(/^[ \t]*name:[ \t]*['"]?([A-Za-z0-9_-]+)['"]?/m);
@@ -76018,6 +76025,7 @@ function parsePubspecInfo(raw, pubspecDir = "") {
     };
   } catch {
     return {
+      // Malformed YAML pubspec falls back cleanly to regex-based name lookup.
       ...fallbackNameMatch?.[1] ? { name: fallbackNameMatch[1].trim() } : {},
       workspaceDirs: [],
       pathDeps: []
@@ -76089,7 +76097,11 @@ function parsePyprojectRoots(raw, manifestDir = "") {
       for (const pkgPath of parseTomlStringList(rawVal)) {
         const clean = pkgPath.replace(/\\/g, "/").replace(/\/+$/, "");
         const slash = clean.lastIndexOf("/");
-        pushRoot(slash === -1 ? "." : clean.slice(0, slash));
+        if (slash !== -1) {
+          pushRoot(clean.slice(0, slash));
+        } else if (manifestDir) {
+          pushRoot(".");
+        }
       }
     } else if (section === "tool.poetry" && key === "packages") {
       for (const m2 of rawVal.matchAll(/\bfrom\s*=\s*(['"])([^'"]+)\1/g)) {
@@ -78704,9 +78716,6 @@ function parseCargoManifest(raw, manifestDir = "") {
       if (key === "path") {
         const s2 = parseTomlStringValue(rawVal);
         if (s2 !== void 0) currentDep.path = s2;
-      } else if (key === "package") {
-        const s2 = parseTomlStringValue(rawVal);
-        if (s2 !== void 0) currentDep.pkg = s2;
       }
     }
   }
@@ -78840,9 +78849,9 @@ function resolvePackageImportsForFile(sourceFilePath, ctx) {
       continue;
     }
     const parsed = parsePackageJsonInfo(raw);
-    const val = parsed?.imports ? { dir, imports: parsed.imports } : null;
+    const val = { dir, imports: parsed?.imports ?? {} };
     diskCache.set(dir, val);
-    if (val) return val;
+    return val;
   }
   return void 0;
 }
@@ -78878,6 +78887,7 @@ function resolveDartPubspecForFile(sourceFilePath, ctx) {
   }
   return void 0;
 }
+var PYTHON_MONOREPO_CONTAINERS = /* @__PURE__ */ new Set(["services", "apps", "packages", "libs"]);
 function collectPythonRootsFromKnownFiles(files) {
   const roots = /* @__PURE__ */ new Set();
   for (const rawFile of files) {
@@ -78894,6 +78904,12 @@ function collectPythonRootsFromKnownFiles(files) {
     }
     if (segs[0] === "backend" && segs.length >= 2 && !files.has("backend/__init__.py")) {
       roots.add("backend");
+    }
+    if (segs[0] && PYTHON_MONOREPO_CONTAINERS.has(segs[0]) && segs.length >= 4 && segs.at(-1) === "__init__.py" && segs[2] !== "src") {
+      const serviceRoot = `${segs[0]}/${segs[1]}`;
+      if (!files.has(`${serviceRoot}/__init__.py`)) {
+        roots.add(serviceRoot);
+      }
     }
   }
   return [...roots].sort();
@@ -79843,7 +79859,19 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
             (p2) => existsRepoFile(p2, ctx),
             (b2) => resolveTsJsCandidate(b2, ctx)
           );
-          if (hit) return { ...base, resolvedPath: hit };
+          if (hit?.kind === "file") return { ...base, resolvedPath: hit.path };
+          if (hit?.kind === "package") {
+            if (ctx.nodeWorkspacePackages && ctx.nodeWorkspacePackages.size > 0) {
+              const wsHit = resolveNodeWorkspaceSpecifier(
+                hit.specifier,
+                ctx.nodeWorkspacePackages,
+                (p2) => existsRepoFile(p2, ctx),
+                (b2) => resolveTsJsCandidate(b2, ctx)
+              );
+              if (wsHit) return { ...base, resolvedPath: wsHit };
+            }
+            return { ...base, packageName: extractNpmPackageName(hit.specifier) };
+          }
         }
       }
       const tsconfig = resolveTsConfigForFile(normSource, ctx);
@@ -80008,10 +80036,25 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
           (d2) => d2.crateName === normalizedCrate
         );
         if (pathDep) {
-          const depDir = pathDep.depDir ? `${pathDep.depDir}/src` : "src";
-          const depRoot = pathDep.depDir ? `${pathDep.depDir}/src/lib.rs` : "src/lib.rs";
-          const wsEntry = ctx.cargoWorkspaceCrates?.get(normalizedCrate);
-          const target = wsEntry ?? { dir: depDir, rootFile: depRoot };
+          let depManifest = ctx.cargoManifestsByDir?.get(pathDep.depDir) ?? void 0;
+          if (depManifest === void 0 && ctx.workspaceDir) {
+            const depRaw = readOptionalFile(
+              ctx.workspaceDir,
+              pathDep.depDir ? `${pathDep.depDir}/Cargo.toml` : "Cargo.toml"
+            );
+            if (depRaw !== null) {
+              depManifest = parseCargoManifest(depRaw, pathDep.depDir);
+            }
+          }
+          const depLib = depManifest ? resolveRustLibTargetFromManifest(
+            depManifest,
+            pathDep.depDir,
+            (p2) => existsRepoFile(p2, ctx)
+          ) : void 0;
+          const target = depLib ? { dir: depLib.dir, rootFile: depLib.rootFile } : {
+            dir: pathDep.depDir ? `${pathDep.depDir}/src` : "src",
+            rootFile: pathDep.depDir ? `${pathDep.depDir}/src/lib.rs` : "src/lib.rs"
+          };
           const rest = segments.slice(1).join("/");
           const joined = normalizePath(
             rest ? target.dir ? `${target.dir}/${rest}` : rest : target.dir
@@ -94815,7 +94858,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
       if (pkgRes.status === "found") {
         const parsed = parsePackageJsonInfo(pkgRes.content) ?? null;
         pkgJsonByDir.set(dir, parsed);
-        pkgImportsByDir.set(dir, parsed?.imports ? { dir, imports: parsed.imports } : null);
+        pkgImportsByDir.set(dir, { dir, imports: parsed?.imports ?? {} });
       } else if (pkgRes.status === "absent") {
         pkgJsonByDir.set(dir, null);
         pkgImportsByDir.set(dir, null);

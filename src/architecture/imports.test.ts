@@ -18,6 +18,7 @@ import {
   stripCLikeComments,
   stripPythonCommentsAndDocstrings,
 } from './imports.js';
+import { parsePyprojectRoots } from './workspaces.js';
 
 describe('detectArchLanguage', () => {
   it('maps extensions for all supported languages', () => {
@@ -1977,7 +1978,12 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
       mkdirSync(join(ws, 'packages/utils/src'), { recursive: true });
       writeFileSync(
         join(ws, 'package.json'),
-        JSON.stringify({ name: 'monorepo', private: true, workspaces: ['packages/*'] }),
+        JSON.stringify({
+          name: 'monorepo',
+          private: true,
+          workspaces: ['packages/*'],
+          imports: { '#root-only': './root-secret.ts' },
+        }),
       );
       writeFileSync(
         join(ws, 'pnpm-workspace.yaml'),
@@ -2003,6 +2009,7 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
           name: '@acme/domain',
           imports: {
             '#internal/*': './src/internal/*.ts',
+            '#db': 'pg',
           },
         }),
       );
@@ -2022,6 +2029,8 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
           "import { pg } from '@acme/infra/db/pg';",
           "import { now } from '#internal/clock';",
           "import express from 'express';",
+          "import client from '#db';",
+          "import secret from '#root-only';",
         ].join('\n'),
       );
       const resolved = resolveImports(imports, source, ctx);
@@ -2029,6 +2038,12 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
       expect(resolved[1]?.resolvedPath).toBe('packages/infra/src/db/pg.ts');
       expect(resolved[2]?.resolvedPath).toBe('packages/domain/src/internal/clock.ts');
       expect(resolved[3]?.packageName).toBe('express');
+      // `#db -> 'pg'` maps to external packageName 'pg' instead of bogus repo path 'packages/domain/pg'.
+      expect(resolved[4]?.resolvedPath).toBeUndefined();
+      expect(resolved[4]?.packageName).toBe('pg');
+      // Nested package.json boundary prevents inheriting `#root-only` from root package.json.
+      expect(resolved[5]?.resolvedPath).toBeUndefined();
+      expect(resolved[5]?.packageName).toBe('#root-only');
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
@@ -2155,9 +2170,17 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
         join(ws, 'Cargo.toml'),
         ['[workspace]', 'members = [', '  "crates/*",', ']'].join('\n'),
       );
+      mkdirSync(join(ws, 'crates/domain/custom'), { recursive: true });
       writeFileSync(
         join(ws, 'crates/domain/Cargo.toml'),
-        ['[package]', 'name = "my-domain"', '[dependencies]', 'serde = "1.0"'].join('\n'),
+        [
+          '[package]',
+          'name = "my-domain"',
+          '[lib]',
+          'path = "custom/lib.rs"',
+          '[dependencies]',
+          'serde = "1.0"',
+        ].join('\n'),
       );
       writeFileSync(
         join(ws, 'crates/infra/Cargo.toml'),
@@ -2168,8 +2191,8 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
           'domain_pkg = { package = "my-domain", path = "../domain" }',
         ].join('\n'),
       );
-      writeFileSync(join(ws, 'crates/domain/src/lib.rs'), 'pub mod order;\n');
-      writeFileSync(join(ws, 'crates/domain/src/order.rs'), 'pub struct Order;\n');
+      writeFileSync(join(ws, 'crates/domain/custom/lib.rs'), 'pub mod order;\n');
+      writeFileSync(join(ws, 'crates/domain/custom/order.rs'), 'pub struct Order;\n');
       writeFileSync(join(ws, 'crates/infra/src/lib.rs'), 'pub mod pg;\n');
       writeFileSync(join(ws, 'crates/infra/src/pg.rs'), 'pub struct PgRepo;\n');
       writeFileSync(join(ws, 'crates/app/Cargo.toml'), '[package]\nname = "my-app"\n');
@@ -2192,7 +2215,7 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
         'crates/infra/src/lib.rs',
         ctx,
       );
-      expect(infraRes[0]?.resolvedPath).toBe('crates/domain/src/order.rs');
+      expect(infraRes[0]?.resolvedPath).toBe('crates/domain/custom/order.rs');
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
@@ -2267,6 +2290,24 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
         'backend/shared/__init__.py',
       );
       expect(resolved.find((r) => r.specifier === 'requests')?.packageName).toBe('requests');
+
+      // Hatch single-segment `packages = ["mypkg"]` must not register repo root `.` as a source root,
+      // while nested manifests preserve their relative package directory.
+      expect(
+        parsePyprojectRoots('[tool.hatch.build.targets.wheel]\npackages = ["mypkg"]', ''),
+      ).toEqual([]);
+      expect(
+        parsePyprojectRoots(
+          '[tool.hatch.build.targets.wheel]\npackages = ["mypkg"]',
+          'services/app',
+        ),
+      ).toEqual(['services/app']);
+
+      // Monorepo container heuristic discovers nested Python package containers (e.g. services/<pkg>).
+      const monorepoCtx = loadWorkspaceResolveContext(ws, {
+        knownFiles: new Set(['services/orders/orders_core/__init__.py']),
+      });
+      expect(monorepoCtx.pythonRoots).toContain('services/orders');
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }

@@ -598,7 +598,8 @@ async function hydrateResolveContext(
       if (pkgRes.status === 'found') {
         const parsed = parsePackageJsonInfo(pkgRes.content) ?? null;
         pkgJsonByDir.set(dir, parsed);
-        pkgImportsByDir.set(dir, parsed?.imports ? { dir, imports: parsed.imports } : null);
+        // Store `{ dir, imports: {} }` even when `imports` is omitted so lookup stops at the nearest package boundary.
+        pkgImportsByDir.set(dir, { dir, imports: parsed?.imports ?? {} });
       } else if (pkgRes.status === 'absent') {
         pkgJsonByDir.set(dir, null);
         pkgImportsByDir.set(dir, null);
