@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from './cache.js';
 import type { LoadedReferenceCorpus, LoadedReferenceDoc } from './loader.js';
-import { readReferenceSection, readReferenceSlice, searchReferenceCorpus } from './search.js';
+import {
+  listReferenceCatalog,
+  readReferenceSection,
+  readReferenceSlice,
+  searchReferenceCorpus,
+} from './search.js';
 import { extractDocumentSections } from './text.js';
 
 function makeSingleDocCorpus(content: string): LoadedReferenceCorpus {
@@ -266,5 +271,30 @@ describe('BM25 searchReferenceCorpus & readReferenceSection', () => {
     if (!missing.ok) {
       expect(missing.error).toContain("Available sections: 'Overview', 'Token Rotation', 'Logout'");
     }
+  });
+
+  it('caps section outlines returned by listReferenceCatalog for heading-heavy documents', () => {
+    const manyHeadings = Array.from(
+      { length: 50 },
+      (_, i) => `## Section ${i + 1}\nBody ${i + 1}.`,
+    ).join('\n');
+    const doc = buildRichDoc('big', 'Big Doc', 'docs/big.md', manyHeadings);
+    const corpus: LoadedReferenceCorpus = {
+      docs: [doc],
+      inline_docs: [],
+      on_demand_docs: [doc],
+      total_inline_bytes: 0,
+      total_bytes: doc.byte_length,
+      corpus_digest: 'digest-big',
+      cache_dir: '/tmp/cache',
+      cache_stats: { hits: 1, revalidated: 0, misses: 0, stale_fallbacks: 0, uncached: 0 },
+      warnings: [],
+    };
+
+    const catalog = listReferenceCatalog(corpus);
+    expect(catalog).toHaveLength(1);
+    expect(catalog[0]!.sections).toHaveLength(12);
+    expect(catalog[0]!.total_sections).toBe(50);
+    expect(catalog[0]!.sections_truncated).toBe(true);
   });
 });

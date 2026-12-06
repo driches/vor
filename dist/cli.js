@@ -102320,6 +102320,7 @@ function makeReadRepoContextFileTool(deps) {
 }
 
 // src/references/text.ts
+var import_yaml6 = __toESM(require_dist(), 1);
 var ENTITY_MAP = {
   amp: "&",
   lt: "<",
@@ -102737,31 +102738,13 @@ function unquoteYamlScalar(raw) {
   }
   return trimmed;
 }
-function parseFrontmatterAppliesTo(yaml) {
-  const lines = yaml.split("\n");
-  for (let i2 = 0; i2 < lines.length; i2 += 1) {
-    const m2 = lines[i2].match(/^\s*applies_to\s*:\s*(.*)$/);
-    if (!m2) continue;
-    const rest = m2[1].trim();
-    if (rest.startsWith("[") && rest.endsWith("]")) {
-      const items2 = rest.slice(1, -1).split(",").map((s2) => unquoteYamlScalar(s2)).filter(Boolean);
-      return items2.length > 0 ? items2 : void 0;
-    }
-    if (rest.length > 0) {
-      const scalar = unquoteYamlScalar(rest);
-      return scalar ? [scalar] : void 0;
-    }
-    const items = [];
-    for (let j2 = i2 + 1; j2 < lines.length; j2 += 1) {
-      const itemMatch = lines[j2].match(/^\s*-\s+(.+?)\s*$/);
-      if (itemMatch?.[1]) {
-        const val = unquoteYamlScalar(itemMatch[1]);
-        if (val) items.push(val);
-        continue;
-      }
-      if (lines[j2].trim() === "") continue;
-      break;
-    }
+function extractAppliesToValue(raw) {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? [trimmed] : void 0;
+  }
+  if (Array.isArray(raw)) {
+    const items = raw.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
     return items.length > 0 ? items : void 0;
   }
   return void 0;
@@ -102773,9 +102756,21 @@ function parseYamlFrontmatter(text) {
   const yaml = m2[1];
   const body = lf.slice(m2[0].length);
   const bodyStartLine = 1 + (lf.slice(0, m2[0].length).match(/\n/g)?.length ?? 0);
-  const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
-  const title = titleMatch?.[1] ? unquoteYamlScalar(titleMatch[1]) : void 0;
-  const appliesTo = parseFrontmatterAppliesTo(yaml);
+  let title;
+  let appliesTo;
+  try {
+    const parsed = (0, import_yaml6.parse)(yaml);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const rec = parsed;
+      if (typeof rec.title === "string" && rec.title.trim()) {
+        title = rec.title.trim();
+      }
+      appliesTo = extractAppliesToValue(rec.applies_to);
+    }
+  } catch {
+    const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
+    if (titleMatch?.[1]) title = unquoteYamlScalar(titleMatch[1]);
+  }
   return {
     ...title ? { title } : {},
     ...appliesTo ? { applies_to: appliesTo } : {},
@@ -102988,6 +102983,7 @@ var DEFAULT_SLICE_LINES = 120;
 var MAX_SLICE_BYTES = 8192;
 var DEFAULT_MAX_SEARCH_HITS = 15;
 var DEFAULT_MAX_HITS_PER_DOC = 3;
+var MAX_CATALOG_SECTIONS = 12;
 var MAX_SNIPPET_CHARS = 500;
 var BM25_K1 = 1.2;
 var BM25_B = 0.75;
@@ -102999,7 +102995,10 @@ function listReferenceCatalog(corpus) {
     placement: d2.placement,
     byte_length: d2.byte_length,
     headings: d2.headings,
-    ...d2.sections && d2.sections.length > 0 ? { sections: d2.sections } : {},
+    ...d2.sections && d2.sections.length > 0 ? {
+      sections: d2.sections.slice(0, MAX_CATALOG_SECTIONS),
+      ...d2.sections.length > MAX_CATALOG_SECTIONS ? { total_sections: d2.sections.length, sections_truncated: true } : {}
+    } : {},
     ...d2.applies_to && d2.applies_to.length > 0 ? { applies_to: d2.applies_to } : {}
   }));
 }
@@ -103305,6 +103304,12 @@ function makeReadReferenceDocTool(deps) {
           match_count: matches.length,
           matches
         });
+      }
+      if (args.section && !args.id) {
+        return textResult(
+          `'section' requires 'id'. Available IDs: ${corpus.docs.map((d2) => d2.id).join(", ")}`,
+          true
+        );
       }
       if (args.id) {
         const doc = corpus.docs.find((d2) => d2.id === args.id);
@@ -106509,7 +106514,7 @@ var yarnLockParser = new YarnLockParser();
 
 // src/scanners/parsers/pnpm-lock.ts
 var import_node_path10 = __toESM(require("node:path"), 1);
-var import_yaml6 = __toESM(require_dist(), 1);
+var import_yaml7 = __toESM(require_dist(), 1);
 function parsePnpmKey(rawKey) {
   let s2 = rawKey.startsWith("/") ? rawKey.slice(1) : rawKey;
   const parenIdx = s2.indexOf("(");
@@ -106580,7 +106585,7 @@ var PnpmLockParser = class {
   parse(content) {
     let doc;
     try {
-      doc = (0, import_yaml6.parse)(content);
+      doc = (0, import_yaml7.parse)(content);
     } catch {
       return [];
     }
@@ -125610,6 +125615,11 @@ function createHandlers(deps) {
           }
           const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
           return ok({ query: args.query, id: args.id, match_count: matches.length, matches });
+        }
+        if (args.section && !args.id) {
+          return fail(
+            `'section' requires 'id'. Available IDs: ${corpus.docs.map((d2) => d2.id).join(", ")}`
+          );
         }
         if (args.id) {
           const slice = args.section ? readReferenceSection(corpus, { id: args.id, section: args.section }) : readReferenceSlice(corpus, {

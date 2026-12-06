@@ -3,6 +3,8 @@
  * UTF-8 byte capping for reference documents.
  */
 
+import { parse as parseYaml } from 'yaml';
+
 const ENTITY_MAP: Record<string, string> = {
   amp: '&',
   lt: '<',
@@ -504,35 +506,16 @@ function unquoteYamlScalar(raw: string): string {
   return trimmed;
 }
 
-function parseFrontmatterAppliesTo(yaml: string): string[] | undefined {
-  const lines = yaml.split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    const m = lines[i]!.match(/^\s*applies_to\s*:\s*(.*)$/);
-    if (!m) continue;
-    const rest = m[1]!.trim();
-    if (rest.startsWith('[') && rest.endsWith(']')) {
-      const items = rest
-        .slice(1, -1)
-        .split(',')
-        .map((s) => unquoteYamlScalar(s))
-        .filter(Boolean);
-      return items.length > 0 ? items : undefined;
-    }
-    if (rest.length > 0) {
-      const scalar = unquoteYamlScalar(rest);
-      return scalar ? [scalar] : undefined;
-    }
-    const items: string[] = [];
-    for (let j = i + 1; j < lines.length; j += 1) {
-      const itemMatch = lines[j]!.match(/^\s*-\s+(.+?)\s*$/);
-      if (itemMatch?.[1]) {
-        const val = unquoteYamlScalar(itemMatch[1]);
-        if (val) items.push(val);
-        continue;
-      }
-      if (lines[j]!.trim() === '') continue;
-      break;
-    }
+function extractAppliesToValue(raw: unknown): string[] | undefined {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return trimmed ? [trimmed] : undefined;
+  }
+  if (Array.isArray(raw)) {
+    const items = raw
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter(Boolean);
     return items.length > 0 ? items : undefined;
   }
   return undefined;
@@ -550,9 +533,25 @@ export function parseYamlFrontmatter(text: string): {
   const yaml = m[1]!;
   const body = lf.slice(m[0].length);
   const bodyStartLine = 1 + (lf.slice(0, m[0].length).match(/\n/g)?.length ?? 0);
-  const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
-  const title = titleMatch?.[1] ? unquoteYamlScalar(titleMatch[1]) : undefined;
-  const appliesTo = parseFrontmatterAppliesTo(yaml);
+
+  let title: string | undefined;
+  let appliesTo: string[] | undefined;
+  try {
+    const parsed: unknown = parseYaml(yaml);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>;
+      if (typeof rec.title === 'string' && rec.title.trim()) {
+        title = rec.title.trim();
+      }
+      appliesTo = extractAppliesToValue(rec.applies_to);
+    }
+  } catch {
+    // Malformed YAML frontmatter (e.g. unquoted colons in a title) falls back
+    // to simple line-based title extraction so docs still ingest cleanly.
+    const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
+    if (titleMatch?.[1]) title = unquoteYamlScalar(titleMatch[1]);
+  }
+
   return {
     ...(title ? { title } : {}),
     ...(appliesTo ? { applies_to: appliesTo } : {}),

@@ -250,10 +250,17 @@ describe('parseYamlFrontmatter applies_to & extractDocumentSections', () => {
     expect(flow.bodyStartLine).toBe(4);
 
     const multi = parseYamlFrontmatter(
-      '---\napplies_to:\n  - "db/**"\n  - migrations/**\n---\nSQL',
+      '---\napplies_to:\n  - "db/**" # database migrations\n  - migrations/**\n---\nSQL',
     );
     expect(multi.applies_to).toEqual(['db/**', 'migrations/**']);
     expect(multi.bodyStartLine).toBe(6);
+
+    // Quoted brace globs contain inner commas that must not split the pattern.
+    const brace = parseYamlFrontmatter(
+      '---\napplies_to: ["src/{api,db}/**"] # scope comment\n---\nBody',
+    );
+    expect(brace.applies_to).toEqual(['src/{api,db}/**']);
+    expect(brace.bodyStartLine).toBe(4);
   });
 
   it('extracts Markdown H1-H4 line ranges while skipping frontmatter and fenced blocks', () => {

@@ -254,6 +254,10 @@ describe('MCP tool handlers', () => {
       ) as { id: string; match_count: number };
       expect(scopedSearch.id).toBe('docs/api.md');
       expect(scopedSearch.match_count).toBe(1);
+
+      const sectionNoId = await h.read_reference({ section: 'API Standards' });
+      expect(sectionNoId.isError).toBe(true);
+      expect(sectionNoId.content[0]?.text).toContain("'section' requires 'id'");
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });

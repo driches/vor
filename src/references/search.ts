@@ -11,6 +11,7 @@ const DEFAULT_SLICE_LINES = 120;
 const MAX_SLICE_BYTES = 8_192;
 const DEFAULT_MAX_SEARCH_HITS = 15;
 const DEFAULT_MAX_HITS_PER_DOC = 3;
+const MAX_CATALOG_SECTIONS = 12;
 const MAX_SNIPPET_CHARS = 500;
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;
@@ -23,6 +24,8 @@ export interface ReferenceCatalogItem {
   byte_length: number;
   headings: string[];
   sections?: DocumentSection[];
+  total_sections?: number;
+  sections_truncated?: boolean;
   applies_to?: string[];
 }
 
@@ -71,7 +74,14 @@ export function listReferenceCatalog(corpus: LoadedReferenceCorpus): ReferenceCa
     placement: d.placement,
     byte_length: d.byte_length,
     headings: d.headings,
-    ...(d.sections && d.sections.length > 0 ? { sections: d.sections } : {}),
+    ...(d.sections && d.sections.length > 0
+      ? {
+          sections: d.sections.slice(0, MAX_CATALOG_SECTIONS),
+          ...(d.sections.length > MAX_CATALOG_SECTIONS
+            ? { total_sections: d.sections.length, sections_truncated: true }
+            : {}),
+        }
+      : {}),
     ...(d.applies_to && d.applies_to.length > 0 ? { applies_to: d.applies_to } : {}),
   }));
 }

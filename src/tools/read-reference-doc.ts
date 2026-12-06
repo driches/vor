@@ -62,6 +62,13 @@ export function makeReadReferenceDocTool(deps: ToolDeps) {
         });
       }
 
+      if (args.section && !args.id) {
+        return textResult(
+          `'section' requires 'id'. Available IDs: ${corpus.docs.map((d) => d.id).join(', ')}`,
+          true,
+        );
+      }
+
       if (args.id) {
         const doc = corpus.docs.find((d) => d.id === args.id);
         if (!doc) {

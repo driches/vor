@@ -289,6 +289,11 @@ export function createHandlers(deps: VorToolDeps) {
           const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
           return ok({ query: args.query, id: args.id, match_count: matches.length, matches });
         }
+        if (args.section && !args.id) {
+          return fail(
+            `'section' requires 'id'. Available IDs: ${corpus.docs.map((d) => d.id).join(', ')}`,
+          );
+        }
         if (args.id) {
           const slice = args.section
             ? readReferenceSection(corpus, { id: args.id, section: args.section })

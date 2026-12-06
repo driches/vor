@@ -170,5 +170,9 @@ describe('read_reference_doc tool', () => {
     const missingIdQuery = await callTool(tool, { id: 'unknown', query: 'anything' });
     expect((missingIdQuery as { isError?: boolean }).isError).toBe(true);
     expect(getResultText(missingIdQuery)).toContain('Available IDs: api, ddd');
+
+    const sectionNoId = await callTool(tool, { section: 'Aggregates' });
+    expect((sectionNoId as { isError?: boolean }).isError).toBe(true);
+    expect(getResultText(sectionNoId)).toContain("'section' requires 'id'");
   });
 });
