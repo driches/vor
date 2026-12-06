@@ -1042,4 +1042,170 @@ describe('explainFileArchitecture', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('detects context/layer/file cycles via Tarjan SCC and honors ignore_type_imports', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-repo-cycles-'));
+    try {
+      mkdirSync(join(ws, 'src/modules/orders'), { recursive: true });
+      mkdirSync(join(ws, 'src/modules/billing'), { recursive: true });
+      mkdirSync(join(ws, 'src/domain'), { recursive: true });
+      mkdirSync(join(ws, 'src/app'), { recursive: true });
+
+      writeFileSync(
+        join(ws, 'src/modules/orders/index.ts'),
+        "import type { Invoice } from '../billing/index';\nexport type { Invoice };\n",
+      );
+      writeFileSync(
+        join(ws, 'src/modules/billing/index.ts'),
+        "import { Order } from '../orders/index';\nexport { Order };\n",
+      );
+      writeFileSync(join(ws, 'src/domain/a.ts'), "import { b } from './b';\nexport const a = b;\n");
+      writeFileSync(
+        join(ws, 'src/domain/b.ts'),
+        "import { a } from './a';\nimport { svc } from '../app/svc';\nexport const b = svc || a;\n",
+      );
+      writeFileSync(
+        join(ws, 'src/app/svc.ts'),
+        "import { a } from '../domain/a';\nexport const svc = a;\n",
+      );
+
+      // modular-monolith enables cycles.contexts by default
+      const modSpec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'modular-monolith',
+        root: 'src',
+      });
+      const modRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec: modSpec });
+      expect(modRes.violations.some((v) => v.rule_id === 'arch:cycle:context')).toBe(true);
+
+      // ignore_type_imports suppresses context cycle created via `import type`
+      const typeSafeModSpec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'modular-monolith',
+        root: 'src',
+        cycles: { contexts: true, ignore_type_imports: true },
+      });
+      const typeSafeModRes = await runRepoArchitectureCheck({
+        workspaceDir: ws,
+        spec: typeSafeModSpec,
+      });
+      expect(typeSafeModRes.violations.some((v) => v.rule_id === 'arch:cycle:context')).toBe(false);
+
+      // Explicitly detect layer and file cycles
+      const fullCycleSpec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'custom',
+        layers: {
+          domain: { paths: ['src/domain/**'], can_import: ['app'] },
+          app: { paths: ['src/app/**'], can_import: ['domain'] },
+        },
+        cycles: { layers: true, files: true },
+      });
+      const fullCycleRes = await runRepoArchitectureCheck({
+        workspaceDir: ws,
+        spec: fullCycleSpec,
+      });
+      expect(fullCycleRes.violations.some((v) => v.rule_id === 'arch:cycle:layer')).toBe(true);
+      expect(fullCycleRes.violations.some((v) => v.rule_id === 'arch:cycle:file')).toBe(true);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('traces 1–2 hop barrel re-exports, enforces fan-in/fan-out budgets, and enforces unmapped_policy', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-repo-barrel-'));
+    try {
+      mkdirSync(join(ws, 'src/domain'), { recursive: true });
+      mkdirSync(join(ws, 'src/helpers'), { recursive: true });
+      mkdirSync(join(ws, 'src/infra'), { recursive: true });
+      writeFileSync(
+        join(ws, 'src/domain/order.ts'),
+        "import { db } from '../helpers/index';\nexport const d = db;\n",
+      );
+      writeFileSync(
+        join(ws, 'src/domain/extra.ts'),
+        "import { d } from './order';\nexport const e = d;\n",
+      );
+      writeFileSync(join(ws, 'src/helpers/index.ts'), "export { db } from './facade';\n");
+      writeFileSync(join(ws, 'src/helpers/facade.ts'), "export { db } from '../infra/db';\n");
+      writeFileSync(join(ws, 'src/infra/db.ts'), 'export const db = 1;\n');
+
+      // With barrel_depth: 1, facade -> infra/db is 2 hops away, so it does not fire;
+      // with barrel_depth: 2, domain -> helpers/index -> helpers/facade -> infra/db fires!
+      const baseCfg = {
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'custom' as const,
+        layers: {
+          domain: { paths: ['src/domain/**'], can_import: [], max_fan_in: 0 },
+          infra: { paths: ['src/infra/**'], max_fan_out: 0 },
+        },
+      };
+      const depth1 = await runRepoArchitectureCheck({
+        workspaceDir: ws,
+        spec: resolveArchitectureSpec({ ...baseCfg, barrel_depth: 1, unmapped_policy: 'warn' }),
+      });
+      expect(depth1.violations.some((v) => v.rule_id === 'arch:layer:domain-to-infra')).toBe(false);
+      expect(depth1.violations.some((v) => v.rule_id === 'arch:coupling:fan-in')).toBe(true);
+      expect(depth1.unclassified_files).toBe(2);
+      expect(depth1.warnings?.some((w) => w.includes('2 source file(s)'))).toBe(true);
+
+      const depth2Strict = await runRepoArchitectureCheck({
+        workspaceDir: ws,
+        spec: resolveArchitectureSpec({ ...baseCfg, barrel_depth: 2, strict_layers: true }),
+      });
+      const barrelHit = depth2Strict.violations.find(
+        (v) => v.rule_id === 'arch:layer:domain-to-infra',
+      );
+      expect(barrelHit).toBeDefined();
+      expect(barrelHit?.description).toContain('re-export chain');
+      expect(
+        depth2Strict.violations.filter((v) => v.rule_id === 'arch:unmapped-layer'),
+      ).toHaveLength(2);
+
+      // 0-layer match emits explicit warning
+      const zeroLayerRes = await runRepoArchitectureCheck({
+        workspaceDir: ws,
+        spec: resolveArchitectureSpec({
+          ...DEFAULT_CONFIG.architecture,
+          enabled: true,
+          preset: 'hexagonal',
+          root: 'nonexistent',
+        }),
+      });
+      expect(zeroLayerRes.layers_matched).toBe(0);
+      expect(zeroLayerRes.warnings?.some((w) => w.includes('0 files matched'))).toBe(true);
+
+      // spec.exclude filters C# files before MAX_SYMBOL_INDEX_FILES (2000) cap so generated files
+      // sorting alphabetically ahead of `src/` cannot starve real namespace indexing.
+      mkdirSync(join(ws, 'generated'), { recursive: true });
+      mkdirSync(join(ws, 'Domain'), { recursive: true });
+      mkdirSync(join(ws, 'Infrastructure'), { recursive: true });
+      for (let i = 0; i < 2005; i++) {
+        writeFileSync(
+          join(ws, `generated/Gen${String(i).padStart(4, '0')}.cs`),
+          'namespace Gen; class G {}',
+        );
+      }
+      writeFileSync(join(ws, 'Domain/Order.cs'), 'namespace App.Domain;\nusing App.Infra;\n');
+      writeFileSync(join(ws, 'Infrastructure/Repo.cs'), 'namespace App.Infra;\nclass Repo {}\n');
+      const csSpec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'hexagonal',
+        layers: {
+          domain: { paths: ['Domain/**'], can_import: [] },
+          infra: { paths: ['Infrastructure/**'] },
+        },
+        exclude: ['generated/**', 'src/**'],
+      });
+      const csRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec: csSpec });
+      expect(csRes.violations.some((v) => v.rule_id === 'arch:layer:domain-to-infra')).toBe(true);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

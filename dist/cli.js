@@ -76220,14 +76220,28 @@ var architectureLayerOverrideSchema = external_exports.object({
   cannot_import: external_exports.array(external_exports.string().min(1)).optional(),
   forbid_packages: external_exports.array(external_exports.string().min(1)).optional(),
   allow_packages: external_exports.array(external_exports.string().min(1)).optional(),
+  allow_type_imports: external_exports.boolean().optional(),
+  max_fan_out: external_exports.number().int().min(0).optional(),
+  max_fan_in: external_exports.number().int().min(0).optional(),
   severity: severitySchema.optional()
 }).strict();
+var architectureCyclesSchema = external_exports.object({
+  contexts: external_exports.boolean().optional(),
+  layers: external_exports.boolean().optional(),
+  files: external_exports.boolean().optional(),
+  ignore_type_imports: external_exports.boolean().optional(),
+  severity: severitySchema.optional()
+}).strict();
+var architectureUnmappedPolicySchema = external_exports.enum(["ignore", "warn", "forbid"]);
 var architectureContextsSchema = external_exports.object({
   pattern: external_exports.string().min(1),
   public_api: external_exports.array(globPatternSchema).optional(),
   shared: external_exports.array(globPatternSchema).optional(),
   allow_public_api_imports: external_exports.boolean().optional(),
   allow_dependencies: external_exports.record(external_exports.string().min(1), external_exports.array(external_exports.string().min(1))).optional(),
+  allow_type_imports: external_exports.boolean().optional(),
+  max_fan_out: external_exports.number().int().min(0).optional(),
+  max_fan_in: external_exports.number().int().min(0).optional(),
   severity: severitySchema.optional()
 }).strict();
 var architectureCustomRuleSchema = external_exports.object({
@@ -76235,6 +76249,7 @@ var architectureCustomRuleSchema = external_exports.object({
   from: external_exports.union([globPatternSchema, external_exports.array(globPatternSchema).min(1)]),
   forbid_imports: external_exports.array(globPatternSchema).optional(),
   forbid_packages: external_exports.array(external_exports.string().min(1)).optional(),
+  allow_type_imports: external_exports.boolean().optional(),
   severity: severitySchema.optional(),
   reason: external_exports.string().min(1)
 }).strict();
@@ -76246,6 +76261,10 @@ var architectureSchema = external_exports.object({
   severity: severitySchema,
   layers: external_exports.record(external_exports.string().min(1), architectureLayerOverrideSchema).optional(),
   contexts: architectureContextsSchema.optional(),
+  cycles: architectureCyclesSchema.optional(),
+  barrel_depth: external_exports.number().int().min(0).max(2).optional(),
+  strict_layers: external_exports.boolean().optional(),
+  unmapped_policy: architectureUnmappedPolicySchema.optional(),
   rules: external_exports.array(architectureCustomRuleSchema).optional(),
   principles: external_exports.array(external_exports.string().min(1)).optional(),
   include_preset_principles: external_exports.boolean().optional(),
@@ -76498,6 +76517,7 @@ function mergeArchitectureConfig(inline, external, rawInline) {
     }
   }
   const enabled = external.enabled === false ? false : inline.enabled;
+  const mergedCycles = inline.cycles || external.cycles ? { ...external.cycles ?? {}, ...inline.cycles ?? {} } : void 0;
   return {
     enabled,
     ...inline.file !== void 0 ? { file: inline.file } : {},
@@ -76506,6 +76526,10 @@ function mergeArchitectureConfig(inline, external, rawInline) {
     severity: pickScalar("severity"),
     ...mergedLayers !== void 0 ? { layers: mergedLayers } : {},
     ...inline.contexts !== void 0 ? { contexts: inline.contexts } : external.contexts !== void 0 ? { contexts: external.contexts } : {},
+    ...mergedCycles !== void 0 ? { cycles: mergedCycles } : {},
+    ...inline.barrel_depth !== void 0 ? { barrel_depth: inline.barrel_depth } : external.barrel_depth !== void 0 ? { barrel_depth: external.barrel_depth } : {},
+    ...inline.strict_layers !== void 0 ? { strict_layers: inline.strict_layers } : external.strict_layers !== void 0 ? { strict_layers: external.strict_layers } : {},
+    ...inline.unmapped_policy !== void 0 ? { unmapped_policy: inline.unmapped_policy } : external.unmapped_policy !== void 0 ? { unmapped_policy: external.unmapped_policy } : {},
     ...inline.rules !== void 0 ? { rules: inline.rules } : external.rules !== void 0 ? { rules: external.rules } : {},
     ...inline.principles !== void 0 ? { principles: inline.principles } : external.principles !== void 0 ? { principles: external.principles } : {},
     ...inline.include_preset_principles !== void 0 ? { include_preset_principles: inline.include_preset_principles } : external.include_preset_principles !== void 0 ? { include_preset_principles: external.include_preset_principles } : {},
@@ -77376,6 +77400,9 @@ function buildPreset(id, root) {
           shared: scopeGlobsToRoot(["**/shared/**", "**/common/**", "**/kernel/**"], cleanRoot),
           allow_public_api_imports: true
         },
+        cycles: {
+          contexts: true
+        },
         principles: [
           "Feature modules must expose a clean public facade (`index`, `public/`, or `contracts/`) and never leak internal repositories, tables, or private helpers.",
           "Keep the `shared` kernel minimal \u2014 avoid turning `shared` into a dumping ground that hides cross-module coupling.",
@@ -77404,6 +77431,9 @@ function mergeLayerOverride(base, override) {
     ...override.cannot_import !== void 0 ? { cannot_import: [...override.cannot_import] } : base?.cannot_import !== void 0 ? { cannot_import: [...base.cannot_import] } : {},
     ...override.forbid_packages !== void 0 ? { forbid_packages: [...override.forbid_packages] } : base?.forbid_packages !== void 0 ? { forbid_packages: [...base.forbid_packages] } : {},
     ...override.allow_packages !== void 0 ? { allow_packages: [...override.allow_packages] } : base?.allow_packages !== void 0 ? { allow_packages: [...base.allow_packages] } : {},
+    ...override.allow_type_imports !== void 0 ? { allow_type_imports: override.allow_type_imports } : base?.allow_type_imports !== void 0 ? { allow_type_imports: base.allow_type_imports } : {},
+    ...override.max_fan_out !== void 0 ? { max_fan_out: override.max_fan_out } : base?.max_fan_out !== void 0 ? { max_fan_out: base.max_fan_out } : {},
+    ...override.max_fan_in !== void 0 ? { max_fan_in: override.max_fan_in } : base?.max_fan_in !== void 0 ? { max_fan_in: base.max_fan_in } : {},
     ...override.severity !== void 0 ? { severity: override.severity } : base?.severity !== void 0 ? { severity: base.severity } : {}
   };
 }
@@ -77439,6 +77469,7 @@ function resolveArchitectureSpec(config2) {
     }
   }
   const contexts = config2.contexts ?? preset.contexts;
+  const cycles = preset.cycles || config2.cycles ? { ...preset.cycles ?? {}, ...config2.cycles ?? {} } : void 0;
   if (presetId === "modular-monolith" && config2.contexts?.pattern && config2.layers?.modules?.paths === void 0 && layers.modules) {
     const derivedGlob = deriveModuleLayerGlobFromContextPattern(config2.contexts.pattern);
     if (derivedGlob) {
@@ -77460,6 +77491,10 @@ function resolveArchitectureSpec(config2) {
     severity: config2.severity,
     layers,
     ...contexts !== void 0 ? { contexts } : {},
+    ...cycles !== void 0 ? { cycles } : {},
+    ...config2.barrel_depth !== void 0 ? { barrel_depth: config2.barrel_depth } : {},
+    ...config2.strict_layers !== void 0 ? { strict_layers: config2.strict_layers } : {},
+    ...config2.unmapped_policy !== void 0 ? { unmapped_policy: config2.unmapped_policy } : {},
     rules,
     principles,
     llm_enforcement: config2.llm_enforcement,
@@ -77886,12 +77921,27 @@ function parsePackageJsonInfo(raw) {
     exportsMap = normalizeConditionTargetMap(obj.exports, ".");
   }
   const importsMap = normalizeConditionTargetMap(obj.imports, "#");
+  const declaredDeps = /* @__PURE__ */ new Set();
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies"
+  ]) {
+    const depObj = obj[field];
+    if (depObj && typeof depObj === "object" && !Array.isArray(depObj)) {
+      for (const depName of Object.keys(depObj)) {
+        if (depName.trim()) declaredDeps.add(depName.trim());
+      }
+    }
+  }
   return {
     ...name !== void 0 ? { name } : {},
     workspaces,
     ...main2 !== void 0 ? { main: main2 } : {},
     ...exportsMap !== void 0 ? { exports: exportsMap } : {},
-    ...importsMap !== void 0 ? { imports: importsMap } : {}
+    ...importsMap !== void 0 ? { imports: importsMap } : {},
+    ...declaredDeps.size > 0 ? { declaredDependencies: declaredDeps } : {}
   };
 }
 function parsePnpmWorkspacePatterns(raw) {
@@ -78870,15 +78920,22 @@ function makeSnippet(lines, line) {
   return trimmed.length <= 140 ? trimmed : `${trimmed.slice(0, 137)}...`;
 }
 function dedupExtracted(items) {
-  const seen = /* @__PURE__ */ new Set();
+  const seen = /* @__PURE__ */ new Map();
   const out2 = [];
   for (const item of items) {
     const scopeKey = item.rustModuleScope?.length ? `:${item.rustModuleScope.join("/")}` : "";
     const pathKey = item.rustModPath ? `:${item.rustModPath}` : "";
     const key = `${item.line}:${item.specifier}${scopeKey}${pathKey}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out2.push(item);
+    const existing = seen.get(key);
+    if (existing) {
+      if (!item.isTypeOnly) delete existing.isTypeOnly;
+      if (!item.isTestOnly) delete existing.isTestOnly;
+      if (item.isReExport) existing.isReExport = true;
+      continue;
+    }
+    const copy = { ...item };
+    seen.set(key, copy);
+    out2.push(copy);
   }
   return out2;
 }
@@ -78902,14 +78959,16 @@ function extractJsTsImports(content, language, jsx = false) {
   const starts = buildLineStarts(cleaned);
   const rawLines = content.split("\n");
   const out2 = [];
-  const pushMatch = (spec, offset) => {
+  const pushMatch = (spec, offset, flags = {}) => {
     const line = lineAtOffset(starts, offset);
     out2.push({
       specifier: spec,
       line,
       snippet: makeSnippet(rawLines, line),
       language,
-      kindHint: spec.startsWith("./") || spec.startsWith("../") ? "relative" : "ambiguous"
+      kindHint: spec.startsWith("./") || spec.startsWith("../") ? "relative" : "ambiguous",
+      ...flags.isTypeOnly ? { isTypeOnly: true } : {},
+      ...flags.isReExport ? { isReExport: true } : {}
     });
   };
   const esFrom = /\b(?:import|export)(?:\s+type)?(?:\s*\*(?:\s*as\s+[A-Za-z_$][\w$]*\s+)?\s*from|\s*\{[^}]*\}\s*from|\s+[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^}]*\}\s*|\*\s*as\s+[A-Za-z_$][\w$]*\s+)|\s+)from)\s*(['"])([^'"]+)\1/g;
@@ -78917,7 +78976,18 @@ function extractJsTsImports(content, language, jsx = false) {
     const idx = m2.index;
     const spec = m2[2];
     const specOffset = idx + m2[0].lastIndexOf(spec);
-    pushMatch(spec, specOffset);
+    const isReExport = /^export\b/.test(m2[0]);
+    let isTypeOnly = /^(?:import|export)\s+type\b/.test(m2[0]);
+    if (!isTypeOnly) {
+      const braceOnly = /^(?:import|export)\s*\{([^}]*)\}\s*from\b/.exec(m2[0]);
+      if (braceOnly) {
+        const items = braceOnly[1].split(",").map((s2) => s2.trim()).filter(Boolean);
+        if (items.length > 0 && items.every((item) => /^type\s+[A-Za-z_$]/.test(item))) {
+          isTypeOnly = true;
+        }
+      }
+    }
+    pushMatch(spec, specOffset, { isTypeOnly, isReExport });
   }
   const sideEffect = /\bimport\s*(['"])([^'"]+)\1/g;
   for (const m2 of matchAllOutsideStrings(cleaned, sideEffect, stringSpans)) {
@@ -79007,8 +79077,66 @@ function findPythonImportClauseBounds(cleaned, afterImportOffset, allowParens = 
   }
   return { start: pos, end };
 }
+function measurePythonIndent(line) {
+  let width = 0;
+  for (let i2 = 0; i2 < line.length; i2++) {
+    const ch = line[i2];
+    if (ch === " ") width += 1;
+    else if (ch === "	") width += 4;
+    else break;
+  }
+  return width;
+}
+function findPythonTypeCheckingSpans(cleaned) {
+  const spans = [];
+  const headerRe = /^[ \t]*if\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?TYPE_CHECKING\s*:(.*)$/;
+  let blockIndent = null;
+  let blockStart = 0;
+  let blockEnd = 0;
+  let hasBody = false;
+  let pos = 0;
+  while (pos <= cleaned.length) {
+    const nlIdx = cleaned.indexOf("\n", pos);
+    const lineEnd = nlIdx === -1 ? cleaned.length : nlIdx;
+    const line = cleaned.slice(pos, lineEnd);
+    if (blockIndent !== null) {
+      if (line.trim().length === 0) {
+        blockEnd = lineEnd;
+        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
+        continue;
+      }
+      if (measurePythonIndent(line) > blockIndent) {
+        blockEnd = lineEnd;
+        hasBody = true;
+        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
+        continue;
+      }
+      if (hasBody) spans.push({ start: blockStart, end: blockEnd });
+      blockIndent = null;
+    }
+    const m2 = headerRe.exec(line);
+    if (m2) {
+      const trailing = m2[1].trim();
+      if (trailing.length > 0) {
+        spans.push({ start: pos + line.indexOf(":") + 1, end: lineEnd });
+      } else if (nlIdx !== -1) {
+        blockIndent = measurePythonIndent(line);
+        blockStart = nlIdx + 1;
+        blockEnd = nlIdx + 1;
+        hasBody = false;
+      }
+    }
+    if (nlIdx === -1) break;
+    pos = nlIdx + 1;
+  }
+  if (blockIndent !== null && hasBody) {
+    spans.push({ start: blockStart, end: blockEnd });
+  }
+  return spans;
+}
 function extractPythonImports(content) {
   const { cleaned, stringSpans } = scanPythonSource(content);
+  const typeCheckingSpans = findPythonTypeCheckingSpans(cleaned);
   const starts = buildLineStarts(cleaned);
   const rawLines = content.split("\n");
   const out2 = [];
@@ -79023,6 +79151,7 @@ function extractPythonImports(content) {
     const matchIdx = m2.index;
     const fromKwRel = m2[0].indexOf("from");
     const fromKwOffset = matchIdx + fromKwRel;
+    const isTypeOnly = isInsideStringSpan(fromKwOffset, typeCheckingSpans);
     const spec = m2[1];
     const specOffset = matchIdx + m2[0].indexOf(spec, fromKwRel + 4);
     const baseLine = lineAtOffset(starts, specOffset);
@@ -79037,7 +79166,8 @@ function extractPythonImports(content) {
           line: item.line,
           snippet: makeSnippet(rawLines, item.line),
           language: "python",
-          kindHint: "relative"
+          kindHint: "relative",
+          ...isTypeOnly ? { isTypeOnly: true } : {}
         });
       }
       continue;
@@ -79048,6 +79178,7 @@ function extractPythonImports(content) {
       snippet: makeSnippet(rawLines, baseLine),
       language: "python",
       kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
+      ...isTypeOnly ? { isTypeOnly: true } : {},
       ...importedNames.length > 0 ? { importedNames } : {}
     });
   }
@@ -79063,6 +79194,7 @@ function extractPythonImports(content) {
     if (isInsideStringSpan(importKwOffset, fromSpans)) {
       continue;
     }
+    const isTypeOnly = isInsideStringSpan(importKwOffset, typeCheckingSpans);
     const clause = findPythonImportClauseBounds(cleaned, importKwOffset + "import".length, false);
     const importedModules = parsePythonImportNames(cleaned, clause.start, clause.end, starts, true);
     for (const item of importedModules) {
@@ -79071,7 +79203,8 @@ function extractPythonImports(content) {
         line: item.line,
         snippet: makeSnippet(rawLines, item.line),
         language: "python",
-        kindHint: "ambiguous"
+        kindHint: "ambiguous",
+        ...isTypeOnly ? { isTypeOnly: true } : {}
       });
     }
   }
@@ -79079,6 +79212,7 @@ function extractPythonImports(content) {
   for (const m2 of matchAllOutsideStrings(cleaned, importlibRe, stringSpans)) {
     const idx = m2.index;
     if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
     const rawMod = m2[2];
     const pkgAnchor = m2[4];
     let spec = rawMod;
@@ -79099,13 +79233,15 @@ function extractPythonImports(content) {
       line,
       snippet: makeSnippet(rawLines, line),
       language: "python",
-      kindHint: spec.startsWith(".") ? "relative" : "ambiguous"
+      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
+      ...isTypeOnly ? { isTypeOnly: true } : {}
     });
   }
   const dunderImportRe = /\b__import__\s*\(\s*(['"])([A-Za-z0-9_.]+)\1(?:\s*,[^)]*)?\)/g;
   for (const m2 of matchAllOutsideStrings(cleaned, dunderImportRe, stringSpans)) {
     const idx = m2.index;
     if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
     const spec = m2[2];
     const specOffset = idx + m2[0].indexOf(spec);
     const line = lineAtOffset(starts, specOffset);
@@ -79114,7 +79250,8 @@ function extractPythonImports(content) {
       line,
       snippet: makeSnippet(rawLines, line),
       language: "python",
-      kindHint: spec.startsWith(".") ? "relative" : "ambiguous"
+      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
+      ...isTypeOnly ? { isTypeOnly: true } : {}
     });
   }
   return dedupExtracted(out2);
@@ -79267,7 +79404,8 @@ function parseRustStringLiteral(raw) {
   const rawMatch = /^r(#*)"([\s\S]*)"\1$/.exec(trimmed);
   return rawMatch ? rawMatch[2] : void 0;
 }
-function extractRustPathAttributeBefore(cleaned, stringSpans, declStart) {
+function extractRustAttributesBefore(cleaned, stringSpans, declStart) {
+  const attrs = [];
   let pos = declStart;
   while (pos > 0) {
     while (pos > 0 && /\s/.test(cleaned[pos - 1])) pos -= 1;
@@ -79289,13 +79427,64 @@ function extractRustPathAttributeBefore(cleaned, stringSpans, declStart) {
     let hashPos = cur - 1;
     while (hashPos >= 0 && /\s/.test(cleaned[hashPos])) hashPos -= 1;
     if (hashPos < 0 || cleaned[hashPos] !== "#") break;
-    const attrBody = cleaned.slice(cur + 1, pos - 1);
-    const pathMatch = /^\s*path\s*=\s*([\s\S]+)$/.exec(attrBody);
+    attrs.push(cleaned.slice(cur + 1, pos - 1));
+    pos = hashPos;
+  }
+  attrs.reverse();
+  return attrs;
+}
+function splitTopLevelCfgArgs(inner) {
+  const out2 = [];
+  let depth = 0;
+  let inQuote = null;
+  let start = 0;
+  for (let i2 = 0; i2 < inner.length; i2++) {
+    const ch = inner[i2];
+    if (inQuote) {
+      if (ch === "\\") {
+        i2 += 1;
+        continue;
+      }
+      if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1;
+    } else if (ch === "," && depth === 0) {
+      out2.push(inner.slice(start, i2).trim());
+      start = i2 + 1;
+    }
+  }
+  const tail = inner.slice(start).trim();
+  if (tail) out2.push(tail);
+  return out2;
+}
+function hasCfgTestPredicate(expr) {
+  const trimmed = expr.trim();
+  if (trimmed === "test") return true;
+  const allMatch = /^all\s*\(([\s\S]+)\)$/.exec(trimmed);
+  if (allMatch) {
+    return splitTopLevelCfgArgs(allMatch[1]).some(hasCfgTestPredicate);
+  }
+  return false;
+}
+function isRustCfgTestAttr(attrBody) {
+  const cfgMatch = /^\s*cfg\s*\(([\s\S]+)\)\s*$/.exec(attrBody);
+  if (!cfgMatch) return false;
+  return hasCfgTestPredicate(cfgMatch[1]);
+}
+function extractRustPathAttributeBefore(cleaned, stringSpans, declStart) {
+  const attrs = extractRustAttributesBefore(cleaned, stringSpans, declStart);
+  for (let i2 = attrs.length - 1; i2 >= 0; i2--) {
+    const pathMatch = /^\s*path\s*=\s*([\s\S]+)$/.exec(attrs[i2]);
     if (pathMatch) {
       const val = parseRustStringLiteral(pathMatch[1]);
       if (val !== void 0) return val;
     }
-    pos = hashPos;
   }
   return void 0;
 }
@@ -79312,10 +79501,13 @@ function extractRustInlineModuleSpans(cleaned, stringSpans) {
       if (prev === "." || prev2 === "r#" || prev2 === "::") continue;
     }
     const braceIdx = idx + m2[0].length - 1;
+    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
     const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
+    const isCfgTest = attrs.some(isRustCfgTestAttr);
     headerBraces.set(braceIdx, {
       name: m2[1],
-      ...pathAttr ? { pathAttr } : {}
+      ...pathAttr ? { pathAttr } : {},
+      ...isCfgTest ? { isCfgTest: true } : {}
     });
   }
   if (headerBraces.size === 0) return [];
@@ -79337,6 +79529,7 @@ function extractRustInlineModuleSpans(cleaned, stringSpans) {
       stack.push({
         name: header ? header.name : null,
         ...header?.pathAttr ? { pathAttr: header.pathAttr } : {},
+        ...header?.isCfgTest ? { isCfgTest: true } : {},
         start: i2
       });
     } else if (ch === "}" && stack.length > 0) {
@@ -79346,7 +79539,8 @@ function extractRustInlineModuleSpans(cleaned, stringSpans) {
           name: frame.name,
           start: frame.start,
           end: i2,
-          ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {}
+          ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {},
+          ...frame.isCfgTest ? { isCfgTest: true } : {}
         });
       }
     }
@@ -79358,7 +79552,8 @@ function extractRustInlineModuleSpans(cleaned, stringSpans) {
         name: frame.name,
         start: frame.start,
         end: cleaned.length,
-        ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {}
+        ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {},
+        ...frame.isCfgTest ? { isCfgTest: true } : {}
       });
     }
   }
@@ -79369,17 +79564,20 @@ function rustInlineScopeInfoAt(offset, spans) {
   const names = [];
   const rawPaths = [];
   let hasAnyPath = false;
+  let inCfgTest = false;
   for (const span of spans) {
     if (span.start > offset) break;
     if (offset < span.end) {
       names.push(span.name);
       rawPaths.push(span.pathAttr);
       if (span.pathAttr) hasAnyPath = true;
+      if (span.isCfgTest) inCfgTest = true;
     }
   }
   return {
     names,
-    ...hasAnyPath ? { paths: rawPaths } : {}
+    ...hasAnyPath ? { paths: rawPaths } : {},
+    inCfgTest
   };
 }
 function extractRustImports(content) {
@@ -79403,17 +79601,24 @@ function extractRustImports(content) {
     const idx = m2.index;
     const expr = m2[1];
     const exprOffset = idx + m2[0].indexOf(expr);
+    const isReExport = /^pub\b/.test(m2[0]);
+    const itemTestAttr = extractRustAttributesBefore(cleaned, stringSpans, idx).some(
+      isRustCfgTestAttr
+    );
     for (const leaf of expandRustUseTree(expr, exprOffset)) {
       const normalizedPath = leaf.path.replace(/^::\s*/, "");
       if (!normalizedPath) continue;
       const line = lineAtOffset(starts, leaf.offset);
       const scopeInfo = rustInlineScopeInfoAt(leaf.offset, inlineModSpans);
+      const isTestOnly = itemTestAttr || scopeInfo.inCfgTest;
       out2.push({
         specifier: normalizedPath,
         line,
         snippet: makeSnippet(rawLines, line),
         language: "rust",
         kindHint: classifyRustSpec(normalizedPath),
+        ...isReExport ? { isReExport: true } : {},
+        ...isTestOnly ? { isTestOnly: true } : {},
         ...scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {}
       });
     }
@@ -79424,12 +79629,15 @@ function extractRustImports(content) {
     const name = m2[1];
     const offset = idx + m2[0].indexOf(name);
     const line = lineAtOffset(starts, offset);
+    const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
+    const isTestOnly = scopeInfo.inCfgTest || extractRustAttributesBefore(cleaned, stringSpans, idx).some(isRustCfgTestAttr);
     out2.push({
       specifier: name,
       line,
       snippet: makeSnippet(rawLines, line),
       language: "rust",
-      kindHint: "package"
+      kindHint: "package",
+      ...isTestOnly ? { isTestOnly: true } : {}
     });
   }
   const modRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*;/g;
@@ -79439,13 +79647,16 @@ function extractRustImports(content) {
     const offset = idx + m2[0].lastIndexOf(name);
     const line = lineAtOffset(starts, offset);
     const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
+    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
     const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
+    const isTestOnly = scopeInfo.inCfgTest || attrs.some(isRustCfgTestAttr);
     out2.push({
       specifier: `mod:${name}`,
       line,
       snippet: makeSnippet(rawLines, line),
       language: "rust",
       kindHint: "relative",
+      ...isTestOnly ? { isTestOnly: true } : {},
       ...pathAttr ? { rustModPath: pathAttr } : {},
       ...scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {},
       ...scopeInfo.paths ? { rustInlineModPaths: scopeInfo.paths } : {}
@@ -80980,6 +81191,7 @@ function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
   }
   const rootPkgRaw = readOptionalFile(workspaceDir, "package.json");
   const rootPkgInfo = rootPkgRaw ? parsePackageJsonInfo(rootPkgRaw) : void 0;
+  const declaredNpm = new Set(rootPkgInfo?.declaredDependencies ?? []);
   const pnpmRaw = readOptionalFile(workspaceDir, "pnpm-workspace.yaml");
   const pnpmPatterns = pnpmRaw ? parsePnpmWorkspacePatterns(pnpmRaw) : [];
   const wsPatterns = [...rootPkgInfo?.workspaces ?? [], ...pnpmPatterns];
@@ -81002,6 +81214,9 @@ function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
     for (const dir of [...memberDirs].slice(0, 64)) {
       const memberRaw = readOptionalFile(workspaceDir, `${dir}/package.json`);
       const parsed = memberRaw ? parsePackageJsonInfo(memberRaw) : void 0;
+      if (parsed?.declaredDependencies) {
+        for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
+      }
       if (parsed?.name && !pkgMap.has(parsed.name)) {
         pkgMap.set(parsed.name, {
           name: parsed.name,
@@ -81012,6 +81227,9 @@ function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
       }
     }
     if (pkgMap.size > 0) ctx.nodeWorkspacePackages = pkgMap;
+  }
+  if (declaredNpm.size > 0) {
+    ctx.declaredNpmPackages = declaredNpm;
   }
   const cargoMap = /* @__PURE__ */ new Map();
   const existsLocal = (p2) => existsRepoFile(p2, ctx);
@@ -81127,20 +81345,31 @@ function existsRepoFile(path28, ctx) {
     return false;
   }
 }
+var repoPrefixCache = /* @__PURE__ */ new WeakMap();
+function getRepoPrefixSet(files) {
+  const cached2 = repoPrefixCache.get(files);
+  if (cached2) return cached2;
+  const prefixes = /* @__PURE__ */ new Set();
+  for (const file2 of files) {
+    let idx = file2.lastIndexOf("/");
+    while (idx > 0) {
+      const dir = file2.slice(0, idx);
+      if (prefixes.has(dir)) break;
+      prefixes.add(dir);
+      idx = dir.lastIndexOf("/");
+    }
+  }
+  repoPrefixCache.set(files, prefixes);
+  return prefixes;
+}
 function existsRepoPrefix(prefixDir, ctx) {
   const norm = normalizePath(prefixDir);
   if (!norm) return false;
-  const slash = `${norm}/`;
-  if (ctx.extraFiles) {
-    for (const f2 of ctx.extraFiles) {
-      if (f2.startsWith(slash)) return true;
-    }
+  if (ctx.extraFiles && getRepoPrefixSet(ctx.extraFiles).has(norm)) {
+    return true;
   }
   if (ctx.knownFiles) {
-    for (const f2 of ctx.knownFiles) {
-      if (f2.startsWith(slash)) return true;
-    }
-    return false;
+    return getRepoPrefixSet(ctx.knownFiles).has(norm);
   }
   if (!ctx.workspaceDir) return false;
   try {
@@ -81230,6 +81459,9 @@ function findMatchingTsConfigPaths(specifier, tsconfig) {
     return b2.suffixLen - a2.suffixLen;
   });
   return matches;
+}
+function hasExplicitTsConfigPathMatch(specifier, tsconfig) {
+  return findMatchingTsConfigPaths(specifier, tsconfig).length > 0;
 }
 function listTsConfigAliasCandidates(specifier, tsconfig) {
   const seen = /* @__PURE__ */ new Set();
@@ -81383,7 +81615,7 @@ function resolveAbsolutePythonSpec(specifier, normSource, ctx) {
   }
   return { packageName: firstImportSeg ?? specifier, matchedRepo: false };
 }
-function resolveSinglePythonSpec(specifier, normSource, line, snippet, ctx) {
+function resolveSinglePythonSpec(specifier, normSource, line, snippet, ctx, isTypeOnly) {
   if (specifier.startsWith(".")) {
     const rel = resolveRelativePythonSpec(specifier, normSource, ctx);
     return {
@@ -81391,7 +81623,8 @@ function resolveSinglePythonSpec(specifier, normSource, line, snippet, ctx) {
       line,
       snippet,
       language: "python",
-      resolvedPath: rel.resolvedPath
+      resolvedPath: rel.resolvedPath,
+      ...isTypeOnly ? { isTypeOnly: true } : {}
     };
   }
   const abs = resolveAbsolutePythonSpec(specifier, normSource, ctx);
@@ -81401,12 +81634,23 @@ function resolveSinglePythonSpec(specifier, normSource, line, snippet, ctx) {
     snippet,
     language: "python",
     ...abs.resolvedPath !== void 0 ? { resolvedPath: abs.resolvedPath } : {},
-    ...abs.packageName !== void 0 ? { packageName: abs.packageName } : {}
+    ...abs.packageName !== void 0 ? { packageName: abs.packageName } : {},
+    ...isTypeOnly ? { isTypeOnly: true } : {}
   };
 }
 function resolvePythonSubmodules(imp, normSource, ctx) {
+  const typeOnlySpread = imp.isTypeOnly ? { isTypeOnly: true } : {};
   if (!imp.importedNames || imp.importedNames.length === 0) {
-    return [resolveSinglePythonSpec(imp.specifier, normSource, imp.line, imp.snippet, ctx)];
+    return [
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly
+      )
+    ];
   }
   const hasRepoTree = Boolean(ctx.workspaceDir || ctx.knownFiles);
   const sourceSegs = normSource.split("/").filter(Boolean);
@@ -81422,7 +81666,8 @@ function resolvePythonSubmodules(imp, normSource, ctx) {
           line: item.line,
           snippet: imp.snippet,
           language: "python",
-          resolvedPath: rel.resolvedPath
+          resolvedPath: rel.resolvedPath,
+          ...typeOnlySpread
         });
         continue;
       }
@@ -81436,7 +81681,8 @@ function resolvePythonSubmodules(imp, normSource, ctx) {
         line: item.line,
         snippet: imp.snippet,
         language: "python",
-        resolvedPath: abs.resolvedPath
+        resolvedPath: abs.resolvedPath,
+        ...typeOnlySpread
       });
       continue;
     }
@@ -81448,7 +81694,8 @@ function resolvePythonSubmodules(imp, normSource, ctx) {
           line: item.line,
           snippet: imp.snippet,
           language: "python",
-          resolvedPath: abs.resolvedPath
+          resolvedPath: abs.resolvedPath,
+          ...typeOnlySpread
         });
         continue;
       }
@@ -81456,12 +81703,28 @@ function resolvePythonSubmodules(imp, normSource, ctx) {
     hasNonSubmodule = true;
   }
   if (matchedSubs.length === 0) {
-    return [resolveSinglePythonSpec(imp.specifier, normSource, imp.line, imp.snippet, ctx)];
+    return [
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly
+      )
+    ];
   }
   if (hasNonSubmodule) {
     return [
       ...matchedSubs,
-      resolveSinglePythonSpec(imp.specifier, normSource, imp.line, imp.snippet, ctx)
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly
+      )
     ];
   }
   return matchedSubs;
@@ -81511,23 +81774,40 @@ function targetContainsSource(dir, rootFile, normSource) {
   if (dir === "") return true;
   return normSource === dir || normSource.startsWith(`${dir}/`);
 }
+var rustSingleFileTargetsCache = /* @__PURE__ */ new WeakMap();
+function getRustSingleFileTargetMap(files) {
+  const cached2 = rustSingleFileTargetsCache.get(files);
+  if (cached2) return cached2;
+  const map2 = /* @__PURE__ */ new Map();
+  for (const f2 of files) {
+    if (!f2.endsWith(".rs")) continue;
+    const slash = f2.lastIndexOf("/");
+    const base = slash === -1 ? f2 : f2.slice(slash + 1);
+    if (base === "mod.rs") continue;
+    const dir = slash === -1 ? "" : f2.slice(0, slash);
+    let bucket = map2.get(dir);
+    if (!bucket) {
+      bucket = [];
+      map2.set(dir, bucket);
+    }
+    bucket.push(f2);
+  }
+  for (const bucket of map2.values()) bucket.sort();
+  rustSingleFileTargetsCache.set(files, map2);
+  return map2;
+}
 function findSingleFileRustTargetsInDir(containerDir, ctx) {
   const normDir = containerDir ? normalizePath(containerDir) : "";
-  const prefix = normDir ? `${normDir}/` : "";
   const found = /* @__PURE__ */ new Set();
-  const collectFromSet = (files) => {
-    for (const f2 of files) {
-      if (!f2.startsWith(prefix)) continue;
-      const rest = f2.slice(prefix.length);
-      if (!rest || rest.includes("/")) continue;
-      if (rest.endsWith(".rs") && rest !== "mod.rs") {
-        found.add(f2);
-      }
+  if (ctx.extraFiles) {
+    for (const f2 of getRustSingleFileTargetMap(ctx.extraFiles).get(normDir) ?? []) {
+      found.add(f2);
     }
-  };
-  if (ctx.extraFiles) collectFromSet(ctx.extraFiles);
+  }
   if (ctx.knownFiles) {
-    collectFromSet(ctx.knownFiles);
+    for (const f2 of getRustSingleFileTargetMap(ctx.knownFiles).get(normDir) ?? []) {
+      found.add(f2);
+    }
     return [...found].sort();
   }
   if (ctx.workspaceDir && normDir !== ".." && !normDir.startsWith("../")) {
@@ -81886,7 +82166,10 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
     specifier: imp.specifier,
     line: imp.line,
     snippet: imp.snippet,
-    language: imp.language
+    language: imp.language,
+    ...imp.isTypeOnly ? { isTypeOnly: true } : {},
+    ...imp.isReExport ? { isReExport: true } : {},
+    ...imp.isTestOnly ? { isTestOnly: true } : {}
   };
   const normSource = normalizePath(sourceFilePath);
   switch (imp.language) {
@@ -82274,6 +82557,9 @@ function matchesPackagePattern(packageName, rawSpecifier, pattern) {
 function fingerprintOf(rule_id, file_path, specifier, occurrence) {
   return (0, import_node_crypto.createHash)("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
 }
+function isSharedContextRoot(contextRoot, spec) {
+  return spec.contexts?.shared !== void 0 && matchesTargetPatterns(contextRoot, spec.contexts.shared, true);
+}
 var DEFAULT_PUBLIC_API_PATTERNS = [
   "index.*",
   "__init__.py",
@@ -82331,19 +82617,178 @@ function matchesRuleFromList(fromList, normFile, sourceLayer) {
   }
   return matchedPositive;
 }
-function evaluateFileArchitecture(input2) {
+function evaluateResolvedImportRules(params) {
+  const { normFile, sourceLayer, sourceCtx, resolved, spec, viaChain, emitViolation } = params;
+  const viaNote = viaChain ? ` (via re-export chain \`${viaChain}\`)` : "";
+  const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, spec) : null;
+  const allowLayerType = resolved.isTypeOnly === true && sourceLayer?.def.allow_type_imports === true;
+  if (!allowLayerType && sourceLayer && targetLayer && sourceLayer.name !== targetLayer.name) {
+    const forbiddenExplicit = sourceLayer.def.cannot_import?.includes(targetLayer.name) ?? false;
+    const disallowedByAllowlist = sourceLayer.def.can_import !== void 0 && !sourceLayer.def.can_import.includes(targetLayer.name);
+    if (forbiddenExplicit || disallowedByAllowlist) {
+      const rule_id = `arch:layer:${sourceLayer.name}-to-${targetLayer.name}`;
+      const allowedText = sourceLayer.def.can_import === void 0 ? "" : sourceLayer.def.can_import.length > 0 ? ` Allowed layer dependencies for \`${sourceLayer.name}\`: ${sourceLayer.def.can_import.map((l2) => `\`${l2}\``).join(", ")}.` : ` Layer \`${sourceLayer.name}\` cannot import any other layer (\`can_import: []\`).`;
+      emitViolation({
+        rule_id,
+        file_path: normFile,
+        line: resolved.line,
+        severity: sourceLayer.def.severity ?? spec.severity,
+        title: `Layer '${sourceLayer.name}' cannot import '${targetLayer.name}'`,
+        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports \`${resolved.specifier}\` ` + (resolved.resolvedPath ? `(resolved to \`${resolved.resolvedPath}\`${viaNote}, layer \`${targetLayer.name}\`), which violates ` : `(layer \`${targetLayer.name}\`), which violates `) + `the configured \`${spec.preset}\` architecture boundaries.${allowedText}`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        source_layer: sourceLayer.name,
+        target_layer: targetLayer.name
+      });
+    }
+  }
+  let matchedForbiddenPackage = false;
+  if (!allowLayerType && !resolved.resolvedPath && resolved.packageName && sourceLayer?.def.forbid_packages?.length) {
+    const matchedPattern = sourceLayer.def.forbid_packages.find(
+      (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
+    );
+    if (matchedPattern) {
+      matchedForbiddenPackage = true;
+      emitViolation({
+        rule_id: `arch:forbidden-package:${sourceLayer.name}`,
+        file_path: normFile,
+        line: resolved.line,
+        severity: sourceLayer.def.severity ?? spec.severity,
+        title: `Forbidden package '${resolved.packageName}' in '${sourceLayer.name}' layer`,
+        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports package \`${resolved.packageName}\` (matched rule \`${matchedPattern}\`). Pure \`${sourceLayer.name}\` code must remain independent of framework, transport, and persistence libraries; depend on a port/interface instead.`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        source_layer: sourceLayer.name
+      });
+    }
+  }
+  if (!allowLayerType && !matchedForbiddenPackage && !resolved.resolvedPath && resolved.packageName && sourceLayer?.def.allow_packages !== void 0) {
+    const allowed = sourceLayer.def.allow_packages.some(
+      (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
+    );
+    if (!allowed) {
+      const allowListText = sourceLayer.def.allow_packages.length > 0 ? ` Allowed packages: ${sourceLayer.def.allow_packages.map((p2) => `\`${p2}\``).join(", ")}.` : " No external packages are permitted in this layer.";
+      emitViolation({
+        rule_id: `arch:disallowed-package:${sourceLayer.name}`,
+        file_path: normFile,
+        line: resolved.line,
+        severity: sourceLayer.def.severity ?? spec.severity,
+        title: `Package '${resolved.packageName}' is not allowlisted for '${sourceLayer.name}'`,
+        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports external package \`${resolved.packageName}\`, which is outside the layer's \`allow_packages\` policy.${allowListText}`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        source_layer: sourceLayer.name
+      });
+    }
+  }
+  const allowContextType = resolved.isTypeOnly === true && spec.contexts?.allow_type_imports === true;
+  if (!allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
+    const targetCtx = extractContext(resolved.resolvedPath, spec.contexts.pattern);
+    if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
+      const isShared = isSharedContextRoot(targetCtx.contextRoot, spec);
+      if (!isShared) {
+        const ctxSeverity = spec.contexts.severity ?? spec.severity;
+        const allowDeps = spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? spec.contexts.allow_dependencies?.[sourceCtx.context];
+        const sameLeafName = targetCtx.context === sourceCtx.context;
+        const sourceLabel = sameLeafName ? sourceCtx.contextRoot : sourceCtx.context;
+        const targetLabel = sameLeafName ? targetCtx.contextRoot : targetCtx.context;
+        const targetAllowed = allowDeps !== void 0 && (allowDeps.includes(targetCtx.contextRoot) || allowDeps.includes(targetCtx.context));
+        if (allowDeps !== void 0 && !targetAllowed) {
+          const permitted = allowDeps.length > 0 ? ` Allowed context dependencies: ${allowDeps.map((c2) => `\`${c2}\``).join(", ")}.` : " This context has no allowed cross-context dependencies.";
+          emitViolation({
+            rule_id: "arch:context-boundary",
+            file_path: normFile,
+            line: resolved.line,
+            severity: ctxSeverity,
+            title: `Context '${sourceLabel}' cannot depend on context '${targetLabel}'`,
+            description: `\`${normFile}\` (context \`${sourceLabel}\`) imports \`${resolved.resolvedPath}\`${viaNote} (context \`${targetLabel}\`).${permitted}`,
+            specifier: resolved.specifier,
+            snippet: resolved.snippet,
+            source_context: sourceCtx.context,
+            target_context: targetCtx.context
+          });
+        } else {
+          const publicGlobs = spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
+          const allowPublicApi = spec.contexts.allow_public_api_imports !== false;
+          const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
+          const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
+          if (!allowPublicApi || !isPublicTarget) {
+            emitViolation({
+              rule_id: "arch:context-boundary",
+              file_path: normFile,
+              line: resolved.line,
+              severity: ctxSeverity,
+              title: `Cross-context import bypasses '${targetLabel}' public API`,
+              description: `\`${normFile}\` (context \`${sourceLabel}\`) imports internal path \`${resolved.resolvedPath}\`${viaNote} from context \`${targetLabel}\`. ` + (allowPublicApi ? `Import through \`${targetLabel}\`'s public API (${publicGlobs.map((g2) => `\`${g2}\``).join(", ")}) or shared kernel instead.` : `Direct cross-context imports are disabled; communicate via events or shared contracts.`),
+              specifier: resolved.specifier,
+              snippet: resolved.snippet,
+              source_context: sourceCtx.context,
+              target_context: targetCtx.context
+            });
+          }
+        }
+      }
+    }
+  }
+  for (const rule of spec.rules) {
+    if (resolved.isTypeOnly === true && rule.allow_type_imports === true) continue;
+    const fromList = Array.isArray(rule.from) ? rule.from : [rule.from];
+    if (!matchesRuleFromList(fromList, normFile, sourceLayer)) continue;
+    let violated = false;
+    if (rule.forbid_imports?.length && resolved.resolvedPath) {
+      violated = matchesRuleTargetList(rule.forbid_imports, resolved.resolvedPath, targetLayer);
+    }
+    if (!violated && rule.forbid_packages?.length && !resolved.resolvedPath && resolved.packageName) {
+      violated = rule.forbid_packages.some(
+        (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
+      );
+    }
+    if (violated) {
+      emitViolation({
+        rule_id: `arch:rule:${rule.id}`,
+        file_path: normFile,
+        line: resolved.line,
+        severity: rule.severity ?? spec.severity,
+        title: `Architecture rule '${rule.id}' violated`,
+        description: `${rule.reason} (offending import: \`${resolved.specifier}\`${viaNote}).`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        ...sourceLayer ? { source_layer: sourceLayer.name } : {},
+        ...targetLayer ? { target_layer: targetLayer.name } : {}
+      });
+    }
+  }
+}
+function evaluateFileArchitectureDetailed(input2) {
   const normFile = normalizePath(input2.filePath);
-  if (!normFile) return [];
-  if (input2.spec.ignore_tests && isTestFile(normFile)) return [];
-  if (matchesAnyGlob(normFile, input2.spec.exclude)) return [];
-  const { imports, meta: meta3 } = extractImports(normFile, input2.content);
-  if (imports.length === 0) return [];
-  const resolvedImports = resolveImports(imports, normFile, input2.resolveCtx, meta3);
-  if (input2.onlyLines && !resolvedImports.some((r2) => input2.onlyLines.has(r2.line))) {
-    return [];
+  if (!normFile) {
+    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
+  }
+  if (input2.spec.ignore_tests && isTestFile(normFile)) {
+    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
+  }
+  if (matchesAnyGlob(normFile, input2.spec.exclude)) {
+    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
   }
   const sourceLayer = classifyLayer(normFile, input2.spec);
   const sourceCtx = input2.spec.contexts ? extractContext(normFile, input2.spec.contexts.pattern) : null;
+  const { imports, meta: meta3 } = extractImports(normFile, input2.content);
+  if (imports.length === 0) {
+    return { violations: [], resolvedImports: [], sourceLayer, sourceContext: sourceCtx };
+  }
+  const allResolved = resolveImports(imports, normFile, input2.resolveCtx, meta3);
+  const activeResolved = input2.spec.ignore_tests ? allResolved.filter((r2) => !r2.isTestOnly) : allResolved;
+  if (activeResolved.length === 0) {
+    return { violations: [], resolvedImports: [], sourceLayer, sourceContext: sourceCtx };
+  }
+  if (input2.onlyLines && !activeResolved.some((r2) => input2.onlyLines.has(r2.line))) {
+    return {
+      violations: [],
+      resolvedImports: activeResolved,
+      sourceLayer,
+      sourceContext: sourceCtx
+    };
+  }
   const violations = [];
   const occCounts = /* @__PURE__ */ new Map();
   const pushViolation = (v2) => {
@@ -82358,140 +82803,560 @@ function evaluateFileArchitecture(input2) {
       fingerprint: fingerprintOf(v2.rule_id, normFile, v2.specifier, occ)
     });
   };
-  for (const resolved of resolvedImports) {
-    const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, input2.spec) : null;
-    if (sourceLayer && targetLayer && sourceLayer.name !== targetLayer.name) {
-      const forbiddenExplicit = sourceLayer.def.cannot_import?.includes(targetLayer.name) ?? false;
-      const disallowedByAllowlist = sourceLayer.def.can_import !== void 0 && !sourceLayer.def.can_import.includes(targetLayer.name);
-      if (forbiddenExplicit || disallowedByAllowlist) {
-        const rule_id = `arch:layer:${sourceLayer.name}-to-${targetLayer.name}`;
-        const allowedText = sourceLayer.def.can_import === void 0 ? "" : sourceLayer.def.can_import.length > 0 ? ` Allowed layer dependencies for \`${sourceLayer.name}\`: ${sourceLayer.def.can_import.map((l2) => `\`${l2}\``).join(", ")}.` : ` Layer \`${sourceLayer.name}\` cannot import any other layer (\`can_import: []\`).`;
-        pushViolation({
-          rule_id,
-          file_path: normFile,
-          line: resolved.line,
-          severity: sourceLayer.def.severity ?? input2.spec.severity,
-          title: `Layer '${sourceLayer.name}' cannot import '${targetLayer.name}'`,
-          description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports \`${resolved.specifier}\` ` + (resolved.resolvedPath ? `(resolved to \`${resolved.resolvedPath}\`, layer \`${targetLayer.name}\`), which violates ` : `(layer \`${targetLayer.name}\`), which violates `) + `the configured \`${input2.spec.preset}\` architecture boundaries.${allowedText}`,
-          specifier: resolved.specifier,
-          snippet: resolved.snippet,
-          source_layer: sourceLayer.name,
-          target_layer: targetLayer.name
-        });
+  for (const resolved of activeResolved) {
+    evaluateResolvedImportRules({
+      normFile,
+      sourceLayer,
+      sourceCtx,
+      resolved,
+      spec: input2.spec,
+      emitViolation: pushViolation
+    });
+  }
+  return {
+    violations,
+    resolvedImports: activeResolved,
+    sourceLayer,
+    sourceContext: sourceCtx
+  };
+}
+function evaluateFileArchitecture(input2) {
+  return evaluateFileArchitectureDetailed(input2).violations;
+}
+
+// src/architecture/graph.ts
+function findStronglyConnectedComponents(adjacency) {
+  const vertices = /* @__PURE__ */ new Set();
+  for (const [u2, neighbors] of adjacency) {
+    vertices.add(u2);
+    for (const v2 of neighbors) vertices.add(v2);
+  }
+  const orderedVertices = [...vertices].sort();
+  const sortedAdj = /* @__PURE__ */ new Map();
+  for (const v2 of orderedVertices) {
+    sortedAdj.set(v2, [...adjacency.get(v2) ?? []].sort());
+  }
+  let nextIndex = 0;
+  const indexMap = /* @__PURE__ */ new Map();
+  const lowlink = /* @__PURE__ */ new Map();
+  const onStack = /* @__PURE__ */ new Set();
+  const tarjanStack = [];
+  const sccs = [];
+  for (const start of orderedVertices) {
+    if (indexMap.has(start)) continue;
+    indexMap.set(start, nextIndex);
+    lowlink.set(start, nextIndex);
+    nextIndex += 1;
+    onStack.add(start);
+    tarjanStack.push(start);
+    const callStack = [{ node: start, neighbors: sortedAdj.get(start) ?? [], cursor: 0 }];
+    while (callStack.length > 0) {
+      const frame = callStack[callStack.length - 1];
+      const u2 = frame.node;
+      if (frame.cursor < frame.neighbors.length) {
+        const w2 = frame.neighbors[frame.cursor];
+        frame.cursor += 1;
+        if (!indexMap.has(w2)) {
+          indexMap.set(w2, nextIndex);
+          lowlink.set(w2, nextIndex);
+          nextIndex += 1;
+          onStack.add(w2);
+          tarjanStack.push(w2);
+          callStack.push({ node: w2, neighbors: sortedAdj.get(w2) ?? [], cursor: 0 });
+        } else if (onStack.has(w2)) {
+          const curLow = lowlink.get(u2);
+          const wIdx = indexMap.get(w2);
+          if (wIdx < curLow) lowlink.set(u2, wIdx);
+        }
+        continue;
+      }
+      if (lowlink.get(u2) === indexMap.get(u2)) {
+        const component = [];
+        while (tarjanStack.length > 0) {
+          const w2 = tarjanStack.pop();
+          onStack.delete(w2);
+          component.push(w2);
+          if (w2 === u2) break;
+        }
+        if (component.length >= 2) {
+          component.sort();
+          sccs.push(component);
+        }
+      }
+      callStack.pop();
+      if (callStack.length > 0) {
+        const parent = callStack[callStack.length - 1];
+        const parentLow = lowlink.get(parent.node);
+        const childLow = lowlink.get(u2);
+        if (childLow < parentLow) lowlink.set(parent.node, childLow);
       }
     }
-    let matchedForbiddenPackage = false;
-    if (!resolved.resolvedPath && resolved.packageName && sourceLayer?.def.forbid_packages?.length) {
-      const matchedPattern = sourceLayer.def.forbid_packages.find(
-        (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
-      );
-      if (matchedPattern) {
-        matchedForbiddenPackage = true;
-        pushViolation({
-          rule_id: `arch:forbidden-package:${sourceLayer.name}`,
-          file_path: normFile,
-          line: resolved.line,
-          severity: sourceLayer.def.severity ?? input2.spec.severity,
-          title: `Forbidden package '${resolved.packageName}' in '${sourceLayer.name}' layer`,
-          description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports package \`${resolved.packageName}\` (matched rule \`${matchedPattern}\`). Pure \`${sourceLayer.name}\` code must remain independent of framework, transport, and persistence libraries; depend on a port/interface instead.`,
-          specifier: resolved.specifier,
-          snippet: resolved.snippet,
-          source_layer: sourceLayer.name
-        });
+  }
+  sccs.sort((a2, b2) => a2[0].localeCompare(b2[0]));
+  return sccs;
+}
+function findShortestCycleInScc(scc, adjacency) {
+  const start = scc[0];
+  const memberSet = new Set(scc);
+  const parent = /* @__PURE__ */ new Map();
+  const queue = [];
+  const firstNeighbors = [...adjacency.get(start) ?? []].filter((n2) => n2 !== start && memberSet.has(n2)).sort();
+  for (const n2 of firstNeighbors) {
+    parent.set(n2, start);
+    queue.push(n2);
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    const neighbors = [...adjacency.get(cur) ?? []].filter((n2) => memberSet.has(n2)).sort();
+    for (const next of neighbors) {
+      if (next === start) {
+        const path28 = [start];
+        let step = cur;
+        const rev = [];
+        while (step && step !== start) {
+          rev.push(step);
+          step = parent.get(step);
+        }
+        rev.reverse();
+        path28.push(...rev, start);
+        return path28;
+      }
+      if (!parent.has(next)) {
+        parent.set(next, cur);
+        queue.push(next);
       }
     }
-    if (!matchedForbiddenPackage && !resolved.resolvedPath && resolved.packageName && sourceLayer?.def.allow_packages !== void 0) {
-      const allowed = sourceLayer.def.allow_packages.some(
-        (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
-      );
-      if (!allowed) {
-        const allowListText = sourceLayer.def.allow_packages.length > 0 ? ` Allowed packages: ${sourceLayer.def.allow_packages.map((p2) => `\`${p2}\``).join(", ")}.` : " No external packages are permitted in this layer.";
-        pushViolation({
-          rule_id: `arch:disallowed-package:${sourceLayer.name}`,
-          file_path: normFile,
-          line: resolved.line,
-          severity: sourceLayer.def.severity ?? input2.spec.severity,
-          title: `Package '${resolved.packageName}' is not allowlisted for '${sourceLayer.name}'`,
-          description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports external package \`${resolved.packageName}\`, which is outside the layer's \`allow_packages\` policy.${allowListText}`,
-          specifier: resolved.specifier,
-          snippet: resolved.snippet,
-          source_layer: sourceLayer.name
-        });
+  }
+  return [...scc, start];
+}
+function compareEdgeOrder(a2, b2) {
+  const fromDiff = a2.fromFile.localeCompare(b2.fromFile);
+  if (fromDiff !== 0) return fromDiff;
+  if (a2.line !== b2.line) return a2.line - b2.line;
+  return a2.toFile.localeCompare(b2.toFile);
+}
+function detectCycleViolations(edges, spec) {
+  const cyclesCfg = spec.cycles;
+  if (!cyclesCfg || !cyclesCfg.contexts && !cyclesCfg.layers && !cyclesCfg.files) {
+    return [];
+  }
+  const ignoreTypes = cyclesCfg.ignore_type_imports === true;
+  const severity = cyclesCfg.severity ?? spec.severity;
+  const activeEdges = (ignoreTypes ? edges.filter((e2) => !e2.isTypeOnly) : edges).slice().sort(compareEdgeOrder);
+  const violations = [];
+  if (cyclesCfg.contexts && spec.contexts) {
+    const adj = /* @__PURE__ */ new Map();
+    const repEdge = /* @__PURE__ */ new Map();
+    const contextLabels = /* @__PURE__ */ new Map();
+    const ctxCache = /* @__PURE__ */ new Map();
+    const getCtx = (filePath) => {
+      if (!ctxCache.has(filePath)) {
+        ctxCache.set(filePath, extractContext(filePath, spec.contexts.pattern));
       }
+      return ctxCache.get(filePath);
+    };
+    for (const edge of activeEdges) {
+      const fromCtx = getCtx(edge.fromFile);
+      const toCtx = getCtx(edge.toFile);
+      if (!fromCtx || !toCtx || fromCtx.contextRoot === toCtx.contextRoot) continue;
+      if (isSharedContextRoot(fromCtx.contextRoot, spec) || isSharedContextRoot(toCtx.contextRoot, spec)) {
+        continue;
+      }
+      contextLabels.set(fromCtx.contextRoot, fromCtx.context);
+      contextLabels.set(toCtx.contextRoot, toCtx.context);
+      let targets = adj.get(fromCtx.contextRoot);
+      if (!targets) {
+        targets = /* @__PURE__ */ new Set();
+        adj.set(fromCtx.contextRoot, targets);
+      }
+      targets.add(toCtx.contextRoot);
+      const pairKey = `${fromCtx.contextRoot}->${toCtx.contextRoot}`;
+      if (!repEdge.has(pairKey)) repEdge.set(pairKey, edge);
     }
-    if (input2.spec.contexts && sourceCtx && resolved.resolvedPath) {
-      const targetCtx = extractContext(resolved.resolvedPath, input2.spec.contexts.pattern);
-      if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
-        const isShared = input2.spec.contexts.shared !== void 0 && matchesTargetPatterns(targetCtx.contextRoot, input2.spec.contexts.shared, true);
-        if (!isShared) {
-          const ctxSeverity = input2.spec.contexts.severity ?? input2.spec.severity;
-          const allowDeps = input2.spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? input2.spec.contexts.allow_dependencies?.[sourceCtx.context];
-          const sameLeafName = targetCtx.context === sourceCtx.context;
-          const sourceLabel = sameLeafName ? sourceCtx.contextRoot : sourceCtx.context;
-          const targetLabel = sameLeafName ? targetCtx.contextRoot : targetCtx.context;
-          const targetAllowed = allowDeps !== void 0 && (allowDeps.includes(targetCtx.contextRoot) || allowDeps.includes(targetCtx.context));
-          if (allowDeps !== void 0 && !targetAllowed) {
-            const permitted = allowDeps.length > 0 ? ` Allowed context dependencies: ${allowDeps.map((c2) => `\`${c2}\``).join(", ")}.` : " This context has no allowed cross-context dependencies.";
-            pushViolation({
-              rule_id: "arch:context-boundary",
-              file_path: normFile,
-              line: resolved.line,
-              severity: ctxSeverity,
-              title: `Context '${sourceLabel}' cannot depend on context '${targetLabel}'`,
-              description: `\`${normFile}\` (context \`${sourceLabel}\`) imports \`${resolved.resolvedPath}\` (context \`${targetLabel}\`).${permitted}`,
-              specifier: resolved.specifier,
-              snippet: resolved.snippet,
-              source_context: sourceCtx.context,
-              target_context: targetCtx.context
+    const leafCounts = /* @__PURE__ */ new Map();
+    for (const leaf of contextLabels.values()) {
+      leafCounts.set(leaf, (leafCounts.get(leaf) ?? 0) + 1);
+    }
+    const labelOf = (root) => {
+      const leaf = contextLabels.get(root) ?? root;
+      return (leafCounts.get(leaf) ?? 0) > 1 ? root : leaf;
+    };
+    for (const scc of findStronglyConnectedComponents(adj)) {
+      const cycleRoots = findShortestCycleInScc(scc, adj);
+      const cycleLabels = cycleRoots.map(labelOf);
+      const chainText = cycleLabels.join(" -> ");
+      const anchorEdge = repEdge.get(`${cycleRoots[0]}->${cycleRoots[1]}`) ?? [...repEdge.entries()].find(([k2]) => k2.startsWith(`${scc[0]}->`))?.[1];
+      if (!anchorEdge) continue;
+      const rule_id = "arch:cycle:context";
+      const canonicalSpec = scc.join("->");
+      violations.push({
+        rule_id,
+        file_path: anchorEdge.fromFile,
+        line: anchorEdge.line,
+        severity,
+        title: `Circular dependency between bounded contexts (${chainText})`,
+        description: `Bounded contexts form a dependency cycle: \`${chainText}\`. Break the cycle via shared kernel contracts, domain events, or an orchestrator module (sample import at \`${anchorEdge.fromFile}:${anchorEdge.line}\`).`,
+        fingerprint: fingerprintOf(rule_id, anchorEdge.fromFile, canonicalSpec, 0),
+        specifier: anchorEdge.specifier,
+        snippet: anchorEdge.snippet,
+        source_context: labelOf(cycleRoots[0]),
+        target_context: labelOf(cycleRoots[1])
+      });
+    }
+  }
+  if (cyclesCfg.layers) {
+    const adj = /* @__PURE__ */ new Map();
+    const repEdge = /* @__PURE__ */ new Map();
+    const layerCache = /* @__PURE__ */ new Map();
+    const getLayer = (filePath) => {
+      if (!layerCache.has(filePath)) {
+        layerCache.set(filePath, classifyLayer(filePath, spec));
+      }
+      return layerCache.get(filePath);
+    };
+    for (const edge of activeEdges) {
+      const fromLayer = getLayer(edge.fromFile);
+      const toLayer = getLayer(edge.toFile);
+      if (!fromLayer || !toLayer || fromLayer.name === toLayer.name) continue;
+      let targets = adj.get(fromLayer.name);
+      if (!targets) {
+        targets = /* @__PURE__ */ new Set();
+        adj.set(fromLayer.name, targets);
+      }
+      targets.add(toLayer.name);
+      const pairKey = `${fromLayer.name}->${toLayer.name}`;
+      if (!repEdge.has(pairKey)) repEdge.set(pairKey, edge);
+    }
+    for (const scc of findStronglyConnectedComponents(adj)) {
+      const cycleLayers = findShortestCycleInScc(scc, adj);
+      const chainText = cycleLayers.join(" -> ");
+      const anchorEdge = repEdge.get(`${cycleLayers[0]}->${cycleLayers[1]}`) ?? [...repEdge.entries()].find(([k2]) => k2.startsWith(`${scc[0]}->`))?.[1];
+      if (!anchorEdge) continue;
+      const rule_id = "arch:cycle:layer";
+      const canonicalSpec = scc.join("->");
+      violations.push({
+        rule_id,
+        file_path: anchorEdge.fromFile,
+        line: anchorEdge.line,
+        severity,
+        title: `Circular dependency between architecture layers (${chainText})`,
+        description: `Architecture layers form a dependency cycle: \`${chainText}\`. Layer dependencies must form a DAG (sample import at \`${anchorEdge.fromFile}:${anchorEdge.line}\`).`,
+        fingerprint: fingerprintOf(rule_id, anchorEdge.fromFile, canonicalSpec, 0),
+        specifier: anchorEdge.specifier,
+        snippet: anchorEdge.snippet,
+        source_layer: cycleLayers[0],
+        target_layer: cycleLayers[1]
+      });
+    }
+  }
+  if (cyclesCfg.files) {
+    const adj = /* @__PURE__ */ new Map();
+    const repEdge = /* @__PURE__ */ new Map();
+    for (const edge of activeEdges) {
+      if (edge.fromFile === edge.toFile) continue;
+      let targets = adj.get(edge.fromFile);
+      if (!targets) {
+        targets = /* @__PURE__ */ new Set();
+        adj.set(edge.fromFile, targets);
+      }
+      targets.add(edge.toFile);
+      const pairKey = `${edge.fromFile}->${edge.toFile}`;
+      if (!repEdge.has(pairKey)) repEdge.set(pairKey, edge);
+    }
+    for (const scc of findStronglyConnectedComponents(adj)) {
+      const cycleFiles = findShortestCycleInScc(scc, adj);
+      const chainText = cycleFiles.join(" -> ");
+      const anchorEdge = repEdge.get(`${cycleFiles[0]}->${cycleFiles[1]}`) ?? [...repEdge.entries()].find(([k2]) => k2.startsWith(`${scc[0]}->`))?.[1];
+      if (!anchorEdge) continue;
+      const rule_id = "arch:cycle:file";
+      const canonicalSpec = scc.join("->");
+      violations.push({
+        rule_id,
+        file_path: anchorEdge.fromFile,
+        line: anchorEdge.line,
+        severity,
+        title: `Circular file dependency (${scc[0]} -> ${cycleFiles[1]})`,
+        description: `Files form an import cycle: \`${chainText}\`. Extract shared types/contracts or invert the dependency to keep module initialization acyclic.`,
+        fingerprint: fingerprintOf(rule_id, anchorEdge.fromFile, canonicalSpec, 0),
+        specifier: anchorEdge.specifier,
+        snippet: anchorEdge.snippet
+      });
+    }
+  }
+  return violations;
+}
+function detectBarrelViolations(edges, spec, directViolations) {
+  const maxDepth = Math.min(Math.max(spec.barrel_depth ?? 0, 0), 2);
+  if (maxDepth === 0 || edges.length === 0) return [];
+  const reExportsByFile = /* @__PURE__ */ new Map();
+  for (const edge of edges) {
+    if (!edge.isReExport || edge.fromFile === edge.toFile) continue;
+    let list = reExportsByFile.get(edge.fromFile);
+    if (!list) {
+      list = [];
+      reExportsByFile.set(edge.fromFile, list);
+    }
+    list.push(edge);
+  }
+  if (reExportsByFile.size === 0) return [];
+  const seenViolationKeys = /* @__PURE__ */ new Set();
+  for (const v2 of directViolations) {
+    seenViolationKeys.add(
+      `${v2.rule_id}|${v2.file_path}|${v2.line}|${v2.specifier}|${v2.target_layer ?? v2.target_context ?? ""}`
+    );
+  }
+  const out2 = [];
+  const occCounts = /* @__PURE__ */ new Map();
+  const layerCache = /* @__PURE__ */ new Map();
+  const ctxCache = /* @__PURE__ */ new Map();
+  const getLayer = (filePath) => {
+    if (!layerCache.has(filePath)) layerCache.set(filePath, classifyLayer(filePath, spec));
+    return layerCache.get(filePath);
+  };
+  const getCtx = (filePath) => {
+    if (!spec.contexts) return null;
+    if (!ctxCache.has(filePath)) {
+      ctxCache.set(filePath, extractContext(filePath, spec.contexts.pattern));
+    }
+    return ctxCache.get(filePath);
+  };
+  for (const edge of edges) {
+    if (edge.fromFile === edge.toFile) continue;
+    if (!reExportsByFile.has(edge.toFile)) continue;
+    const sourceLayer = getLayer(edge.fromFile);
+    const sourceCtx = getCtx(edge.fromFile);
+    const lang = detectArchLanguage(edge.fromFile) ?? "typescript";
+    const queue = [
+      {
+        file: edge.toFile,
+        hop: 1,
+        chain: [edge.toFile],
+        isTypeOnly: edge.isTypeOnly,
+        visited: /* @__PURE__ */ new Set([edge.fromFile, edge.toFile])
+      }
+    ];
+    for (let head = 0; head < queue.length; head++) {
+      const node2 = queue[head];
+      const reEdges = reExportsByFile.get(node2.file);
+      if (!reEdges) continue;
+      for (const reEdge of reEdges) {
+        if (node2.visited.has(reEdge.toFile)) continue;
+        const nextChain = [...node2.chain, reEdge.toFile];
+        const nextTypeOnly = node2.isTypeOnly || reEdge.isTypeOnly;
+        const chainLabel = nextChain.join(" -> ");
+        evaluateResolvedImportRules({
+          normFile: edge.fromFile,
+          sourceLayer,
+          sourceCtx,
+          resolved: {
+            specifier: edge.specifier,
+            line: edge.line,
+            snippet: edge.snippet,
+            language: lang,
+            resolvedPath: reEdge.toFile,
+            ...nextTypeOnly ? { isTypeOnly: true } : {}
+          },
+          spec,
+          viaChain: chainLabel,
+          emitViolation: (v2) => {
+            const dedupKey = `${v2.rule_id}|${v2.file_path}|${v2.line}|${v2.specifier}|${v2.target_layer ?? v2.target_context ?? ""}`;
+            if (seenViolationKeys.has(dedupKey)) return;
+            seenViolationKeys.add(dedupKey);
+            const occKey = `${v2.rule_id}:${edge.fromFile}:${edge.specifier}:${reEdge.toFile}`;
+            const occ = occCounts.get(occKey) ?? 0;
+            occCounts.set(occKey, occ + 1);
+            out2.push({
+              ...v2,
+              fingerprint: fingerprintOf(
+                v2.rule_id,
+                edge.fromFile,
+                `${edge.specifier}->${reEdge.toFile}`,
+                occ
+              )
             });
-          } else {
-            const publicGlobs = input2.spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
-            const allowPublicApi = input2.spec.contexts.allow_public_api_imports !== false;
-            const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
-            const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
-            if (!allowPublicApi || !isPublicTarget) {
-              pushViolation({
-                rule_id: "arch:context-boundary",
-                file_path: normFile,
-                line: resolved.line,
-                severity: ctxSeverity,
-                title: `Cross-context import bypasses '${targetLabel}' public API`,
-                description: `\`${normFile}\` (context \`${sourceLabel}\`) imports internal path \`${resolved.resolvedPath}\` from context \`${targetLabel}\`. ` + (allowPublicApi ? `Import through \`${targetLabel}\`'s public API (${publicGlobs.map((g2) => `\`${g2}\``).join(", ")}) or shared kernel instead.` : `Direct cross-context imports are disabled; communicate via events or shared contracts.`),
-                specifier: resolved.specifier,
-                snippet: resolved.snippet,
-                source_context: sourceCtx.context,
-                target_context: targetCtx.context
-              });
-            }
           }
+        });
+        if (node2.hop < maxDepth) {
+          queue.push({
+            file: reEdge.toFile,
+            hop: node2.hop + 1,
+            chain: nextChain,
+            isTypeOnly: nextTypeOnly,
+            visited: /* @__PURE__ */ new Set([...node2.visited, reEdge.toFile])
+          });
         }
       }
     }
-    for (const rule of input2.spec.rules) {
-      const fromList = Array.isArray(rule.from) ? rule.from : [rule.from];
-      if (!matchesRuleFromList(fromList, normFile, sourceLayer)) continue;
-      let violated = false;
-      if (rule.forbid_imports?.length && resolved.resolvedPath) {
-        violated = matchesRuleTargetList(rule.forbid_imports, resolved.resolvedPath, targetLayer);
+  }
+  return out2;
+}
+function detectCouplingBudgetViolations(edges, scannedFiles, spec) {
+  const hasLayerBudgets = Object.values(spec.layers).some(
+    (def) => def.max_fan_out !== void 0 || def.max_fan_in !== void 0
+  );
+  const hasContextBudgets = spec.contexts !== void 0 && (spec.contexts.max_fan_out !== void 0 || spec.contexts.max_fan_in !== void 0);
+  if (!hasLayerBudgets && !hasContextBudgets) return [];
+  const violations = [];
+  const layerCache = /* @__PURE__ */ new Map();
+  const getLayer = (filePath) => {
+    const norm = normalizePath(filePath);
+    if (!layerCache.has(norm)) layerCache.set(norm, classifyLayer(norm, spec));
+    return layerCache.get(norm);
+  };
+  if (hasLayerBudgets) {
+    const fileFanOut = /* @__PURE__ */ new Map();
+    const firstOutEdge = /* @__PURE__ */ new Map();
+    const fileFanIn = /* @__PURE__ */ new Map();
+    for (const edge of edges) {
+      if (edge.fromFile === edge.toFile) continue;
+      const fromLayer = getLayer(edge.fromFile);
+      const toLayer = getLayer(edge.toFile);
+      if (!edge.isTypeOnly || fromLayer?.def.allow_type_imports !== true) {
+        let outSet = fileFanOut.get(edge.fromFile);
+        if (!outSet) {
+          outSet = /* @__PURE__ */ new Set();
+          fileFanOut.set(edge.fromFile, outSet);
+        }
+        outSet.add(edge.toFile);
+        if (!firstOutEdge.has(edge.fromFile)) firstOutEdge.set(edge.fromFile, edge);
       }
-      if (!violated && rule.forbid_packages?.length && !resolved.resolvedPath && resolved.packageName) {
-        violated = rule.forbid_packages.some(
-          (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
-        );
+      if (!edge.isTypeOnly || toLayer?.def.allow_type_imports !== true) {
+        let inSet = fileFanIn.get(edge.toFile);
+        if (!inSet) {
+          inSet = /* @__PURE__ */ new Set();
+          fileFanIn.set(edge.toFile, inSet);
+        }
+        inSet.add(edge.fromFile);
       }
-      if (violated) {
-        pushViolation({
-          rule_id: `arch:rule:${rule.id}`,
-          file_path: normFile,
-          line: resolved.line,
-          severity: rule.severity ?? input2.spec.severity,
-          title: `Architecture rule '${rule.id}' violated`,
-          description: `${rule.reason} (offending import: \`${resolved.specifier}\`).`,
-          specifier: resolved.specifier,
-          snippet: resolved.snippet,
-          ...sourceLayer ? { source_layer: sourceLayer.name } : {},
-          ...targetLayer ? { target_layer: targetLayer.name } : {}
-        });
+    }
+    for (const normFile of scannedFiles) {
+      const layer = getLayer(normFile);
+      if (!layer) continue;
+      if (layer.def.max_fan_out !== void 0) {
+        const outCount = fileFanOut.get(normFile)?.size ?? 0;
+        if (outCount > layer.def.max_fan_out) {
+          const anchor2 = firstOutEdge.get(normFile);
+          const rule_id = "arch:coupling:fan-out";
+          violations.push({
+            rule_id,
+            file_path: normFile,
+            line: anchor2?.line ?? 1,
+            severity: layer.def.severity ?? spec.severity,
+            title: `File exceeds '${layer.name}' max_fan_out budget (${outCount} > ${layer.def.max_fan_out})`,
+            description: `\`${normFile}\` (layer \`${layer.name}\`) depends on ${outCount} internal files/modules, exceeding \`max_fan_out: ${layer.def.max_fan_out}\`. Split responsibilities or introduce a facade.`,
+            fingerprint: fingerprintOf(rule_id, normFile, layer.name, 0),
+            specifier: anchor2?.specifier ?? normFile,
+            snippet: anchor2?.snippet ?? normFile,
+            source_layer: layer.name
+          });
+        }
+      }
+      if (layer.def.max_fan_in !== void 0) {
+        const inCount = fileFanIn.get(normFile)?.size ?? 0;
+        if (inCount > layer.def.max_fan_in) {
+          const rule_id = "arch:coupling:fan-in";
+          violations.push({
+            rule_id,
+            file_path: normFile,
+            line: 1,
+            severity: layer.def.severity ?? spec.severity,
+            title: `File exceeds '${layer.name}' max_fan_in budget (${inCount} > ${layer.def.max_fan_in})`,
+            description: `\`${normFile}\` (layer \`${layer.name}\`) is imported by ${inCount} internal files, exceeding \`max_fan_in: ${layer.def.max_fan_in}\`. Decompose high-coupling modules to limit blast radius.`,
+            fingerprint: fingerprintOf(rule_id, normFile, layer.name, 0),
+            specifier: normFile,
+            snippet: normFile,
+            source_layer: layer.name
+          });
+        }
+      }
+    }
+  }
+  if (hasContextBudgets && spec.contexts) {
+    const ignoreCtxTypes = spec.contexts.allow_type_imports === true;
+    const ctxFanOut = /* @__PURE__ */ new Map();
+    const ctxFanIn = /* @__PURE__ */ new Map();
+    const ctxOutAnchor = /* @__PURE__ */ new Map();
+    const ctxInAnchor = /* @__PURE__ */ new Map();
+    const ctxLabel = /* @__PURE__ */ new Map();
+    const ctxCache = /* @__PURE__ */ new Map();
+    const getCtx = (filePath) => {
+      if (!ctxCache.has(filePath)) {
+        ctxCache.set(filePath, extractContext(filePath, spec.contexts.pattern));
+      }
+      return ctxCache.get(filePath);
+    };
+    for (const edge of edges.slice().sort(compareEdgeOrder)) {
+      if (ignoreCtxTypes && edge.isTypeOnly) continue;
+      const fromCtx = getCtx(edge.fromFile);
+      const toCtx = getCtx(edge.toFile);
+      if (!fromCtx || !toCtx || fromCtx.contextRoot === toCtx.contextRoot) continue;
+      if (isSharedContextRoot(fromCtx.contextRoot, spec) || isSharedContextRoot(toCtx.contextRoot, spec)) {
+        continue;
+      }
+      ctxLabel.set(fromCtx.contextRoot, fromCtx.context);
+      ctxLabel.set(toCtx.contextRoot, toCtx.context);
+      let outSet = ctxFanOut.get(fromCtx.contextRoot);
+      if (!outSet) {
+        outSet = /* @__PURE__ */ new Set();
+        ctxFanOut.set(fromCtx.contextRoot, outSet);
+      }
+      outSet.add(toCtx.contextRoot);
+      if (!ctxOutAnchor.has(fromCtx.contextRoot)) ctxOutAnchor.set(fromCtx.contextRoot, edge);
+      let inSet = ctxFanIn.get(toCtx.contextRoot);
+      if (!inSet) {
+        inSet = /* @__PURE__ */ new Set();
+        ctxFanIn.set(toCtx.contextRoot, inSet);
+      }
+      inSet.add(fromCtx.contextRoot);
+      if (!ctxInAnchor.has(toCtx.contextRoot)) ctxInAnchor.set(toCtx.contextRoot, edge);
+    }
+    const ctxSeverity = spec.contexts.severity ?? spec.severity;
+    if (spec.contexts.max_fan_out !== void 0) {
+      for (const [ctxRoot, deps] of [...ctxFanOut.entries()].sort(
+        (a2, b2) => a2[0].localeCompare(b2[0])
+      )) {
+        if (deps.size > spec.contexts.max_fan_out) {
+          const anchor2 = ctxOutAnchor.get(ctxRoot);
+          const label = ctxLabel.get(ctxRoot) ?? ctxRoot;
+          const rule_id = "arch:coupling:context-fan-out";
+          violations.push({
+            rule_id,
+            file_path: anchor2.fromFile,
+            line: anchor2.line,
+            severity: ctxSeverity,
+            title: `Context '${label}' exceeds max_fan_out budget (${deps.size} > ${spec.contexts.max_fan_out})`,
+            description: `Bounded context \`${label}\` depends on ${deps.size} other contexts (${[...deps].sort().map((d2) => `\`${ctxLabel.get(d2) ?? d2}\``).join(", ")}), exceeding \`contexts.max_fan_out: ${spec.contexts.max_fan_out}\`.`,
+            fingerprint: fingerprintOf(rule_id, ctxRoot, "context-fan-out", 0),
+            specifier: anchor2.specifier,
+            snippet: anchor2.snippet,
+            source_context: label
+          });
+        }
+      }
+    }
+    if (spec.contexts.max_fan_in !== void 0) {
+      for (const [ctxRoot, callers] of [...ctxFanIn.entries()].sort(
+        (a2, b2) => a2[0].localeCompare(b2[0])
+      )) {
+        if (callers.size > spec.contexts.max_fan_in) {
+          const anchor2 = ctxInAnchor.get(ctxRoot);
+          const label = ctxLabel.get(ctxRoot) ?? ctxRoot;
+          const rule_id = "arch:coupling:context-fan-in";
+          violations.push({
+            rule_id,
+            file_path: anchor2.toFile,
+            line: 1,
+            severity: ctxSeverity,
+            title: `Context '${label}' exceeds max_fan_in budget (${callers.size} > ${spec.contexts.max_fan_in})`,
+            description: `Bounded context \`${label}\` is imported by ${callers.size} other contexts (${[
+              ...callers
+            ].sort().map((c2) => `\`${ctxLabel.get(c2) ?? c2}\``).join(", ")}), exceeding \`contexts.max_fan_in: ${spec.contexts.max_fan_in}\`.`,
+            fingerprint: fingerprintOf(rule_id, ctxRoot, "context-fan-in", 0),
+            specifier: anchor2.toFile,
+            snippet: anchor2.toFile,
+            target_context: label
+          });
+        }
       }
     }
   }
@@ -82590,11 +83455,12 @@ function violationToIgnoreProbe(v2) {
 var MAX_SYMBOL_INDEX_FILES = 2e3;
 var MAX_INDEX_FILE_BYTES = 512 * 1024;
 var MAX_SCAN_FILES = 1e4;
-function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, onFile) {
+function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, excludeGlobs, onFile, onCapHit) {
   const prodFiles = [];
   const testFiles = [];
   for (const f2 of repoFiles) {
     if (!extRe.test(f2)) continue;
+    if (excludeGlobs.length > 0 && matchesAnyGlob(f2, excludeGlobs)) continue;
     if (isTestFile(f2)) testFiles.push(f2);
     else prodFiles.push(f2);
   }
@@ -82604,7 +83470,10 @@ function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, onFile) {
   let scanned = 0;
   for (const list of [prodFiles, testFiles]) {
     for (const relPath of list) {
-      if (scanned >= MAX_SYMBOL_INDEX_FILES) return;
+      if (scanned >= MAX_SYMBOL_INDEX_FILES) {
+        onCapHit?.(prodFiles.length + testFiles.length);
+        return;
+      }
       const absPath = (0, import_node_path4.resolve)(root, relPath);
       let content;
       try {
@@ -82619,26 +83488,40 @@ function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, onFile) {
     }
   }
 }
-function buildCSharpNamespaceIndex(workspaceDir, repoFiles) {
+function buildCSharpNamespaceIndex(workspaceDir, repoFiles, excludeGlobs = [], onCapHit) {
   const fileNamespaces = /* @__PURE__ */ new Map();
-  scanPartitionedRepoFiles(workspaceDir, repoFiles, /\.cs$/i, (normPath, content) => {
-    const ns = extractCSharpNamespace(content);
-    if (ns) fileNamespaces.set(normPath, ns);
-  });
+  scanPartitionedRepoFiles(
+    workspaceDir,
+    repoFiles,
+    /\.cs$/i,
+    excludeGlobs,
+    (normPath, content) => {
+      const ns = extractCSharpNamespace(content);
+      if (ns) fileNamespaces.set(normPath, ns);
+    },
+    onCapHit
+  );
   return buildCSharpNamespaceMap(fileNamespaces);
 }
-function buildKotlinSymbolIndex(workspaceDir, repoFiles) {
+function buildKotlinSymbolIndex(workspaceDir, repoFiles, excludeGlobs = [], onCapHit) {
   const index = /* @__PURE__ */ new Map();
-  scanPartitionedRepoFiles(workspaceDir, repoFiles, /\.(?:kt|kts)$/i, (normPath, content) => {
-    const decl = extractKotlinDeclarations(content);
-    if (!decl.packageName) return;
-    for (const sym of decl.symbols) {
-      const fqn = `${decl.packageName}.${sym}`;
-      if (!index.has(fqn)) {
-        index.set(fqn, normPath);
+  scanPartitionedRepoFiles(
+    workspaceDir,
+    repoFiles,
+    /\.(?:kt|kts)$/i,
+    excludeGlobs,
+    (normPath, content) => {
+      const decl = extractKotlinDeclarations(content);
+      if (!decl.packageName) return;
+      for (const sym of decl.symbols) {
+        const fqn = `${decl.packageName}.${sym}`;
+        if (!index.has(fqn)) {
+          index.set(fqn, normPath);
+        }
       }
-    }
-  });
+    },
+    onCapHit
+  );
   return index;
 }
 async function runRepoArchitectureCheck(opts) {
@@ -82648,12 +83531,14 @@ async function runRepoArchitectureCheck(opts) {
   const knownFiles = new Set(allRepoFiles);
   const resolveCtx = loadWorkspaceResolveContext(opts.workspaceDir, { knownFiles });
   const excludePaths = opts.excludePaths ?? [];
+  const allExcludeGlobs = [...excludePaths, ...opts.spec.exclude];
+  const warnings = [];
   let hasScannableCSharp = false;
   let hasScannableKotlin = false;
   for (const filePath of allRepoFiles) {
     const lang = detectArchLanguage(filePath);
     if (lang !== "csharp" && lang !== "kotlin") continue;
-    if (matchesAnyGlob(filePath, excludePaths) || matchesAnyGlob(filePath, opts.spec.exclude)) {
+    if (matchesAnyGlob(filePath, allExcludeGlobs)) {
       continue;
     }
     if (opts.spec.ignore_tests && isTestFile(filePath)) continue;
@@ -82662,10 +83547,28 @@ async function runRepoArchitectureCheck(opts) {
     if (hasScannableCSharp && hasScannableKotlin) break;
   }
   if (hasScannableCSharp) {
-    resolveCtx.csharpNamespaces = buildCSharpNamespaceIndex(opts.workspaceDir, allRepoFiles);
+    resolveCtx.csharpNamespaces = buildCSharpNamespaceIndex(
+      opts.workspaceDir,
+      allRepoFiles,
+      allExcludeGlobs,
+      (totalEligible) => {
+        const msg = `C# symbol index capped at ${MAX_SYMBOL_INDEX_FILES} files (${totalEligible} eligible). Narrow spec.exclude if needed.`;
+        warnings.push(msg);
+        void logger.warn(msg);
+      }
+    );
   }
   if (hasScannableKotlin) {
-    resolveCtx.kotlinSymbols = buildKotlinSymbolIndex(opts.workspaceDir, allRepoFiles);
+    resolveCtx.kotlinSymbols = buildKotlinSymbolIndex(
+      opts.workspaceDir,
+      allRepoFiles,
+      allExcludeGlobs,
+      (totalEligible) => {
+        const msg = `Kotlin symbol index capped at ${MAX_SYMBOL_INDEX_FILES} files (${totalEligible} eligible). Narrow spec.exclude if needed.`;
+        warnings.push(msg);
+        void logger.warn(msg);
+      }
+    );
   }
   const ignoreList = loadLocalIgnoreList(
     opts.workspaceDir,
@@ -82678,8 +83581,30 @@ async function runRepoArchitectureCheck(opts) {
   let contextsMatched = 0;
   let suppressedByIgnore = 0;
   let suppressedByBaseline = 0;
+  const hasLayerRules = Object.keys(opts.spec.layers).length > 0;
+  const scannedFiles = [];
+  const unclassifiedFiles = [];
+  const edges = [];
+  const directViolations = [];
   const violations = [];
   const allFingerprints = [];
+  const recordViolation = (v2) => {
+    const probe = violationToIgnoreProbe(v2);
+    const ignoreMatch = ignoreList.matches(probe);
+    if (ignoreMatch.ignored) {
+      suppressedByIgnore += 1;
+      if (ignoreMatch.expired) {
+        void logger.notice(expiredIgnoreNotice("architecture", probe, ignoreMatch));
+      }
+      return;
+    }
+    allFingerprints.push(v2.fingerprint);
+    if (baseline.has(v2.fingerprint)) {
+      suppressedByBaseline += 1;
+      return;
+    }
+    violations.push(v2);
+  };
   for (const filePath of allRepoFiles) {
     if (detectArchLanguage(filePath) === null) continue;
     if (matchesAnyGlob(filePath, excludePaths)) continue;
@@ -82691,9 +83616,9 @@ async function runRepoArchitectureCheck(opts) {
       const st2 = (0, import_node_fs3.lstatSync)(absPath);
       if (st2.isSymbolicLink() || !st2.isFile() || st2.size > MAX_INDEX_FILE_BYTES) continue;
       if (filesScanned >= MAX_SCAN_FILES) {
-        void logger.warn(
-          `Architecture scan capped at ${MAX_SCAN_FILES} scanned source files; narrow spec.exclude or root to scan remaining files.`
-        );
+        const capMsg = `Architecture scan capped at ${MAX_SCAN_FILES} scanned source files; narrow spec.exclude or root to scan remaining files.`;
+        warnings.push(capMsg);
+        void logger.warn(capMsg);
         break;
       }
       content = (0, import_node_fs3.readFileSync)(absPath, "utf-8");
@@ -82701,32 +83626,76 @@ async function runRepoArchitectureCheck(opts) {
       continue;
     }
     filesScanned += 1;
-    if (classifyLayer(filePath, opts.spec)) layersMatched += 1;
-    if (opts.spec.contexts && extractContext(filePath, opts.spec.contexts.pattern)) {
-      contextsMatched += 1;
-    }
-    const fileViolations = evaluateFileArchitecture({
-      filePath,
+    const normFile = normalizePath(filePath);
+    scannedFiles.push(normFile);
+    const fileRes = evaluateFileArchitectureDetailed({
+      filePath: normFile,
       content,
       spec: opts.spec,
       resolveCtx
     });
-    for (const v2 of fileViolations) {
-      const probe = violationToIgnoreProbe(v2);
-      const ignoreMatch = ignoreList.matches(probe);
-      if (ignoreMatch.ignored) {
-        suppressedByIgnore += 1;
-        if (ignoreMatch.expired) {
-          void logger.notice(expiredIgnoreNotice("architecture", probe, ignoreMatch));
-        }
-        continue;
+    if (fileRes.sourceLayer) {
+      layersMatched += 1;
+    } else if (hasLayerRules) {
+      unclassifiedFiles.push(normFile);
+    }
+    if (fileRes.sourceContext) {
+      contextsMatched += 1;
+    }
+    for (const resolved of fileRes.resolvedImports) {
+      if (!resolved.resolvedPath) continue;
+      edges.push({
+        fromFile: normFile,
+        toFile: normalizePath(resolved.resolvedPath),
+        line: resolved.line,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        isReExport: resolved.isReExport === true,
+        isTypeOnly: resolved.isTypeOnly === true
+      });
+    }
+    for (const v2 of fileRes.violations) {
+      directViolations.push(v2);
+      recordViolation(v2);
+    }
+  }
+  for (const v2 of detectCycleViolations(edges, opts.spec)) {
+    recordViolation(v2);
+  }
+  for (const v2 of detectBarrelViolations(edges, opts.spec, directViolations)) {
+    recordViolation(v2);
+  }
+  for (const v2 of detectCouplingBudgetViolations(edges, scannedFiles, opts.spec)) {
+    recordViolation(v2);
+  }
+  if (hasLayerRules && filesScanned > 0 && layersMatched === 0) {
+    const zeroMsg = "Warning: 0 files matched any configured layer glob. Verify `root` or `layers.*.paths`.";
+    warnings.push(zeroMsg);
+    void logger.warn(zeroMsg);
+  }
+  const unmappedPolicy = opts.spec.unmapped_policy ?? (opts.spec.strict_layers ? "forbid" : "ignore");
+  if (hasLayerRules && unclassifiedFiles.length > 0) {
+    if (unmappedPolicy === "warn") {
+      const sample = unclassifiedFiles.slice(0, 5).join(", ");
+      const suffix = unclassifiedFiles.length > 5 ? ` (+${unclassifiedFiles.length - 5} more)` : "";
+      const msg = `${unclassifiedFiles.length} source file(s) did not match any configured architecture layer: ${sample}${suffix}.`;
+      warnings.push(msg);
+      void logger.warn(msg);
+    } else if (unmappedPolicy === "forbid") {
+      for (const unmappedPath of unclassifiedFiles) {
+        const rule_id = "arch:unmapped-layer";
+        recordViolation({
+          rule_id,
+          file_path: unmappedPath,
+          line: 1,
+          severity: opts.spec.severity,
+          title: "Source file does not belong to any configured architecture layer",
+          description: `\`${unmappedPath}\` matched none of the configured layer globs under preset \`${opts.spec.preset}\` with strict layer mapping enabled. Assign it to a layer or exclude it via \`architecture.exclude\`.`,
+          fingerprint: fingerprintOf(rule_id, unmappedPath, unmappedPath, 0),
+          specifier: unmappedPath,
+          snippet: unmappedPath
+        });
       }
-      allFingerprints.push(v2.fingerprint);
-      if (baseline.has(v2.fingerprint)) {
-        suppressedByBaseline += 1;
-        continue;
-      }
-      violations.push(v2);
     }
   }
   violations.sort((a2, b2) => {
@@ -82742,6 +83711,9 @@ async function runRepoArchitectureCheck(opts) {
     files_scanned: filesScanned,
     layers_matched: layersMatched,
     contexts_matched: contextsMatched,
+    unclassified_files: unclassifiedFiles.length,
+    ...unclassifiedFiles.length > 0 && unmappedPolicy !== "ignore" ? { unclassified_paths: unclassifiedFiles.slice(0, 50) } : {},
+    ...warnings.length > 0 ? { warnings } : {},
     suppressed_by_ignore: suppressedByIgnore,
     suppressed_by_baseline: suppressedByBaseline,
     violations,
@@ -83083,7 +84055,11 @@ function renderArchCheck(result) {
     if (result.suppressed_by_baseline > 0) bits.push(`${result.suppressed_by_baseline} baselined`);
     lines.push(color("dim", `Suppressed: ${bits.join(", ")}`));
   }
-  if (result.layers_matched === 0 && result.contexts_matched === 0 && result.files_scanned > 0) {
+  if (result.warnings && result.warnings.length > 0) {
+    for (const warning2 of result.warnings) {
+      lines.push(color("yellow", warning2.startsWith("Warning:") ? warning2 : `Warning: ${warning2}`));
+    }
+  } else if (result.layers_matched === 0 && result.contexts_matched === 0 && result.files_scanned > 0) {
     lines.push(
       color(
         "yellow",
@@ -112101,10 +113077,40 @@ function buildEnabledScanners(config2, options = {}) {
 
 // src/scanners/architecture.ts
 var import_node_fs14 = require("node:fs");
+var import_node_module3 = require("node:module");
 var import_node_path29 = require("node:path");
 var SCANNER_ID9 = "architecture";
 var MAX_GO_WORKSPACE_MODULES = 64;
 var MAX_WORKSPACE_MANIFESTS = 64;
+var MAX_API_CONCURRENCY = 6;
+var NODE_BUILTINS = new Set(import_node_module3.builtinModules.map((m2) => m2.replace(/^node:/, "")));
+function consumeProbeBudget(budget, log2, context) {
+  if (budget.remaining <= 0) {
+    if (!budget.exhaustedWarned) {
+      budget.exhaustedWarned = true;
+      void log2.warn(
+        `architecture: remote file probe budget (64) exhausted during ${context}; remaining imports fall back to checkout/specifier inference.`
+      );
+    }
+    return false;
+  }
+  budget.remaining -= 1;
+  return true;
+}
+async function runWithConcurrency(items, limit2, signal, worker) {
+  if (items.length === 0 || signal.aborted) return;
+  let nextIdx = 0;
+  const workerCount = Math.min(limit2, items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (!signal.aborted) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      if (idx >= items.length) return;
+      await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+}
 function reconstructFromHeadLines(file2) {
   if (file2.head_line_text.size === 0) return "";
   let maxLine = 0;
@@ -112117,7 +113123,7 @@ function reconstructFromHeadLines(file2) {
   }
   return lines.join("\n");
 }
-async function readHeadFileContent(deps, file2, counters) {
+async function readHeadFileContent(deps, file2, counters, log2) {
   try {
     counters.networkCalls += 1;
     const remote = await deps.fileReader.read({
@@ -112134,6 +113140,11 @@ async function readHeadFileContent(deps, file2, counters) {
       return (0, import_node_fs14.readFileSync)((0, import_node_path29.resolve)(deps.workspaceDir, file2.path), "utf-8");
     } catch {
     }
+  }
+  if (file2.head_line_text.size > 0) {
+    void log2.warn(
+      `architecture: unavailable PR HEAD content for ${file2.path}; falling back to diff hunk lines (multi-line imports/comments outside hunks may be missed).`
+    );
   }
   return reconstructFromHeadLines(file2);
 }
@@ -112225,7 +113236,7 @@ async function hydrateTsConfigFromHead(deps, headRaw, counters, headTree, remove
     configDir
   );
 }
-async function fetchHeadTreeFiles(deps, counters) {
+async function fetchHeadTreeFiles(deps, counters, log2) {
   if (typeof deps.octokit?.rest?.git?.getTree !== "function" || deps.signal.aborted) {
     return null;
   }
@@ -112238,7 +113249,12 @@ async function fetchHeadTreeFiles(deps, counters) {
       recursive: "1",
       request: { signal: deps.signal }
     });
-    if (res.data.truncated) return null;
+    if (res.data.truncated) {
+      void log2.warn(
+        "architecture: git.getTree response was truncated by GitHub; falling back to local checkout / bounded remote candidate probes."
+      );
+      return null;
+    }
     const files = /* @__PURE__ */ new Set();
     for (const entry of res.data.tree) {
       if (entry.type === "blob" && entry.path) {
@@ -112251,7 +113267,7 @@ async function fetchHeadTreeFiles(deps, counters) {
     return null;
   }
 }
-async function probeHeadAliasTargets(deps, filePath, content, onlyLines, resolveCtx, probeCache, probeBudget, counters) {
+async function probeHeadAliasTargets(deps, filePath, content, onlyLines, resolveCtx, probeCache, probeBudget, counters, log2) {
   if (resolveCtx.knownFiles) return;
   const lang = detectArchLanguage(filePath);
   if (lang !== "typescript" && lang !== "javascript") return;
@@ -112259,20 +113275,26 @@ async function probeHeadAliasTargets(deps, filePath, content, onlyLines, resolve
   if (!tsconfig) return;
   const { imports } = extractImports(filePath, content);
   const relevant = imports.filter(
-    (imp) => onlyLines.has(imp.line) && !imp.specifier.startsWith("./") && !imp.specifier.startsWith("../") && !imp.specifier.startsWith("node:")
+    (imp) => (!onlyLines || onlyLines.has(imp.line)) && !imp.specifier.startsWith("./") && !imp.specifier.startsWith("../") && !imp.specifier.startsWith("node:")
   );
   if (relevant.length === 0) return;
   const mutableExtra = resolveCtx.extraFiles ? new Set(resolveCtx.extraFiles) : /* @__PURE__ */ new Set();
   let extraUpdated = false;
   for (const imp of relevant) {
     if (resolveImport(imp, filePath, resolveCtx).resolvedPath) continue;
+    if (!hasExplicitTsConfigPathMatch(imp.specifier, tsconfig)) {
+      const pkgName = extractNpmPackageName(imp.specifier);
+      const isWorkspacePkg = resolveCtx.nodeWorkspacePackages?.has(pkgName) ?? false;
+      if (!isWorkspacePkg && (NODE_BUILTINS.has(pkgName) || resolveCtx.declaredNpmPackages?.has(pkgName))) {
+        continue;
+      }
+    }
     const candidates = listTsConfigAliasCandidates(imp.specifier, tsconfig);
     for (const candidate of candidates) {
       if (deps.signal.aborted) break;
       let exists2 = probeCache.get(candidate);
       if (exists2 === void 0) {
-        if (probeBudget.remaining <= 0) break;
-        probeBudget.remaining -= 1;
+        if (!consumeProbeBudget(probeBudget, log2, "TypeScript alias resolution")) break;
         counters.networkCalls += 1;
         try {
           const hit = await deps.fileReader.read({
@@ -112311,13 +113333,13 @@ function hasKotlinSymbolMatch(symbols, cleanSpec) {
   }
   return false;
 }
-async function probeHeadKotlinSymbols(deps, filePath, content, onlyLines, resolveCtx, indexedKotlinFiles, probeBudget, counters) {
+async function probeHeadKotlinSymbols(deps, filePath, content, onlyLines, resolveCtx, indexedKotlinFiles, probeBudget, counters, log2) {
   if (detectArchLanguage(filePath) !== "kotlin") return;
   if (probeBudget.remaining <= 0 || deps.signal.aborted) return;
   const normSource = normalizePath(filePath);
   const { imports, meta: meta3 } = extractImports(normSource, content);
   const relevant = imports.filter(
-    (imp) => onlyLines.has(imp.line) && !imp.specifier.endsWith(".*")
+    (imp) => (!onlyLines || onlyLines.has(imp.line)) && !imp.specifier.endsWith(".*")
   );
   if (relevant.length === 0) return;
   const sourceRoot = findJvmSourceRoot(normSource, meta3.declaredPackage);
@@ -112393,10 +113415,10 @@ async function probeHeadKotlinSymbols(deps, filePath, content, onlyLines, resolv
   nestedChildren.sort();
   const candidates = [...directChildren, ...nestedChildren];
   for (const candidate of candidates) {
-    if (probeBudget.remaining <= 0 || deps.signal.aborted) break;
+    if (deps.signal.aborted) break;
     if (pendingSpecs.every((s2) => hasKotlinSymbolMatch(mutableSymbols, s2))) break;
+    if (!consumeProbeBudget(probeBudget, log2, "Kotlin symbol resolution")) break;
     indexedKotlinFiles.add(candidate);
-    probeBudget.remaining -= 1;
     counters.networkCalls += 1;
     try {
       const hit = await deps.fileReader.read({
@@ -112420,9 +113442,9 @@ async function probeHeadKotlinSymbols(deps, filePath, content, onlyLines, resolv
     }
   }
 }
-async function hydrateResolveContext(deps, applicable, counters) {
+async function hydrateResolveContext(deps, applicable, counters, log2) {
   const ctx = loadWorkspaceResolveContext(deps.workspaceDir);
-  const headTree = await fetchHeadTreeFiles(deps, counters);
+  const headTree = await fetchHeadTreeFiles(deps, counters, log2);
   if (headTree) {
     ctx.knownFiles = headTree;
   }
@@ -112470,8 +113492,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
       }
     }
     const byDir = /* @__PURE__ */ new Map();
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const tsPath = dir ? `${dir}/tsconfig.json` : "tsconfig.json";
       let res = await readMetadataFile(deps, tsPath, counters, headTree, removedFiles);
       if (res.status !== "found") {
@@ -112501,25 +113522,28 @@ async function hydrateResolveContext(deps, applicable, counters) {
           delete ctx.tsconfig;
         }
       }
-    }
+    });
     if (byDir.size > 0) {
       ctx.tsconfigsByDir = byDir;
     }
     const pkgJsonByDir = /* @__PURE__ */ new Map();
     const pkgImportsByDir = /* @__PURE__ */ new Map();
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    const declaredNpm = new Set(ctx.declaredNpmPackages ?? []);
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const pkgPath = dir ? `${dir}/package.json` : "package.json";
       const pkgRes = await readMetadataFile(deps, pkgPath, counters, headTree, removedFiles);
       if (pkgRes.status === "found") {
         const parsed = parsePackageJsonInfo(pkgRes.content) ?? null;
         pkgJsonByDir.set(dir, parsed);
         pkgImportsByDir.set(dir, { dir, imports: parsed?.imports ?? {} });
+        if (parsed?.declaredDependencies) {
+          for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
+        }
       } else if (pkgRes.status === "absent") {
         pkgJsonByDir.set(dir, null);
         pkgImportsByDir.set(dir, null);
       }
-    }
+    });
     if (pkgImportsByDir.size > 0) {
       ctx.packageImportsByDir = pkgImportsByDir;
     }
@@ -112557,20 +113581,30 @@ async function hydrateResolveContext(deps, applicable, counters) {
           memberDirs.push(dir);
         }
       }
-      const pkgMap = /* @__PURE__ */ new Map();
-      for (const dir of memberDirs.sort().slice(0, MAX_WORKSPACE_MANIFESTS)) {
-        if (deps.signal.aborted) break;
-        let parsed = pkgJsonByDir.get(dir);
-        if (parsed === void 0) {
-          const mRes = await readMetadataFile(
-            deps,
-            `${dir}/package.json`,
-            counters,
-            headTree,
-            removedFiles
-          );
-          parsed = mRes.status === "found" ? parsePackageJsonInfo(mRes.content) ?? null : null;
+      const targetMembers = memberDirs.sort().slice(0, MAX_WORKSPACE_MANIFESTS);
+      const parsedMembers = /* @__PURE__ */ new Map();
+      for (const dir of targetMembers) {
+        const cached2 = pkgJsonByDir.get(dir);
+        if (cached2 !== void 0) parsedMembers.set(dir, cached2);
+      }
+      const uncachedMembers = targetMembers.filter((dir) => !parsedMembers.has(dir));
+      await runWithConcurrency(uncachedMembers, MAX_API_CONCURRENCY, deps.signal, async (dir) => {
+        const mRes = await readMetadataFile(
+          deps,
+          `${dir}/package.json`,
+          counters,
+          headTree,
+          removedFiles
+        );
+        const parsed = mRes.status === "found" ? parsePackageJsonInfo(mRes.content) ?? null : null;
+        parsedMembers.set(dir, parsed);
+        if (parsed?.declaredDependencies) {
+          for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
         }
+      });
+      const pkgMap = /* @__PURE__ */ new Map();
+      for (const dir of targetMembers) {
+        const parsed = parsedMembers.get(dir);
         if (parsed?.name && !pkgMap.has(parsed.name)) {
           pkgMap.set(parsed.name, {
             name: parsed.name,
@@ -112583,6 +113617,9 @@ async function hydrateResolveContext(deps, applicable, counters) {
       if (pkgMap.size > 0) {
         ctx.nodeWorkspacePackages = pkgMap;
       }
+    }
+    if (declaredNpm.size > 0) {
+      ctx.declaredNpmPackages = declaredNpm;
     }
   }
   if (pythonPaths.length > 0) {
@@ -112604,19 +113641,22 @@ async function hydrateResolveContext(deps, applicable, counters) {
       }
     }
     const pyRoots = new Set(ctx.pythonRoots ?? []);
-    let readPyprojects = 0;
-    for (const relPath of pyprojectFiles) {
-      if (deps.signal.aborted || readPyprojects >= 32) break;
-      readPyprojects += 1;
-      const res = await readMetadataFile(deps, relPath, counters, headTree, removedFiles);
-      if (res.status === "found") {
-        const dir = import_node_path29.posix.dirname(relPath);
-        const manifestDir = dir === "." ? "" : dir;
-        for (const r2 of parsePyprojectRoots(res.content, manifestDir)) {
-          pyRoots.add(r2);
+    const targetPyprojects = [...pyprojectFiles].slice(0, 32);
+    await runWithConcurrency(
+      targetPyprojects,
+      MAX_API_CONCURRENCY,
+      deps.signal,
+      async (relPath) => {
+        const res = await readMetadataFile(deps, relPath, counters, headTree, removedFiles);
+        if (res.status === "found") {
+          const dir = import_node_path29.posix.dirname(relPath);
+          const manifestDir = dir === "." ? "" : dir;
+          for (const r2 of parsePyprojectRoots(res.content, manifestDir)) {
+            pyRoots.add(r2);
+          }
         }
       }
-    }
+    );
     if (pyRoots.size > 0) {
       ctx.pythonRoots = [...pyRoots];
     }
@@ -112641,11 +113681,10 @@ async function hydrateResolveContext(deps, applicable, counters) {
         goModReplacesByDir.set(dir, []);
       }
     };
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const modPath = dir ? `${dir}/go.mod` : "go.mod";
       recordGoMod(dir, await readMetadataFile(deps, modPath, counters, headTree, removedFiles));
-      if (deps.signal.aborted) break;
+      if (deps.signal.aborted) return;
       const workPath = dir ? `${dir}/go.work` : "go.work";
       const workRes = await readMetadataFile(deps, workPath, counters, headTree, removedFiles);
       if (workRes.status === "found") {
@@ -112657,15 +113696,12 @@ async function hydrateResolveContext(deps, applicable, counters) {
       } else if (workRes.status === "absent") {
         goWorksByDir.set(dir, null);
       }
-    }
-    let hydratedWorkspaceModules = 0;
-    for (const useDir of workspaceUseDirs) {
-      if (deps.signal.aborted || hydratedWorkspaceModules >= MAX_GO_WORKSPACE_MODULES) break;
-      if (goModulesByDir.has(useDir)) continue;
-      hydratedWorkspaceModules += 1;
+    });
+    const missingUseDirs = [...workspaceUseDirs].filter((dir) => !goModulesByDir.has(dir)).slice(0, MAX_GO_WORKSPACE_MODULES);
+    await runWithConcurrency(missingUseDirs, MAX_API_CONCURRENCY, deps.signal, async (useDir) => {
       const modPath = useDir ? `${useDir}/go.mod` : "go.mod";
       recordGoMod(useDir, await readMetadataFile(deps, modPath, counters, headTree, removedFiles));
-    }
+    });
     if (goModulesByDir.size > 0) {
       ctx.goModulesByDir = goModulesByDir;
     }
@@ -112692,8 +113728,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
     const pubspecsByDir = /* @__PURE__ */ new Map();
     const dartWsMap = /* @__PURE__ */ new Map();
     const siblingDirs = /* @__PURE__ */ new Set();
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/pubspec.yaml` : "pubspec.yaml";
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === "found") {
@@ -112712,12 +113747,9 @@ async function hydrateResolveContext(deps, applicable, counters) {
         pubspecsByDir.set(dir, null);
         byDir.set(dir, null);
       }
-    }
-    let hydratedSiblings = 0;
-    for (const dir of siblingDirs) {
-      if (deps.signal.aborted || hydratedSiblings >= MAX_WORKSPACE_MANIFESTS) break;
-      if (pubspecsByDir.has(dir)) continue;
-      hydratedSiblings += 1;
+    });
+    const missingSiblings = [...siblingDirs].filter((dir) => !pubspecsByDir.has(dir)).slice(0, MAX_WORKSPACE_MANIFESTS);
+    await runWithConcurrency(missingSiblings, MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/pubspec.yaml` : "pubspec.yaml";
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === "found") {
@@ -112726,7 +113758,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
         byDir.set(dir, info2.name ?? "");
         if (info2.name && !dartWsMap.has(info2.name)) dartWsMap.set(info2.name, dir);
       }
-    }
+    });
     if (byDir.size > 0) ctx.dartPackagesByDir = byDir;
     if (pubspecsByDir.size > 0) ctx.dartPubspecsByDir = pubspecsByDir;
     ctx.dartWorkspacePackages = dartWsMap;
@@ -112744,8 +113776,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
       }
     }
     const byDir = /* @__PURE__ */ new Map();
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/Cargo.toml` : "Cargo.toml";
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === "found") {
@@ -112753,7 +113784,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
       } else if (res.status === "absent") {
         byDir.set(dir, null);
       }
-    }
+    });
     const cargoWsDirs = /* @__PURE__ */ new Set();
     for (const manifest of byDir.values()) {
       if (!manifest) continue;
@@ -112769,11 +113800,8 @@ async function hydrateResolveContext(deps, applicable, counters) {
         }
       }
     }
-    let hydratedCrates = 0;
-    for (const dir of cargoWsDirs) {
-      if (deps.signal.aborted || hydratedCrates >= MAX_WORKSPACE_MANIFESTS) break;
-      if (byDir.has(dir)) continue;
-      hydratedCrates += 1;
+    const missingCargoDirs = [...cargoWsDirs].filter((dir) => !byDir.has(dir)).slice(0, MAX_WORKSPACE_MANIFESTS);
+    await runWithConcurrency(missingCargoDirs, MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/Cargo.toml` : "Cargo.toml";
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === "found") {
@@ -112781,7 +113809,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
       } else if (res.status === "absent") {
         byDir.set(dir, null);
       }
-    }
+    });
     const cargoCrates = /* @__PURE__ */ new Map();
     for (const [dir, manifest] of byDir) {
       if (!manifest?.isPackage) continue;
@@ -112887,31 +113915,42 @@ function walkWorkspaceCSharpFiles(workspaceDir) {
   walk(workspaceDir, "");
   return results;
 }
-async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveCtx, removedFiles, headContentCache, probeBudget, counters) {
+async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveCtx, removedFiles, headContentCache, probeBudget, counters, specExclude, fullScanPaths, log2) {
   if (applicableCSharpFiles.length === 0 || deps.signal.aborted) return;
   const fileNamespaces = /* @__PURE__ */ new Map();
+  const resolvedNamespaces = /* @__PURE__ */ new Set();
   const indexedPaths = /* @__PURE__ */ new Set();
   const addedSpecs = /* @__PURE__ */ new Set();
   const recordCSharpContent = (normPath, content) => {
     indexedPaths.add(normPath);
     const ns = extractCSharpNamespace(content);
-    if (ns) fileNamespaces.set(normPath, ns);
+    if (ns) {
+      fileNamespaces.set(normPath, ns);
+      resolvedNamespaces.add(ns);
+    }
   };
   for (const file2 of applicableCSharpFiles) {
     if (deps.signal.aborted) break;
     const norm = normalizePath(file2.path);
-    const content = headContentCache.get(norm) ?? await readHeadFileContent(deps, file2, counters);
+    const content = headContentCache.get(norm) ?? await readHeadFileContent(deps, file2, counters, log2);
     headContentCache.set(norm, content);
     indexedPaths.add(norm);
     const { imports, meta: meta3 } = extractImports(norm, content);
-    if (meta3.declaredPackage) fileNamespaces.set(norm, meta3.declaredPackage);
+    if (meta3.declaredPackage) {
+      fileNamespaces.set(norm, meta3.declaredPackage);
+      resolvedNamespaces.add(meta3.declaredPackage);
+    }
+    const scanAll = fullScanPaths.has(norm);
     for (const imp of imports) {
-      if (file2.added_lines.has(imp.line)) {
+      if (scanAll || file2.added_lines.has(imp.line)) {
         addedSpecs.add(imp.specifier);
       }
     }
   }
-  if (addedSpecs.size === 0 || deps.signal.aborted) return;
+  const neededSpecs = [...addedSpecs].filter(
+    (s2) => s2 !== "System" && !s2.startsWith("System.") && s2 !== "Microsoft" && !s2.startsWith("Microsoft.")
+  );
+  if (neededSpecs.length === 0 || deps.signal.aborted) return;
   for (const file2 of deps.changedFiles) {
     if (deps.signal.aborted) break;
     if (file2.status === "removed" || file2.is_binary || detectArchLanguage(file2.path) !== "csharp") {
@@ -112919,7 +113958,8 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
     }
     const norm = normalizePath(file2.path);
     if (indexedPaths.has(norm)) continue;
-    const content = headContentCache.get(norm) ?? await readHeadFileContent(deps, file2, counters);
+    if (matchesAnyGlob(norm, specExclude)) continue;
+    const content = headContentCache.get(norm) ?? await readHeadFileContent(deps, file2, counters, log2);
     headContentCache.set(norm, content);
     recordCSharpContent(norm, content);
   }
@@ -112928,11 +113968,13 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
     for (const f2 of resolveCtx.knownFiles) {
       if (!/\.cs$/i.test(f2)) continue;
       if (indexedPaths.has(f2) || removedFiles.has(f2)) continue;
+      if (matchesAnyGlob(f2, specExclude)) continue;
       unchangedCandidates.push(f2);
     }
   } else if (deps.workspaceDir) {
     for (const f2 of walkWorkspaceCSharpFiles(deps.workspaceDir)) {
       if (indexedPaths.has(f2) || removedFiles.has(f2)) continue;
+      if (matchesAnyGlob(f2, specExclude)) continue;
       unchangedCandidates.push(f2);
     }
   }
@@ -112950,7 +113992,12 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
     const wsRoot = (0, import_node_path29.resolve)(deps.workspaceDir);
     let diskScanned = 0;
     for (const relPath of orderedUnchanged) {
-      if (diskScanned >= MAX_CSHARP_DISK_INDEX_FILES) break;
+      if (diskScanned >= MAX_CSHARP_DISK_INDEX_FILES) {
+        void log2.warn(
+          `architecture: C# namespace index capped at ${MAX_CSHARP_DISK_INDEX_FILES} files (${orderedUnchanged.length} eligible); narrow spec.exclude if needed.`
+        );
+        break;
+      }
       try {
         const abs = (0, import_node_path29.resolve)(wsRoot, relPath);
         const st2 = (0, import_node_fs14.lstatSync)(abs);
@@ -112965,12 +114012,10 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
   } else {
     remoteCandidates.push(...orderedUnchanged);
   }
-  if (remoteCandidates.length > 0 && probeBudget.remaining > 0 && !deps.signal.aborted) {
+  const allNeededResolved = () => neededSpecs.every((s2) => resolvedNamespaces.has(s2));
+  if (remoteCandidates.length > 0 && !allNeededResolved() && probeBudget.remaining > 0 && !deps.signal.aborted) {
     const searchTokens = /* @__PURE__ */ new Set();
-    for (const spec of addedSpecs) {
-      if (spec === "System" || spec.startsWith("System.") || spec === "Microsoft" || spec.startsWith("Microsoft.")) {
-        continue;
-      }
+    for (const spec of neededSpecs) {
       for (const seg of spec.split(".")) {
         if (seg.length >= 2) searchTokens.add(seg.toLowerCase());
       }
@@ -112990,8 +114035,8 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
       else deferred.push(cand);
     }
     for (const cand of [...prioritized, ...deferred]) {
-      if (probeBudget.remaining <= 0 || deps.signal.aborted) break;
-      probeBudget.remaining -= 1;
+      if (deps.signal.aborted || allNeededResolved()) break;
+      if (!consumeProbeBudget(probeBudget, log2, "C# namespace indexing")) break;
       counters.networkCalls += 1;
       try {
         const content = await deps.fileReader.read({
@@ -113011,6 +114056,24 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
   if (fileNamespaces.size > 0) {
     resolveCtx.csharpNamespaces = buildCSharpNamespaceMap(fileNamespaces);
   }
+}
+function shouldScanFullFileForRename(file2, spec) {
+  if (file2.status !== "renamed") return false;
+  if (!file2.previous_path) return true;
+  const prev = normalizePath(file2.previous_path);
+  const curr = normalizePath(file2.path);
+  if (prev === curr) return false;
+  if (spec.ignore_tests && isTestFile(prev)) return true;
+  if (matchesAnyGlob(prev, spec.exclude)) return true;
+  const prevLayer = classifyLayer(prev, spec)?.name ?? null;
+  const currLayer = classifyLayer(curr, spec)?.name ?? null;
+  if (prevLayer !== currLayer) return true;
+  if (spec.contexts) {
+    const prevCtx = extractContext(prev, spec.contexts.pattern)?.contextRoot ?? null;
+    const currCtx = extractContext(curr, spec.contexts.pattern)?.contextRoot ?? null;
+    if (prevCtx !== currCtx) return true;
+  }
+  return false;
 }
 function isFileApplicable(file2, spec) {
   if (file2.status === "removed" || file2.is_binary || file2.is_generated) return false;
@@ -113049,9 +114112,16 @@ function createArchitectureScanner(spec, options = {}) {
       if (!hasDeterministicRules) {
         return emptyResult(SCANNER_ID9, Date.now() - started);
       }
-      const applicable = deps.changedFiles.filter(
-        (f2) => f2.added_lines.size > 0 && isFileApplicable(f2, spec)
-      );
+      const applicable = [];
+      const fullScanPaths = /* @__PURE__ */ new Set();
+      for (const f2 of deps.changedFiles) {
+        if (!isFileApplicable(f2, spec)) continue;
+        const fullRename = shouldScanFullFileForRename(f2, spec);
+        if (f2.added_lines.size > 0 || fullRename) {
+          applicable.push(f2);
+          if (fullRename) fullScanPaths.add(normalizePath(f2.path));
+        }
+      }
       if (applicable.length === 0) {
         return emptyResult(SCANNER_ID9, Date.now() - started);
       }
@@ -113065,7 +114135,7 @@ function createArchitectureScanner(spec, options = {}) {
         ctx: resolveCtx,
         removedFiles,
         headTree
-      } = await hydrateResolveContext(deps, applicable, counters);
+      } = await hydrateResolveContext(deps, applicable, counters, log2);
       const baselineFingerprints = await loadBaselineForPR(
         deps,
         spec.baseline_file,
@@ -113077,10 +114147,16 @@ function createArchitectureScanner(spec, options = {}) {
       const probeCache = /* @__PURE__ */ new Map();
       const indexedKotlinFiles = /* @__PURE__ */ new Set();
       const headContentCache = /* @__PURE__ */ new Map();
-      const probeBudget = { remaining: 64 };
+      const probeBudget = { remaining: 64, exhaustedWarned: false };
       const findings = [];
       const errors = [];
       let filesExamined = 0;
+      await runWithConcurrency(applicable, MAX_API_CONCURRENCY, deps.signal, async (file2) => {
+        const normPath = normalizePath(file2.path);
+        if (!headContentCache.has(normPath)) {
+          headContentCache.set(normPath, await readHeadFileContent(deps, file2, counters, log2));
+        }
+      });
       if (languagesPresent.has("csharp")) {
         const applicableCSharp = applicable.filter((f2) => detectArchLanguage(f2.path) === "csharp");
         await hydrateHeadCSharpNamespaces(
@@ -113090,41 +114166,47 @@ function createArchitectureScanner(spec, options = {}) {
           removedFiles,
           headContentCache,
           probeBudget,
-          counters
+          counters,
+          spec.exclude,
+          fullScanPaths,
+          log2
         );
       }
       for (const file2 of applicable) {
         if (deps.signal.aborted) break;
         try {
           const normPath = normalizePath(file2.path);
-          const content = headContentCache.get(normPath) ?? await readHeadFileContent(deps, file2, counters);
+          const content = headContentCache.get(normPath) ?? await readHeadFileContent(deps, file2, counters, log2);
           filesExamined += 1;
+          const onlyLines = fullScanPaths.has(normPath) ? void 0 : file2.added_lines;
           await probeHeadAliasTargets(
             deps,
             file2.path,
             content,
-            file2.added_lines,
+            onlyLines,
             resolveCtx,
             probeCache,
             probeBudget,
-            counters
+            counters,
+            log2
           );
           await probeHeadKotlinSymbols(
             deps,
             file2.path,
             content,
-            file2.added_lines,
+            onlyLines,
             resolveCtx,
             indexedKotlinFiles,
             probeBudget,
-            counters
+            counters,
+            log2
           );
           const violations = evaluateFileArchitecture({
             filePath: file2.path,
             content,
             spec,
             resolveCtx,
-            onlyLines: file2.added_lines
+            ...onlyLines !== void 0 ? { onlyLines } : {}
           });
           for (const v2 of violations) {
             if (baselineFingerprints.has(v2.fingerprint)) {

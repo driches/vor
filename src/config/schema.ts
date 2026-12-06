@@ -143,9 +143,24 @@ export const architectureLayerOverrideSchema = z
     cannot_import: z.array(z.string().min(1)).optional(),
     forbid_packages: z.array(z.string().min(1)).optional(),
     allow_packages: z.array(z.string().min(1)).optional(),
+    allow_type_imports: z.boolean().optional(),
+    max_fan_out: z.number().int().min(0).optional(),
+    max_fan_in: z.number().int().min(0).optional(),
     severity: severitySchema.optional(),
   })
   .strict();
+
+export const architectureCyclesSchema = z
+  .object({
+    contexts: z.boolean().optional(),
+    layers: z.boolean().optional(),
+    files: z.boolean().optional(),
+    ignore_type_imports: z.boolean().optional(),
+    severity: severitySchema.optional(),
+  })
+  .strict();
+
+export const architectureUnmappedPolicySchema = z.enum(['ignore', 'warn', 'forbid']);
 
 export const architectureContextsSchema = z
   .object({
@@ -154,6 +169,9 @@ export const architectureContextsSchema = z
     shared: z.array(globPatternSchema).optional(),
     allow_public_api_imports: z.boolean().optional(),
     allow_dependencies: z.record(z.string().min(1), z.array(z.string().min(1))).optional(),
+    allow_type_imports: z.boolean().optional(),
+    max_fan_out: z.number().int().min(0).optional(),
+    max_fan_in: z.number().int().min(0).optional(),
     severity: severitySchema.optional(),
   })
   .strict();
@@ -164,6 +182,7 @@ export const architectureCustomRuleSchema = z
     from: z.union([globPatternSchema, z.array(globPatternSchema).min(1)]),
     forbid_imports: z.array(globPatternSchema).optional(),
     forbid_packages: z.array(z.string().min(1)).optional(),
+    allow_type_imports: z.boolean().optional(),
     severity: severitySchema.optional(),
     reason: z.string().min(1),
   })
@@ -178,6 +197,10 @@ export const architectureSchema = z
     severity: severitySchema,
     layers: z.record(z.string().min(1), architectureLayerOverrideSchema).optional(),
     contexts: architectureContextsSchema.optional(),
+    cycles: architectureCyclesSchema.optional(),
+    barrel_depth: z.number().int().min(0).max(2).optional(),
+    strict_layers: z.boolean().optional(),
+    unmapped_policy: architectureUnmappedPolicySchema.optional(),
     rules: z.array(architectureCustomRuleSchema).optional(),
     principles: z.array(z.string().min(1)).optional(),
     include_preset_principles: z.boolean().optional(),

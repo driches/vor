@@ -621,4 +621,115 @@ describe('evaluateFileArchitecture — ddd bounded contexts & custom rules', () 
     expect(blocked).toHaveLength(1);
     expect(blocked[0]?.rule_id).toBe('arch:rule:no-infra-except-allowed');
   });
+
+  it('honors allow_type_imports across layers, contexts, and custom rules while blocking mixed runtime imports', () => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'custom',
+      layers: {
+        domain: {
+          paths: ['src/domain/**'],
+          can_import: [],
+          forbid_packages: ['prisma'],
+          allow_type_imports: true,
+        },
+        infra: {
+          paths: ['src/infra/**'],
+        },
+      },
+      contexts: {
+        pattern: 'src/modules/*',
+        public_api: ['index.*'],
+        allow_type_imports: true,
+      },
+      rules: [
+        {
+          id: 'no-raw-infra',
+          from: ['src/modules/**'],
+          forbid_imports: ['src/infra/**'],
+          allow_type_imports: true,
+          reason: 'Runtime imports from infra are banned.',
+        },
+      ],
+    });
+
+    const knownFiles = new Set([
+      'src/domain/order.ts',
+      'src/infra/repo.ts',
+      'src/modules/orders/app.ts',
+      'src/modules/billing/internal/secret.ts',
+    ]);
+
+    const typeOnlyDomain = evaluateFileArchitecture({
+      filePath: 'src/domain/order.ts',
+      content:
+        "import type { Repo } from '../infra/repo';\nimport type { PrismaClient } from 'prisma';\n",
+      spec,
+      resolveCtx: { knownFiles },
+    });
+    expect(typeOnlyDomain).toEqual([]);
+
+    const mixedRuntimeDomain = evaluateFileArchitecture({
+      filePath: 'src/domain/order.ts',
+      content: "import { type Repo, makeRepo } from '../infra/repo';\n",
+      spec,
+      resolveCtx: { knownFiles },
+    });
+    expect(mixedRuntimeDomain).toHaveLength(1);
+    expect(mixedRuntimeDomain[0]?.rule_id).toBe('arch:layer:domain-to-infra');
+
+    const typeOnlyContextAndRule = evaluateFileArchitecture({
+      filePath: 'src/modules/orders/app.ts',
+      content: [
+        "import type { Secret } from '../billing/internal/secret';",
+        "import type { Repo } from '../../infra/repo';",
+      ].join('\n'),
+      spec,
+      resolveCtx: { knownFiles },
+    });
+    expect(typeOnlyContextAndRule).toEqual([]);
+  });
+
+  it('skips Rust #[cfg(test)] inline module imports when ignore_tests is true', () => {
+    const makeSpec = (ignoreTests: boolean) =>
+      resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'ddd',
+        root: 'src',
+        ignore_tests: ignoreTests,
+      });
+
+    const rustContent = [
+      'pub struct Order;',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    use crate::infrastructure::MockRepo;',
+      '    use sqlx::PgPool;',
+      '}',
+    ].join('\n');
+    const resolveCtx = {
+      knownFiles: new Set(['src/lib.rs', 'src/domain/mod.rs', 'src/infrastructure/mod.rs']),
+    };
+
+    expect(
+      evaluateFileArchitecture({
+        filePath: 'src/domain/mod.rs',
+        content: rustContent,
+        spec: makeSpec(true),
+        resolveCtx,
+      }),
+    ).toEqual([]);
+
+    const strictViolations = evaluateFileArchitecture({
+      filePath: 'src/domain/mod.rs',
+      content: rustContent,
+      spec: makeSpec(false),
+      resolveCtx,
+    });
+    expect(strictViolations.some((v) => v.rule_id === 'arch:layer:domain-to-infrastructure')).toBe(
+      true,
+    );
+  });
 });

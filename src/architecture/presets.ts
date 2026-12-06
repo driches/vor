@@ -9,9 +9,11 @@ import type {
   ArchitectureConfig,
   ArchitectureContextsConfig,
   ArchitectureCustomRule,
+  ArchitectureCyclesConfig,
   ArchitectureLayerDef,
   ArchitectureLayerOverride,
   ArchitecturePresetId,
+  ArchitectureUnmappedPolicy,
 } from '../config/types.js';
 import type { Severity } from '../types.js';
 import { logger } from '../util/logger.js';
@@ -134,6 +136,7 @@ export interface ArchitecturePresetDefinition {
   summary: string;
   layers: Record<string, ArchitectureLayerDef>;
   contexts?: ArchitectureContextsConfig;
+  cycles?: ArchitectureCyclesConfig;
   principles: string[];
 }
 
@@ -144,6 +147,10 @@ export interface ResolvedArchitectureSpec {
   severity: Severity;
   layers: Record<string, ArchitectureLayerDef>;
   contexts?: ArchitectureContextsConfig;
+  cycles?: ArchitectureCyclesConfig;
+  barrel_depth?: number;
+  strict_layers?: boolean;
+  unmapped_policy?: ArchitectureUnmappedPolicy;
   rules: ArchitectureCustomRule[];
   principles: string[];
   llm_enforcement: boolean;
@@ -515,6 +522,9 @@ function buildPreset(id: ArchitecturePresetId, root?: string): ArchitecturePrese
           shared: scopeGlobsToRoot(['**/shared/**', '**/common/**', '**/kernel/**'], cleanRoot),
           allow_public_api_imports: true,
         },
+        cycles: {
+          contexts: true,
+        },
         principles: [
           'Feature modules must expose a clean public facade (`index`, `public/`, or `contracts/`) and never leak internal repositories, tables, or private helpers.',
           'Keep the `shared` kernel minimal — avoid turning `shared` into a dumping ground that hides cross-module coupling.',
@@ -569,6 +579,21 @@ function mergeLayerOverride(
       ? { allow_packages: [...override.allow_packages] }
       : base?.allow_packages !== undefined
         ? { allow_packages: [...base.allow_packages] }
+        : {}),
+    ...(override.allow_type_imports !== undefined
+      ? { allow_type_imports: override.allow_type_imports }
+      : base?.allow_type_imports !== undefined
+        ? { allow_type_imports: base.allow_type_imports }
+        : {}),
+    ...(override.max_fan_out !== undefined
+      ? { max_fan_out: override.max_fan_out }
+      : base?.max_fan_out !== undefined
+        ? { max_fan_out: base.max_fan_out }
+        : {}),
+    ...(override.max_fan_in !== undefined
+      ? { max_fan_in: override.max_fan_in }
+      : base?.max_fan_in !== undefined
+        ? { max_fan_in: base.max_fan_in }
         : {}),
     ...(override.severity !== undefined
       ? { severity: override.severity }
@@ -625,6 +650,10 @@ export function resolveArchitectureSpec(config: ArchitectureConfig): ResolvedArc
   }
 
   const contexts = config.contexts ?? preset.contexts;
+  const cycles: ArchitectureCyclesConfig | undefined =
+    preset.cycles || config.cycles
+      ? { ...(preset.cycles ?? {}), ...(config.cycles ?? {}) }
+      : undefined;
   if (
     presetId === 'modular-monolith' &&
     config.contexts?.pattern &&
@@ -656,6 +685,10 @@ export function resolveArchitectureSpec(config: ArchitectureConfig): ResolvedArc
     severity: config.severity,
     layers,
     ...(contexts !== undefined ? { contexts } : {}),
+    ...(cycles !== undefined ? { cycles } : {}),
+    ...(config.barrel_depth !== undefined ? { barrel_depth: config.barrel_depth } : {}),
+    ...(config.strict_layers !== undefined ? { strict_layers: config.strict_layers } : {}),
+    ...(config.unmapped_policy !== undefined ? { unmapped_policy: config.unmapped_policy } : {}),
     rules,
     principles,
     llm_enforcement: config.llm_enforcement,

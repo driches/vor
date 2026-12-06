@@ -138,10 +138,23 @@ export interface ArchitectureLayerDef {
   cannot_import?: string[];
   forbid_packages?: string[];
   allow_packages?: string[];
+  allow_type_imports?: boolean;
+  max_fan_out?: number;
+  max_fan_in?: number;
   severity?: Severity;
 }
 
 export type ArchitectureLayerOverride = Partial<ArchitectureLayerDef>;
+
+export interface ArchitectureCyclesConfig {
+  contexts?: boolean;
+  layers?: boolean;
+  files?: boolean;
+  ignore_type_imports?: boolean;
+  severity?: Severity;
+}
+
+export type ArchitectureUnmappedPolicy = 'ignore' | 'warn' | 'forbid';
 
 export interface ArchitectureContextsConfig {
   /** Glob with a single `*` segment capturing context/module name (e.g. `src/contexts/*`). */
@@ -157,6 +170,9 @@ export interface ArchitectureContextsConfig {
    * Listed dependencies are still subject to the target context's `public_api` policy.
    */
   allow_dependencies?: Record<string, string[]>;
+  allow_type_imports?: boolean;
+  max_fan_out?: number;
+  max_fan_in?: number;
   severity?: Severity;
 }
 
@@ -167,6 +183,7 @@ export interface ArchitectureCustomRule {
   forbid_imports?: string[];
   /** Package name patterns checked when an import resolves to an external/unresolved package. */
   forbid_packages?: string[];
+  allow_type_imports?: boolean;
   severity?: Severity;
   reason: string;
 }
@@ -181,6 +198,10 @@ export interface ArchitectureConfig {
   severity: Severity;
   layers?: Record<string, ArchitectureLayerOverride>;
   contexts?: ArchitectureContextsConfig;
+  cycles?: ArchitectureCyclesConfig;
+  barrel_depth?: number;
+  strict_layers?: boolean;
+  unmapped_policy?: ArchitectureUnmappedPolicy;
   rules?: ArchitectureCustomRule[];
   principles?: string[];
   include_preset_principles?: boolean;

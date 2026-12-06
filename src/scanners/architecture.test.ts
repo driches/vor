@@ -1034,4 +1034,174 @@ entries:
       'services/api/order.py',
     ]);
   });
+
+  it('scans full file contents on pure PR renames across layers without burning probes on npm deps', async () => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+    });
+
+    const warnings: string[] = [];
+    const scanner = createArchitectureScanner(spec, {
+      logger: {
+        debug: vi.fn(),
+        notice: vi.fn(),
+        warn: async (msg: string) => {
+          warnings.push(msg);
+        },
+      },
+    });
+
+    const domainRename: ChangedFile = {
+      path: 'src/domain/order.ts',
+      previous_path: 'src/adapters/out/order.ts',
+      status: 'renamed',
+      additions: 0,
+      deletions: 0,
+      reviewable_lines: [],
+      added_lines: new Set<number>(),
+      language: 'typescript',
+      is_generated: false,
+      is_binary: false,
+      size_bytes: 120,
+      head_line_text: new Map<number, string>(),
+    };
+
+    const sameLayerRename: ChangedFile = {
+      path: 'src/adapters/out/helper.ts',
+      previous_path: 'src/adapters/out/old_helper.ts',
+      status: 'renamed',
+      additions: 0,
+      deletions: 0,
+      reviewable_lines: [],
+      added_lines: new Set<number>(),
+      language: 'typescript',
+      is_generated: false,
+      is_binary: false,
+      size_bytes: 80,
+      head_line_text: new Map<number, string>(),
+    };
+
+    const fileContents: Record<string, string> = {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: 'src' } }),
+      'package.json': JSON.stringify({ dependencies: { express: '^5.0.0' } }),
+      'src/domain/order.ts':
+        "import express from 'express';\nimport fs from 'node:fs';\nimport { Repo } from 'adapters/out/repo';\nexport const x = [express, fs, Repo];\n",
+      'src/adapters/out/helper.ts': "import { Repo } from './repo';\nexport { Repo };\n",
+      'src/adapters/out/repo.ts': 'export class Repo {}\n',
+    };
+
+    const readSpy = vi.fn(async ({ path }: { path: string }) => fileContents[path] ?? null);
+    const deps = makeDeps([domainRename, sameLayerRename], fileContents);
+    // Test double overrides read() to assert probe count on baseUrl + npm dependencies.
+    deps.fileReader = { read: readSpy } as unknown as ScannerDeps['fileReader'];
+    // Test double implements truncated git.getTree response to verify explicit fallback warning.
+    deps.octokit = {
+      rest: {
+        git: {
+          getTree: vi.fn(async () => ({ data: { truncated: true, tree: [] } })),
+        },
+      },
+    } as unknown as ScannerDeps['octokit'];
+
+    const res = await scanner.scan(deps);
+    expect(warnings.some((w) => w.includes('truncated'))).toBe(true);
+    // `express` (declared dependency) must not trigger baseUrl probes via fileReader
+    expect(readSpy.mock.calls.some(([arg]) => String(arg.path).includes('express'))).toBe(false);
+    // Renamed file moved from adapters/out -> domain is scanned in full and catches all three violations
+    // (express, node:fs, and adapters/out/repo) without wasting probes on express/fs.
+    expect(res.findings.map((f) => f.rule_id).sort()).toEqual([
+      'arch:forbidden-package:domain',
+      'arch:forbidden-package:domain',
+      'arch:layer:domain-to-adapters_out',
+    ]);
+  });
+
+  it('early-exits C# remote probing once needed namespaces resolve and warns on probe budget exhaustion', async () => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+      layers: {
+        domain: { paths: ['Domain/**', '**/domain/**'], can_import: [] },
+        adapters_out: { paths: ['Infrastructure/**', '**/infrastructure/**'] },
+      },
+    });
+    const warnings: string[] = [];
+    const scanner = createArchitectureScanner(spec, {
+      logger: {
+        debug: vi.fn(),
+        notice: vi.fn(),
+        warn: async (msg: string) => {
+          warnings.push(msg);
+        },
+      },
+    });
+
+    const domainCs = makeChangedFile('Domain/Order.cs', {
+      2: 'using App.Infrastructure.Persistence;',
+    });
+    domainCs.language = 'csharp';
+
+    const treePaths = [
+      'Domain/Order.cs',
+      'Infrastructure/Persistence/Repo.cs',
+      ...Array.from({ length: 80 }, (_, idx) => `Unrelated/File${idx}.cs`),
+    ];
+    const files: Record<string, string> = {
+      'Domain/Order.cs':
+        'namespace App.Domain;\nusing App.Infrastructure.Persistence;\nclass Order {}\n',
+      'Infrastructure/Persistence/Repo.cs':
+        'namespace App.Infrastructure.Persistence;\nclass Repo {}\n',
+    };
+    const readSpy = vi.fn(async ({ path }: { path: string }) => files[path] ?? null);
+    const deps = makeDeps([domainCs], files);
+    // Test double wraps fileReader.read to count C# remote namespace fetches.
+    deps.fileReader = { read: readSpy } as unknown as ScannerDeps['fileReader'];
+    // Test double returns full git tree so C# candidates enumerate deterministically.
+    deps.octokit = {
+      rest: {
+        git: {
+          getTree: vi.fn(async () => ({
+            data: { truncated: false, tree: treePaths.map((path) => ({ type: 'blob', path })) },
+          })),
+        },
+      },
+    } as unknown as ScannerDeps['octokit'];
+
+    const res = await scanner.scan(deps);
+    expect(res.findings).toHaveLength(1);
+    expect(res.findings[0]?.rule_id).toBe('arch:layer:domain-to-adapters_out');
+    // Only Domain/Order.cs + Infrastructure/Persistence/Repo.cs (and .vor/arch-baseline.json if missing from tree -> skipped) fetched
+    expect(readSpy.mock.calls.length).toBeLessThanOrEqual(4);
+
+    // Exhaust probeBudget with 75 unresolved imports under tsconfig.baseUrl
+    const tsFile = makeChangedFile(
+      'src/domain/many.ts',
+      Object.fromEntries(
+        Array.from({ length: 20 }, (_, i) => [i + 1, `import { m${i} } from 'missing/mod_${i}';`]),
+      ),
+    );
+    const tsContent = Array.from(
+      { length: 20 },
+      (_, i) => `import { m${i} } from 'missing/mod_${i}';`,
+    ).join('\n');
+    const exhaustWarnings: string[] = [];
+    const exhaustScanner = createArchitectureScanner(spec, {
+      logger: {
+        debug: vi.fn(),
+        notice: vi.fn(),
+        warn: async (msg: string) => {
+          exhaustWarnings.push(msg);
+        },
+      },
+    });
+    const exhaustDeps = makeDeps([tsFile], {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { baseUrl: 'src' } }),
+      'src/domain/many.ts': tsContent,
+    });
+    await exhaustScanner.scan(exhaustDeps);
+    expect(exhaustWarnings.some((w) => w.includes('probe budget'))).toBe(true);
+  });
 });

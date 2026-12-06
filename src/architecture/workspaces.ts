@@ -31,6 +31,7 @@ export interface ParsedPackageJson {
   main?: string;
   exports?: Record<string, string[]>;
   imports?: Record<string, string[]>;
+  declaredDependencies?: ReadonlySet<string>;
 }
 
 export interface PubspecPathDependency {
@@ -206,12 +207,28 @@ export function parsePackageJsonInfo(raw: string): ParsedPackageJson | undefined
 
   const importsMap = normalizeConditionTargetMap(obj.imports, '#');
 
+  const declaredDeps = new Set<string>();
+  for (const field of [
+    'dependencies',
+    'devDependencies',
+    'peerDependencies',
+    'optionalDependencies',
+  ] as const) {
+    const depObj = obj[field];
+    if (depObj && typeof depObj === 'object' && !Array.isArray(depObj)) {
+      for (const depName of Object.keys(depObj)) {
+        if (depName.trim()) declaredDeps.add(depName.trim());
+      }
+    }
+  }
+
   return {
     ...(name !== undefined ? { name } : {}),
     workspaces,
     ...(main !== undefined ? { main } : {}),
     ...(exportsMap !== undefined ? { exports: exportsMap } : {}),
     ...(importsMap !== undefined ? { imports: importsMap } : {}),
+    ...(declaredDeps.size > 0 ? { declaredDependencies: declaredDeps } : {}),
   };
 }
 

@@ -43,6 +43,12 @@ export interface ExtractedImport {
   snippet: string;
   language: ArchLanguage;
   kindHint: 'relative' | 'package' | 'ambiguous';
+  /** True for TS `import type`/`export type`/all-`type` named imports and Python `if TYPE_CHECKING:` blocks. */
+  isTypeOnly?: boolean;
+  /** True for JS/TS `export ... from` re-exports and Rust `pub use` re-exports. */
+  isReExport?: boolean;
+  /** True for Rust imports inside `#[cfg(test)]` inline modules or attributed items. */
+  isTestOnly?: boolean;
   /** Imported symbols/submodules in Python `from X import a, b` statements. */
   importedNames?: Array<{ name: string; line: number }>;
   /** Enclosing inline `mod <name> { ... }` scopes for Rust imports (outer to inner). */
@@ -169,6 +175,8 @@ export interface WorkspaceResolveContext {
   dartPubspecsByDir?: ReadonlyMap<string, PubspecInfo | null>;
   /** Additional repo-relative Python module search roots discovered from `pyproject.toml` or monorepo layout. */
   pythonRoots?: readonly string[];
+  /** Declared external npm package names from workspace `package.json` manifests (used to skip `baseUrl` probes). */
+  declaredNpmPackages?: ReadonlySet<string>;
 }
 
 export interface ResolvedImport {
@@ -180,6 +188,12 @@ export interface ResolvedImport {
   resolvedPath?: string;
   /** Normalized external package/module identifier when external; undefined for internal imports. */
   packageName?: string;
+  /** True for TS type-only imports/re-exports and Python `TYPE_CHECKING` imports. */
+  isTypeOnly?: boolean;
+  /** True for JS/TS `export ... from` and Rust `pub use` barrel re-exports. */
+  isReExport?: boolean;
+  /** True for Rust imports gated behind `#[cfg(test)]`. */
+  isTestOnly?: boolean;
 }
 
 const EXT_TO_LANG: Record<string, ArchLanguage> = {
@@ -1082,15 +1096,24 @@ function makeSnippet(lines: readonly string[], line: number): string {
 }
 
 function dedupExtracted(items: ExtractedImport[]): ExtractedImport[] {
-  const seen = new Set<string>();
+  const seen = new Map<string, ExtractedImport>();
   const out: ExtractedImport[] = [];
   for (const item of items) {
     const scopeKey = item.rustModuleScope?.length ? `:${item.rustModuleScope.join('/')}` : '';
     const pathKey = item.rustModPath ? `:${item.rustModPath}` : '';
     const key = `${item.line}:${item.specifier}${scopeKey}${pathKey}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
+    const existing = seen.get(key);
+    if (existing) {
+      // Conservative merge on same-line duplicates: any runtime or non-test import
+      // takes precedence over type-only / #[cfg(test)], while any re-export propagates.
+      if (!item.isTypeOnly) delete existing.isTypeOnly;
+      if (!item.isTestOnly) delete existing.isTestOnly;
+      if (item.isReExport) existing.isReExport = true;
+      continue;
+    }
+    const copy: ExtractedImport = { ...item };
+    seen.set(key, copy);
+    out.push(copy);
   }
   return out;
 }
@@ -1122,7 +1145,11 @@ function extractJsTsImports(
   const rawLines = content.split('\n');
   const out: ExtractedImport[] = [];
 
-  const pushMatch = (spec: string, offset: number): void => {
+  const pushMatch = (
+    spec: string,
+    offset: number,
+    flags: { isTypeOnly?: boolean; isReExport?: boolean } = {},
+  ): void => {
     const line = lineAtOffset(starts, offset);
     out.push({
       specifier: spec,
@@ -1130,6 +1157,8 @@ function extractJsTsImports(
       snippet: makeSnippet(rawLines, line),
       language,
       kindHint: spec.startsWith('./') || spec.startsWith('../') ? 'relative' : 'ambiguous',
+      ...(flags.isTypeOnly ? { isTypeOnly: true } : {}),
+      ...(flags.isReExport ? { isReExport: true } : {}),
     });
   };
 
@@ -1140,7 +1169,21 @@ function extractJsTsImports(
     const idx = m.index;
     const spec = m[2]!;
     const specOffset = idx + m[0].lastIndexOf(spec);
-    pushMatch(spec, specOffset);
+    const isReExport = /^export\b/.test(m[0]);
+    let isTypeOnly = /^(?:import|export)\s+type\b/.test(m[0]);
+    if (!isTypeOnly) {
+      const braceOnly = /^(?:import|export)\s*\{([^}]*)\}\s*from\b/.exec(m[0]);
+      if (braceOnly) {
+        const items = braceOnly[1]!
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (items.length > 0 && items.every((item) => /^type\s+[A-Za-z_$]/.test(item))) {
+          isTypeOnly = true;
+        }
+      }
+    }
+    pushMatch(spec, specOffset, { isTypeOnly, isReExport });
   }
 
   // Side-effect import 'spec' (supporting `import'./a'`)
@@ -1261,8 +1304,73 @@ function findPythonImportClauseBounds(
   return { start: pos, end };
 }
 
+function measurePythonIndent(line: string): number {
+  let width = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (ch === ' ') width += 1;
+    else if (ch === '\t') width += 4;
+    else break;
+  }
+  return width;
+}
+
+function findPythonTypeCheckingSpans(cleaned: string): StringSpan[] {
+  const spans: StringSpan[] = [];
+  const headerRe = /^[ \t]*if\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?TYPE_CHECKING\s*:(.*)$/;
+  let blockIndent: number | null = null;
+  let blockStart = 0;
+  let blockEnd = 0;
+  let hasBody = false;
+
+  let pos = 0;
+  while (pos <= cleaned.length) {
+    const nlIdx = cleaned.indexOf('\n', pos);
+    const lineEnd = nlIdx === -1 ? cleaned.length : nlIdx;
+    const line = cleaned.slice(pos, lineEnd);
+
+    if (blockIndent !== null) {
+      if (line.trim().length === 0) {
+        blockEnd = lineEnd;
+        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
+        continue;
+      }
+      if (measurePythonIndent(line) > blockIndent) {
+        blockEnd = lineEnd;
+        hasBody = true;
+        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
+        continue;
+      }
+      if (hasBody) spans.push({ start: blockStart, end: blockEnd });
+      blockIndent = null;
+    }
+
+    const m = headerRe.exec(line);
+    if (m) {
+      const trailing = m[1]!.trim();
+      if (trailing.length > 0) {
+        spans.push({ start: pos + line.indexOf(':') + 1, end: lineEnd });
+      } else if (nlIdx !== -1) {
+        blockIndent = measurePythonIndent(line);
+        blockStart = nlIdx + 1;
+        blockEnd = nlIdx + 1;
+        hasBody = false;
+      }
+    }
+
+    if (nlIdx === -1) break;
+    pos = nlIdx + 1;
+  }
+
+  if (blockIndent !== null && hasBody) {
+    spans.push({ start: blockStart, end: blockEnd });
+  }
+  return spans;
+}
+
 function extractPythonImports(content: string): ExtractedImport[] {
   const { cleaned, stringSpans } = scanPythonSource(content);
+  const typeCheckingSpans = findPythonTypeCheckingSpans(cleaned);
   const starts = buildLineStarts(cleaned);
   const rawLines = content.split('\n');
   const out: ExtractedImport[] = [];
@@ -1279,6 +1387,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
     const matchIdx = m.index;
     const fromKwRel = m[0].indexOf('from');
     const fromKwOffset = matchIdx + fromKwRel;
+    const isTypeOnly = isInsideStringSpan(fromKwOffset, typeCheckingSpans);
 
     const spec = m[1]!;
     const specOffset = matchIdx + m[0].indexOf(spec, fromKwRel + 4);
@@ -1298,6 +1407,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
           snippet: makeSnippet(rawLines, item.line),
           language: 'python',
           kindHint: 'relative',
+          ...(isTypeOnly ? { isTypeOnly: true } : {}),
         });
       }
       continue;
@@ -1309,6 +1419,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
       snippet: makeSnippet(rawLines, baseLine),
       language: 'python',
       kindHint: spec.startsWith('.') ? 'relative' : 'ambiguous',
+      ...(isTypeOnly ? { isTypeOnly: true } : {}),
       ...(importedNames.length > 0 ? { importedNames } : {}),
     });
   }
@@ -1325,6 +1436,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
     if (isInsideStringSpan(importKwOffset, fromSpans)) {
       continue;
     }
+    const isTypeOnly = isInsideStringSpan(importKwOffset, typeCheckingSpans);
     const clause = findPythonImportClauseBounds(cleaned, importKwOffset + 'import'.length, false);
     const importedModules = parsePythonImportNames(cleaned, clause.start, clause.end, starts, true);
     for (const item of importedModules) {
@@ -1334,6 +1446,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
         snippet: makeSnippet(rawLines, item.line),
         language: 'python',
         kindHint: 'ambiguous',
+        ...(isTypeOnly ? { isTypeOnly: true } : {}),
       });
     }
   }
@@ -1343,6 +1456,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
   for (const m of matchAllOutsideStrings(cleaned, importlibRe, stringSpans)) {
     const idx = m.index;
     if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
     const rawMod = m[2]!;
     const pkgAnchor = m[4];
     let spec = rawMod;
@@ -1365,6 +1479,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
       snippet: makeSnippet(rawLines, line),
       language: 'python',
       kindHint: spec.startsWith('.') ? 'relative' : 'ambiguous',
+      ...(isTypeOnly ? { isTypeOnly: true } : {}),
     });
   }
 
@@ -1372,6 +1487,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
   for (const m of matchAllOutsideStrings(cleaned, dunderImportRe, stringSpans)) {
     const idx = m.index;
     if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
     const spec = m[2]!;
     const specOffset = idx + m[0].indexOf(spec);
     const line = lineAtOffset(starts, specOffset);
@@ -1381,6 +1497,7 @@ function extractPythonImports(content: string): ExtractedImport[] {
       snippet: makeSnippet(rawLines, line),
       language: 'python',
       kindHint: spec.startsWith('.') ? 'relative' : 'ambiguous',
+      ...(isTypeOnly ? { isTypeOnly: true } : {}),
     });
   }
 
@@ -1564,6 +1681,7 @@ interface RustInlineModuleSpan {
   start: number;
   end: number;
   pathAttr?: string;
+  isCfgTest?: boolean;
 }
 
 function parseRustStringLiteral(raw: string): string | undefined {
@@ -1575,11 +1693,12 @@ function parseRustStringLiteral(raw: string): string | undefined {
   return rawMatch ? rawMatch[2] : undefined;
 }
 
-function extractRustPathAttributeBefore(
+function extractRustAttributesBefore(
   cleaned: string,
   stringSpans: readonly StringSpan[],
   declStart: number,
-): string | undefined {
+): string[] {
+  const attrs: string[] = [];
   let pos = declStart;
   while (pos > 0) {
     while (pos > 0 && /\s/.test(cleaned[pos - 1]!)) pos -= 1;
@@ -1604,13 +1723,72 @@ function extractRustPathAttributeBefore(
     while (hashPos >= 0 && /\s/.test(cleaned[hashPos]!)) hashPos -= 1;
     if (hashPos < 0 || cleaned[hashPos] !== '#') break;
 
-    const attrBody = cleaned.slice(cur + 1, pos - 1);
-    const pathMatch = /^\s*path\s*=\s*([\s\S]+)$/.exec(attrBody);
+    attrs.push(cleaned.slice(cur + 1, pos - 1));
+    pos = hashPos;
+  }
+  attrs.reverse();
+  return attrs;
+}
+
+function splitTopLevelCfgArgs(inner: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let inQuote: '"' | "'" | null = null;
+  let start = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!;
+    if (inQuote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')' && depth > 0) {
+      depth -= 1;
+    } else if (ch === ',' && depth === 0) {
+      out.push(inner.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = inner.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function hasCfgTestPredicate(expr: string): boolean {
+  const trimmed = expr.trim();
+  if (trimmed === 'test') return true;
+  const allMatch = /^all\s*\(([\s\S]+)\)$/.exec(trimmed);
+  if (allMatch) {
+    return splitTopLevelCfgArgs(allMatch[1]!).some(hasCfgTestPredicate);
+  }
+  return false;
+}
+
+function isRustCfgTestAttr(attrBody: string): boolean {
+  const cfgMatch = /^\s*cfg\s*\(([\s\S]+)\)\s*$/.exec(attrBody);
+  if (!cfgMatch) return false;
+  return hasCfgTestPredicate(cfgMatch[1]!);
+}
+
+function extractRustPathAttributeBefore(
+  cleaned: string,
+  stringSpans: readonly StringSpan[],
+  declStart: number,
+): string | undefined {
+  const attrs = extractRustAttributesBefore(cleaned, stringSpans, declStart);
+  for (let i = attrs.length - 1; i >= 0; i--) {
+    const pathMatch = /^\s*path\s*=\s*([\s\S]+)$/.exec(attrs[i]!);
     if (pathMatch) {
       const val = parseRustStringLiteral(pathMatch[1]!);
       if (val !== undefined) return val;
     }
-    pos = hashPos;
   }
   return undefined;
 }
@@ -1619,7 +1797,7 @@ function extractRustInlineModuleSpans(
   cleaned: string,
   stringSpans: readonly StringSpan[],
 ): RustInlineModuleSpan[] {
-  const headerBraces = new Map<number, { name: string; pathAttr?: string }>();
+  const headerBraces = new Map<number, { name: string; pathAttr?: string; isCfgTest?: boolean }>();
   const inlineModRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*\{/g;
   for (const m of matchAllOutsideStrings(cleaned, inlineModRe, stringSpans)) {
     const idx = m.index;
@@ -1631,16 +1809,24 @@ function extractRustInlineModuleSpans(
       if (prev === '.' || prev2 === 'r#' || prev2 === '::') continue;
     }
     const braceIdx = idx + m[0].length - 1;
+    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
     const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
+    const isCfgTest = attrs.some(isRustCfgTestAttr);
     headerBraces.set(braceIdx, {
       name: m[1]!,
       ...(pathAttr ? { pathAttr } : {}),
+      ...(isCfgTest ? { isCfgTest: true } : {}),
     });
   }
   if (headerBraces.size === 0) return [];
 
   const spans: RustInlineModuleSpan[] = [];
-  const stack: Array<{ name: string | null; pathAttr?: string; start: number }> = [];
+  const stack: Array<{
+    name: string | null;
+    pathAttr?: string;
+    isCfgTest?: boolean;
+    start: number;
+  }> = [];
   let spanIdx = 0;
 
   for (let i = 0; i < cleaned.length; i++) {
@@ -1658,6 +1844,7 @@ function extractRustInlineModuleSpans(
       stack.push({
         name: header ? header.name : null,
         ...(header?.pathAttr ? { pathAttr: header.pathAttr } : {}),
+        ...(header?.isCfgTest ? { isCfgTest: true } : {}),
         start: i,
       });
     } else if (ch === '}' && stack.length > 0) {
@@ -1668,6 +1855,7 @@ function extractRustInlineModuleSpans(
           start: frame.start,
           end: i,
           ...(frame.pathAttr ? { pathAttr: frame.pathAttr } : {}),
+          ...(frame.isCfgTest ? { isCfgTest: true } : {}),
         });
       }
     }
@@ -1681,6 +1869,7 @@ function extractRustInlineModuleSpans(
         start: frame.start,
         end: cleaned.length,
         ...(frame.pathAttr ? { pathAttr: frame.pathAttr } : {}),
+        ...(frame.isCfgTest ? { isCfgTest: true } : {}),
       });
     }
   }
@@ -1692,21 +1881,24 @@ function extractRustInlineModuleSpans(
 function rustInlineScopeInfoAt(
   offset: number,
   spans: readonly RustInlineModuleSpan[],
-): { names: string[]; paths?: Array<string | undefined> } {
+): { names: string[]; paths?: Array<string | undefined>; inCfgTest: boolean } {
   const names: string[] = [];
   const rawPaths: Array<string | undefined> = [];
   let hasAnyPath = false;
+  let inCfgTest = false;
   for (const span of spans) {
     if (span.start > offset) break;
     if (offset < span.end) {
       names.push(span.name);
       rawPaths.push(span.pathAttr);
       if (span.pathAttr) hasAnyPath = true;
+      if (span.isCfgTest) inCfgTest = true;
     }
   }
   return {
     names,
     ...(hasAnyPath ? { paths: rawPaths } : {}),
+    inCfgTest,
   };
 }
 
@@ -1739,17 +1931,24 @@ function extractRustImports(content: string): ExtractedImport[] {
     const idx = m.index;
     const expr = m[1]!;
     const exprOffset = idx + m[0].indexOf(expr);
+    const isReExport = /^pub\b/.test(m[0]);
+    const itemTestAttr = extractRustAttributesBefore(cleaned, stringSpans, idx).some(
+      isRustCfgTestAttr,
+    );
     for (const leaf of expandRustUseTree(expr, exprOffset)) {
       const normalizedPath = leaf.path.replace(/^::\s*/, '');
       if (!normalizedPath) continue;
       const line = lineAtOffset(starts, leaf.offset);
       const scopeInfo = rustInlineScopeInfoAt(leaf.offset, inlineModSpans);
+      const isTestOnly = itemTestAttr || scopeInfo.inCfgTest;
       out.push({
         specifier: normalizedPath,
         line,
         snippet: makeSnippet(rawLines, line),
         language: 'rust',
         kindHint: classifyRustSpec(normalizedPath),
+        ...(isReExport ? { isReExport: true } : {}),
+        ...(isTestOnly ? { isTestOnly: true } : {}),
         ...(scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {}),
       });
     }
@@ -1761,12 +1960,17 @@ function extractRustImports(content: string): ExtractedImport[] {
     const name = m[1]!;
     const offset = idx + m[0].indexOf(name);
     const line = lineAtOffset(starts, offset);
+    const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
+    const isTestOnly =
+      scopeInfo.inCfgTest ||
+      extractRustAttributesBefore(cleaned, stringSpans, idx).some(isRustCfgTestAttr);
     out.push({
       specifier: name,
       line,
       snippet: makeSnippet(rawLines, line),
       language: 'rust',
       kindHint: 'package',
+      ...(isTestOnly ? { isTestOnly: true } : {}),
     });
   }
 
@@ -1777,13 +1981,16 @@ function extractRustImports(content: string): ExtractedImport[] {
     const offset = idx + m[0].lastIndexOf(name);
     const line = lineAtOffset(starts, offset);
     const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
+    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
     const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
+    const isTestOnly = scopeInfo.inCfgTest || attrs.some(isRustCfgTestAttr);
     out.push({
       specifier: `mod:${name}`,
       line,
       snippet: makeSnippet(rawLines, line),
       language: 'rust',
       kindHint: 'relative',
+      ...(isTestOnly ? { isTestOnly: true } : {}),
       ...(pathAttr ? { rustModPath: pathAttr } : {}),
       ...(scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {}),
       ...(scopeInfo.paths ? { rustInlineModPaths: scopeInfo.paths } : {}),
@@ -3781,6 +3988,7 @@ export function loadWorkspaceResolveContext(
   // Hydrate Node workspaces from root `package.json` and `pnpm-workspace.yaml`.
   const rootPkgRaw = readOptionalFile(workspaceDir, 'package.json');
   const rootPkgInfo = rootPkgRaw ? parsePackageJsonInfo(rootPkgRaw) : undefined;
+  const declaredNpm = new Set<string>(rootPkgInfo?.declaredDependencies ?? []);
   const pnpmRaw = readOptionalFile(workspaceDir, 'pnpm-workspace.yaml');
   const pnpmPatterns = pnpmRaw ? parsePnpmWorkspacePatterns(pnpmRaw) : [];
   const wsPatterns = [...(rootPkgInfo?.workspaces ?? []), ...pnpmPatterns];
@@ -3806,6 +4014,9 @@ export function loadWorkspaceResolveContext(
     for (const dir of [...memberDirs].slice(0, 64)) {
       const memberRaw = readOptionalFile(workspaceDir, `${dir}/package.json`);
       const parsed = memberRaw ? parsePackageJsonInfo(memberRaw) : undefined;
+      if (parsed?.declaredDependencies) {
+        for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
+      }
       if (parsed?.name && !pkgMap.has(parsed.name)) {
         pkgMap.set(parsed.name, {
           name: parsed.name,
@@ -3816,6 +4027,9 @@ export function loadWorkspaceResolveContext(
       }
     }
     if (pkgMap.size > 0) ctx.nodeWorkspacePackages = pkgMap;
+  }
+  if (declaredNpm.size > 0) {
+    ctx.declaredNpmPackages = declaredNpm;
   }
 
   // Hydrate Cargo workspace / member crates from root `Cargo.toml` and `knownFiles`.
@@ -3943,20 +4157,33 @@ function existsRepoFile(path: string, ctx: WorkspaceResolveContext): boolean {
   }
 }
 
+const repoPrefixCache = new WeakMap<ReadonlySet<string>, Set<string>>();
+
+function getRepoPrefixSet(files: ReadonlySet<string>): Set<string> {
+  const cached = repoPrefixCache.get(files);
+  if (cached) return cached;
+  const prefixes = new Set<string>();
+  for (const file of files) {
+    let idx = file.lastIndexOf('/');
+    while (idx > 0) {
+      const dir = file.slice(0, idx);
+      if (prefixes.has(dir)) break;
+      prefixes.add(dir);
+      idx = dir.lastIndexOf('/');
+    }
+  }
+  repoPrefixCache.set(files, prefixes);
+  return prefixes;
+}
+
 function existsRepoPrefix(prefixDir: string, ctx: WorkspaceResolveContext): boolean {
   const norm = normalizePath(prefixDir);
   if (!norm) return false;
-  const slash = `${norm}/`;
-  if (ctx.extraFiles) {
-    for (const f of ctx.extraFiles) {
-      if (f.startsWith(slash)) return true;
-    }
+  if (ctx.extraFiles && getRepoPrefixSet(ctx.extraFiles).has(norm)) {
+    return true;
   }
   if (ctx.knownFiles) {
-    for (const f of ctx.knownFiles) {
-      if (f.startsWith(slash)) return true;
-    }
-    return false;
+    return getRepoPrefixSet(ctx.knownFiles).has(norm);
   }
   if (!ctx.workspaceDir) return false;
   try {
@@ -4074,6 +4301,14 @@ function findMatchingTsConfigPaths(
 }
 
 /**
+ * Return true when `specifier` explicitly matches a configured `tsconfig.paths` pattern
+ * (as opposed to falling back only to `tsconfig.baseUrl`).
+ */
+export function hasExplicitTsConfigPathMatch(specifier: string, tsconfig: TsConfigPaths): boolean {
+  return findMatchingTsConfigPaths(specifier, tsconfig).length > 0;
+}
+
+/**
  * List candidate repo-relative file paths for a non-relative JS/TS specifier
  * under the parsed `tsconfig.paths` and `tsconfig.baseUrl` configuration.
  */
@@ -4139,7 +4374,7 @@ function matchTsConfigAlias(
   return undefined;
 }
 
-function extractNpmPackageName(specifier: string): string {
+export function extractNpmPackageName(specifier: string): string {
   if (specifier.startsWith('node:')) return specifier;
   if (specifier.startsWith('@')) {
     const parts = specifier.split('/');
@@ -4268,6 +4503,7 @@ function resolveSinglePythonSpec(
   line: number,
   snippet: string,
   ctx: WorkspaceResolveContext,
+  isTypeOnly?: boolean,
 ): ResolvedImport {
   if (specifier.startsWith('.')) {
     const rel = resolveRelativePythonSpec(specifier, normSource, ctx);
@@ -4277,6 +4513,7 @@ function resolveSinglePythonSpec(
       snippet,
       language: 'python',
       resolvedPath: rel.resolvedPath,
+      ...(isTypeOnly ? { isTypeOnly: true } : {}),
     };
   }
   const abs = resolveAbsolutePythonSpec(specifier, normSource, ctx);
@@ -4287,6 +4524,7 @@ function resolveSinglePythonSpec(
     language: 'python',
     ...(abs.resolvedPath !== undefined ? { resolvedPath: abs.resolvedPath } : {}),
     ...(abs.packageName !== undefined ? { packageName: abs.packageName } : {}),
+    ...(isTypeOnly ? { isTypeOnly: true } : {}),
   };
 }
 
@@ -4295,8 +4533,18 @@ function resolvePythonSubmodules(
   normSource: string,
   ctx: WorkspaceResolveContext,
 ): ResolvedImport[] {
+  const typeOnlySpread = imp.isTypeOnly ? { isTypeOnly: true as const } : {};
   if (!imp.importedNames || imp.importedNames.length === 0) {
-    return [resolveSinglePythonSpec(imp.specifier, normSource, imp.line, imp.snippet, ctx)];
+    return [
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly,
+      ),
+    ];
   }
 
   const hasRepoTree = Boolean(ctx.workspaceDir || ctx.knownFiles);
@@ -4318,6 +4566,7 @@ function resolvePythonSubmodules(
           snippet: imp.snippet,
           language: 'python',
           resolvedPath: rel.resolvedPath,
+          ...typeOnlySpread,
         });
         continue;
       }
@@ -4333,6 +4582,7 @@ function resolvePythonSubmodules(
         snippet: imp.snippet,
         language: 'python',
         resolvedPath: abs.resolvedPath,
+        ...typeOnlySpread,
       });
       continue;
     }
@@ -4358,6 +4608,7 @@ function resolvePythonSubmodules(
           snippet: imp.snippet,
           language: 'python',
           resolvedPath: abs.resolvedPath,
+          ...typeOnlySpread,
         });
         continue;
       }
@@ -4367,12 +4618,28 @@ function resolvePythonSubmodules(
   }
 
   if (matchedSubs.length === 0) {
-    return [resolveSinglePythonSpec(imp.specifier, normSource, imp.line, imp.snippet, ctx)];
+    return [
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly,
+      ),
+    ];
   }
   if (hasNonSubmodule) {
     return [
       ...matchedSubs,
-      resolveSinglePythonSpec(imp.specifier, normSource, imp.line, imp.snippet, ctx),
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly,
+      ),
     ];
   }
   return matchedSubs;
@@ -4456,28 +4723,46 @@ function targetContainsSource(
   return normSource === dir || normSource.startsWith(`${dir}/`);
 }
 
+const rustSingleFileTargetsCache = new WeakMap<ReadonlySet<string>, Map<string, string[]>>();
+
+function getRustSingleFileTargetMap(files: ReadonlySet<string>): Map<string, string[]> {
+  const cached = rustSingleFileTargetsCache.get(files);
+  if (cached) return cached;
+  const map = new Map<string, string[]>();
+  for (const f of files) {
+    if (!f.endsWith('.rs')) continue;
+    const slash = f.lastIndexOf('/');
+    const base = slash === -1 ? f : f.slice(slash + 1);
+    if (base === 'mod.rs') continue;
+    const dir = slash === -1 ? '' : f.slice(0, slash);
+    let bucket = map.get(dir);
+    if (!bucket) {
+      bucket = [];
+      map.set(dir, bucket);
+    }
+    bucket.push(f);
+  }
+  for (const bucket of map.values()) bucket.sort();
+  rustSingleFileTargetsCache.set(files, map);
+  return map;
+}
+
 function findSingleFileRustTargetsInDir(
   containerDir: string,
   ctx: WorkspaceResolveContext,
 ): string[] {
   const normDir = containerDir ? normalizePath(containerDir) : '';
-  const prefix = normDir ? `${normDir}/` : '';
   const found = new Set<string>();
 
-  const collectFromSet = (files: ReadonlySet<string>): void => {
-    for (const f of files) {
-      if (!f.startsWith(prefix)) continue;
-      const rest = f.slice(prefix.length);
-      if (!rest || rest.includes('/')) continue;
-      if (rest.endsWith('.rs') && rest !== 'mod.rs') {
-        found.add(f);
-      }
+  if (ctx.extraFiles) {
+    for (const f of getRustSingleFileTargetMap(ctx.extraFiles).get(normDir) ?? []) {
+      found.add(f);
     }
-  };
-
-  if (ctx.extraFiles) collectFromSet(ctx.extraFiles);
+  }
   if (ctx.knownFiles) {
-    collectFromSet(ctx.knownFiles);
+    for (const f of getRustSingleFileTargetMap(ctx.knownFiles).get(normDir) ?? []) {
+      found.add(f);
+    }
     return [...found].sort();
   }
 
@@ -4935,6 +5220,9 @@ export function resolveImport(
     line: imp.line,
     snippet: imp.snippet,
     language: imp.language,
+    ...(imp.isTypeOnly ? { isTypeOnly: true } : {}),
+    ...(imp.isReExport ? { isReExport: true } : {}),
+    ...(imp.isTestOnly ? { isTestOnly: true } : {}),
   };
   const normSource = normalizePath(sourceFilePath);
 

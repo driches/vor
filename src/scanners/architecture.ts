@@ -11,19 +11,28 @@
  */
 
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import { posix, resolve } from 'node:path';
-import { evaluateFileArchitecture } from '../architecture/evaluator.js';
-import { isTestFile, matchesAnyGlob, matchesGlob, normalizePath } from '../architecture/glob.js';
+import { classifyLayer, evaluateFileArchitecture } from '../architecture/evaluator.js';
+import {
+  extractContext,
+  isTestFile,
+  matchesAnyGlob,
+  matchesGlob,
+  normalizePath,
+} from '../architecture/glob.js';
 import {
   buildCSharpNamespaceMap,
   detectArchLanguage,
   extractCSharpNamespace,
   extractImports,
   extractKotlinDeclarations,
+  extractNpmPackageName,
   extractTsConfigExtends,
   extractTsConfigReferences,
   findJvmPackageDirsInTree,
   findJvmSourceRoot,
+  hasExplicitTsConfigPathMatch,
   listAncestorDirs,
   listTsConfigAliasCandidates,
   loadWorkspaceResolveContext,
@@ -72,6 +81,8 @@ import {
 const SCANNER_ID: ScannerId = 'architecture';
 const MAX_GO_WORKSPACE_MODULES = 64;
 const MAX_WORKSPACE_MANIFESTS = 64;
+const MAX_API_CONCURRENCY = 6;
+const NODE_BUILTINS = new Set(builtinModules.map((m) => m.replace(/^node:/, '')));
 
 export type Logger = Pick<typeof defaultLogger, 'debug' | 'notice' | 'warn'>;
 
@@ -82,6 +93,45 @@ export interface ArchitectureScannerOptions {
 interface ScanCounters {
   networkCalls: number;
   cacheHits: number;
+}
+
+interface ProbeBudget {
+  remaining: number;
+  exhaustedWarned: boolean;
+}
+
+function consumeProbeBudget(budget: ProbeBudget, log: Logger, context: string): boolean {
+  if (budget.remaining <= 0) {
+    if (!budget.exhaustedWarned) {
+      budget.exhaustedWarned = true;
+      void log.warn(
+        `architecture: remote file probe budget (64) exhausted during ${context}; remaining imports fall back to checkout/specifier inference.`,
+      );
+    }
+    return false;
+  }
+  budget.remaining -= 1;
+  return true;
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  signal: AbortSignal,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0 || signal.aborted) return;
+  let nextIdx = 0;
+  const workerCount = Math.min(limit, items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (!signal.aborted) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      if (idx >= items.length) return;
+      await worker(items[idx]!);
+    }
+  });
+  await Promise.all(runners);
 }
 
 function reconstructFromHeadLines(file: ChangedFile): string {
@@ -103,6 +153,7 @@ async function readHeadFileContent(
   deps: ScannerDeps,
   file: ChangedFile,
   counters: ScanCounters,
+  log: Logger,
 ): Promise<string> {
   try {
     counters.networkCalls += 1;
@@ -125,6 +176,11 @@ async function readHeadFileContent(
     }
   }
 
+  if (file.head_line_text.size > 0) {
+    void log.warn(
+      `architecture: unavailable PR HEAD content for ${file.path}; falling back to diff hunk lines (multi-line imports/comments outside hunks may be missed).`,
+    );
+  }
   return reconstructFromHeadLines(file);
 }
 
@@ -246,6 +302,7 @@ async function hydrateTsConfigFromHead(
 async function fetchHeadTreeFiles(
   deps: ScannerDeps,
   counters: ScanCounters,
+  log: Logger,
 ): Promise<Set<string> | null> {
   if (typeof deps.octokit?.rest?.git?.getTree !== 'function' || deps.signal.aborted) {
     return null;
@@ -259,7 +316,12 @@ async function fetchHeadTreeFiles(
       recursive: '1',
       request: { signal: deps.signal },
     });
-    if (res.data.truncated) return null;
+    if (res.data.truncated) {
+      void log.warn(
+        'architecture: git.getTree response was truncated by GitHub; falling back to local checkout / bounded remote candidate probes.',
+      );
+      return null;
+    }
     const files = new Set<string>();
     for (const entry of res.data.tree) {
       if (entry.type === 'blob' && entry.path) {
@@ -277,11 +339,12 @@ async function probeHeadAliasTargets(
   deps: ScannerDeps,
   filePath: string,
   content: string,
-  onlyLines: ReadonlySet<number>,
+  onlyLines: ReadonlySet<number> | undefined,
   resolveCtx: WorkspaceResolveContext,
   probeCache: Map<string, boolean>,
-  probeBudget: { remaining: number },
+  probeBudget: ProbeBudget,
   counters: ScanCounters,
+  log: Logger,
 ): Promise<void> {
   if (resolveCtx.knownFiles) return;
   const lang = detectArchLanguage(filePath);
@@ -292,7 +355,7 @@ async function probeHeadAliasTargets(
   const { imports } = extractImports(filePath, content);
   const relevant = imports.filter(
     (imp) =>
-      onlyLines.has(imp.line) &&
+      (!onlyLines || onlyLines.has(imp.line)) &&
       !imp.specifier.startsWith('./') &&
       !imp.specifier.startsWith('../') &&
       !imp.specifier.startsWith('node:'),
@@ -304,13 +367,25 @@ async function probeHeadAliasTargets(
 
   for (const imp of relevant) {
     if (resolveImport(imp, filePath, resolveCtx).resolvedPath) continue;
+    // When no explicit `tsconfig.paths` pattern matches `imp.specifier`, avoid wasting
+    // remote `baseUrl` probes on Node.js builtins or external dependencies declared in
+    // `package.json` (unless it is also a workspace package name).
+    if (!hasExplicitTsConfigPathMatch(imp.specifier, tsconfig)) {
+      const pkgName = extractNpmPackageName(imp.specifier);
+      const isWorkspacePkg = resolveCtx.nodeWorkspacePackages?.has(pkgName) ?? false;
+      if (
+        !isWorkspacePkg &&
+        (NODE_BUILTINS.has(pkgName) || resolveCtx.declaredNpmPackages?.has(pkgName))
+      ) {
+        continue;
+      }
+    }
     const candidates = listTsConfigAliasCandidates(imp.specifier, tsconfig);
     for (const candidate of candidates) {
       if (deps.signal.aborted) break;
       let exists = probeCache.get(candidate);
       if (exists === undefined) {
-        if (probeBudget.remaining <= 0) break;
-        probeBudget.remaining -= 1;
+        if (!consumeProbeBudget(probeBudget, log, 'TypeScript alias resolution')) break;
         counters.networkCalls += 1;
         try {
           const hit = await deps.fileReader.read({
@@ -356,11 +431,12 @@ async function probeHeadKotlinSymbols(
   deps: ScannerDeps,
   filePath: string,
   content: string,
-  onlyLines: ReadonlySet<number>,
+  onlyLines: ReadonlySet<number> | undefined,
   resolveCtx: WorkspaceResolveContext,
   indexedKotlinFiles: Set<string>,
-  probeBudget: { remaining: number },
+  probeBudget: ProbeBudget,
   counters: ScanCounters,
+  log: Logger,
 ): Promise<void> {
   if (detectArchLanguage(filePath) !== 'kotlin') return;
   if (probeBudget.remaining <= 0 || deps.signal.aborted) return;
@@ -368,7 +444,7 @@ async function probeHeadKotlinSymbols(
   const normSource = normalizePath(filePath);
   const { imports, meta } = extractImports(normSource, content);
   const relevant = imports.filter(
-    (imp) => onlyLines.has(imp.line) && !imp.specifier.endsWith('.*'),
+    (imp) => (!onlyLines || onlyLines.has(imp.line)) && !imp.specifier.endsWith('.*'),
   );
   if (relevant.length === 0) return;
 
@@ -458,10 +534,10 @@ async function probeHeadKotlinSymbols(
   const candidates = [...directChildren, ...nestedChildren];
 
   for (const candidate of candidates) {
-    if (probeBudget.remaining <= 0 || deps.signal.aborted) break;
+    if (deps.signal.aborted) break;
     if (pendingSpecs.every((s) => hasKotlinSymbolMatch(mutableSymbols, s))) break;
+    if (!consumeProbeBudget(probeBudget, log, 'Kotlin symbol resolution')) break;
     indexedKotlinFiles.add(candidate);
-    probeBudget.remaining -= 1;
     counters.networkCalls += 1;
 
     try {
@@ -491,13 +567,14 @@ async function hydrateResolveContext(
   deps: ScannerDeps,
   applicable: readonly ChangedFile[],
   counters: ScanCounters,
+  log: Logger,
 ): Promise<{
   ctx: WorkspaceResolveContext;
   removedFiles: Set<string>;
   headTree: ReadonlySet<string> | null;
 }> {
   const ctx = loadWorkspaceResolveContext(deps.workspaceDir);
-  const headTree = await fetchHeadTreeFiles(deps, counters);
+  const headTree = await fetchHeadTreeFiles(deps, counters, log);
   if (headTree) {
     ctx.knownFiles = headTree;
   }
@@ -548,8 +625,7 @@ async function hydrateResolveContext(
     }
 
     const byDir = new Map<string, TsConfigPaths | null>();
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const tsPath = dir ? `${dir}/tsconfig.json` : 'tsconfig.json';
       let res = await readMetadataFile(deps, tsPath, counters, headTree, removedFiles);
       if (res.status !== 'found') {
@@ -582,7 +658,7 @@ async function hydrateResolveContext(
           delete ctx.tsconfig;
         }
       }
-    }
+    });
 
     if (byDir.size > 0) {
       ctx.tsconfigsByDir = byDir;
@@ -591,8 +667,8 @@ async function hydrateResolveContext(
     // Hydrate ancestor `package.json` `#imports` + monorepo workspace packages from PR HEAD.
     const pkgJsonByDir = new Map<string, ReturnType<typeof parsePackageJsonInfo> | null>();
     const pkgImportsByDir = new Map<string, PackageSubpathImports | null>();
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    const declaredNpm = new Set<string>(ctx.declaredNpmPackages ?? []);
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const pkgPath = dir ? `${dir}/package.json` : 'package.json';
       const pkgRes = await readMetadataFile(deps, pkgPath, counters, headTree, removedFiles);
       if (pkgRes.status === 'found') {
@@ -600,11 +676,14 @@ async function hydrateResolveContext(
         pkgJsonByDir.set(dir, parsed);
         // Store `{ dir, imports: {} }` even when `imports` is omitted so lookup stops at the nearest package boundary.
         pkgImportsByDir.set(dir, { dir, imports: parsed?.imports ?? {} });
+        if (parsed?.declaredDependencies) {
+          for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
+        }
       } else if (pkgRes.status === 'absent') {
         pkgJsonByDir.set(dir, null);
         pkgImportsByDir.set(dir, null);
       }
-    }
+    });
     if (pkgImportsByDir.size > 0) {
       ctx.packageImportsByDir = pkgImportsByDir;
     }
@@ -652,20 +731,31 @@ async function hydrateResolveContext(
           memberDirs.push(dir);
         }
       }
-      const pkgMap = new Map<string, WorkspaceNodePackage>();
-      for (const dir of memberDirs.sort().slice(0, MAX_WORKSPACE_MANIFESTS)) {
-        if (deps.signal.aborted) break;
-        let parsed = pkgJsonByDir.get(dir);
-        if (parsed === undefined) {
-          const mRes = await readMetadataFile(
-            deps,
-            `${dir}/package.json`,
-            counters,
-            headTree,
-            removedFiles,
-          );
-          parsed = mRes.status === 'found' ? (parsePackageJsonInfo(mRes.content) ?? null) : null;
+      const targetMembers = memberDirs.sort().slice(0, MAX_WORKSPACE_MANIFESTS);
+      const parsedMembers = new Map<string, ReturnType<typeof parsePackageJsonInfo> | null>();
+      for (const dir of targetMembers) {
+        const cached = pkgJsonByDir.get(dir);
+        if (cached !== undefined) parsedMembers.set(dir, cached);
+      }
+      const uncachedMembers = targetMembers.filter((dir) => !parsedMembers.has(dir));
+      await runWithConcurrency(uncachedMembers, MAX_API_CONCURRENCY, deps.signal, async (dir) => {
+        const mRes = await readMetadataFile(
+          deps,
+          `${dir}/package.json`,
+          counters,
+          headTree,
+          removedFiles,
+        );
+        const parsed =
+          mRes.status === 'found' ? (parsePackageJsonInfo(mRes.content) ?? null) : null;
+        parsedMembers.set(dir, parsed);
+        if (parsed?.declaredDependencies) {
+          for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
         }
+      });
+      const pkgMap = new Map<string, WorkspaceNodePackage>();
+      for (const dir of targetMembers) {
+        const parsed = parsedMembers.get(dir);
         if (parsed?.name && !pkgMap.has(parsed.name)) {
           pkgMap.set(parsed.name, {
             name: parsed.name,
@@ -678,6 +768,9 @@ async function hydrateResolveContext(
       if (pkgMap.size > 0) {
         ctx.nodeWorkspacePackages = pkgMap;
       }
+    }
+    if (declaredNpm.size > 0) {
+      ctx.declaredNpmPackages = declaredNpm;
     }
   }
 
@@ -700,19 +793,22 @@ async function hydrateResolveContext(
       }
     }
     const pyRoots = new Set<string>(ctx.pythonRoots ?? []);
-    let readPyprojects = 0;
-    for (const relPath of pyprojectFiles) {
-      if (deps.signal.aborted || readPyprojects >= 32) break;
-      readPyprojects += 1;
-      const res = await readMetadataFile(deps, relPath, counters, headTree, removedFiles);
-      if (res.status === 'found') {
-        const dir = posix.dirname(relPath);
-        const manifestDir = dir === '.' ? '' : dir;
-        for (const r of parsePyprojectRoots(res.content, manifestDir)) {
-          pyRoots.add(r);
+    const targetPyprojects = [...pyprojectFiles].slice(0, 32);
+    await runWithConcurrency(
+      targetPyprojects,
+      MAX_API_CONCURRENCY,
+      deps.signal,
+      async (relPath) => {
+        const res = await readMetadataFile(deps, relPath, counters, headTree, removedFiles);
+        if (res.status === 'found') {
+          const dir = posix.dirname(relPath);
+          const manifestDir = dir === '.' ? '' : dir;
+          for (const r of parsePyprojectRoots(res.content, manifestDir)) {
+            pyRoots.add(r);
+          }
         }
-      }
-    }
+      },
+    );
     if (pyRoots.size > 0) {
       ctx.pythonRoots = [...pyRoots];
     }
@@ -740,12 +836,11 @@ async function hydrateResolveContext(
       }
     };
 
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const modPath = dir ? `${dir}/go.mod` : 'go.mod';
       recordGoMod(dir, await readMetadataFile(deps, modPath, counters, headTree, removedFiles));
 
-      if (deps.signal.aborted) break;
+      if (deps.signal.aborted) return;
       const workPath = dir ? `${dir}/go.work` : 'go.work';
       const workRes = await readMetadataFile(deps, workPath, counters, headTree, removedFiles);
       if (workRes.status === 'found') {
@@ -757,16 +852,15 @@ async function hydrateResolveContext(
       } else if (workRes.status === 'absent') {
         goWorksByDir.set(dir, null);
       }
-    }
+    });
 
-    let hydratedWorkspaceModules = 0;
-    for (const useDir of workspaceUseDirs) {
-      if (deps.signal.aborted || hydratedWorkspaceModules >= MAX_GO_WORKSPACE_MODULES) break;
-      if (goModulesByDir.has(useDir)) continue;
-      hydratedWorkspaceModules += 1;
+    const missingUseDirs = [...workspaceUseDirs]
+      .filter((dir) => !goModulesByDir.has(dir))
+      .slice(0, MAX_GO_WORKSPACE_MODULES);
+    await runWithConcurrency(missingUseDirs, MAX_API_CONCURRENCY, deps.signal, async (useDir) => {
       const modPath = useDir ? `${useDir}/go.mod` : 'go.mod';
       recordGoMod(useDir, await readMetadataFile(deps, modPath, counters, headTree, removedFiles));
-    }
+    });
 
     if (goModulesByDir.size > 0) {
       ctx.goModulesByDir = goModulesByDir;
@@ -797,8 +891,7 @@ async function hydrateResolveContext(
     const dartWsMap = new Map<string, string>();
     const siblingDirs = new Set<string>();
 
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/pubspec.yaml` : 'pubspec.yaml';
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === 'found') {
@@ -821,13 +914,12 @@ async function hydrateResolveContext(
         pubspecsByDir.set(dir, null);
         byDir.set(dir, null);
       }
-    }
+    });
 
-    let hydratedSiblings = 0;
-    for (const dir of siblingDirs) {
-      if (deps.signal.aborted || hydratedSiblings >= MAX_WORKSPACE_MANIFESTS) break;
-      if (pubspecsByDir.has(dir)) continue;
-      hydratedSiblings += 1;
+    const missingSiblings = [...siblingDirs]
+      .filter((dir) => !pubspecsByDir.has(dir))
+      .slice(0, MAX_WORKSPACE_MANIFESTS);
+    await runWithConcurrency(missingSiblings, MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/pubspec.yaml` : 'pubspec.yaml';
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === 'found') {
@@ -836,7 +928,7 @@ async function hydrateResolveContext(
         byDir.set(dir, info.name ?? '');
         if (info.name && !dartWsMap.has(info.name)) dartWsMap.set(info.name, dir);
       }
-    }
+    });
 
     if (byDir.size > 0) ctx.dartPackagesByDir = byDir;
     if (pubspecsByDir.size > 0) ctx.dartPubspecsByDir = pubspecsByDir;
@@ -858,8 +950,7 @@ async function hydrateResolveContext(
     }
 
     const byDir = new Map<string, CargoManifestInfo | null>();
-    for (const dir of ancestorDirs) {
-      if (deps.signal.aborted) break;
+    await runWithConcurrency([...ancestorDirs], MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/Cargo.toml` : 'Cargo.toml';
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === 'found') {
@@ -867,7 +958,7 @@ async function hydrateResolveContext(
       } else if (res.status === 'absent') {
         byDir.set(dir, null);
       }
-    }
+    });
 
     // Hydrate workspace member & `path = "..."` dependency Cargo.toml manifests from PR HEAD.
     const cargoWsDirs = new Set<string>();
@@ -888,11 +979,10 @@ async function hydrateResolveContext(
         }
       }
     }
-    let hydratedCrates = 0;
-    for (const dir of cargoWsDirs) {
-      if (deps.signal.aborted || hydratedCrates >= MAX_WORKSPACE_MANIFESTS) break;
-      if (byDir.has(dir)) continue;
-      hydratedCrates += 1;
+    const missingCargoDirs = [...cargoWsDirs]
+      .filter((dir) => !byDir.has(dir))
+      .slice(0, MAX_WORKSPACE_MANIFESTS);
+    await runWithConcurrency(missingCargoDirs, MAX_API_CONCURRENCY, deps.signal, async (dir) => {
       const manifestPath = dir ? `${dir}/Cargo.toml` : 'Cargo.toml';
       const res = await readMetadataFile(deps, manifestPath, counters, headTree, removedFiles);
       if (res.status === 'found') {
@@ -900,7 +990,7 @@ async function hydrateResolveContext(
       } else if (res.status === 'absent') {
         byDir.set(dir, null);
       }
-    }
+    });
 
     const cargoCrates = new Map<string, { dir: string; rootFile: string }>();
     for (const [dir, manifest] of byDir) {
@@ -1025,36 +1115,55 @@ async function hydrateHeadCSharpNamespaces(
   resolveCtx: WorkspaceResolveContext,
   removedFiles: ReadonlySet<string>,
   headContentCache: Map<string, string>,
-  probeBudget: { remaining: number },
+  probeBudget: ProbeBudget,
   counters: ScanCounters,
+  specExclude: readonly string[],
+  fullScanPaths: ReadonlySet<string>,
+  log: Logger,
 ): Promise<void> {
   if (applicableCSharpFiles.length === 0 || deps.signal.aborted) return;
 
   const fileNamespaces = new Map<string, string>();
+  const resolvedNamespaces = new Set<string>();
   const indexedPaths = new Set<string>();
   const addedSpecs = new Set<string>();
 
   const recordCSharpContent = (normPath: string, content: string): void => {
     indexedPaths.add(normPath);
     const ns = extractCSharpNamespace(content);
-    if (ns) fileNamespaces.set(normPath, ns);
+    if (ns) {
+      fileNamespaces.set(normPath, ns);
+      resolvedNamespaces.add(ns);
+    }
   };
 
   for (const file of applicableCSharpFiles) {
     if (deps.signal.aborted) break;
     const norm = normalizePath(file.path);
-    const content = headContentCache.get(norm) ?? (await readHeadFileContent(deps, file, counters));
+    const content =
+      headContentCache.get(norm) ?? (await readHeadFileContent(deps, file, counters, log));
     headContentCache.set(norm, content);
     indexedPaths.add(norm);
     const { imports, meta } = extractImports(norm, content);
-    if (meta.declaredPackage) fileNamespaces.set(norm, meta.declaredPackage);
+    if (meta.declaredPackage) {
+      fileNamespaces.set(norm, meta.declaredPackage);
+      resolvedNamespaces.add(meta.declaredPackage);
+    }
+    const scanAll = fullScanPaths.has(norm);
     for (const imp of imports) {
-      if (file.added_lines.has(imp.line)) {
+      if (scanAll || file.added_lines.has(imp.line)) {
         addedSpecs.add(imp.specifier);
       }
     }
   }
-  if (addedSpecs.size === 0 || deps.signal.aborted) return;
+  const neededSpecs = [...addedSpecs].filter(
+    (s) =>
+      s !== 'System' &&
+      !s.startsWith('System.') &&
+      s !== 'Microsoft' &&
+      !s.startsWith('Microsoft.'),
+  );
+  if (neededSpecs.length === 0 || deps.signal.aborted) return;
 
   // Also index other PR-changed `.cs` files (e.g. test files or files with only deletions)
   // at PR HEAD so their namespaces override any stale workspace copies.
@@ -1065,7 +1174,9 @@ async function hydrateHeadCSharpNamespaces(
     }
     const norm = normalizePath(file.path);
     if (indexedPaths.has(norm)) continue;
-    const content = headContentCache.get(norm) ?? (await readHeadFileContent(deps, file, counters));
+    if (matchesAnyGlob(norm, specExclude)) continue;
+    const content =
+      headContentCache.get(norm) ?? (await readHeadFileContent(deps, file, counters, log));
     headContentCache.set(norm, content);
     recordCSharpContent(norm, content);
   }
@@ -1075,11 +1186,13 @@ async function hydrateHeadCSharpNamespaces(
     for (const f of resolveCtx.knownFiles) {
       if (!/\.cs$/i.test(f)) continue;
       if (indexedPaths.has(f) || removedFiles.has(f)) continue;
+      if (matchesAnyGlob(f, specExclude)) continue;
       unchangedCandidates.push(f);
     }
   } else if (deps.workspaceDir) {
     for (const f of walkWorkspaceCSharpFiles(deps.workspaceDir)) {
       if (indexedPaths.has(f) || removedFiles.has(f)) continue;
+      if (matchesAnyGlob(f, specExclude)) continue;
       unchangedCandidates.push(f);
     }
   }
@@ -1099,7 +1212,12 @@ async function hydrateHeadCSharpNamespaces(
     const wsRoot = resolve(deps.workspaceDir);
     let diskScanned = 0;
     for (const relPath of orderedUnchanged) {
-      if (diskScanned >= MAX_CSHARP_DISK_INDEX_FILES) break;
+      if (diskScanned >= MAX_CSHARP_DISK_INDEX_FILES) {
+        void log.warn(
+          `architecture: C# namespace index capped at ${MAX_CSHARP_DISK_INDEX_FILES} files (${orderedUnchanged.length} eligible); narrow spec.exclude if needed.`,
+        );
+        break;
+      }
       try {
         const abs = resolve(wsRoot, relPath);
         const st = lstatSync(abs);
@@ -1115,17 +1233,16 @@ async function hydrateHeadCSharpNamespaces(
     remoteCandidates.push(...orderedUnchanged);
   }
 
-  if (remoteCandidates.length > 0 && probeBudget.remaining > 0 && !deps.signal.aborted) {
+  const allNeededResolved = (): boolean => neededSpecs.every((s) => resolvedNamespaces.has(s));
+
+  if (
+    remoteCandidates.length > 0 &&
+    !allNeededResolved() &&
+    probeBudget.remaining > 0 &&
+    !deps.signal.aborted
+  ) {
     const searchTokens = new Set<string>();
-    for (const spec of addedSpecs) {
-      if (
-        spec === 'System' ||
-        spec.startsWith('System.') ||
-        spec === 'Microsoft' ||
-        spec.startsWith('Microsoft.')
-      ) {
-        continue;
-      }
+    for (const spec of neededSpecs) {
       for (const seg of spec.split('.')) {
         if (seg.length >= 2) searchTokens.add(seg.toLowerCase());
       }
@@ -1147,8 +1264,8 @@ async function hydrateHeadCSharpNamespaces(
     }
 
     for (const cand of [...prioritized, ...deferred]) {
-      if (probeBudget.remaining <= 0 || deps.signal.aborted) break;
-      probeBudget.remaining -= 1;
+      if (deps.signal.aborted || allNeededResolved()) break;
+      if (!consumeProbeBudget(probeBudget, log, 'C# namespace indexing')) break;
       counters.networkCalls += 1;
       try {
         const content = await deps.fileReader.read({
@@ -1169,6 +1286,25 @@ async function hydrateHeadCSharpNamespaces(
   if (fileNamespaces.size > 0) {
     resolveCtx.csharpNamespaces = buildCSharpNamespaceMap(fileNamespaces);
   }
+}
+
+function shouldScanFullFileForRename(file: ChangedFile, spec: ResolvedArchitectureSpec): boolean {
+  if (file.status !== 'renamed') return false;
+  if (!file.previous_path) return true;
+  const prev = normalizePath(file.previous_path);
+  const curr = normalizePath(file.path);
+  if (prev === curr) return false;
+  if (spec.ignore_tests && isTestFile(prev)) return true;
+  if (matchesAnyGlob(prev, spec.exclude)) return true;
+  const prevLayer = classifyLayer(prev, spec)?.name ?? null;
+  const currLayer = classifyLayer(curr, spec)?.name ?? null;
+  if (prevLayer !== currLayer) return true;
+  if (spec.contexts) {
+    const prevCtx = extractContext(prev, spec.contexts.pattern)?.contextRoot ?? null;
+    const currCtx = extractContext(curr, spec.contexts.pattern)?.contextRoot ?? null;
+    if (prevCtx !== currCtx) return true;
+  }
+  return false;
 }
 
 function isFileApplicable(file: ChangedFile, spec: ResolvedArchitectureSpec): boolean {
@@ -1233,9 +1369,16 @@ export function createArchitectureScanner(
         return emptyResult(SCANNER_ID, Date.now() - started);
       }
 
-      const applicable = deps.changedFiles.filter(
-        (f) => f.added_lines.size > 0 && isFileApplicable(f, spec),
-      );
+      const applicable: ChangedFile[] = [];
+      const fullScanPaths = new Set<string>();
+      for (const f of deps.changedFiles) {
+        if (!isFileApplicable(f, spec)) continue;
+        const fullRename = shouldScanFullFileForRename(f, spec);
+        if (f.added_lines.size > 0 || fullRename) {
+          applicable.push(f);
+          if (fullRename) fullScanPaths.add(normalizePath(f.path));
+        }
+      }
       if (applicable.length === 0) {
         return emptyResult(SCANNER_ID, Date.now() - started);
       }
@@ -1251,7 +1394,7 @@ export function createArchitectureScanner(
         ctx: resolveCtx,
         removedFiles,
         headTree,
-      } = await hydrateResolveContext(deps, applicable, counters);
+      } = await hydrateResolveContext(deps, applicable, counters, log);
       const baselineFingerprints = await loadBaselineForPR(
         deps,
         spec.baseline_file,
@@ -1263,10 +1406,19 @@ export function createArchitectureScanner(
       const probeCache = new Map<string, boolean>();
       const indexedKotlinFiles = new Set<string>();
       const headContentCache = new Map<string, string>();
-      const probeBudget = { remaining: 64 };
+      const probeBudget: ProbeBudget = { remaining: 64, exhaustedWarned: false };
       const findings: ScanFinding[] = [];
       const errors: ScanError[] = [];
       let filesExamined = 0;
+
+      // Prefetch PR HEAD file contents concurrently up to MAX_API_CONCURRENCY
+      // before running sequential, budget-accounted namespace/alias probes.
+      await runWithConcurrency(applicable, MAX_API_CONCURRENCY, deps.signal, async (file) => {
+        const normPath = normalizePath(file.path);
+        if (!headContentCache.has(normPath)) {
+          headContentCache.set(normPath, await readHeadFileContent(deps, file, counters, log));
+        }
+      });
 
       if (languagesPresent.has('csharp')) {
         const applicableCSharp = applicable.filter((f) => detectArchLanguage(f.path) === 'csharp');
@@ -1278,6 +1430,9 @@ export function createArchitectureScanner(
           headContentCache,
           probeBudget,
           counters,
+          spec.exclude,
+          fullScanPaths,
+          log,
         );
       }
 
@@ -1286,28 +1441,32 @@ export function createArchitectureScanner(
         try {
           const normPath = normalizePath(file.path);
           const content =
-            headContentCache.get(normPath) ?? (await readHeadFileContent(deps, file, counters));
+            headContentCache.get(normPath) ??
+            (await readHeadFileContent(deps, file, counters, log));
           filesExamined += 1;
+          const onlyLines = fullScanPaths.has(normPath) ? undefined : file.added_lines;
 
           await probeHeadAliasTargets(
             deps,
             file.path,
             content,
-            file.added_lines,
+            onlyLines,
             resolveCtx,
             probeCache,
             probeBudget,
             counters,
+            log,
           );
           await probeHeadKotlinSymbols(
             deps,
             file.path,
             content,
-            file.added_lines,
+            onlyLines,
             resolveCtx,
             indexedKotlinFiles,
             probeBudget,
             counters,
+            log,
           );
 
           const violations = evaluateFileArchitecture({
@@ -1315,7 +1474,7 @@ export function createArchitectureScanner(
             content,
             spec,
             resolveCtx,
-            onlyLines: file.added_lines,
+            ...(onlyLines !== undefined ? { onlyLines } : {}),
           });
 
           for (const v of violations) {
