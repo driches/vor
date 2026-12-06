@@ -329,13 +329,16 @@ Imports (4):
 
 The deterministic import extractor and resolver support:
 
-- **TypeScript / JavaScript** (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), including `tsconfig.json` `baseUrl` / `paths` aliases and `.js` -> `.ts` ESM imports
-- **Python** (`.py`), relative and internal package imports
+- **TypeScript / JavaScript** (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`), including:
+  - `tsconfig.json` and `jsconfig.json` `baseUrl` / `paths` aliases (up to `5`-hop relative/directory `extends`, `${configDir}` placeholders, solution-style `references`, and ordered multi-pattern `paths` fallback)
+  - npm / Yarn / pnpm workspaces (`package.json` `workspaces`, `pnpm-workspace.yaml`, package `exports` with `dist` -> `src` mirror fallback, and Node subpath `#imports`)
+  - `.js` -> `.ts` ESM imports, whitespace-free ES syntax (`import{a}from'./b'`, `export*from'./b'`), and `require.resolve(...)`
+- **Python** (`.py`), relative imports, `pyproject.toml` (`setuptools`, `hatch`, `poetry`) & nested monorepo source roots (`services/*/src`, `backend/`), and static-literal `importlib.import_module(...)` / `__import__(...)`
 - **Go** (`.go`), internal module resolution via `go.mod` (`module` + local `replace`) and `go.work` (`use` / `replace`), including PR HEAD hydration in PR scans
-- **Dart / Flutter** (`.dart`), `package:<app>/...` resolution via `pubspec.yaml` and relative imports
-- **Rust** (`.rs`), `crate::`, `super::`, `self::`, `mod`, grouped `use` trees, and external crates
-- **Java / Kotlin** (`.java`, `.kt`, `.kts`), `package` declaration root inference
-- **C#** (`.cs`), `namespace` root inference and `using` directives
+- **Dart / Flutter** (`.dart`), `package:<app>/...` resolution via `pubspec.yaml` (`name`, Dart `workspace:`, and local `path:` dependencies), raw triple strings (`r"""..."""`), and relative imports
+- **Rust** (`.rs`), `crate::`, `super::`, `self::`, `mod`, grouped `use` trees, `[workspace] members`, and local `path = "..."` crate dependencies across monorepo crates
+- **Java / Kotlin** (`.java`, `.kt`, `.kts`), `package` declaration root inference, Kotlin backtick identifiers (`` `in` ``), cross-language Java -> Kotlin symbol resolution, and raw triple-quoted strings (`"""..."""`)
+- **C#** (`.cs`), `namespace` root inference, `using` directives, C# 12 generic using aliases, and C# 11 multi-quote raw strings (`"""..."""`, `""""...""""`)
 
 ## Suppressing individual exceptions
 

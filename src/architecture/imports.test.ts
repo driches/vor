@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -18,6 +18,7 @@ import {
   stripCLikeComments,
   stripPythonCommentsAndDocstrings,
 } from './imports.js';
+import { parsePyprojectRoots } from './workspaces.js';
 
 describe('detectArchLanguage', () => {
   it('maps extensions for all supported languages', () => {
@@ -1962,6 +1963,427 @@ describe('extractImports & resolveImport across languages', () => {
         overrideCtx,
       );
       expect(longestPrefix?.resolvedPath).toBe('override-storage/infrastructure');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('monorepo workspace resolution & extractor hardening (#150)', () => {
+  it('resolves npm/pnpm workspace packages, exports, dist->src fallback, and Node #imports', () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-ws-node-'));
+    try {
+      mkdirSync(join(ws, 'packages/domain/src'), { recursive: true });
+      mkdirSync(join(ws, 'packages/infra/src'), { recursive: true });
+      mkdirSync(join(ws, 'packages/utils/src'), { recursive: true });
+      writeFileSync(
+        join(ws, 'package.json'),
+        JSON.stringify({
+          name: 'monorepo',
+          private: true,
+          workspaces: ['packages/*'],
+          imports: { '#root-only': './root-secret.ts' },
+        }),
+      );
+      writeFileSync(
+        join(ws, 'pnpm-workspace.yaml'),
+        'packages:\n  - "packages/*"\n  - "!packages/ignored"\n',
+      );
+      writeFileSync(
+        join(ws, 'packages/infra/package.json'),
+        JSON.stringify({
+          name: '@acme/infra',
+          main: './dist/index.js',
+          exports: {
+            '.': { import: './dist/index.js' },
+            './db/*': './dist/db/*.js',
+          },
+        }),
+      );
+      writeFileSync(join(ws, 'packages/infra/src/index.ts'), 'export const db = 1;\n');
+      mkdirSync(join(ws, 'packages/infra/src/db'), { recursive: true });
+      writeFileSync(join(ws, 'packages/infra/src/db/pg.ts'), 'export const pg = 1;\n');
+      writeFileSync(
+        join(ws, 'packages/domain/package.json'),
+        JSON.stringify({
+          name: '@acme/domain',
+          imports: {
+            '#internal/*': './src/internal/*.ts',
+            '#db': 'pg',
+          },
+        }),
+      );
+      mkdirSync(join(ws, 'packages/domain/src/internal'), { recursive: true });
+      writeFileSync(
+        join(ws, 'packages/domain/src/internal/clock.ts'),
+        'export const now = () => 1;\n',
+      );
+      writeFileSync(join(ws, 'packages/domain/src/order.ts'), '');
+
+      const ctx = loadWorkspaceResolveContext(ws);
+      const source = 'packages/domain/src/order.ts';
+      const { imports } = extractImports(
+        source,
+        [
+          "import { db } from '@acme/infra';",
+          "import { pg } from '@acme/infra/db/pg';",
+          "import { now } from '#internal/clock';",
+          "import express from 'express';",
+          "import client from '#db';",
+          "import secret from '#root-only';",
+        ].join('\n'),
+      );
+      const resolved = resolveImports(imports, source, ctx);
+      expect(resolved[0]?.resolvedPath).toBe('packages/infra/src/index.ts');
+      expect(resolved[1]?.resolvedPath).toBe('packages/infra/src/db/pg.ts');
+      expect(resolved[2]?.resolvedPath).toBe('packages/domain/src/internal/clock.ts');
+      expect(resolved[3]?.packageName).toBe('express');
+      // `#db -> 'pg'` maps to external packageName 'pg' instead of bogus repo path 'packages/domain/pg'.
+      expect(resolved[4]?.resolvedPath).toBeUndefined();
+      expect(resolved[4]?.packageName).toBe('pg');
+      // Nested package.json boundary prevents inheriting `#root-only` from root package.json.
+      expect(resolved[5]?.resolvedPath).toBeUndefined();
+      expect(resolved[5]?.packageName).toBe('#root-only');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('supports jsconfig.json, solution-style references, ${configDir}, depth-5 + dir extends, and paths fallback', () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-ws-tsconfig-'));
+    try {
+      mkdirSync(join(ws, 'config/d1/d2/d3/d4'), { recursive: true });
+      mkdirSync(join(ws, 'apps/web/src/components'), { recursive: true });
+      mkdirSync(join(ws, 'shared/fallback/legacy'), { recursive: true });
+      mkdirSync(join(ws, 'js-app/src'), { recursive: true });
+
+      // Solution-style root tsconfig referencing ./apps/web/tsconfig.app.json + base chain of depth 5
+      writeFileSync(
+        join(ws, 'config/d1/d2/d3/d4/base.json'),
+        JSON.stringify({ compilerOptions: { paths: { '@cfg/*': ['${configDir}/src/*'] } } }),
+      );
+      writeFileSync(
+        join(ws, 'config/d1/d2/d3/tsconfig.json'),
+        JSON.stringify({ extends: './d4/base.json' }),
+      );
+      writeFileSync(join(ws, 'config/d1/d2/tsconfig.json'), JSON.stringify({ extends: './d3' }));
+      writeFileSync(join(ws, 'config/d1/tsconfig.json'), JSON.stringify({ extends: './d2' }));
+      writeFileSync(
+        join(ws, 'apps/web/tsconfig.app.json'),
+        JSON.stringify({
+          extends: '../../config/d1',
+          compilerOptions: {
+            paths: {
+              '@/*': ['./src/*'],
+              '*': ['../../shared/fallback/*'],
+            },
+          },
+        }),
+      );
+      writeFileSync(
+        join(ws, 'tsconfig.json'),
+        JSON.stringify({
+          files: [],
+          references: [{ path: './apps/web/tsconfig.app.json' }],
+        }),
+      );
+      writeFileSync(join(ws, 'apps/web/src/components/Btn.ts'), 'export const Btn = 1;\n');
+      writeFileSync(join(ws, 'shared/fallback/legacy/util.ts'), 'export const util = 1;\n');
+      writeFileSync(
+        join(ws, 'js-app/jsconfig.json'),
+        JSON.stringify({ compilerOptions: { baseUrl: 'src' } }),
+      );
+      writeFileSync(join(ws, 'js-app/src/helper.js'), 'export const h = 1;\n');
+
+      const ctx = loadWorkspaceResolveContext(ws);
+      const { imports } = extractImports(
+        'apps/web/src/main.ts',
+        [
+          "import { Btn } from '@/components/Btn';",
+          "import { Btn as CfgBtn } from '@cfg/components/Btn';",
+          "import { util } from 'legacy/util';",
+        ].join('\n'),
+      );
+      const parsedDepth5 = parseTsConfigContent(
+        JSON.stringify({ extends: '../../config/d1' }),
+        (rel) => {
+          try {
+            return readFileSync(join(ws, rel), 'utf-8');
+          } catch {
+            return null;
+          }
+        },
+        0,
+        'apps/web',
+      );
+      expect(parsedDepth5?.paths['@cfg/*']).toEqual(['apps/web/src/*']);
+
+      // Fallback from root reference: '@/*' -> apps/web/src/* and '*' -> shared/fallback/*
+      const rootRes = resolveImports(imports, 'root.ts', ctx);
+      expect(rootRes[0]?.resolvedPath).toBe('apps/web/src/components/Btn.ts');
+      // First candidate '@/*' does not match 'legacy/util', so falls back to '*' -> shared/fallback/legacy/util.ts.
+      expect(rootRes[2]?.resolvedPath).toBe('shared/fallback/legacy/util.ts');
+
+      // Subdirectory jsconfig.json fallback when tsconfig.json is absent
+      const jsRes = resolveImports(
+        extractImports('js-app/src/app.js', "import { h } from 'helper';").imports,
+        'js-app/src/app.js',
+        ctx,
+      );
+      expect(jsRes[0]?.resolvedPath).toBe('js-app/src/helper.js');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('extracts whitespace-free ES imports/exports and require.resolve()', () => {
+    const src = [
+      "import{x}from'./a';",
+      "import type{T}from'./types';",
+      "import Foo,{Bar}from'./combo';",
+      "export*from'./b';",
+      "export*as ns from'./c';",
+      "import'./side-effect';",
+      "const p = require.resolve('./resolved-mod');",
+      "const q = require.resolve('./with-opts', { paths: ['.'] });",
+    ].join('\n');
+    const { imports } = extractImports('src/index.ts', src);
+    expect(imports.map((i) => i.specifier)).toEqual([
+      './a',
+      './types',
+      './combo',
+      './b',
+      './c',
+      './side-effect',
+      './resolved-mod',
+      './with-opts',
+    ]);
+  });
+
+  it('resolves Cargo [workspace] members and path dependencies across crates', () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-ws-cargo-'));
+    try {
+      mkdirSync(join(ws, 'crates/domain/src'), { recursive: true });
+      mkdirSync(join(ws, 'crates/infra/src'), { recursive: true });
+      mkdirSync(join(ws, 'crates/app/src'), { recursive: true });
+      writeFileSync(
+        join(ws, 'Cargo.toml'),
+        ['[workspace]', 'members = [', '  "crates/*",', ']'].join('\n'),
+      );
+      mkdirSync(join(ws, 'crates/domain/custom'), { recursive: true });
+      writeFileSync(
+        join(ws, 'crates/domain/Cargo.toml'),
+        [
+          '[package]',
+          'name = "my-domain"',
+          '[lib]',
+          'path = "custom/lib.rs"',
+          '[dependencies]',
+          'serde = "1.0"',
+        ].join('\n'),
+      );
+      writeFileSync(
+        join(ws, 'crates/infra/Cargo.toml'),
+        [
+          '[package]',
+          'name = "my-infra"',
+          '[dependencies]',
+          'domain_pkg = { package = "my-domain", path = "../domain" }',
+        ].join('\n'),
+      );
+      writeFileSync(join(ws, 'crates/domain/custom/lib.rs'), 'pub mod order;\n');
+      writeFileSync(join(ws, 'crates/domain/custom/order.rs'), 'pub struct Order;\n');
+      writeFileSync(join(ws, 'crates/infra/src/lib.rs'), 'pub mod pg;\n');
+      writeFileSync(join(ws, 'crates/infra/src/pg.rs'), 'pub struct PgRepo;\n');
+      writeFileSync(join(ws, 'crates/app/Cargo.toml'), '[package]\nname = "my-app"\n');
+      writeFileSync(join(ws, 'crates/app/src/main.rs'), '');
+
+      const ctx = loadWorkspaceResolveContext(ws);
+      const appRes = resolveImports(
+        extractImports(
+          'crates/app/src/main.rs',
+          ['use my_infra::pg::PgRepo;', 'use tokio::runtime::Runtime;'].join('\n'),
+        ).imports,
+        'crates/app/src/main.rs',
+        ctx,
+      );
+      expect(appRes[0]?.resolvedPath).toBe('crates/infra/src/pg.rs');
+      expect(appRes[1]?.packageName).toBe('tokio');
+
+      const infraRes = resolveImports(
+        extractImports('crates/infra/src/lib.rs', 'use domain_pkg::order::Order;').imports,
+        'crates/infra/src/lib.rs',
+        ctx,
+      );
+      expect(infraRes[0]?.resolvedPath).toBe('crates/domain/custom/order.rs');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves Dart workspace and path: sibling dependencies across pubspec.yaml manifests', () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-ws-dart-'));
+    try {
+      mkdirSync(join(ws, 'packages/domain/lib'), { recursive: true });
+      mkdirSync(join(ws, 'packages/app/lib'), { recursive: true });
+      writeFileSync(
+        join(ws, 'pubspec.yaml'),
+        ['name: mono_root', 'workspace:', '  - packages/domain', '  - packages/app'].join('\n'),
+      );
+      writeFileSync(join(ws, 'packages/domain/pubspec.yaml'), 'name: core_domain\n');
+      writeFileSync(join(ws, 'packages/domain/lib/order.dart'), 'class Order {}\n');
+      writeFileSync(
+        join(ws, 'packages/app/pubspec.yaml'),
+        ['name: app_client', 'dependencies:', '  core_domain:', '    path: ../domain'].join('\n'),
+      );
+
+      const ctx = loadWorkspaceResolveContext(ws);
+      const resolved = resolveImports(
+        extractImports(
+          'packages/app/lib/main.dart',
+          ["import 'package:core_domain/order.dart';", "import 'package:http/http.dart';"].join(
+            '\n',
+          ),
+        ).imports,
+        'packages/app/lib/main.dart',
+        ctx,
+      );
+      expect(resolved[0]?.resolvedPath).toBe('packages/domain/lib/order.dart');
+      expect(resolved[1]?.packageName).toBe('http');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves Python pyproject.toml / nested monorepo roots and importlib / __import__ calls', () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-ws-py-'));
+    try {
+      mkdirSync(join(ws, 'services/billing/src/billing_core'), { recursive: true });
+      mkdirSync(join(ws, 'backend/shared'), { recursive: true });
+      writeFileSync(
+        join(ws, 'pyproject.toml'),
+        ['[tool.setuptools.packages.find]', 'where = ["services/billing/src", "backend"]'].join(
+          '\n',
+        ),
+      );
+      writeFileSync(join(ws, 'services/billing/src/billing_core/__init__.py'), '');
+      writeFileSync(join(ws, 'services/billing/src/billing_core/invoice.py'), '');
+      writeFileSync(join(ws, 'backend/shared/__init__.py'), '');
+
+      const ctx = loadWorkspaceResolveContext(ws);
+      const src = [
+        'import importlib',
+        "mod = importlib.import_module('billing_core.invoice')",
+        "rel = importlib.import_module('.invoice', 'billing_core')",
+        "dyn = __import__('shared')",
+        "ext = importlib.import_module('requests')",
+      ].join('\n');
+      const { imports } = extractImports('services/billing/src/billing_core/api.py', src);
+      const resolved = resolveImports(imports, 'services/billing/src/billing_core/api.py', ctx);
+      expect(resolved.find((r) => r.specifier === 'billing_core.invoice')?.resolvedPath).toBe(
+        'services/billing/src/billing_core/invoice.py',
+      );
+      expect(
+        resolved.filter((r) => r.resolvedPath === 'services/billing/src/billing_core/invoice.py'),
+      ).toHaveLength(2);
+      expect(resolved.find((r) => r.specifier === 'shared')?.resolvedPath).toBe(
+        'backend/shared/__init__.py',
+      );
+      expect(resolved.find((r) => r.specifier === 'requests')?.packageName).toBe('requests');
+
+      // Hatch single-segment `packages = ["mypkg"]` must not register repo root `.` as a source root,
+      // while nested manifests preserve their relative package directory.
+      expect(
+        parsePyprojectRoots('[tool.hatch.build.targets.wheel]\npackages = ["mypkg"]', ''),
+      ).toEqual([]);
+      expect(
+        parsePyprojectRoots(
+          '[tool.hatch.build.targets.wheel]\npackages = ["mypkg"]',
+          'services/app',
+        ),
+      ).toEqual(['services/app']);
+
+      // Monorepo container heuristic discovers nested Python package containers (e.g. services/<pkg>).
+      const monorepoCtx = loadWorkspaceResolveContext(ws, {
+        knownFiles: new Set([
+          'services/orders/orders_core/__init__.py',
+          'services/a/src/app/db.py',
+          'services/b/src/app/db.py',
+          'services/b/src/app/api.py',
+        ]),
+      });
+      expect(monorepoCtx.pythonRoots).toContain('services/orders');
+
+      // Prefer the importing service's own source root over sibling monorepo services with same-named modules.
+      const { imports: pySvcImports } = extractImports(
+        'services/b/src/app/api.py',
+        'import app.db\n',
+      );
+      const pySvcRes = resolveImports(pySvcImports, 'services/b/src/app/api.py', monorepoCtx);
+      expect(pySvcRes[0]?.resolvedPath).toBe('services/b/src/app/db.py');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('handles Kotlin backticks, Java->Kotlin targets, C# 12 generic using aliases, and raw-string backslashes', () => {
+    // 1. Raw triple-quoted strings ending with backslash in Kotlin, C# 11 (3 and 4 quotes), and Dart r"""
+    const ktRaw = [
+      'package com.acme.adapters.`in`',
+      'val s = """trailing backslash \\"""',
+      'import com.acme.adapters.`in`.Controller',
+    ].join('\n');
+    const ktParsed = extractImports('src/main/kotlin/com/acme/adapters/in/Web.kt', ktRaw);
+    expect(ktParsed.meta.declaredPackage).toBe('com.acme.adapters.in');
+    expect(ktParsed.imports.map((i) => i.specifier)).toEqual(['com.acme.adapters.in.Controller']);
+
+    // Kotlin empty raw string `""""""` closes at 3 quotes rather than consuming 6 as C# variable-width delimiters.
+    const ktEmptyRaw = ['@file:Suppress("""""")', 'package app', 'import infra.Database'].join(
+      '\n',
+    );
+    const ktEmptyParsed = extractImports('src/main/kotlin/app/Svc.kt', ktEmptyRaw);
+    expect(ktEmptyParsed.meta.declaredPackage).toBe('app');
+    expect(ktEmptyParsed.imports.map((i) => i.specifier)).toEqual(['infra.Database']);
+
+    const csRaw = [
+      'namespace App.Handlers;',
+      'const s1 = """raw \\""";',
+      'const s2 = """"quoted """ inside \\"""";',
+      'using Repo = Infra.Repo<Order>;',
+      'using GlobalRepo = global::Infra.Audit.Store<int, string>;',
+    ].join('\n');
+    const csParsed = extractImports('App/Handlers/Create.cs', csRaw);
+    expect(csParsed.imports.map((i) => i.specifier)).toEqual(['Infra.Repo', 'Infra.Audit.Store']);
+
+    const dartRaw = [
+      'final a = r"""raw \\""";',
+      "final b = r'single \\';",
+      "import 'package:app/domain/order.dart';",
+    ].join('\n');
+    const dartParsed = extractImports('lib/main.dart', dartRaw);
+    expect(dartParsed.imports.map((i) => i.specifier)).toEqual(['package:app/domain/order.dart']);
+
+    // 2. Java -> Kotlin cross-language resolution + Kotlin backtick target
+    const ws = mkdtempSync(join(tmpdir(), 'vor-ws-jvm-'));
+    try {
+      mkdirSync(join(ws, 'src/main/kotlin/com/acme/adapters/in'), { recursive: true });
+      mkdirSync(join(ws, 'src/main/java/com/acme/domain'), { recursive: true });
+      writeFileSync(
+        join(ws, 'src/main/kotlin/com/acme/adapters/in/Controller.kt'),
+        'class Controller\n',
+      );
+      const ctx = loadWorkspaceResolveContext(ws);
+      const { imports, meta } = extractImports(
+        'src/main/java/com/acme/domain/OrderService.java',
+        'package com.acme.domain;\nimport com.acme.adapters.in.Controller;\n',
+      );
+      const res = resolveImport(
+        imports[0]!,
+        'src/main/java/com/acme/domain/OrderService.java',
+        ctx,
+        meta,
+      );
+      expect(res.resolvedPath).toBe('src/main/kotlin/com/acme/adapters/in/Controller.kt');
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
