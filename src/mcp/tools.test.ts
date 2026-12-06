@@ -110,15 +110,21 @@ describe('MCP tool handlers', () => {
       join(repo, '.vor.yml'),
       'model: gpt-future\nmax_turns: 13\nproviders:\n  openai:\n    unsafe_reasoning_effort_override: future-1\n',
     );
+    mkdirSync(join(repo, '.vor'), { recursive: true });
+    writeFileSync(join(repo, '.vor/architecture.yml'), 'preset: hexagonal\nseverity: critical\n');
     writeFileSync(join(repo, '..', 'outside.yml'), 'max_turns: 7\n');
     try {
       const h = createHandlers(deps({ workspace: repo }));
       const inside = parse(await h.get_config({})) as {
         max_turns: number;
         providers: { openai: { unsafe_reasoning_effort_override?: string } };
+        architecture: { enabled: boolean; preset: string; severity: string };
       };
       expect(inside.max_turns).toBe(13);
       expect(inside.providers.openai.unsafe_reasoning_effort_override).toBe('future-1');
+      expect(inside.architecture.enabled).toBe(true);
+      expect(inside.architecture.preset).toBe('hexagonal');
+      expect(inside.architecture.severity).toBe('critical');
       // A '../' escape must not read outside.yml; it falls back to defaults (40).
       const escaped = parse(await h.get_config({ config_path: '../outside.yml' })) as {
         max_turns: number;

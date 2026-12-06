@@ -41,12 +41,16 @@ jobs:
       - name: Architecture check
         run: node dist/cli.js arch check
 
+      - name: Config and reference integrity check
+        run: |
+          node dist/cli.js config validate
+          VOR_CACHE_DIR="$(mktemp -d)" node dist/cli.js refs sync
+
       - name: Build dashboard and verify npm tarball
         shell: bash
         run: |
           npm run build:dashboard
           node dist/cli.js --version
-          node dist/cli.js config validate
           node -e '
             const { execFileSync } = require("node:child_process");
             const out = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8" }));

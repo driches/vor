@@ -8,14 +8,13 @@
  * defensively re-read from the workspace, never trusted blindly.
  */
 
-import { readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import type { Octokit } from '@octokit/rest';
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
 import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
-import { loadConfigFromString } from '../config/loader.js';
+import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { architecturePresetSchema } from '../config/schema.js';
 import type { ReferencesConfig } from '../config/types.js';
 import { createOctokit } from '../github/client.js';
@@ -125,18 +124,19 @@ export function createHandlers(deps: VorToolDeps) {
     // can't coax tools into reading (and returning) a file outside the
     // repo. An escaping path falls back to defaults, as a missing file would.
     const root = resolve(workspace);
-    const path = resolve(root, configPath ?? '.vor.yml');
+    const relArg = configPath ?? '.vor.yml';
+    const path = resolve(root, relArg);
     const rel = relative(root, path);
     const inside = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-    let raw: string | null = null;
-    if (inside) {
-      try {
-        raw = readFileSync(path, 'utf-8');
-      } catch {
-        raw = null; // defaults apply
-      }
+    if (!inside) {
+      return DEFAULT_CONFIG;
     }
-    return loadConfigFromString(raw);
+    const resolved = resolveWorkspaceArchitectureConfig({
+      workspaceDir: workspace,
+      configPath: relArg,
+      strict: false,
+    });
+    return { ...resolved.reviewConfig, architecture: resolved.architecture };
   };
 
   const resolveOctokit = (): Octokit | undefined => {
