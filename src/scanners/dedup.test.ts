@@ -404,4 +404,29 @@ describe('dedupKeptScannerComments', () => {
     const out = dedupKeptScannerComments([scanner, aiSec, aiLoss]);
     expect(out).toEqual([scanner, aiSec, aiLoss]);
   });
+
+  it('architecture: preserves AI finding with multi-file remediation over co-located static rule', () => {
+    const scanner = makeScannerComment({
+      scanner: 'architecture',
+      category: 'architecture',
+      line: 10,
+      source: {
+        kind: 'scanner',
+        scanner: 'architecture',
+        rule_id: 'arch:layer:domain-to-infra',
+      },
+    });
+    const ai = makeAiComment({
+      category: 'architecture',
+      line: 10,
+      suggestion: undefined,
+      remediation:
+        'Extract OrderRepository port in domain/ and inject implementation in composition root.',
+      why_it_matters: 'Direct DB import couples domain logic to infrastructure.',
+    });
+    const out = dedupKeptScannerComments([ai, scanner]);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.remediation).toContain('OrderRepository');
+    expect(out[0]!.why_it_matters).toContain('_matched static rule: `arch:layer:domain-to-infra`_');
+  });
 });

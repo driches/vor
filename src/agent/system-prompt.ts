@@ -44,18 +44,16 @@ export function buildSystemPromptBlocks(input: BuildSystemPromptInput): SystemPr
   const hasOnDemandRefs = (input.references?.on_demand_docs.length ?? 0) > 0;
   const stableSections: string[] = [renderBasePrompt(hasOnDemandRefs)];
 
-  const focus = buildFocusBlock(input.config);
+  const focus = buildFocusBlock(input.config, input.architecture);
   if (focus) stableSections.push(focus);
 
   // Tell the agent what static analysis is covering for it, so it
-  // doesn't waste turns redoing that work. Gate on BOTH switches:
-  //   - security.enabled: master switch for the whole scanner pipeline.
-  //     When false, no scanner — including sast — runs.
-  //   - security.scanners.sast.enabled: per-scanner switch.
-  // Telling the model "linters are covering this" when the pipeline is
-  // disabled would suppress real findings the model would otherwise catch.
-  if (input.config.security.enabled && input.config.security.scanners.sast.enabled) {
-    stableSections.push(STATIC_ANALYSIS_SECTION);
+  // doesn't waste turns redoing that work. Gate on BOTH security switches and
+  // deterministic architecture enforcement independently, since architecture
+  // scanning runs even when `security.enabled: false`.
+  const staticSection = renderStaticAnalysisSection(input.config, input.architecture);
+  if (staticSection) {
+    stableSections.push(staticSection);
   }
 
   if (input.references) {
@@ -112,9 +110,26 @@ export function buildSystemPrompt(input: BuildSystemPromptInput): string {
  *     bytes before posting critical/important findings. The cost win
  *     comes from reducing investigative breadth, not verification depth.
  */
-const STATIC_ANALYSIS_SECTION = `# Static analysis runs in parallel
+function renderStaticAnalysisSection(
+  config: ReviewConfig,
+  architecture?: ResolvedArchitectureSpec | null,
+): string | null {
+  const sastOn = config.security.enabled && config.security.scanners.sast.enabled;
+  const archOn = Boolean(architecture?.enabled && architecture.deterministic_enforcement);
+  if (!sastOn && !archOn) return null;
 
-This repo runs language-appropriate static tools alongside your review (you don't see their output, but they post findings independently): ESLint and knip for TS/JS, ruff for Python, dart analyze for Dart/Flutter, actionlint for GitHub Actions workflows, and Semgrep with the auto-detected ruleset for cross-language security and bug patterns. They handle the deterministic stuff well — type errors, unused exports, common security anti-patterns, lint violations.
+  const toolLead = sastOn
+    ? "This repo runs language-appropriate static tools alongside your review (you don't see their output, but they post findings independently): ESLint and knip for TS/JS, ruff for Python, dart analyze for Dart/Flutter, actionlint for GitHub Actions workflows, and Semgrep with the auto-detected ruleset for cross-language security and bug patterns" +
+      (archOn
+        ? ', plus the deterministic `architecture` scanner for layer dependencies, forbidden/allowed packages, bounded contexts, and custom import rules.'
+        : '.') +
+      ' They handle the deterministic stuff well — type errors, unused exports, common security anti-patterns, lint violations' +
+      (archOn ? ', and direct import-rule violations.' : '.')
+    : 'This repo runs the deterministic `architecture` scanner automatically (direct layer-dependency imports, forbidden/allowed packages, bounded-context boundaries, and custom import rules). You do NOT need to re-flag straightforward static import violations; focus on semantic and design issues that import graphs cannot verify.';
+
+  return `# Static analysis runs in parallel
+
+${toolLead}
 
 **Where your judgment adds the most value** (these are things linters can't express):
 
@@ -129,6 +144,7 @@ This repo runs language-appropriate static tools alongside your review (you don'
 Investigate freely, including in areas the static tools cover. If you spot an obvious lint-style issue (a clearly unused export, a hardcoded API key, a shell-injection vector) — flag it as a safety net, because the relevant linter may not be installed in this workspace. Static tools complement your review, they don't replace your judgment.
 
 **Verification discipline is unchanged.** Before posting any critical or important finding, you still read the bytes via \`read_file_at_ref\` to verify. Static analysis doesn't bypass that.`;
+}
 
 const ON_DEMAND_REFS_PROCESS_BULLET =
   '   - On-demand reference doc applies → `read_reference_doc({ query })`, then read narrow line ranges';
@@ -214,7 +230,7 @@ Exceptions: when the diff itself contains evidence (a comment, an existing patte
 # Required discipline
 
 - **One issue per comment.** If the same pattern repeats 10 times, comment ONCE on the clearest instance and write "This pattern repeats at lines X, Y, Z — same fix applies." Do not spam.
-- **Critical and Important findings MUST include a \`suggestion\` field** with actual replacement code. If you cannot propose a concrete fix, your finding is not actionable enough — downgrade to Minor or drop it.
+- **Critical and Important findings MUST include a \`suggestion\` field** with actual replacement code (for multi-file \`category: "architecture"\` refactors, supply concise multi-file steps in \`remediation\` instead). If you cannot propose a concrete fix, your finding is not actionable enough — downgrade to Minor or drop it.
 - **Every comment must answer WHY** in \`why_it_matters\`. "This is wrong" is not a review. "If \`user\` is null this throws and the request 500s for any unauthenticated visitor on the homepage" is a review.
 - **If your confidence is low, set \`confidence: "low"\` and severity to "nit", or drop the comment.** A wrong critical finding destroys author trust.
 - **You can only comment on lines listed in \`reviewable_line_ranges\` for each file.** Anything outside the diff will be rejected by the validator — read its error and fix or drop.
@@ -240,7 +256,10 @@ When prior threads exist, they are provided in your user prompt under "Your prio
 
 If you have no findings, that's a valid outcome. Post a summary with \`assessment: "approve"\` and explain what you verified.`;
 
-function buildFocusBlock(config: ReviewConfig): string | null {
+function buildFocusBlock(
+  config: ReviewConfig,
+  architecture?: ResolvedArchitectureSpec | null,
+): string | null {
   const focused: string[] = [];
   const f = config.focus;
   if (f.security) focused.push('security');
@@ -249,6 +268,7 @@ function buildFocusBlock(config: ReviewConfig): string | null {
   if (f.style) focused.push('style');
   if (f.tests) focused.push('tests');
   if (f.docs) focused.push('docs');
+  if (architecture?.enabled && architecture.llm_enforcement) focused.push('architecture');
 
   if (focused.length === 0) return null;
   return `### Areas of focus for THIS repo\n\nPrioritize: ${focused.join(', ')}. Areas not listed should only get comments for clearly serious issues.`;

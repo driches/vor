@@ -865,4 +865,95 @@ entries:
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('suppresses PR violations matching baseline_file loaded from PR HEAD and ignores stale workspace copy when absent at HEAD', async () => {
+    const filePath = 'src/domain/order.ts';
+    const content = "import { pgRepo } from '../adapters/out/pg_repo';\n";
+    const changed = makeChangedFile(filePath, {
+      1: "import { pgRepo } from '../adapters/out/pg_repo';",
+    });
+
+    // Compute exact fingerprint emitted without baseline.
+    const specNoBaseline = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+    });
+    const baselineProbe = await createArchitectureScanner(specNoBaseline).scan(
+      makeDeps([changed], { [filePath]: content }),
+    );
+    expect(baselineProbe.findings).toHaveLength(1);
+    const fp = baselineProbe.findings[0]!.fingerprint;
+
+    const specWithBaseline = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+      baseline_file: '.vor/arch-baseline.json',
+    });
+    const baselineJson = JSON.stringify({ version: 1, fingerprints: [fp] });
+    const withHeadBaseline = await createArchitectureScanner(specWithBaseline).scan(
+      makeDeps([changed], {
+        [filePath]: content,
+        '.vor/arch-baseline.json': baselineJson,
+      }),
+    );
+    expect(withHeadBaseline.findings).toEqual([]);
+
+    // When PR HEAD confirms baseline_file is absent (null), stale disk baseline must not suppress.
+    const ws = mkdtempSync(join(tmpdir(), 'vor-arch-head-baseline-'));
+    try {
+      mkdirSync(join(ws, '.vor'), { recursive: true });
+      writeFileSync(join(ws, '.vor/arch-baseline.json'), baselineJson);
+      const absentAtHeadDeps = makeDeps([changed], { [filePath]: content });
+      absentAtHeadDeps.workspaceDir = ws;
+      const absentRes = await createArchitectureScanner(specWithBaseline).scan(absentAtHeadDeps);
+      expect(absentRes.findings).toHaveLength(1);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('applies DEFAULT_BASELINE_FILE when baseline_file is unset and preserves full-file occurrence indices for duplicate imports', async () => {
+    const filePath = 'src/domain/order.ts';
+    const existingLine = "import { a } from '../adapters/out/pg_repo';";
+    const addedDuplicateLine = "import { b } from '../adapters/out/pg_repo';";
+    const fullContent = `${existingLine}\n${addedDuplicateLine}\n`;
+
+    // Baseline captured on the original pre-PR single import (`occ = 0`).
+    const specDefaultBaseline = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+    });
+    const baselineCapture = await createArchitectureScanner(specDefaultBaseline).scan(
+      makeDeps([makeChangedFile(filePath, { 1: existingLine })], { [filePath]: existingLine }),
+    );
+    expect(baselineCapture.findings).toHaveLength(1);
+    const baselineJson = JSON.stringify({
+      version: 1,
+      fingerprints: [baselineCapture.findings[0]!.fingerprint],
+    });
+
+    // Adding a duplicate import on line 2 gets occ = 1 (not 0), so even with DEFAULT_BASELINE_FILE
+    // loaded implicitly, line 2 must NOT be suppressed as occurrence 0.
+    const prRes = await createArchitectureScanner(specDefaultBaseline).scan(
+      makeDeps([makeChangedFile(filePath, { 2: addedDuplicateLine })], {
+        [filePath]: fullContent,
+        '.vor/arch-baseline.json': baselineJson,
+      }),
+    );
+    expect(prRes.findings).toHaveLength(1);
+    expect(prRes.findings[0]!.line).toBe(2);
+
+    // Untouched or re-touched line 1 (occ = 0) IS suppressed via DEFAULT_BASELINE_FILE even when
+    // `architecture.baseline_file` is omitted in config.
+    const lineOneRes = await createArchitectureScanner(specDefaultBaseline).scan(
+      makeDeps([makeChangedFile(filePath, { 1: existingLine })], {
+        [filePath]: fullContent,
+        '.vor/arch-baseline.json': baselineJson,
+      }),
+    );
+    expect(lineOneRes.findings).toEqual([]);
+  });
 });

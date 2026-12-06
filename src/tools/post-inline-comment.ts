@@ -21,7 +21,8 @@ export function makePostInlineCommentTool(deps: ToolDeps) {
       'REQUIREMENTS:\n' +
       '- line MUST be in reviewable_lines for the file (see list_changed_files)\n' +
       '- For severity "critical" or "important", you MUST include a `suggestion` ' +
-      'with the replacement code\n' +
+      'with single-file replacement code (or `remediation` with multi-file refactor steps ' +
+      'when category is "architecture")\n' +
       '- Body length cap: title + why_it_matters <= 600 chars\n' +
       '- One finding per call. Do not list multiple issues in why_it_matters.\n' +
       '- Returns { accepted: true, comment_id } on success, or ' +
@@ -52,7 +53,16 @@ export function makePostInlineCommentTool(deps: ToolDeps) {
         .optional()
         .describe(
           'Replacement code rendered as a ```suggestion block (one-click apply). ' +
-            'REQUIRED for severity critical or important.',
+            'REQUIRED for severity critical or important unless using `remediation` for multi-file `architecture` refactors.',
+        ),
+      remediation: z
+        .string()
+        .min(20)
+        .max(300)
+        .optional()
+        .describe(
+          'Concrete multi-file refactor steps accepted in place of `suggestion` ONLY when ' +
+            '`category` is "architecture" and the fix spans multiple files.',
         ),
       confidence: z
         .enum(['high', 'medium', 'low'])
@@ -62,15 +72,37 @@ export function makePostInlineCommentTool(deps: ToolDeps) {
     async (args) => {
       const normalizedSuggestion =
         typeof args.suggestion === 'string' ? normalizeSuggestion(args.suggestion) : undefined;
-      // Schema-level invariant: suggestion required for high severity
-      if (
-        (args.severity === 'critical' || args.severity === 'important') &&
-        !normalizedSuggestion
-      ) {
+      const normalizedRemediation =
+        typeof args.remediation === 'string' ? args.remediation.trim() : undefined;
+      if (normalizedRemediation !== undefined && args.category !== 'architecture') {
         return jsonResult({
           accepted: false,
-          reason: `severity '${args.severity}' requires a suggestion`,
-          hint: 'Either include `suggestion` with replacement code, or lower the severity.',
+          reason: "remediation is only supported when category is 'architecture'",
+          hint: 'Use `suggestion` with single-file replacement code for non-architecture findings.',
+        });
+      }
+      if (normalizedRemediation !== undefined && normalizedRemediation.length < 20) {
+        return jsonResult({
+          accepted: false,
+          reason: 'remediation must be at least 20 non-whitespace characters',
+          hint: 'Describe the concrete multi-file refactor steps (20-300 chars).',
+        });
+      }
+      const hasHighSeverityFix =
+        Boolean(normalizedSuggestion) ||
+        (args.category === 'architecture' && Boolean(normalizedRemediation));
+      // Schema-level invariant: actionable fix required for high severity
+      if ((args.severity === 'critical' || args.severity === 'important') && !hasHighSeverityFix) {
+        return jsonResult({
+          accepted: false,
+          reason:
+            args.category === 'architecture'
+              ? `severity '${args.severity}' requires a suggestion or multi-file remediation`
+              : `severity '${args.severity}' requires a suggestion`,
+          hint:
+            args.category === 'architecture'
+              ? 'Include replacement code in `suggestion`, multi-file refactor steps in `remediation`, or lower the severity.'
+              : 'Either include `suggestion` with replacement code, or lower the severity.',
         });
       }
       if (args.start_line !== undefined && args.start_line >= args.line) {
@@ -144,6 +176,7 @@ export function makePostInlineCommentTool(deps: ToolDeps) {
         title: args.title,
         why_it_matters: args.why_it_matters,
         ...(normalizedSuggestion !== undefined ? { suggestion: normalizedSuggestion } : {}),
+        ...(normalizedRemediation !== undefined ? { remediation: normalizedRemediation } : {}),
         confidence,
       });
       return jsonResult({

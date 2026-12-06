@@ -65,6 +65,10 @@ export function renderRunRecord(record: LocalRunRecord): string {
       const tag = color(SEVERITY_COLOR[sev], `[${sev}]`);
       lines.push(`${tag} ${color('bold', c.title)}  ${color('dim', `${c.file_path}:${c.line}`)}`);
       lines.push(`  ${c.why_it_matters}`);
+      if (c.remediation) {
+        lines.push(color('dim', '  suggested refactor:'));
+        for (const rline of c.remediation.split('\n')) lines.push(color('dim', `    ${rline}`));
+      }
       if (c.suggestion) {
         lines.push(color('dim', '  suggested fix:'));
         for (const sline of c.suggestion.split('\n')) lines.push(color('dim', `    ${sline}`));

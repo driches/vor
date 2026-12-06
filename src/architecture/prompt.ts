@@ -40,20 +40,25 @@ export function renderArchitecturePrompt(spec: ResolvedArchitectureSpec): string
     for (const [name, def] of layerEntries) {
       const pathsText =
         def.paths
-          .slice(0, 3)
+          .slice(0, 8)
           .map((p) => `\`${p}\``)
-          .join(', ') + (def.paths.length > 3 ? ` (+${def.paths.length - 3})` : '');
+          .join(', ') + (def.paths.length > 8 ? ` (+${def.paths.length - 8})` : '');
       const allowed = def.can_import && def.can_import.length > 0 ? def.can_import.join(', ') : '—';
       const forbiddenParts: string[] = [];
       if (def.cannot_import?.length) forbiddenParts.push(`layers: ${def.cannot_import.join(', ')}`);
       if (def.forbid_packages?.length) {
         forbiddenParts.push(
-          `packages: ${def.forbid_packages.slice(0, 5).join(', ')}` +
-            (def.forbid_packages.length > 5 ? ` (+${def.forbid_packages.length - 5})` : ''),
+          `packages: ${def.forbid_packages.slice(0, 12).join(', ')}` +
+            (def.forbid_packages.length > 12 ? ` (+${def.forbid_packages.length - 12})` : ''),
         );
       }
       if (def.allow_packages !== undefined) {
-        forbiddenParts.push(`allow_packages only (${def.allow_packages.length})`);
+        forbiddenParts.push(
+          def.allow_packages.length === 0
+            ? 'allow_packages: [] (none)'
+            : `allow_packages: ${def.allow_packages.slice(0, 12).join(', ')}` +
+                (def.allow_packages.length > 12 ? ` (+${def.allow_packages.length - 12})` : ''),
+        );
       }
       const forbidden = forbiddenParts.length > 0 ? forbiddenParts.join('; ') : '—';
       lines.push(`| \`${name}\` | ${pathsText} | ${allowed} | ${forbidden} |`);
@@ -82,7 +87,15 @@ export function renderArchitecturePrompt(spec: ResolvedArchitectureSpec): string
   if (spec.rules.length > 0) {
     lines.push('', '**Custom architecture rules:**');
     for (const rule of spec.rules) {
-      lines.push(`- \`${rule.id}\`: ${rule.reason}`);
+      const fromText = Array.isArray(rule.from) ? rule.from.join(', ') : rule.from;
+      const clauses: string[] = [`from: ${fromText}`];
+      if (rule.forbid_imports?.length) {
+        clauses.push(`forbid_imports: ${rule.forbid_imports.join(', ')}`);
+      }
+      if (rule.forbid_packages?.length) {
+        clauses.push(`forbid_packages: ${rule.forbid_packages.join(', ')}`);
+      }
+      lines.push(`- \`${rule.id}\` (${clauses.join('; ')}): ${rule.reason}`);
     }
   }
 
@@ -95,8 +108,52 @@ export function renderArchitecturePrompt(spec: ResolvedArchitectureSpec): string
 
   lines.push(
     '',
-    'When reporting an architecture violation via `post_inline_comment`, use `category: "architecture"`, verify the full file and related boundaries with `read_file_at_ref` first, explain the concrete decoupling impact in `why_it_matters`, and include a concrete `suggestion` for Critical/Important findings.',
+    'When reporting an architecture violation via `post_inline_comment`, use `category: "architecture"`, verify the full file and related boundaries with `read_file_at_ref` first, explain the concrete decoupling impact in `why_it_matters`, and include a concrete `suggestion` (single-file replacement) or multi-file `remediation` (refactor steps) for Critical/Important findings.',
   );
 
   return lines.join('\n');
+}
+
+const PREFLIGHT_ARCH_SUMMARY_MAX_CHARS = 600;
+
+/**
+ * Compact (< 600 chars) summary of active architecture boundaries for Haiku pre-flight
+ * triage so files crossing layer/context boundaries are not flagged low-risk.
+ */
+export function renderArchitecturePreflightSummary(spec: ResolvedArchitectureSpec): string | null {
+  if (!spec.enabled) return null;
+  const layerNames = Object.keys(spec.layers);
+  if (
+    layerNames.length === 0 &&
+    !spec.contexts &&
+    spec.rules.length === 0 &&
+    spec.principles.length === 0
+  ) {
+    return null;
+  }
+
+  const parts: string[] = [
+    `Architecture (${spec.preset}${spec.root ? `, root=${spec.root}` : ''})`,
+  ];
+  if (layerNames.length > 0) {
+    parts.push(`Layers: ${layerNames.slice(0, 8).join(', ')}`);
+  }
+  if (spec.contexts) {
+    parts.push(`Contexts: ${spec.contexts.pattern}`);
+  }
+  if (spec.rules.length > 0) {
+    parts.push(
+      `Rules: ${spec.rules
+        .slice(0, 4)
+        .map((r) => r.id)
+        .join(', ')}`,
+    );
+  }
+  if (spec.principles.length > 0) {
+    parts.push(`Principles: ${spec.principles.slice(0, 3).join('; ')}`);
+  }
+  const summary = parts.join(' | ');
+  return summary.length > PREFLIGHT_ARCH_SUMMARY_MAX_CHARS
+    ? `${summary.slice(0, PREFLIGHT_ARCH_SUMMARY_MAX_CHARS - 3)}...`
+    : summary;
 }

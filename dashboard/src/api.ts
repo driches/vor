@@ -8,6 +8,7 @@ export interface RunFinding {
   title: string;
   why: string;
   suggestion?: string;
+  remediation?: string;
 }
 
 export interface RunSummary {

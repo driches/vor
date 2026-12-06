@@ -504,9 +504,8 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // same aggregator so the filter pipeline applies uniformly to both.
   const aggregator = new ReviewAggregator();
   const scanners = buildEnabledScanners(config.security);
-  if (archSpec && archSpec.deterministic_enforcement) {
-    scanners.push(createArchitectureScanner(archSpec));
-  }
+  const archScanner =
+    archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   // Top-level scanner-side abort controller. Held outside ScannerDeps so we
   // can fire it from the agent-failure branch below: when the agent rejects,
   // we re-throw its error and would otherwise leak in-flight scanner network
@@ -622,6 +621,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
             runContext: createRunContext(),
             embeddedContextFiles,
             ...(referenceCorpus ? { references: referenceCorpus } : {}),
+            ...(archSpec ? { architecture: archSpec } : {}),
           },
           systemPrompt,
           userPrompt: finalUserPrompt,
@@ -645,6 +645,20 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
         });
 
   const injectFindings = config.experimental.scanner_findings_in_user_prompt;
+  let archPrepassResult: Awaited<ReturnType<typeof runScanners>> | null = null;
+  if (archScanner) {
+    // Runs in milliseconds with no external binary, so finish before starting
+    // the agent loop even in default parallel mode to seed deterministic import
+    // violations upfront without slowing down SAST/OSV scans.
+    try {
+      archPrepassResult = await runScanners([archScanner], scannerDeps);
+    } catch (err) {
+      await logger.warn(
+        `Architecture pre-pass failed: ${(err as Error).message}. Continuing without pre-pass findings.`,
+      );
+    }
+  }
+
   let agentOutcome: PromiseSettledResult<Awaited<ReturnType<typeof makeAgentPromise>>>;
   let scanOutcome: PromiseSettledResult<Awaited<ReturnType<typeof runScanners>>>;
 
@@ -658,7 +672,10 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       'Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent.',
     );
     scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then((r) => r[0]!);
-    const rawFindings = scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : [];
+    const rawFindings = [
+      ...(archPrepassResult?.findings ?? []),
+      ...(scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : []),
+    ];
     const findings = filterScannerFindingsForPrompt(rawFindings, config, prContext.files);
     await logger.info(
       `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`,
@@ -666,9 +683,19 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     userPrompt = buildPrompt(findings);
     agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r) => r[0]!);
   } else {
+    if (archPrepassResult && archPrepassResult.findings.length > 0) {
+      const archFindings = filterScannerFindingsForPrompt(
+        archPrepassResult.findings,
+        config,
+        prContext.files,
+      );
+      if (archFindings.length > 0) {
+        userPrompt = buildPrompt(archFindings);
+      }
+    }
     // Parallel mode (default): fire agent + scanners concurrently and let
     // them settle independently. Lower wall-clock latency; agent never sees
-    // scanner output. See above comments for the abort / Promise.allSettled
+    // remaining scanner output. See above comments for the abort / Promise.allSettled
     // pairing.
     const agentPromise = makeAgentPromise(userPrompt);
     const scannerPromise = runScanners(scanners, scannerDeps);
@@ -710,8 +737,14 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       unreviewed_paths: agentScope.unreviewedPaths,
     });
   }
-  const scanRunResult =
+  const parallelScanResult =
     scanOutcome.status === 'fulfilled' ? scanOutcome.value : { findings: [], perScanner: [] };
+  const scanRunResult = archPrepassResult
+    ? {
+        findings: [...archPrepassResult.findings, ...parallelScanResult.findings],
+        perScanner: [...archPrepassResult.perScanner, ...parallelScanResult.perScanner],
+      }
+    : parallelScanResult;
   if (scanOutcome.status === 'rejected') {
     // runScanners is supposed to be error-isolated, but harden against a
     // hypothetical regression there so the agent's review still posts.
@@ -789,10 +822,11 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     addedScannerComments += 1;
   }
 
-  if (scanners.length > 0) {
+  const totalScannersRun = scanners.length + (archPrepassResult?.perScanner.length ?? 0);
+  if (totalScannersRun > 0) {
     const scannerErrors = scanRunResult.perScanner.flatMap((r) => r.errors);
     await logger.info(
-      `Scanners finished: ${scanners.length} run, ${scanRunResult.findings.length} unique finding(s), ` +
+      `Scanners finished: ${totalScannersRun} run, ${scanRunResult.findings.length} unique finding(s), ` +
         `${addedScannerComments} added to review` +
         (binaryFindings.length > 0
           ? `, ${binaryFindings.length} binary-file finding(s) in summary`
@@ -843,10 +877,17 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   const scannerStatus = {
     failures:
       scanOutcome.status === 'rejected'
-        ? scanners.map((s) => ({
-            scanner: s.id,
-            message: `scanner pipeline failed: ${(scanOutcome.reason as Error).message}`,
-          }))
+        ? // parallelScanResult is always empty on rejected scanOutcome; report scanner
+          // pipeline failure + any archPrepass errors only. addressing #4818938249 (review).
+          [
+            ...scanners.map((s) => ({
+              scanner: s.id,
+              message: `scanner pipeline failed: ${(scanOutcome.reason as Error).message}`,
+            })),
+            ...(archPrepassResult?.perScanner.flatMap((r) =>
+              r.errors.map((e) => ({ scanner: r.scanner, message: e.message })),
+            ) ?? []),
+          ]
         : scanRunResult.perScanner.flatMap((r) =>
             r.errors.map((e) => ({ scanner: r.scanner, message: e.message })),
           ),

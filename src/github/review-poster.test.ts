@@ -44,6 +44,20 @@ describe('renderCommentBody', () => {
     expect(body).not.toContain('```suggestion');
   });
 
+  it('renders multi-file remediation when present', () => {
+    const body = renderCommentBody(
+      baseComment({
+        category: 'architecture',
+        suggestion: undefined,
+        remediation: 'Introduce UserPort interface in domain/ and inject in controller.',
+      }),
+    );
+    expect(body).toContain(
+      '**Suggested refactor:** Introduce UserPort interface in domain/ and inject in controller.',
+    );
+    expect(body).not.toContain('```suggestion');
+  });
+
   it('annotates low confidence', () => {
     const body = renderCommentBody(baseComment({ confidence: 'low' }));
     expect(body).toContain('low confidence');

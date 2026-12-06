@@ -187,6 +187,55 @@ describe('post_inline_comment tool', () => {
       'for (let i = 0; i < arr.length; i++) { sum += arr[i]; }',
     );
   });
+
+  it('accepts critical/important architecture findings with multi-file remediation instead of suggestion', async () => {
+    const deps = buildFakeDeps({ files: [makeFile()] });
+    const tool = makePostInlineCommentTool(deps);
+    const result = await callTool(tool, {
+      severity: 'important',
+      file_path: 'src/foo.ts',
+      line: 10,
+      category: 'architecture',
+      title: 'Domain service depends directly on PG pool',
+      why_it_matters: 'Couples core business logic to SQL driver details across modules.',
+      remediation:
+        'Extract OrderRepository port in domain/ports.ts and move SQL queries into adapters/pg-order-repo.ts.',
+    });
+    const json = getResultJson(result) as { accepted: boolean };
+    expect(json.accepted).toBe(true);
+    expect(deps.aggregator.acceptedComments[0]!.remediation).toContain('OrderRepository');
+    expect(deps.aggregator.acceptedComments[0]!.suggestion).toBeUndefined();
+  });
+
+  it('rejects remediation for non-architecture categories and requires fix when missing', async () => {
+    const deps = buildFakeDeps({ files: [makeFile()] });
+    const tool = makePostInlineCommentTool(deps);
+
+    const wrongCat = await callTool(tool, {
+      severity: 'important',
+      file_path: 'src/foo.ts',
+      line: 10,
+      category: 'security',
+      title: 'Unsanitized query input',
+      why_it_matters: 'Untrusted input flows directly into raw SQL execution.',
+      remediation: 'Refactor repository queries across the data access layer to bind parameters.',
+    });
+    const wrongJson = getResultJson(wrongCat) as { accepted: boolean; reason: string };
+    expect(wrongJson.accepted).toBe(false);
+    expect(wrongJson.reason).toContain("only supported when category is 'architecture'");
+
+    const missingBoth = await callTool(tool, {
+      severity: 'important',
+      file_path: 'src/foo.ts',
+      line: 10,
+      category: 'architecture',
+      title: 'Layer boundary leak',
+      why_it_matters: 'Importing adapters from domain creates circular coupling.',
+    });
+    const missingJson = getResultJson(missingBoth) as { accepted: boolean; reason: string };
+    expect(missingJson.accepted).toBe(false);
+    expect(missingJson.reason).toContain('suggestion or multi-file remediation');
+  });
 });
 
 describe('normalizeSuggestion', () => {

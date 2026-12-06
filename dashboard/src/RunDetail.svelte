@@ -33,6 +33,9 @@
             <span class="loc">{f.file}:{f.line}</span>
           </div>
           <p class="why">{f.why}</p>
+          {#if f.remediation}
+            <p class="remediation"><strong>Suggested refactor:</strong> {f.remediation}</p>
+          {/if}
           {#if f.suggestion}
             <pre class="suggestion">{f.suggestion}</pre>
           {/if}

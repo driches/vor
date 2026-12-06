@@ -256,10 +256,9 @@ export function evaluateFileArchitecture(input: EvaluateFileInput): ArchViolatio
   if (imports.length === 0) return [];
 
   const resolvedImports = resolveImports(imports, normFile, input.resolveCtx, meta);
-  const filteredResolved = input.onlyLines
-    ? resolvedImports.filter((r) => input.onlyLines!.has(r.line))
-    : resolvedImports;
-  if (filteredResolved.length === 0) return [];
+  if (input.onlyLines && !resolvedImports.some((r) => input.onlyLines!.has(r.line))) {
+    return [];
+  }
 
   const sourceLayer = classifyLayer(normFile, input.spec);
   const sourceCtx: ContextMatch | null = input.spec.contexts
@@ -272,14 +271,20 @@ export function evaluateFileArchitecture(input: EvaluateFileInput): ArchViolatio
   const pushViolation = (v: Omit<ArchViolation, 'fingerprint'>): void => {
     const key = `${v.rule_id}:${v.specifier}`;
     const occ = occCounts.get(key) ?? 0;
+    // Count occurrence indices across the entire file even when filtering by `onlyLines`,
+    // so baseline fingerprints on untouched lines do not collide with new duplicate imports;
+    // addressing #4818956232 (review).
     occCounts.set(key, occ + 1);
+    if (input.onlyLines && !input.onlyLines.has(v.line)) {
+      return;
+    }
     violations.push({
       ...v,
       fingerprint: fingerprintOf(v.rule_id, normFile, v.specifier, occ),
     });
   };
 
-  for (const resolved of filteredResolved) {
+  for (const resolved of resolvedImports) {
     const targetLayer = resolved.resolvedPath
       ? classifyLayer(resolved.resolvedPath, input.spec)
       : null;

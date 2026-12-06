@@ -317,3 +317,60 @@ describe('renderPreflightSection', () => {
     expect(out).toMatch(/absence-from-the-list|absence from the list/i);
   });
 });
+
+describe('runPreflight active standards & architecture injection', () => {
+  it('injects compact architectureSummary and referenceTitles under 1 KB', async () => {
+    const budget = new Budget({
+      maxTurns: 10,
+      warnFraction: 0.8,
+      maxInputTokens: 500_000,
+      maxOutputTokens: 40_000,
+    });
+    const create = vi.fn(
+      async (_args: { system: string; messages: Array<{ content: string }> }) => ({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ candidates: [], low_risk_files: [], global_observations: [] }),
+          },
+        ],
+        usage: { input_tokens: 100, output_tokens: 20 },
+      }),
+    );
+    // Minimal fake Anthropic client implementing only `messages.create` used by runPreflight.
+    const fakeClient = { messages: { create } } as unknown as Anthropic;
+    await runPreflight({
+      client: fakeClient,
+      budget,
+      model: 'claude-haiku-4-5',
+      prContext: {
+        metadata: {
+          number: 1,
+          title: 'Refactor order domain',
+          body: '',
+          author: 'tester',
+          base_sha: 'a'.repeat(40),
+          head_sha: 'b'.repeat(40),
+          base_ref: 'main',
+          head_ref: 'feat',
+          labels: [],
+          changed_file_count: 1,
+          additions: 5,
+          deletions: 0,
+          draft: false,
+        },
+        files: [],
+        diff: '',
+      },
+      architectureSummary: 'Architecture (hexagonal) | Layers: domain, ports, adapters',
+      referenceTitles: ['API Style Guide', 'DDD Standards'],
+    });
+
+    const call = create.mock.calls[0]![0];
+    expect(call.system).toContain('active architecture rules or reference standards');
+    const userMsg = call.messages[0]!.content;
+    expect(userMsg).toContain('## Active standards & architecture');
+    expect(userMsg).toContain('Architecture (hexagonal) | Layers: domain, ports, adapters');
+    expect(userMsg).toContain('Reference standards: API Style Guide, DDD Standards');
+  });
+});

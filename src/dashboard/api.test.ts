@@ -50,6 +50,38 @@ describe('dashboard API', () => {
     expect((await handleApi('GET', '/api/runs/nope', undefined, deps())).status).toBe(404);
   });
 
+  it('preserves multi-file architecture remediation in summarized run findings', async () => {
+    const base = record('rem-1');
+    const recWithRemediation: LocalRunRecord = {
+      ...base,
+      result: {
+        ...base.result,
+        comment_count: 1,
+        kept_comments: [
+          {
+            severity: 'important',
+            file_path: 'src/domain/order.ts',
+            line: 12,
+            side: 'RIGHT',
+            category: 'architecture',
+            title: 'Domain leaks infrastructure',
+            why_it_matters: 'Direct DB client import couples business logic.',
+            remediation: 'Extract OrderPort in domain/ and move adapter to infra/.',
+            confidence: 'high',
+          },
+        ],
+      },
+    };
+    const d = deps({
+      getRun: vi.fn((_ws: string, id: string) => (id === 'rem-1' ? recWithRemediation : null)),
+    });
+    const res = await handleApi('GET', '/api/runs/rem-1', undefined, d);
+    expect(res.status).toBe(200);
+    expect((res.body as { findings: Array<{ remediation?: string }> }).findings[0]?.remediation).toBe(
+      'Extract OrderPort in domain/ and move adapter to infra/.',
+    );
+  });
+
   it('runs a review on POST and persists it', async () => {
     const d = deps();
     const res = await handleApi('POST', '/api/review', { target: 'auto' }, d);

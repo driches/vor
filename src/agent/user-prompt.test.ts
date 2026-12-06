@@ -204,6 +204,40 @@ describe('buildUserPrompt scanner-findings injection', () => {
     expect(out).toContain('(3 shown / 50 total)');
     expect(out).toContain('47 additional');
   });
+
+  it('includes architecture import specifier and prevents architecture findings from eviction behind noisy findings', () => {
+    const noisy = Array.from({ length: 40 }, (_, i) =>
+      makeFinding({
+        scanner: 'coverage-delta',
+        severity: 'important',
+        line: i + 1,
+        title: `Uncovered ${i}`,
+      }),
+    );
+    const archFinding = makeFinding({
+      scanner: 'architecture',
+      rule_id: 'arch:layer:domain-to-infra',
+      severity: 'important',
+      category: 'architecture',
+      file_path: 'src/domain/order.ts',
+      line: 5,
+      title: 'Domain imports infra',
+      evidence: {
+        kind: 'architecture',
+        rule: 'arch:layer:domain-to-infra',
+        specifier: '../infra/db',
+      },
+    });
+    const out = buildUserPrompt({
+      owner: 'driches',
+      repo: 'vor',
+      pull_number: 1,
+      scanner_findings: [...noisy, archFinding],
+      max_scanner_findings: 5,
+    });
+    expect(out).toContain('src/domain/order.ts:5');
+    expect(out).toContain('(import `../infra/db`)');
+  });
 });
 
 describe('renderPriorReviewThreads', () => {
