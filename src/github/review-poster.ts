@@ -83,11 +83,12 @@ export function renderCommentBody(c: PostedComment): string {
         : '';
   const heading = `**[${severityTag} · ${c.category}${confTag}]** ${c.title}`;
   const why = c.why_it_matters;
+  const remediation = c.remediation ? `\n\n**Suggested refactor:** ${c.remediation}` : '';
   const suggestion = c.suggestion
     ? `\n\n\`\`\`suggestion\n${c.suggestion.replace(/\n$/, '')}\n\`\`\``
     : '';
   const provenance = renderProvenanceTag(c);
-  return `${heading}\n\n${why}${suggestion}${provenance}`;
+  return `${heading}\n\n${why}${remediation}${suggestion}${provenance}`;
 }
 
 /**

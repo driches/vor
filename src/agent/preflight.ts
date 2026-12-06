@@ -82,13 +82,43 @@ Constraints:
 - At most 20 candidates. If you'd flag more, return the top 20 by severity.
 - File paths must match exactly the paths in the diff.
 - Line ranges must fall within the changed hunks of that file.
+- When active architecture rules or reference standards are provided, do NOT place files touching those boundaries in \`low_risk_files\`; flag plausible layer/domain/standard violations as candidates.
 - If the diff is small and benign, returning {"candidates": [], ...} is correct.`;
+
+const MAX_STANDARDS_CONTEXT_BYTES = 1024;
+
+function buildPreflightStandardsBlock(
+  architectureSummary?: string,
+  referenceTitles?: readonly string[],
+): string | null {
+  const lines: string[] = [];
+  if (architectureSummary && architectureSummary.trim().length > 0) {
+    lines.push(architectureSummary.trim());
+  }
+  if (referenceTitles && referenceTitles.length > 0) {
+    lines.push(`Reference standards: ${referenceTitles.slice(0, 10).join(', ')}`);
+  }
+  if (lines.length === 0) return null;
+  let body = lines.join('\n');
+  const maxContentBytes = MAX_STANDARDS_CONTEXT_BYTES - 3;
+  const rawBuf = Buffer.from(body, 'utf-8');
+  if (rawBuf.length > MAX_STANDARDS_CONTEXT_BYTES) {
+    let end = maxContentBytes;
+    while (end > 0 && (rawBuf[end]! & 0b1100_0000) === 0b1000_0000) {
+      end -= 1;
+    }
+    body = `${rawBuf.subarray(0, end).toString('utf-8')}...`;
+  }
+  return `## Active standards & architecture\n${body}`;
+}
 
 export async function runPreflight(input: {
   client: Anthropic;
   budget: Budget;
   model: string;
   prContext: PRContext;
+  architectureSummary?: string;
+  referenceTitles?: readonly string[];
 }): Promise<PreflightAnalysis | null> {
   const fileSummary = input.prContext.files
     .map(
@@ -99,12 +129,18 @@ export async function runPreflight(input: {
     )
     .join('\n');
 
+  const standardsBlock = buildPreflightStandardsBlock(
+    input.architectureSummary,
+    input.referenceTitles,
+  );
+
   const userPrompt = [
     `## PR metadata`,
     `Title: ${input.prContext.metadata.title}`,
     input.prContext.metadata.body.trim().length > 0
       ? `Body: ${input.prContext.metadata.body.slice(0, 1000)}`
       : 'Body: (empty)',
+    ...(standardsBlock ? ['', standardsBlock] : []),
     '',
     `## Changed files (${input.prContext.files.length})`,
     fileSummary,

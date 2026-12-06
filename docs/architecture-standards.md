@@ -162,7 +162,7 @@ architecture:
 | `deterministic_enforcement` | `true` | Run the static import/boundary scanner on PRs and `vor arch check`. |
 | `ignore_tests` | `true` | Skip test/spec files so integration wiring tests do not trigger boundary violations. |
 | `exclude` | — | Additional repo-relative globs excluded from deterministic architecture checks. |
-| `baseline_file` | `.vor/arch-baseline.json` | Optional baseline file suppressing pre-existing violations during whole-repo checks. |
+| `baseline_file` | `.vor/arch-baseline.json` | Optional baseline file suppressing pre-existing violations during PR scans (loaded from PR HEAD) and whole-repo checks. |
 
 ## Whole-repo enforcement (`vor arch`)
 

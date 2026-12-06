@@ -244,7 +244,10 @@ export function dedupKeptScannerCommentsDetailed(kept: readonly PostedComment[])
     });
     if (overlapping.length === 0) continue;
 
-    if (ai.suggestion && ai.suggestion.trim().length > 0) {
+    if (
+      (ai.suggestion && ai.suggestion.trim().length > 0) ||
+      (ai.remediation && ai.remediation.trim().length > 0)
+    ) {
       const ruleIds = matchedRuleIdsByAiIndex.get(aiIdx) ?? [];
       for (const scIdx of overlapping) {
         droppedIndices.add(scIdx);

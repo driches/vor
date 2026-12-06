@@ -2336,6 +2336,12 @@ describe('runOrchestrator — architecture enforcement', () => {
     const sysPrompt = JSON.stringify(anthropicCreateCalls[0]?.system ?? '');
     expect(sysPrompt).toContain('### Software architecture standards');
     expect(sysPrompt).toContain('**hexagonal**');
+
+    // Fast architecture pre-pass injects deterministic violation (including specifier) into
+    // the initial user prompt even in default parallel mode.
+    const initialUserPrompt = JSON.stringify(anthropicCreateCalls[0]?.messages ?? []);
+    expect(initialUserPrompt).toContain('Deterministic scanner findings');
+    expect(initialUserPrompt).toContain('import `../adapters/out/pg_repo`');
   });
 
   it('preserves provenance-enriched AI architecture comment through cap refill when overlapping static rule', async () => {

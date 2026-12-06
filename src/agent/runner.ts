@@ -59,6 +59,7 @@ import { makeDescribeImageAtRefTool } from '../tools/describe-image-at-ref.js';
 import { makeSkipFileTool } from '../tools/skip-file.js';
 import { makeWorkerCheckUsageClaimTool } from '../tools/worker-check-usage-claim.js';
 import type { ToolDeps } from '../tools/types.js';
+import { renderArchitecturePreflightSummary } from '../architecture/prompt.js';
 import { renderPreflightSection, runPreflight } from './preflight.js';
 import { WorkerClient } from './worker.js';
 import { AnthropicVisionClient, type VisionClient } from '../vision/describe-image.js';
@@ -277,11 +278,20 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     try {
       // Reuse the same Anthropic client the worker holds — same apiKey,
       // same SDK defaults, no benefit to two separate connection pools.
+      const architectureSummary = input.deps.architecture
+        ? renderArchitecturePreflightSummary(input.deps.architecture)
+        : null;
+      const referenceTitles =
+        input.deps.references && input.deps.references.docs.length > 0
+          ? input.deps.references.docs.map((d) => d.title)
+          : undefined;
       const analysis = await runPreflight({
         client: anthropicClient,
         budget,
         model: workerConfig.worker_model,
         prContext: input.deps.prContext,
+        ...(architectureSummary ? { architectureSummary } : {}),
+        ...(referenceTitles ? { referenceTitles } : {}),
       });
       if (analysis !== null) {
         userPrompt =

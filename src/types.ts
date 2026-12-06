@@ -123,6 +123,8 @@ export interface PostedComment {
   title: string;
   why_it_matters: string;
   suggestion?: string;
+  /** Multi-file refactoring steps accepted in place of `suggestion` for `category: 'architecture'`. */
+  remediation?: string;
   confidence: Confidence;
   source?: FindingSource;
 }

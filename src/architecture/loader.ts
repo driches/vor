@@ -381,6 +381,27 @@ function resolveSafeWorkspaceReadPath(workspaceDir: string, relPath: string): st
 }
 
 /**
+ * Parse baseline JSON text into a fingerprint set. Returns an empty set when
+ * malformed so baseline lookup never crashes a scan.
+ */
+export function parseArchBaselineContent(raw: string, baselinePath: string): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const result = baselineFileSchema.safeParse(parsed);
+    if (!result.success) {
+      void logger.warn(`Baseline file '${baselinePath}' has invalid schema. Ignoring baseline.`);
+      return new Set();
+    }
+    return new Set(result.data.fingerprints);
+  } catch (err) {
+    void logger.warn(
+      `Failed to parse baseline file '${baselinePath}': ${(err as Error).message}. Ignoring baseline.`,
+    );
+    return new Set();
+  }
+}
+
+/**
  * Load baseline fingerprints from disk. Returns an empty set when absent or
  * malformed so baseline lookup never crashes a check.
  */
@@ -400,20 +421,7 @@ export function loadArchBaseline(workspaceDir: string, baselinePath: string): Se
     return new Set(); // missing baseline means zero suppressed violations
   }
 
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    const result = baselineFileSchema.safeParse(parsed);
-    if (!result.success) {
-      void logger.warn(`Baseline file '${baselinePath}' has invalid schema. Ignoring baseline.`);
-      return new Set();
-    }
-    return new Set(result.data.fingerprints);
-  } catch (err) {
-    void logger.warn(
-      `Failed to parse baseline file '${baselinePath}': ${(err as Error).message}. Ignoring baseline.`,
-    );
-    return new Set();
-  }
+  return parseArchBaselineContent(raw, baselinePath);
 }
 
 export function saveArchBaseline(

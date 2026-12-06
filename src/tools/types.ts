@@ -10,6 +10,7 @@ import type { ReviewAggregator } from '../output/aggregator.js';
 import type { ReviewConfig } from '../config/types.js';
 import type { OcrEngine } from '../ocr/recognize.js';
 import type { LoadedReferenceCorpus } from '../references/loader.js';
+import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
 import type { VisionClient } from '../vision/describe-image.js';
 
 export interface ToolDeps {
@@ -59,6 +60,8 @@ export interface ToolDeps {
    * `read_reference_doc` tool for on-demand access without extra I/O.
    */
   references?: LoadedReferenceCorpus;
+  /** Pre-resolved architecture spec when enabled, used to annotate changed files with layer/context. */
+  architecture?: ResolvedArchitectureSpec | null;
   /**
    * Run-level abort signal (the agent's AbortController). Lets long tool work —
    * notably `describe_image_at_ref`'s OCR — stop when the run is aborted instead

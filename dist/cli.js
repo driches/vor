@@ -76644,6 +76644,22 @@ function resolveSafeWorkspaceReadPath(workspaceDir, relPath) {
   }
   return resolveSafeWorkspaceWritePath(workspaceDir, relPath);
 }
+function parseArchBaselineContent(raw, baselinePath) {
+  try {
+    const parsed = JSON.parse(raw);
+    const result = baselineFileSchema.safeParse(parsed);
+    if (!result.success) {
+      void logger.warn(`Baseline file '${baselinePath}' has invalid schema. Ignoring baseline.`);
+      return /* @__PURE__ */ new Set();
+    }
+    return new Set(result.data.fingerprints);
+  } catch (err) {
+    void logger.warn(
+      `Failed to parse baseline file '${baselinePath}': ${err.message}. Ignoring baseline.`
+    );
+    return /* @__PURE__ */ new Set();
+  }
+}
 function loadArchBaseline(workspaceDir, baselinePath) {
   let fullPath;
   try {
@@ -76659,20 +76675,7 @@ function loadArchBaseline(workspaceDir, baselinePath) {
   } catch {
     return /* @__PURE__ */ new Set();
   }
-  try {
-    const parsed = JSON.parse(raw);
-    const result = baselineFileSchema.safeParse(parsed);
-    if (!result.success) {
-      void logger.warn(`Baseline file '${baselinePath}' has invalid schema. Ignoring baseline.`);
-      return /* @__PURE__ */ new Set();
-    }
-    return new Set(result.data.fingerprints);
-  } catch (err) {
-    void logger.warn(
-      `Failed to parse baseline file '${baselinePath}': ${err.message}. Ignoring baseline.`
-    );
-    return /* @__PURE__ */ new Set();
-  }
+  return parseArchBaselineContent(raw, baselinePath);
 }
 function saveArchBaseline(workspaceDir, baselinePath, fingerprints) {
   const fullPath = resolveSafeWorkspaceWritePath(workspaceDir, baselinePath);
@@ -101843,23 +101846,30 @@ function stripDiffMarker(content) {
 
 // src/tools/list-changed-files.ts
 function makeListChangedFilesTool(deps) {
+  const archSpec = deps.architecture?.enabled ? deps.architecture : null;
   return tool(
     "list_changed_files",
-    "Returns the authoritative list of files changed in this PR. For each file: path, status, additions/deletions, language, is_generated, is_binary, and reviewable_line_ranges (the ONLY lines you may post inline comments on). Call this BEFORE attempting any post_inline_comment.",
+    "Returns the authoritative list of files changed in this PR. For each file: path, status, additions/deletions, language, is_generated, is_binary, and reviewable_line_ranges (the ONLY lines you may post inline comments on). When repository architecture rules are active, includes `architecture_layer` and `architecture_context`. Call this BEFORE attempting any post_inline_comment.",
     {},
     async () => {
-      const out2 = deps.prContext.files.map((f2) => ({
-        path: f2.path,
-        ...f2.previous_path ? { previous_path: f2.previous_path } : {},
-        status: f2.status,
-        additions: f2.additions,
-        deletions: f2.deletions,
-        language: f2.language,
-        is_generated: f2.is_generated,
-        is_binary: f2.is_binary,
-        reviewable_line_ranges: f2.reviewable_lines,
-        reviewable_line_ranges_formatted: formatRanges(f2.reviewable_lines)
-      }));
+      const out2 = deps.prContext.files.map((f2) => {
+        const layer = archSpec ? classifyLayer(f2.path, archSpec) : null;
+        const ctx = archSpec && archSpec.contexts ? extractContext(f2.path, archSpec.contexts.pattern) : null;
+        return {
+          path: f2.path,
+          ...f2.previous_path ? { previous_path: f2.previous_path } : {},
+          status: f2.status,
+          additions: f2.additions,
+          deletions: f2.deletions,
+          language: f2.language,
+          is_generated: f2.is_generated,
+          is_binary: f2.is_binary,
+          ...layer ? { architecture_layer: layer.name } : {},
+          ...ctx ? { architecture_context: ctx.context } : {},
+          reviewable_line_ranges: f2.reviewable_lines,
+          reviewable_line_ranges_formatted: formatRanges(f2.reviewable_lines)
+        };
+      });
       return jsonResult(out2);
     }
   );
@@ -102034,7 +102044,7 @@ var categorySchema = external_exports.enum(CATEGORIES);
 function makePostInlineCommentTool(deps) {
   return tool(
     "post_inline_comment",
-    'Posts an inline review comment on a specific line. THE ONLY way to surface a finding to the PR author. Prose written to stdout is ignored.\n\nREQUIREMENTS:\n- line MUST be in reviewable_lines for the file (see list_changed_files)\n- For severity "critical" or "important", you MUST include a `suggestion` with the replacement code\n- Body length cap: title + why_it_matters <= 600 chars\n- One finding per call. Do not list multiple issues in why_it_matters.\n- Returns { accepted: true, comment_id } on success, or { accepted: false, reason, hint } so you can correct and retry.',
+    'Posts an inline review comment on a specific line. THE ONLY way to surface a finding to the PR author. Prose written to stdout is ignored.\n\nREQUIREMENTS:\n- line MUST be in reviewable_lines for the file (see list_changed_files)\n- For severity "critical" or "important", you MUST include a `suggestion` with single-file replacement code (or `remediation` with multi-file refactor steps when category is "architecture")\n- Body length cap: title + why_it_matters <= 600 chars\n- One finding per call. Do not list multiple issues in why_it_matters.\n- Returns { accepted: true, comment_id } on success, or { accepted: false, reason, hint } so you can correct and retry.',
     {
       severity: severitySchema2,
       file_path: external_exports.string().describe("Path of the file in the PR."),
@@ -102045,17 +102055,36 @@ function makePostInlineCommentTool(deps) {
       title: external_exports.string().min(8).max(120).describe("One-line headline of the issue."),
       why_it_matters: external_exports.string().min(20).max(500).describe("1-3 sentences on why this matters: user impact, maintainability cost."),
       suggestion: external_exports.string().optional().describe(
-        "Replacement code rendered as a ```suggestion block (one-click apply). REQUIRED for severity critical or important."
+        "Replacement code rendered as a ```suggestion block (one-click apply). REQUIRED for severity critical or important unless using `remediation` for multi-file `architecture` refactors."
+      ),
+      remediation: external_exports.string().min(20).max(300).optional().describe(
+        'Concrete multi-file refactor steps accepted in place of `suggestion` ONLY when `category` is "architecture" and the fix spans multiple files.'
       ),
       confidence: external_exports.enum(["high", "medium", "low"]).default("high").describe("Your confidence in the finding. Mark medium/low if you are unsure.")
     },
     async (args) => {
       const normalizedSuggestion = typeof args.suggestion === "string" ? normalizeSuggestion(args.suggestion) : void 0;
-      if ((args.severity === "critical" || args.severity === "important") && !normalizedSuggestion) {
+      const normalizedRemediation = typeof args.remediation === "string" ? args.remediation.trim() : void 0;
+      if (normalizedRemediation !== void 0 && args.category !== "architecture") {
         return jsonResult({
           accepted: false,
-          reason: `severity '${args.severity}' requires a suggestion`,
-          hint: "Either include `suggestion` with replacement code, or lower the severity."
+          reason: "remediation is only supported when category is 'architecture'",
+          hint: "Use `suggestion` with single-file replacement code for non-architecture findings."
+        });
+      }
+      if (normalizedRemediation !== void 0 && normalizedRemediation.length < 20) {
+        return jsonResult({
+          accepted: false,
+          reason: "remediation must be at least 20 non-whitespace characters",
+          hint: "Describe the concrete multi-file refactor steps (20-300 chars)."
+        });
+      }
+      const hasHighSeverityFix = Boolean(normalizedSuggestion) || args.category === "architecture" && Boolean(normalizedRemediation);
+      if ((args.severity === "critical" || args.severity === "important") && !hasHighSeverityFix) {
+        return jsonResult({
+          accepted: false,
+          reason: args.category === "architecture" ? `severity '${args.severity}' requires a suggestion or multi-file remediation` : `severity '${args.severity}' requires a suggestion`,
+          hint: args.category === "architecture" ? "Include replacement code in `suggestion`, multi-file refactor steps in `remediation`, or lower the severity." : "Either include `suggestion` with replacement code, or lower the severity."
         });
       }
       if (args.start_line !== void 0 && args.start_line >= args.line) {
@@ -102112,6 +102141,7 @@ function makePostInlineCommentTool(deps) {
         title: args.title,
         why_it_matters: args.why_it_matters,
         ...normalizedSuggestion !== void 0 ? { suggestion: normalizedSuggestion } : {},
+        ...normalizedRemediation !== void 0 ? { remediation: normalizedRemediation } : {},
         confidence
       });
       return jsonResult({
@@ -103443,6 +103473,113 @@ function parseGrepOutput2(out2) {
   return matches;
 }
 
+// src/architecture/prompt.ts
+function renderArchitecturePrompt(spec) {
+  if (!spec.enabled || !spec.llm_enforcement) return null;
+  const layerEntries = Object.entries(spec.layers);
+  const hasContent = layerEntries.length > 0 || spec.contexts !== void 0 || spec.rules.length > 0 || spec.principles.length > 0;
+  if (!hasContent) return null;
+  const lines = [
+    "### Software architecture standards",
+    "",
+    `This repository enforces **${spec.preset}** architecture standards` + (spec.root ? ` (scoped under \`${spec.root}\`)` : "") + `. Default violation severity: \`${spec.severity}\`.`
+  ];
+  if (spec.deterministic_enforcement) {
+    lines.push(
+      "",
+      "A deterministic architecture scanner runs in parallel for direct import, layer-dependency, bounded-context, and forbidden-package violations. Do NOT duplicate straightforward import-path violations; focus your judgment on **semantic** architecture concerns that static import rules cannot verify (e.g., business logic leaking into controllers/repositories, anemic domain models, domain types exposing persistence/HTTP concepts, boundary DTO leakage, or subtle coupling)."
+    );
+  }
+  if (layerEntries.length > 0) {
+    lines.push(
+      "",
+      "| Layer | Paths | Allowed layer imports | Forbidden imports / packages |",
+      "|---|---|---|---|"
+    );
+    for (const [name, def] of layerEntries) {
+      const pathsText = def.paths.slice(0, 8).map((p2) => `\`${p2}\``).join(", ") + (def.paths.length > 8 ? ` (+${def.paths.length - 8})` : "");
+      const allowed = def.can_import && def.can_import.length > 0 ? def.can_import.join(", ") : "\u2014";
+      const forbiddenParts = [];
+      if (def.cannot_import?.length) forbiddenParts.push(`layers: ${def.cannot_import.join(", ")}`);
+      if (def.forbid_packages?.length) {
+        forbiddenParts.push(
+          `packages: ${def.forbid_packages.slice(0, 12).join(", ")}` + (def.forbid_packages.length > 12 ? ` (+${def.forbid_packages.length - 12})` : "")
+        );
+      }
+      if (def.allow_packages !== void 0) {
+        forbiddenParts.push(
+          def.allow_packages.length === 0 ? "allow_packages: [] (none)" : `allow_packages: ${def.allow_packages.slice(0, 12).join(", ")}` + (def.allow_packages.length > 12 ? ` (+${def.allow_packages.length - 12})` : "")
+        );
+      }
+      const forbidden = forbiddenParts.length > 0 ? forbiddenParts.join("; ") : "\u2014";
+      lines.push(`| \`${name}\` | ${pathsText} | ${allowed} | ${forbidden} |`);
+    }
+  }
+  if (spec.contexts) {
+    lines.push("");
+    const pub = (spec.contexts.public_api ?? ["index.*", "public/**", "contracts/**", "api/**"]).map((p2) => `\`${p2}\``).join(", ");
+    lines.push(
+      `**Bounded contexts / modules (\`${spec.contexts.pattern}\`):** cross-context imports ` + (spec.contexts.allow_public_api_imports === false ? "are disabled (use shared kernel or events)." : `must target public API (${pub})${spec.contexts.shared?.length ? ` or shared paths (${spec.contexts.shared.map((s2) => `\`${s2}\``).join(", ")})` : ""}.`)
+    );
+    if (spec.contexts.allow_dependencies) {
+      const deps = Object.entries(spec.contexts.allow_dependencies).map(([ctx, targets]) => `\`${ctx}\` -> [${targets.join(", ")}]`).join("; ");
+      if (deps) lines.push(`Allowed context dependencies: ${deps}.`);
+    }
+  }
+  if (spec.rules.length > 0) {
+    lines.push("", "**Custom architecture rules:**");
+    for (const rule of spec.rules) {
+      const fromText = Array.isArray(rule.from) ? rule.from.join(", ") : rule.from;
+      const clauses = [`from: ${fromText}`];
+      if (rule.forbid_imports?.length) {
+        clauses.push(`forbid_imports: ${rule.forbid_imports.join(", ")}`);
+      }
+      if (rule.forbid_packages?.length) {
+        clauses.push(`forbid_packages: ${rule.forbid_packages.join(", ")}`);
+      }
+      lines.push(`- \`${rule.id}\` (${clauses.join("; ")}): ${rule.reason}`);
+    }
+  }
+  if (spec.principles.length > 0) {
+    lines.push("", "**Semantic architecture principles to enforce:**");
+    for (const principle of spec.principles) {
+      lines.push(`- ${principle}`);
+    }
+  }
+  lines.push(
+    "",
+    'When reporting an architecture violation via `post_inline_comment`, use `category: "architecture"`, verify the full file and related boundaries with `read_file_at_ref` first, explain the concrete decoupling impact in `why_it_matters`, and include a concrete `suggestion` (single-file replacement) or multi-file `remediation` (refactor steps) for Critical/Important findings.'
+  );
+  return lines.join("\n");
+}
+var PREFLIGHT_ARCH_SUMMARY_MAX_CHARS = 600;
+function renderArchitecturePreflightSummary(spec) {
+  if (!spec.enabled) return null;
+  const layerNames = Object.keys(spec.layers);
+  if (layerNames.length === 0 && !spec.contexts && spec.rules.length === 0 && spec.principles.length === 0) {
+    return null;
+  }
+  const parts = [
+    `Architecture (${spec.preset}${spec.root ? `, root=${spec.root}` : ""})`
+  ];
+  if (layerNames.length > 0) {
+    parts.push(`Layers: ${layerNames.slice(0, 8).join(", ")}`);
+  }
+  if (spec.contexts) {
+    parts.push(`Contexts: ${spec.contexts.pattern}`);
+  }
+  if (spec.rules.length > 0) {
+    parts.push(
+      `Rules: ${spec.rules.slice(0, 4).map((r2) => r2.id).join(", ")}`
+    );
+  }
+  if (spec.principles.length > 0) {
+    parts.push(`Principles: ${spec.principles.slice(0, 3).join("; ")}`);
+  }
+  const summary2 = parts.join(" | ");
+  return summary2.length > PREFLIGHT_ARCH_SUMMARY_MAX_CHARS ? `${summary2.slice(0, PREFLIGHT_ARCH_SUMMARY_MAX_CHARS - 3)}...` : summary2;
+}
+
 // src/agent/preflight.ts
 var candidateSchema = external_exports.object({
   file: external_exports.string(),
@@ -103493,15 +103630,44 @@ Constraints:
 - At most 20 candidates. If you'd flag more, return the top 20 by severity.
 - File paths must match exactly the paths in the diff.
 - Line ranges must fall within the changed hunks of that file.
+- When active architecture rules or reference standards are provided, do NOT place files touching those boundaries in \`low_risk_files\`; flag plausible layer/domain/standard violations as candidates.
 - If the diff is small and benign, returning {"candidates": [], ...} is correct.`;
+var MAX_STANDARDS_CONTEXT_BYTES = 1024;
+function buildPreflightStandardsBlock(architectureSummary, referenceTitles) {
+  const lines = [];
+  if (architectureSummary && architectureSummary.trim().length > 0) {
+    lines.push(architectureSummary.trim());
+  }
+  if (referenceTitles && referenceTitles.length > 0) {
+    lines.push(`Reference standards: ${referenceTitles.slice(0, 10).join(", ")}`);
+  }
+  if (lines.length === 0) return null;
+  let body = lines.join("\n");
+  const maxContentBytes = MAX_STANDARDS_CONTEXT_BYTES - 3;
+  const rawBuf = Buffer.from(body, "utf-8");
+  if (rawBuf.length > MAX_STANDARDS_CONTEXT_BYTES) {
+    let end = maxContentBytes;
+    while (end > 0 && (rawBuf[end] & 192) === 128) {
+      end -= 1;
+    }
+    body = `${rawBuf.subarray(0, end).toString("utf-8")}...`;
+  }
+  return `## Active standards & architecture
+${body}`;
+}
 async function runPreflight(input2) {
   const fileSummary = input2.prContext.files.map(
     (f2) => `- ${f2.path} (${f2.status}, +${f2.additions}/-${f2.deletions}${f2.is_generated ? ", generated" : ""}${f2.is_binary ? ", binary" : ""})`
   ).join("\n");
+  const standardsBlock = buildPreflightStandardsBlock(
+    input2.architectureSummary,
+    input2.referenceTitles
+  );
   const userPrompt = [
     `## PR metadata`,
     `Title: ${input2.prContext.metadata.title}`,
     input2.prContext.metadata.body.trim().length > 0 ? `Body: ${input2.prContext.metadata.body.slice(0, 1e3)}` : "Body: (empty)",
+    ...standardsBlock ? ["", standardsBlock] : [],
     "",
     `## Changed files (${input2.prContext.files.length})`,
     fileSummary,
@@ -103754,11 +103920,15 @@ async function runAgent(input2) {
   let wrapUpRequested = false;
   if (worker !== void 0 && anthropicClient !== void 0) {
     try {
+      const architectureSummary = input2.deps.architecture ? renderArchitecturePreflightSummary(input2.deps.architecture) : null;
+      const referenceTitles = input2.deps.references && input2.deps.references.docs.length > 0 ? input2.deps.references.docs.map((d2) => d2.title) : void 0;
       const analysis = await runPreflight({
         client: anthropicClient,
         budget,
         model: workerConfig.worker_model,
-        prContext: input2.deps.prContext
+        prContext: input2.deps.prContext,
+        ...architectureSummary ? { architectureSummary } : {},
+        ...referenceTitles ? { referenceTitles } : {}
       });
       if (analysis !== null) {
         userPrompt = renderPreflightSection(analysis, input2.deps.prContext.files) + "\n\n" + userPrompt;
@@ -104224,76 +104394,6 @@ function extractGoSymbols(line) {
   return [];
 }
 
-// src/architecture/prompt.ts
-function renderArchitecturePrompt(spec) {
-  if (!spec.enabled || !spec.llm_enforcement) return null;
-  const layerEntries = Object.entries(spec.layers);
-  const hasContent = layerEntries.length > 0 || spec.contexts !== void 0 || spec.rules.length > 0 || spec.principles.length > 0;
-  if (!hasContent) return null;
-  const lines = [
-    "### Software architecture standards",
-    "",
-    `This repository enforces **${spec.preset}** architecture standards` + (spec.root ? ` (scoped under \`${spec.root}\`)` : "") + `. Default violation severity: \`${spec.severity}\`.`
-  ];
-  if (spec.deterministic_enforcement) {
-    lines.push(
-      "",
-      "A deterministic architecture scanner runs in parallel for direct import, layer-dependency, bounded-context, and forbidden-package violations. Do NOT duplicate straightforward import-path violations; focus your judgment on **semantic** architecture concerns that static import rules cannot verify (e.g., business logic leaking into controllers/repositories, anemic domain models, domain types exposing persistence/HTTP concepts, boundary DTO leakage, or subtle coupling)."
-    );
-  }
-  if (layerEntries.length > 0) {
-    lines.push(
-      "",
-      "| Layer | Paths | Allowed layer imports | Forbidden imports / packages |",
-      "|---|---|---|---|"
-    );
-    for (const [name, def] of layerEntries) {
-      const pathsText = def.paths.slice(0, 3).map((p2) => `\`${p2}\``).join(", ") + (def.paths.length > 3 ? ` (+${def.paths.length - 3})` : "");
-      const allowed = def.can_import && def.can_import.length > 0 ? def.can_import.join(", ") : "\u2014";
-      const forbiddenParts = [];
-      if (def.cannot_import?.length) forbiddenParts.push(`layers: ${def.cannot_import.join(", ")}`);
-      if (def.forbid_packages?.length) {
-        forbiddenParts.push(
-          `packages: ${def.forbid_packages.slice(0, 5).join(", ")}` + (def.forbid_packages.length > 5 ? ` (+${def.forbid_packages.length - 5})` : "")
-        );
-      }
-      if (def.allow_packages !== void 0) {
-        forbiddenParts.push(`allow_packages only (${def.allow_packages.length})`);
-      }
-      const forbidden = forbiddenParts.length > 0 ? forbiddenParts.join("; ") : "\u2014";
-      lines.push(`| \`${name}\` | ${pathsText} | ${allowed} | ${forbidden} |`);
-    }
-  }
-  if (spec.contexts) {
-    lines.push("");
-    const pub = (spec.contexts.public_api ?? ["index.*", "public/**", "contracts/**", "api/**"]).map((p2) => `\`${p2}\``).join(", ");
-    lines.push(
-      `**Bounded contexts / modules (\`${spec.contexts.pattern}\`):** cross-context imports ` + (spec.contexts.allow_public_api_imports === false ? "are disabled (use shared kernel or events)." : `must target public API (${pub})${spec.contexts.shared?.length ? ` or shared paths (${spec.contexts.shared.map((s2) => `\`${s2}\``).join(", ")})` : ""}.`)
-    );
-    if (spec.contexts.allow_dependencies) {
-      const deps = Object.entries(spec.contexts.allow_dependencies).map(([ctx, targets]) => `\`${ctx}\` -> [${targets.join(", ")}]`).join("; ");
-      if (deps) lines.push(`Allowed context dependencies: ${deps}.`);
-    }
-  }
-  if (spec.rules.length > 0) {
-    lines.push("", "**Custom architecture rules:**");
-    for (const rule of spec.rules) {
-      lines.push(`- \`${rule.id}\`: ${rule.reason}`);
-    }
-  }
-  if (spec.principles.length > 0) {
-    lines.push("", "**Semantic architecture principles to enforce:**");
-    for (const principle of spec.principles) {
-      lines.push(`- ${principle}`);
-    }
-  }
-  lines.push(
-    "",
-    'When reporting an architecture violation via `post_inline_comment`, use `category: "architecture"`, verify the full file and related boundaries with `read_file_at_ref` first, explain the concrete decoupling impact in `why_it_matters`, and include a concrete `suggestion` for Critical/Important findings.'
-  );
-  return lines.join("\n");
-}
-
 // src/references/prompt.ts
 function escapeMarkdownTableCell(value) {
   return value.replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
@@ -104405,10 +104505,11 @@ function renderReferencesPrompt(corpus) {
 function buildSystemPromptBlocks(input2) {
   const hasOnDemandRefs = (input2.references?.on_demand_docs.length ?? 0) > 0;
   const stableSections = [renderBasePrompt(hasOnDemandRefs)];
-  const focus = buildFocusBlock(input2.config);
+  const focus = buildFocusBlock(input2.config, input2.architecture);
   if (focus) stableSections.push(focus);
-  if (input2.config.security.enabled && input2.config.security.scanners.sast.enabled) {
-    stableSections.push(STATIC_ANALYSIS_SECTION);
+  const staticSection = renderStaticAnalysisSection(input2.config, input2.architecture);
+  if (staticSection) {
+    stableSections.push(staticSection);
   }
   if (input2.references) {
     const refsSection = renderReferencesPrompt(input2.references);
@@ -104435,9 +104536,14 @@ function buildSystemPromptBlocks(input2) {
   }
   return blocks;
 }
-var STATIC_ANALYSIS_SECTION = `# Static analysis runs in parallel
+function renderStaticAnalysisSection(config2, architecture) {
+  const sastOn = config2.security.enabled && config2.security.scanners.sast.enabled;
+  const archOn = Boolean(architecture?.enabled && architecture.deterministic_enforcement);
+  if (!sastOn && !archOn) return null;
+  const toolLead = sastOn ? "This repo runs language-appropriate static tools alongside your review (you don't see their output, but they post findings independently): ESLint and knip for TS/JS, ruff for Python, dart analyze for Dart/Flutter, actionlint for GitHub Actions workflows, and Semgrep with the auto-detected ruleset for cross-language security and bug patterns" + (archOn ? ", plus the deterministic `architecture` scanner for layer dependencies, forbidden/allowed packages, bounded contexts, and custom import rules." : ".") + " They handle the deterministic stuff well \u2014 type errors, unused exports, common security anti-patterns, lint violations" + (archOn ? ", and direct import-rule violations." : ".") : "This repo runs the deterministic `architecture` scanner automatically (direct layer-dependency imports, forbidden/allowed packages, bounded-context boundaries, and custom import rules). You do NOT need to re-flag straightforward static import violations; focus on semantic and design issues that import graphs cannot verify.";
+  return `# Static analysis runs in parallel
 
-This repo runs language-appropriate static tools alongside your review (you don't see their output, but they post findings independently): ESLint and knip for TS/JS, ruff for Python, dart analyze for Dart/Flutter, actionlint for GitHub Actions workflows, and Semgrep with the auto-detected ruleset for cross-language security and bug patterns. They handle the deterministic stuff well \u2014 type errors, unused exports, common security anti-patterns, lint violations.
+${toolLead}
 
 **Where your judgment adds the most value** (these are things linters can't express):
 
@@ -104452,6 +104558,7 @@ This repo runs language-appropriate static tools alongside your review (you don'
 Investigate freely, including in areas the static tools cover. If you spot an obvious lint-style issue (a clearly unused export, a hardcoded API key, a shell-injection vector) \u2014 flag it as a safety net, because the relevant linter may not be installed in this workspace. Static tools complement your review, they don't replace your judgment.
 
 **Verification discipline is unchanged.** Before posting any critical or important finding, you still read the bytes via \`read_file_at_ref\` to verify. Static analysis doesn't bypass that.`;
+}
 var ON_DEMAND_REFS_PROCESS_BULLET = "   - On-demand reference doc applies \u2192 `read_reference_doc({ query })`, then read narrow line ranges";
 function renderBasePrompt(hasOnDemandRefs) {
   if (!hasOnDemandRefs) return BASE_PROMPT;
@@ -104532,7 +104639,7 @@ Exceptions: when the diff itself contains evidence (a comment, an existing patte
 # Required discipline
 
 - **One issue per comment.** If the same pattern repeats 10 times, comment ONCE on the clearest instance and write "This pattern repeats at lines X, Y, Z \u2014 same fix applies." Do not spam.
-- **Critical and Important findings MUST include a \`suggestion\` field** with actual replacement code. If you cannot propose a concrete fix, your finding is not actionable enough \u2014 downgrade to Minor or drop it.
+- **Critical and Important findings MUST include a \`suggestion\` field** with actual replacement code (for multi-file \`category: "architecture"\` refactors, supply concise multi-file steps in \`remediation\` instead). If you cannot propose a concrete fix, your finding is not actionable enough \u2014 downgrade to Minor or drop it.
 - **Every comment must answer WHY** in \`why_it_matters\`. "This is wrong" is not a review. "If \`user\` is null this throws and the request 500s for any unauthenticated visitor on the homepage" is a review.
 - **If your confidence is low, set \`confidence: "low"\` and severity to "nit", or drop the comment.** A wrong critical finding destroys author trust.
 - **You can only comment on lines listed in \`reviewable_line_ranges\` for each file.** Anything outside the diff will be rejected by the validator \u2014 read its error and fix or drop.
@@ -104557,7 +104664,7 @@ When prior threads exist, they are provided in your user prompt under "Your prio
 - \`post_summary\`: exactly once, last. Must include 1-5 specific strengths (something concrete the author did well \u2014 not "thanks for the PR")
 
 If you have no findings, that's a valid outcome. Post a summary with \`assessment: "approve"\` and explain what you verified.`;
-function buildFocusBlock(config2) {
+function buildFocusBlock(config2, architecture) {
   const focused = [];
   const f2 = config2.focus;
   if (f2.security) focused.push("security");
@@ -104566,6 +104673,7 @@ function buildFocusBlock(config2) {
   if (f2.style) focused.push("style");
   if (f2.tests) focused.push("tests");
   if (f2.docs) focused.push("docs");
+  if (architecture?.enabled && architecture.llm_enforcement) focused.push("architecture");
   if (focused.length === 0) return null;
   return `### Areas of focus for THIS repo
 
@@ -104651,13 +104759,24 @@ function renderScannerFindings(findings, maxFindings = MAX_INJECTED_FINDINGS_DEF
     minor: 2,
     nit: 3
   };
-  const sorted = [...findings].sort((a2, b2) => {
+  const compareFindings = (a2, b2) => {
     const r2 = (severityRank[a2.severity] ?? 99) - (severityRank[b2.severity] ?? 99);
     if (r2 !== 0) return r2;
     if (a2.file_path !== b2.file_path) return a2.file_path.localeCompare(b2.file_path);
     return a2.line - b2.line;
-  });
-  const capped = sorted.slice(0, Math.max(0, maxFindings));
+  };
+  const sorted = [...findings].sort(compareFindings);
+  const capLimit = Math.max(0, maxFindings);
+  let capped;
+  if (sorted.length <= capLimit) {
+    capped = sorted;
+  } else {
+    const archFindings = sorted.filter((f2) => f2.scanner === "architecture");
+    const otherFindings = sorted.filter((f2) => f2.scanner !== "architecture");
+    const keptArch = archFindings.slice(0, capLimit);
+    const keptOther = otherFindings.slice(0, Math.max(0, capLimit - keptArch.length));
+    capped = [...keptArch, ...keptOther].sort(compareFindings);
+  }
   const truncated = sorted.length - capped.length;
   const lines = [];
   const header = truncated > 0 ? `## Deterministic scanner findings (${capped.length} shown / ${findings.length} total) \u2014 already detected, scanner pipeline handles these` : `## Deterministic scanner findings (${findings.length}) \u2014 already detected, scanner pipeline handles these`;
@@ -104671,8 +104790,9 @@ function renderScannerFindings(findings, maxFindings = MAX_INJECTED_FINDINGS_DEF
   );
   for (const f2 of capped) {
     const title = f2.title.length > 120 ? `${f2.title.slice(0, 117)}...` : f2.title;
+    const specifierNote = f2.evidence?.kind === "architecture" && f2.evidence.specifier ? ` (import \`${f2.evidence.specifier}\`)` : "";
     lines.push(
-      `- [${f2.severity}] \`${f2.file_path}:${f2.line}\` \u2014 ${f2.scanner}/${f2.rule_id}: ${title}`
+      `- [${f2.severity}] \`${f2.file_path}:${f2.line}\` \u2014 ${f2.scanner}/${f2.rule_id}: ${title}${specifierNote}`
     );
   }
   if (truncated > 0) {
@@ -105256,6 +105376,9 @@ function renderCommentBody(c2) {
   const confTag = c2.confidence === "low" ? " \xB7 low confidence" : c2.confidence === "medium" ? " \xB7 medium confidence" : "";
   const heading = `**[${severityTag} \xB7 ${c2.category}${confTag}]** ${c2.title}`;
   const why = c2.why_it_matters;
+  const remediation = c2.remediation ? `
+
+**Suggested refactor:** ${c2.remediation}` : "";
   const suggestion = c2.suggestion ? `
 
 \`\`\`suggestion
@@ -105264,7 +105387,7 @@ ${c2.suggestion.replace(/\n$/, "")}
   const provenance = renderProvenanceTag(c2);
   return `${heading}
 
-${why}${suggestion}${provenance}`;
+${why}${remediation}${suggestion}${provenance}`;
 }
 function renderProvenanceTag(c2) {
   if (!c2.source || c2.source.kind !== "scanner") return "";
@@ -105775,7 +105898,7 @@ function dedupKeptScannerCommentsDetailed(kept) {
       return sc.file_path === ai.file_path && sc.side === ai.side && Math.abs(ai.line - sc.line) <= ARCHITECTURE_DEDUP_LINE_WINDOW;
     });
     if (overlapping.length === 0) continue;
-    if (ai.suggestion && ai.suggestion.trim().length > 0) {
+    if (ai.suggestion && ai.suggestion.trim().length > 0 || ai.remediation && ai.remediation.trim().length > 0) {
       const ruleIds = matchedRuleIdsByAiIndex.get(aiIdx) ?? [];
       for (const scIdx of overlapping) {
         droppedIndices.add(scIdx);
@@ -110995,7 +111118,7 @@ async function hydrateResolveContext(deps, applicable, counters) {
       }
     }
   }
-  return { ctx, removedFiles };
+  return { ctx, removedFiles, headTree };
 }
 var MAX_CSHARP_DISK_INDEX_FILES = 2e3;
 var MAX_CSHARP_INDEX_FILE_BYTES = 512 * 1024;
@@ -111173,6 +111296,22 @@ function isFileApplicable(file2, spec) {
   if (matchesAnyGlob(file2.path, spec.exclude)) return false;
   return true;
 }
+async function loadBaselineForPR(deps, baselineFile, counters, headTree, removedFiles, log2) {
+  if (!baselineFile) return /* @__PURE__ */ new Set();
+  const safeBase = deps.workspaceDir || process.cwd();
+  if (!isSafeRelativePath(safeBase, baselineFile)) {
+    void log2.warn(`Baseline file '${baselineFile}' escapes workspace root. Ignoring baseline.`);
+    return /* @__PURE__ */ new Set();
+  }
+  const headRes = await readMetadataFile(deps, baselineFile, counters, headTree, removedFiles);
+  if (headRes.status === "found") {
+    return parseArchBaselineContent(headRes.content, baselineFile);
+  }
+  if (headRes.status === "absent") {
+    return /* @__PURE__ */ new Set();
+  }
+  return deps.workspaceDir ? loadArchBaseline(deps.workspaceDir, baselineFile) : /* @__PURE__ */ new Set();
+}
 function createArchitectureScanner(spec, options = {}) {
   const log2 = options.logger ?? logger;
   const hasDeterministicRules = spec.enabled && spec.deterministic_enforcement && (Object.keys(spec.layers).length > 0 || spec.contexts !== void 0 || spec.rules.length > 0);
@@ -111199,10 +111338,18 @@ function createArchitectureScanner(spec, options = {}) {
         if (lang) languagesPresent.add(lang);
       }
       const counters = { networkCalls: 0, cacheHits: 0 };
-      const { ctx: resolveCtx, removedFiles } = await hydrateResolveContext(
+      const {
+        ctx: resolveCtx,
+        removedFiles,
+        headTree
+      } = await hydrateResolveContext(deps, applicable, counters);
+      const baselineFingerprints = await loadBaselineForPR(
         deps,
-        applicable,
-        counters
+        spec.baseline_file,
+        counters,
+        headTree,
+        removedFiles,
+        log2
       );
       const probeCache = /* @__PURE__ */ new Map();
       const indexedKotlinFiles = /* @__PURE__ */ new Set();
@@ -111257,6 +111404,9 @@ function createArchitectureScanner(spec, options = {}) {
             onlyLines: file2.added_lines
           });
           for (const v2 of violations) {
+            if (baselineFingerprints.has(v2.fingerprint)) {
+              continue;
+            }
             const finding = {
               scanner: SCANNER_ID9,
               rule_id: v2.rule_id,
@@ -114184,9 +114334,7 @@ ${base}` : base;
   });
   const aggregator = new ReviewAggregator();
   const scanners = buildEnabledScanners(config2.security);
-  if (archSpec && archSpec.deterministic_enforcement) {
-    scanners.push(createArchitectureScanner(archSpec));
-  }
+  const archScanner = archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   const orchestratorAbort = new AbortController();
   const scannerDeps = {
     octokit,
@@ -114238,7 +114386,8 @@ ${base}` : base;
       workspaceDir: input2.workspace_dir,
       runContext: createRunContext(),
       embeddedContextFiles,
-      ...referenceCorpus ? { references: referenceCorpus } : {}
+      ...referenceCorpus ? { references: referenceCorpus } : {},
+      ...archSpec ? { architecture: archSpec } : {}
     },
     systemPrompt,
     userPrompt: finalUserPrompt,
@@ -114259,6 +114408,16 @@ ${base}` : base;
     ...input2.providerFactory !== void 0 ? { providerFactory: input2.providerFactory } : {}
   });
   const injectFindings = config2.experimental.scanner_findings_in_user_prompt;
+  let archPrepassResult = null;
+  if (archScanner) {
+    try {
+      archPrepassResult = await runScanners([archScanner], scannerDeps);
+    } catch (err) {
+      await logger.warn(
+        `Architecture pre-pass failed: ${err.message}. Continuing without pre-pass findings.`
+      );
+    }
+  }
   let agentOutcome;
   let scanOutcome;
   if (injectFindings) {
@@ -114266,7 +114425,10 @@ ${base}` : base;
       "Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent."
     );
     scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then((r2) => r2[0]);
-    const rawFindings = scanOutcome.status === "fulfilled" ? scanOutcome.value.findings : [];
+    const rawFindings = [
+      ...archPrepassResult?.findings ?? [],
+      ...scanOutcome.status === "fulfilled" ? scanOutcome.value.findings : []
+    ];
     const findings = filterScannerFindingsForPrompt(rawFindings, config2, prContext.files);
     await logger.info(
       `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`
@@ -114274,6 +114436,16 @@ ${base}` : base;
     userPrompt = buildPrompt(findings);
     agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r2) => r2[0]);
   } else {
+    if (archPrepassResult && archPrepassResult.findings.length > 0) {
+      const archFindings = filterScannerFindingsForPrompt(
+        archPrepassResult.findings,
+        config2,
+        prContext.files
+      );
+      if (archFindings.length > 0) {
+        userPrompt = buildPrompt(archFindings);
+      }
+    }
     const agentPromise = makeAgentPromise(userPrompt);
     const scannerPromise = runScanners(scanners, scannerDeps);
     agentPromise.catch(() => {
@@ -114299,7 +114471,11 @@ ${base}` : base;
       unreviewed_paths: agentScope.unreviewedPaths
     });
   }
-  const scanRunResult = scanOutcome.status === "fulfilled" ? scanOutcome.value : { findings: [], perScanner: [] };
+  const parallelScanResult = scanOutcome.status === "fulfilled" ? scanOutcome.value : { findings: [], perScanner: [] };
+  const scanRunResult = archPrepassResult ? {
+    findings: [...archPrepassResult.findings, ...parallelScanResult.findings],
+    perScanner: [...archPrepassResult.perScanner, ...parallelScanResult.perScanner]
+  } : parallelScanResult;
   if (scanOutcome.status === "rejected") {
     await logger.warn(
       `runScanners rejected unexpectedly: ${scanOutcome.reason.message}. Continuing with no scanner findings.`
@@ -114343,10 +114519,11 @@ ${base}` : base;
     aggregator.addComment(scanFindingToPostedComment(finding));
     addedScannerComments += 1;
   }
-  if (scanners.length > 0) {
+  const totalScannersRun = scanners.length + (archPrepassResult?.perScanner.length ?? 0);
+  if (totalScannersRun > 0) {
     const scannerErrors = scanRunResult.perScanner.flatMap((r2) => r2.errors);
     await logger.info(
-      `Scanners finished: ${scanners.length} run, ${scanRunResult.findings.length} unique finding(s), ${addedScannerComments} added to review` + (binaryFindings.length > 0 ? `, ${binaryFindings.length} binary-file finding(s) in summary` : "") + (scannerErrors.length > 0 ? `, ${scannerErrors.length} non-fatal error(s)` : "")
+      `Scanners finished: ${totalScannersRun} run, ${scanRunResult.findings.length} unique finding(s), ${addedScannerComments} added to review` + (binaryFindings.length > 0 ? `, ${binaryFindings.length} binary-file finding(s) in summary` : "") + (scannerErrors.length > 0 ? `, ${scannerErrors.length} non-fatal error(s)` : "")
     );
   }
   const caps = {
@@ -114365,10 +114542,18 @@ ${base}` : base;
   }
   filtered.dropped = aggregator.acceptedComments.length - filtered.kept.length;
   const scannerStatus = {
-    failures: scanOutcome.status === "rejected" ? scanners.map((s2) => ({
-      scanner: s2.id,
-      message: `scanner pipeline failed: ${scanOutcome.reason.message}`
-    })) : scanRunResult.perScanner.flatMap(
+    failures: scanOutcome.status === "rejected" ? [
+      ...scanners.map((s2) => ({
+        scanner: s2.id,
+        message: `scanner pipeline failed: ${scanOutcome.reason.message}`
+      })),
+      ...parallelScanResult.perScanner.flatMap(
+        (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
+      ),
+      ...archPrepassResult?.perScanner.flatMap(
+        (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
+      ) ?? []
+    ] : scanRunResult.perScanner.flatMap(
       (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
     ),
     skipped: scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])

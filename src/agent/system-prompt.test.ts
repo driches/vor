@@ -350,4 +350,30 @@ describe('buildSystemPrompt', () => {
     expect(stableOnly[0]!.cache).toBe(true);
     expect(stableOnly[0]!.text).not.toContain('read_reference_doc({ query })');
   });
+
+  it('includes architecture in focus and static-analysis guidance even when security is disabled', () => {
+    const archCfg = {
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal' as const,
+      llm_enforcement: true,
+      deterministic_enforcement: true,
+    };
+    const prompt = buildSystemPrompt({
+      config: {
+        ...DEFAULT_CONFIG,
+        security: { ...DEFAULT_CONFIG.security, enabled: false },
+        architecture: archCfg,
+      },
+      repoName: 'driches/vor',
+      contextFiles: [],
+      architecture: resolveArchitectureSpec(archCfg),
+    });
+
+    expect(prompt).toContain(
+      'Prioritize: security, performance, correctness, tests, architecture.',
+    );
+    expect(prompt).toContain('runs the deterministic `architecture` scanner automatically');
+    expect(prompt).toContain('remediation');
+  });
 });

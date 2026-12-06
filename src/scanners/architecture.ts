@@ -42,6 +42,11 @@ import {
   type WorkspaceResolveContext,
 } from '../architecture/imports.js';
 import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
+import {
+  isSafeRelativePath,
+  loadArchBaseline,
+  parseArchBaselineContent,
+} from '../architecture/loader.js';
 import type { ChangedFile, ScannerId } from '../types.js';
 import { logger as defaultLogger } from '../util/logger.js';
 import { expiredIgnoreNotice } from './ignore-list.js';
@@ -503,7 +508,11 @@ async function hydrateResolveContext(
   deps: ScannerDeps,
   applicable: readonly ChangedFile[],
   counters: ScanCounters,
-): Promise<{ ctx: WorkspaceResolveContext; removedFiles: Set<string> }> {
+): Promise<{
+  ctx: WorkspaceResolveContext;
+  removedFiles: Set<string>;
+  headTree: ReadonlySet<string> | null;
+}> {
   const ctx = loadWorkspaceResolveContext(deps.workspaceDir);
   const headTree = await fetchHeadTreeFiles(deps, counters);
   if (headTree) {
@@ -743,7 +752,7 @@ async function hydrateResolveContext(
     }
   }
 
-  return { ctx, removedFiles };
+  return { ctx, removedFiles, headTree };
 }
 
 const MAX_CSHARP_DISK_INDEX_FILES = 2000;
@@ -954,6 +963,31 @@ function isFileApplicable(file: ChangedFile, spec: ResolvedArchitectureSpec): bo
   return true;
 }
 
+async function loadBaselineForPR(
+  deps: ScannerDeps,
+  baselineFile: string | undefined,
+  counters: ScanCounters,
+  headTree: ReadonlySet<string> | null,
+  removedFiles: ReadonlySet<string>,
+  log: Logger,
+): Promise<Set<string>> {
+  if (!baselineFile) return new Set();
+  const safeBase = deps.workspaceDir || process.cwd();
+  if (!isSafeRelativePath(safeBase, baselineFile)) {
+    void log.warn(`Baseline file '${baselineFile}' escapes workspace root. Ignoring baseline.`);
+    return new Set();
+  }
+  const headRes = await readMetadataFile(deps, baselineFile, counters, headTree, removedFiles);
+  if (headRes.status === 'found') {
+    return parseArchBaselineContent(headRes.content, baselineFile);
+  }
+  if (headRes.status === 'absent') {
+    // Do not fall back to workspace disk when PR HEAD confirms the baseline was absent or removed.
+    return new Set();
+  }
+  return deps.workspaceDir ? loadArchBaseline(deps.workspaceDir, baselineFile) : new Set();
+}
+
 export function createArchitectureScanner(
   spec: ResolvedArchitectureSpec,
   options: ArchitectureScannerOptions = {},
@@ -993,10 +1027,18 @@ export function createArchitectureScanner(
       }
 
       const counters: ScanCounters = { networkCalls: 0, cacheHits: 0 };
-      const { ctx: resolveCtx, removedFiles } = await hydrateResolveContext(
+      const {
+        ctx: resolveCtx,
+        removedFiles,
+        headTree,
+      } = await hydrateResolveContext(deps, applicable, counters);
+      const baselineFingerprints = await loadBaselineForPR(
         deps,
-        applicable,
+        spec.baseline_file,
         counters,
+        headTree,
+        removedFiles,
+        log,
       );
       const probeCache = new Map<string, boolean>();
       const indexedKotlinFiles = new Set<string>();
@@ -1057,6 +1099,9 @@ export function createArchitectureScanner(
           });
 
           for (const v of violations) {
+            if (baselineFingerprints.has(v.fingerprint)) {
+              continue;
+            }
             const finding: ScanFinding = {
               scanner: SCANNER_ID,
               rule_id: v.rule_id,

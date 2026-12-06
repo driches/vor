@@ -865,4 +865,52 @@ entries:
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('suppresses PR violations matching baseline_file loaded from PR HEAD and ignores stale workspace copy when absent at HEAD', async () => {
+    const filePath = 'src/domain/order.ts';
+    const content = "import { pgRepo } from '../adapters/out/pg_repo';\n";
+    const changed = makeChangedFile(filePath, {
+      1: "import { pgRepo } from '../adapters/out/pg_repo';",
+    });
+
+    // Compute exact fingerprint emitted without baseline.
+    const specNoBaseline = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+    });
+    const baselineProbe = await createArchitectureScanner(specNoBaseline).scan(
+      makeDeps([changed], { [filePath]: content }),
+    );
+    expect(baselineProbe.findings).toHaveLength(1);
+    const fp = baselineProbe.findings[0]!.fingerprint;
+
+    const specWithBaseline = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'hexagonal',
+      baseline_file: '.vor/arch-baseline.json',
+    });
+    const baselineJson = JSON.stringify({ version: 1, fingerprints: [fp] });
+    const withHeadBaseline = await createArchitectureScanner(specWithBaseline).scan(
+      makeDeps([changed], {
+        [filePath]: content,
+        '.vor/arch-baseline.json': baselineJson,
+      }),
+    );
+    expect(withHeadBaseline.findings).toEqual([]);
+
+    // When PR HEAD confirms baseline_file is absent (null), stale disk baseline must not suppress.
+    const ws = mkdtempSync(join(tmpdir(), 'vor-arch-head-baseline-'));
+    try {
+      mkdirSync(join(ws, '.vor'), { recursive: true });
+      writeFileSync(join(ws, '.vor/arch-baseline.json'), baselineJson);
+      const absentAtHeadDeps = makeDeps([changed], { [filePath]: content });
+      absentAtHeadDeps.workspaceDir = ws;
+      const absentRes = await createArchitectureScanner(specWithBaseline).scan(absentAtHeadDeps);
+      expect(absentRes.findings).toHaveLength(1);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });

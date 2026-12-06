@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG } from '../config/defaults.js';
+import { resolveArchitectureSpec } from '../architecture/presets.js';
 import { makeListChangedFilesTool } from './list-changed-files.js';
 import { buildFakeDeps, callTool, getResultJson, makeFile } from './test-helpers.js';
 
@@ -34,5 +36,35 @@ describe('list_changed_files tool', () => {
     const tool = makeListChangedFilesTool(deps);
     const json = getResultJson(await callTool(tool, {})) as unknown[];
     expect(json).toEqual([]);
+  });
+
+  it('annotates architecture_layer and architecture_context when architecture spec is enabled', async () => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: 'ddd',
+    });
+    const deps = {
+      ...buildFakeDeps({
+        files: [
+          makeFile({ path: 'src/contexts/billing/domain/invoice.ts', reviewable_lines: [[1, 5]] }),
+          makeFile({ path: 'README.md', reviewable_lines: [[1, 2]] }),
+        ],
+      }),
+      architecture: spec,
+    };
+    const tool = makeListChangedFilesTool(deps);
+    const json = getResultJson(await callTool(tool, {})) as Array<{
+      path: string;
+      architecture_layer?: string;
+      architecture_context?: string;
+    }>;
+    expect(json[0]).toMatchObject({
+      path: 'src/contexts/billing/domain/invoice.ts',
+      architecture_layer: 'domain',
+      architecture_context: 'billing',
+    });
+    expect(json[1]!.architecture_layer).toBeUndefined();
+    expect(json[1]!.architecture_context).toBeUndefined();
   });
 });

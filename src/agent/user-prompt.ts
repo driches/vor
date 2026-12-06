@@ -124,19 +124,28 @@ export function renderScannerFindings(
     minor: 2,
     nit: 3,
   };
-  const sorted = [...findings].sort((a, b) => {
+  const compareFindings = (a: ScanFinding, b: ScanFinding): number => {
     const r = (severityRank[a.severity] ?? 99) - (severityRank[b.severity] ?? 99);
     if (r !== 0) return r;
     if (a.file_path !== b.file_path) return a.file_path.localeCompare(b.file_path);
     return a.line - b.line;
-  });
+  };
+  const sorted = [...findings].sort(compareFindings);
 
   // Cap before rendering so the prompt stays bounded regardless of scanner
-  // output size. coverage-delta in particular can emit one finding per
-  // uncovered added line — a 2000-line PR with low coverage could produce
-  // thousands of entries. Severity-sorted, so the cap keeps the most
-  // important ones. Codex P2 #3311267539 on PR #36.
-  const capped = sorted.slice(0, Math.max(0, maxFindings));
+  // output size. Keep deterministic architecture findings from being evicted
+  // behind noisy coverage-delta or SAST bursts.
+  const capLimit = Math.max(0, maxFindings);
+  let capped: ScanFinding[];
+  if (sorted.length <= capLimit) {
+    capped = sorted;
+  } else {
+    const archFindings = sorted.filter((f) => f.scanner === 'architecture');
+    const otherFindings = sorted.filter((f) => f.scanner !== 'architecture');
+    const keptArch = archFindings.slice(0, capLimit);
+    const keptOther = otherFindings.slice(0, Math.max(0, capLimit - keptArch.length));
+    capped = [...keptArch, ...keptOther].sort(compareFindings);
+  }
   const truncated = sorted.length - capped.length;
 
   const lines: string[] = [];
@@ -154,8 +163,12 @@ export function renderScannerFindings(
   );
   for (const f of capped) {
     const title = f.title.length > 120 ? `${f.title.slice(0, 117)}...` : f.title;
+    const specifierNote =
+      f.evidence?.kind === 'architecture' && f.evidence.specifier
+        ? ` (import \`${f.evidence.specifier}\`)`
+        : '';
     lines.push(
-      `- [${f.severity}] \`${f.file_path}:${f.line}\` — ${f.scanner}/${f.rule_id}: ${title}`,
+      `- [${f.severity}] \`${f.file_path}:${f.line}\` — ${f.scanner}/${f.rule_id}: ${title}${specifierNote}`,
     );
   }
   if (truncated > 0) {
