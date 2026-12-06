@@ -82298,7 +82298,9 @@ function makeReadReferenceDocTool(deps) {
           );
         }
         const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
-        recordReferenceRead(deps.runContext, 0, args.id);
+        if (doc.placement !== "inline") {
+          recordReferenceRead(deps.runContext, 0, args.id);
+        }
         return jsonResult({
           query: args.query,
           id: args.id,
@@ -82353,6 +82355,11 @@ function makeReadReferenceDocTool(deps) {
       }
       if (args.query) {
         const matches = searchReferenceCorpus(corpus, args.query);
+        for (const hit of matches) {
+          if (hit.placement !== "inline") {
+            recordReferenceRead(deps.runContext, 0, hit.id);
+          }
+        }
         return jsonResult({
           query: args.query,
           match_count: matches.length,

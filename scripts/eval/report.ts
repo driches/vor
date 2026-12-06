@@ -111,8 +111,6 @@ export function renderSummaryReport(input: RenderSummaryInput): string {
   return lines.join('\n');
 }
 
-export { renderSummaryReport as formatReport };
-
 function hasBreakdownMetrics(s: ScoreResult): boolean {
   const m = s.metrics;
   if (!m) return false;

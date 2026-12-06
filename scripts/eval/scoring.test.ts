@@ -555,5 +555,24 @@ describe('architecture and reference breakdown metrics', () => {
     expect(result.metrics?.citation_accuracy).toBe(0.5);
     expect(result.metrics?.reference_read_recall).toBe(0.5);
     expect(result.metrics?.reference_read_precision).toBe(0.5);
+
+    const missedCitation = scoreRun({
+      case_id: 'refs-missed',
+      config_name: 'cfg',
+      truths: [citedTruth, uncitedTruth],
+      findings: [
+        finding({
+          file_path: 'src/api/payments.ts',
+          line: 12,
+          category: 'api-design',
+          title: 'Non-compliant error envelope (ADR-001)',
+          why_it_matters: 'Violates ADR-001 canonical shape.',
+        }),
+      ],
+      cost,
+    });
+    expect(missedCitation.tp).toBe(1);
+    expect(missedCitation.fn).toBe(1);
+    expect(missedCitation.metrics?.citation_accuracy).toBe(0.5);
   });
 });

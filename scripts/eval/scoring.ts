@@ -227,18 +227,17 @@ function computeBreakdownMetrics(
     const matchedWithCitation = citationOutcomes.filter(
       (o): o is Extract<TruthOutcome, { status: 'matched' }> => o.status === 'matched',
     );
-    if (matchedWithCitation.length === 0) {
-      metrics.citation_accuracy = 0;
-    } else {
-      const cited = matchedWithCitation.filter((o) => {
-        const needle = o.truth.required_citation!.toLowerCase();
-        const haystack = [o.finding.title, o.finding.why_it_matters, o.finding.remediation ?? '']
-          .join('\n')
-          .toLowerCase();
-        return haystack.includes(needle);
-      }).length;
-      metrics.citation_accuracy = cited / matchedWithCitation.length;
-    }
+    // Denominator is ALL citation truths rather than only matched ones so missed
+    // citation truths (FN) reduce citation_accuracy alongside uncited matches.
+    // addressing #4819371782 (review).
+    const cited = matchedWithCitation.filter((o) => {
+      const needle = o.truth.required_citation!.toLowerCase();
+      const haystack = [o.finding.title, o.finding.why_it_matters, o.finding.remediation ?? '']
+        .join('\n')
+        .toLowerCase();
+      return haystack.includes(needle);
+    }).length;
+    metrics.citation_accuracy = cited / citationOutcomes.length;
   }
 
   const expectedDocs = new Set(input.truths.flatMap((t) => t.expected_doc_reads ?? []));

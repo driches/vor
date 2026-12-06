@@ -175,4 +175,15 @@ describe('read_reference_doc tool', () => {
     expect((sectionNoId as { isError?: boolean }).isError).toBe(true);
     expect(getResultText(sectionNoId)).toContain("'section' requires 'id'");
   });
+
+  it('tracks on-demand doc IDs returned by global query searches without recording inline docs', async () => {
+    const deps = { ...buildFakeDeps(), references: makeCorpus() };
+    const tool = makeReadReferenceDocTool(deps);
+
+    await callTool(tool, { query: 'value objects' });
+    expect([...deps.runContext.referenceDocIdsRead]).toEqual(['ddd']);
+
+    await callTool(tool, { query: 'RFC 7807' });
+    expect([...deps.runContext.referenceDocIdsRead]).toEqual(['ddd']);
+  });
 });
