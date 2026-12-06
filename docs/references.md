@@ -58,6 +58,20 @@ references:
       title: Production Incident Runbook
       path: docs/runbook.md
       mode: on_demand
+    - id: payments-adr
+      path: docs/adr/payments-idempotency.md
+      applies_to:
+        - "src/payments/**"
+        - "src/billing/**"
+```
+
+You can also scope a Markdown document directly in its YAML frontmatter when `applies_to` is omitted in `.vor.yml`:
+
+```markdown
+---
+title: Payments Idempotency ADR
+applies_to: ["src/payments/**"]
+---
 ```
 
 ## Supported sources
@@ -71,14 +85,16 @@ Each entry in `references.sources` can be a shorthand string or an object:
 | Remote URL (`url`) | `https://example.com/guide.html` | Fetches HTTP/HTTPS text or markdown; strips HTML chrome (`script`/`style`/`nav`/`footer`) into clean markdown text. Cloud metadata hosts are blocked. |
 | Cross-repo GitHub (`github`) | `github:org/repo/docs/std.md@main` | Reads files or globs from another GitHub repo (including private org repos using `github_token` / `GITHUB_TOKEN`). |
 
-Object fields: `id`, `title`, `path`, `glob`, `url`, `github`, `mode` (`auto` | `inline` | `on_demand`), and `ttl_seconds` (per-source TTL override).
+Object fields: `id`, `title`, `path`, `glob`, `url`, `github`, `mode` (`auto` | `inline` | `on_demand`), `ttl_seconds` (per-source TTL override), and `applies_to` (glob string or list of globs scoping when the doc is promoted inline on a PR).
 
-## Hybrid inline + on-demand delivery
+## Hybrid inline + on-demand delivery & path scoping
 
 Large reference libraries do not need to flood every turn's prompt:
 
-- `inline` / `auto` documents are packed into the stable system-prompt prefix up to `max_inline_bytes` (default `80000` bytes), ordered from most stable org sources (`url`, then pinned `github:` refs) to repository inline files.
-- Documents explicitly marked `mode: on_demand`, or `auto` documents that exceed `max_inline_bytes`, remain indexed in a compact catalog table (ID, title, size, headings) and are read on demand by the agent via `read_reference_doc({ query })` and bounded `read_reference_doc({ id, start_line, end_line })` slices (`120` lines / `8 KB` per call, `32 KB` per run).
+- `inline` / `auto` documents are packed into the stable system-prompt prefix up to `max_inline_bytes` (default `80000` bytes). Unscoped docs stay in the cacheable prefix ahead of PR-scoped `applies_to` docs (`url` -> pinned `github:` -> floating `github:` -> `repo`).
+- On PR reviews, docs with `applies_to` are promoted into the inline budget only when at least one changed PR file matches their globs; non-matching scoped docs stay `on_demand` without spending inline budget or emitting overflow warnings. Commands without PR file context (`vor refs sync`, `vor refs status`, `vor mcp`) pack the full corpus in declaration/mode order.
+- Documents marked `mode: on_demand`, non-matching `applies_to` docs, or `auto` documents that exceed `max_inline_bytes` remain indexed in a compact catalog table (ID, title, size, key sections with line ranges such as `Token Rotation (L18-42)` across Markdown `H1–H4` headings and JSON/YAML OpenAPI `paths` endpoints).
+- The agent queries on-demand docs using BM25-scored section search via `read_reference_doc({ query })` or `read_reference_doc({ id, query })` (scoring across title, heading, and multi-line section bodies with `±2`-line snippets and a per-doc diversity cap of `3` hits across corpus-wide searches), jumps directly to a heading via `read_reference_doc({ id, section })`, or reads bounded `read_reference_doc({ id, start_line, end_line })` slices (`120` lines / `8 KB` per call, `32 KB` per run).
 - When all documents fit inline (`on_demand_docs.length === 0`), `read_reference_doc` is omitted from the tool list; inline IDs also return `{ ok: true, id, in_system_prompt: true }` without duplicating content.
 - Failed URLs, missing refs, and truncations are reported under `### Reference coverage` in the PR review summary.
 - Individual documents are capped at `max_doc_bytes` (default `100000`) and total documents at `max_docs` (default `100`).
@@ -140,4 +156,4 @@ cache stats: 7 hit, 0 revalidated, 0 fetched/written, 0 stale-fallback
 MCP server tools exposed by `vor mcp`:
 
 - `list_references` — loads/caches configured sources and returns the catalog + cache stats
-- `read_reference` — slices or searches cached reference documents by `id` or `query`
+- `read_reference` — slices by `id` (with `section` or `start_line`/`end_line`), searches one doc (`{ id, query }`), or runs BM25 section search (`{ query }`) across all configured reference docs

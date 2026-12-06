@@ -66,16 +66,18 @@ function sanitizeExternalDocContent(content: string): string {
 }
 
 function inlineDocStabilityRank(doc: LoadedReferenceDoc): number {
-  if (doc.kind === 'url') return 0;
+  // Unscoped docs stay in the cacheable prefix ahead of PR-scoped `applies_to` docs.
+  const scopeOffset = doc.applies_to && doc.applies_to.length > 0 ? 4 : 0;
+  if (doc.kind === 'url') return scopeOffset + 0;
   if (doc.kind === 'github') {
     const atIdx = doc.source.lastIndexOf('@');
     const ref = atIdx > 0 ? doc.source.slice(atIdx + 1) : 'HEAD';
     // Commit SHAs and explicit version tags are immutable, so place them ahead
     // of floating branch refs and PR-mutable repository files.
     const isPinned = /^[0-9a-f]{7,40}$/i.test(ref) || /^v?\d+\.\d+/.test(ref);
-    return isPinned ? 1 : 2;
+    return scopeOffset + (isPinned ? 1 : 2);
   }
-  return 3;
+  return scopeOffset + 3;
 }
 
 /**
@@ -128,14 +130,22 @@ export function renderReferencesPrompt(corpus: LoadedReferenceCorpus): string | 
       '',
       '#### Additional reference docs (on-demand via `read_reference_doc`)',
       '',
-      'These documents exceeded the inline prompt budget or are marked on-demand. Whenever a change touches their domain, call `read_reference_doc({ id })` or `read_reference_doc({ query })` to verify compliance:',
+      'These documents exceeded the inline prompt budget or are marked on-demand. Whenever a change touches their domain, call `read_reference_doc({ id })`, `read_reference_doc({ id, section })`, `read_reference_doc({ id, query })`, or `read_reference_doc({ query })` to verify compliance:',
       '',
       '| ID | Title | Size | Key sections |',
       '|---|---|---|---|',
     );
     for (const doc of corpus.on_demand_docs) {
       const sizeKb = `${Math.max(1, Math.round(doc.byte_length / 1024))} KB`;
-      const sections = doc.headings.length > 0 ? doc.headings.slice(0, 4).join(', ') : '—';
+      const sections =
+        doc.sections && doc.sections.length > 0
+          ? doc.sections
+              .slice(0, 6)
+              .map((s) => `${s.title} (L${s.start_line}-${s.end_line})`)
+              .join(', ')
+          : doc.headings.length > 0
+            ? doc.headings.slice(0, 4).join(', ')
+            : '—';
       lines.push(
         `| \`${escapeMarkdownTableCell(doc.id)}\` | ${escapeMarkdownTableCell(doc.title)} | ${sizeKb} | ${escapeMarkdownTableCell(sections)} |`,
       );

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractDocumentHeadings,
+  extractDocumentSections,
   isLikelyBinary,
   normalizeDocumentText,
   parseYamlFrontmatter,
@@ -229,5 +230,112 @@ describe('isLikelyBinary & truncateUtf8Bytes', () => {
       content: '',
       truncated: true,
     });
+  });
+});
+
+describe('parseYamlFrontmatter applies_to & extractDocumentSections', () => {
+  it('parses applies_to in scalar, flow-list, and multiline YAML formats with bodyStartLine', () => {
+    const scalar = parseYamlFrontmatter(
+      '---\ntitle: Auth Guide\napplies_to: "src/auth/**"\n---\n# Body\n',
+    );
+    expect(scalar.title).toBe('Auth Guide');
+    expect(scalar.applies_to).toEqual(['src/auth/**']);
+    expect(scalar.bodyStartLine).toBe(5);
+    expect(scalar.body).toBe('# Body\n');
+
+    const flow = parseYamlFrontmatter(
+      "---\napplies_to: [src/api/**, 'src/routes/**']\n---\nLine 1",
+    );
+    expect(flow.applies_to).toEqual(['src/api/**', 'src/routes/**']);
+    expect(flow.bodyStartLine).toBe(4);
+
+    const multi = parseYamlFrontmatter(
+      '---\napplies_to:\n  - "db/**" # database migrations\n  - migrations/**\n---\nSQL',
+    );
+    expect(multi.applies_to).toEqual(['db/**', 'migrations/**']);
+    expect(multi.bodyStartLine).toBe(6);
+
+    // Quoted brace globs contain inner commas that must not split the pattern.
+    const brace = parseYamlFrontmatter(
+      '---\napplies_to: ["src/{api,db}/**"] # scope comment\n---\nBody',
+    );
+    expect(brace.applies_to).toEqual(['src/{api,db}/**']);
+    expect(brace.bodyStartLine).toBe(4);
+  });
+
+  it('extracts Markdown H1-H4 line ranges while skipping frontmatter and fenced blocks', () => {
+    const md = [
+      '---',
+      'title: Standards',
+      'applies_to: ["src/**"]',
+      '---',
+      '# Overview',
+      'Intro paragraph.',
+      '## Auth',
+      '```yaml',
+      'openapi: 3.1.0',
+      '# Not a heading',
+      '```',
+      '#### Deep Subsection',
+      'Details.',
+      '## Caching',
+      'More details.',
+    ].join('\n');
+
+    const sections = extractDocumentSections(md, 'docs/standards.md');
+    expect(sections).toEqual([
+      { level: 1, title: 'Overview', start_line: 5, end_line: 15 },
+      { level: 2, title: 'Auth', start_line: 7, end_line: 13 },
+      { level: 4, title: 'Deep Subsection', start_line: 12, end_line: 13 },
+      { level: 2, title: 'Caching', start_line: 14, end_line: 15 },
+    ]);
+  });
+
+  it('extracts top-level keys and OpenAPI paths from JSON and YAML specs', () => {
+    const json = [
+      '{',
+      '  "openapi": "3.1.0",',
+      '  "paths": {',
+      '    "/users": {',
+      '      "get": {}',
+      '    },',
+      '    "/orders": {',
+      '      "post": {}',
+      '    }',
+      '  },',
+      '  "components": {}',
+      '}',
+    ].join('\n');
+
+    expect(extractDocumentSections(json, 'openapi.json')).toEqual([
+      { level: 1, title: 'openapi', start_line: 2, end_line: 2 },
+      { level: 1, title: 'paths', start_line: 3, end_line: 10 },
+      { level: 2, title: '/users', start_line: 4, end_line: 6 },
+      { level: 2, title: '/orders', start_line: 7, end_line: 10 },
+      { level: 1, title: 'components', start_line: 11, end_line: 12 },
+    ]);
+
+    const yaml = [
+      '---',
+      'openapi: 3.1.0',
+      'info:',
+      '  title: Orders API',
+      'paths:',
+      '  /health:',
+      '    get: {}',
+      '  "/v1/payments":',
+      '    post: {}',
+      'components:',
+      '  schemas: {}',
+    ].join('\n');
+
+    expect(extractDocumentSections(yaml, 'spec.yaml')).toEqual([
+      { level: 1, title: 'openapi', start_line: 2, end_line: 2 },
+      { level: 1, title: 'info', start_line: 3, end_line: 4 },
+      { level: 1, title: 'paths', start_line: 5, end_line: 9 },
+      { level: 2, title: '/health', start_line: 6, end_line: 7 },
+      { level: 2, title: '/v1/payments', start_line: 8, end_line: 9 },
+      { level: 1, title: 'components', start_line: 10, end_line: 11 },
+    ]);
   });
 });

@@ -125,4 +125,54 @@ describe('read_reference_doc tool', () => {
     expect(getResultText(exhausted)).toContain('budget exhausted');
     expect(deps.runContext.referenceBytesRead).toBeLessThanOrEqual(32_768);
   });
+
+  it('supports `section` jumping and combined `id + query` filtering', async () => {
+    const dddContent = [
+      '# DDD Rules',
+      'High-level summary.',
+      '## Aggregates',
+      'Protect aggregate invariants.',
+      '## Value Objects',
+      'Use immutable value objects for money.',
+    ].join('\n');
+    const corpus = makeCorpus();
+    corpus.docs[1]!.content = dddContent;
+    corpus.docs[1]!.byte_length = Buffer.byteLength(dddContent, 'utf-8');
+
+    const deps = { ...buildFakeDeps(), references: corpus };
+    const tool = makeReadReferenceDocTool(deps);
+
+    const secRes = getResultJson(await callTool(tool, { id: 'ddd', section: 'Value Objects' })) as {
+      ok: boolean;
+      returned_range: [number, number];
+      content: string;
+    };
+    expect(secRes.ok).toBe(true);
+    expect(secRes.returned_range).toEqual([5, 6]);
+    expect(secRes.content).toContain('Use immutable value objects for money.');
+    expect(deps.runContext.referenceBytesRead).toBeGreaterThan(0);
+
+    // Combined `id + query` restricts search to the named doc instead of reading slices or searching all docs.
+    const idQueryRes = getResultJson(await callTool(tool, { id: 'ddd', query: 'RFC 7807' })) as {
+      id: string;
+      match_count: number;
+      matches: unknown[];
+    };
+    expect(idQueryRes.id).toBe('ddd');
+    expect(idQueryRes.match_count).toBe(0);
+
+    const idQueryHit = getResultJson(
+      await callTool(tool, { id: 'ddd', query: 'aggregate invariants' }),
+    ) as { id: string; match_count: number; matches: Array<{ id: string; section?: string }> };
+    expect(idQueryHit.match_count).toBe(1);
+    expect(idQueryHit.matches[0]).toMatchObject({ id: 'ddd', section: 'Aggregates' });
+
+    const missingIdQuery = await callTool(tool, { id: 'unknown', query: 'anything' });
+    expect((missingIdQuery as { isError?: boolean }).isError).toBe(true);
+    expect(getResultText(missingIdQuery)).toContain('Available IDs: api, ddd');
+
+    const sectionNoId = await callTool(tool, { section: 'Aggregates' });
+    expect((sectionNoId as { isError?: boolean }).isError).toBe(true);
+    expect(getResultText(sectionNoId)).toContain("'section' requires 'id'");
+  });
 });

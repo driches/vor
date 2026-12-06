@@ -27904,1215 +27904,6 @@ var init_core = __esm({
   }
 });
 
-// node_modules/regenerator-runtime/runtime.js
-var require_runtime = __commonJS({
-  "node_modules/regenerator-runtime/runtime.js"(exports2, module2) {
-    var runtime = (function(exports3) {
-      "use strict";
-      var Op = Object.prototype;
-      var hasOwn3 = Op.hasOwnProperty;
-      var defineProperty = Object.defineProperty || function(obj, key, desc) {
-        obj[key] = desc.value;
-      };
-      var undefined2;
-      var $Symbol = typeof Symbol === "function" ? Symbol : {};
-      var iteratorSymbol = $Symbol.iterator || "@@iterator";
-      var asyncIteratorSymbol = $Symbol.asyncIterator || "@@asyncIterator";
-      var toStringTagSymbol = $Symbol.toStringTag || "@@toStringTag";
-      function define2(obj, key, value) {
-        Object.defineProperty(obj, key, {
-          value,
-          enumerable: true,
-          configurable: true,
-          writable: true
-        });
-        return obj[key];
-      }
-      try {
-        define2({}, "");
-      } catch (err) {
-        define2 = function(obj, key, value) {
-          return obj[key] = value;
-        };
-      }
-      function wrap(innerFn, outerFn, self2, tryLocsList) {
-        var protoGenerator = outerFn && outerFn.prototype instanceof Generator ? outerFn : Generator;
-        var generator = Object.create(protoGenerator.prototype);
-        var context = new Context(tryLocsList || []);
-        defineProperty(generator, "_invoke", { value: makeInvokeMethod(innerFn, self2, context) });
-        return generator;
-      }
-      exports3.wrap = wrap;
-      function tryCatch(fn, obj, arg) {
-        try {
-          return { type: "normal", arg: fn.call(obj, arg) };
-        } catch (err) {
-          return { type: "throw", arg: err };
-        }
-      }
-      var GenStateSuspendedStart = "suspendedStart";
-      var GenStateSuspendedYield = "suspendedYield";
-      var GenStateExecuting = "executing";
-      var GenStateCompleted = "completed";
-      var ContinueSentinel = {};
-      function Generator() {
-      }
-      function GeneratorFunction() {
-      }
-      function GeneratorFunctionPrototype() {
-      }
-      var IteratorPrototype = {};
-      define2(IteratorPrototype, iteratorSymbol, function() {
-        return this;
-      });
-      var getProto = Object.getPrototypeOf;
-      var NativeIteratorPrototype = getProto && getProto(getProto(values([])));
-      if (NativeIteratorPrototype && NativeIteratorPrototype !== Op && hasOwn3.call(NativeIteratorPrototype, iteratorSymbol)) {
-        IteratorPrototype = NativeIteratorPrototype;
-      }
-      var Gp = GeneratorFunctionPrototype.prototype = Generator.prototype = Object.create(IteratorPrototype);
-      GeneratorFunction.prototype = GeneratorFunctionPrototype;
-      defineProperty(Gp, "constructor", { value: GeneratorFunctionPrototype, configurable: true });
-      defineProperty(
-        GeneratorFunctionPrototype,
-        "constructor",
-        { value: GeneratorFunction, configurable: true }
-      );
-      GeneratorFunction.displayName = define2(
-        GeneratorFunctionPrototype,
-        toStringTagSymbol,
-        "GeneratorFunction"
-      );
-      function defineIteratorMethods(prototype) {
-        ["next", "throw", "return"].forEach(function(method) {
-          define2(prototype, method, function(arg) {
-            return this._invoke(method, arg);
-          });
-        });
-      }
-      exports3.isGeneratorFunction = function(genFun) {
-        var ctor = typeof genFun === "function" && genFun.constructor;
-        return ctor ? ctor === GeneratorFunction || // For the native GeneratorFunction constructor, the best we can
-        // do is to check its .name property.
-        (ctor.displayName || ctor.name) === "GeneratorFunction" : false;
-      };
-      exports3.mark = function(genFun) {
-        if (Object.setPrototypeOf) {
-          Object.setPrototypeOf(genFun, GeneratorFunctionPrototype);
-        } else {
-          genFun.__proto__ = GeneratorFunctionPrototype;
-          define2(genFun, toStringTagSymbol, "GeneratorFunction");
-        }
-        genFun.prototype = Object.create(Gp);
-        return genFun;
-      };
-      exports3.awrap = function(arg) {
-        return { __await: arg };
-      };
-      function AsyncIterator(generator, PromiseImpl) {
-        function invoke(method, arg, resolve8, reject) {
-          var record2 = tryCatch(generator[method], generator, arg);
-          if (record2.type === "throw") {
-            reject(record2.arg);
-          } else {
-            var result = record2.arg;
-            var value = result.value;
-            if (value && typeof value === "object" && hasOwn3.call(value, "__await")) {
-              return PromiseImpl.resolve(value.__await).then(function(value2) {
-                invoke("next", value2, resolve8, reject);
-              }, function(err) {
-                invoke("throw", err, resolve8, reject);
-              });
-            }
-            return PromiseImpl.resolve(value).then(function(unwrapped) {
-              result.value = unwrapped;
-              resolve8(result);
-            }, function(error63) {
-              return invoke("throw", error63, resolve8, reject);
-            });
-          }
-        }
-        var previousPromise;
-        function enqueue(method, arg) {
-          function callInvokeWithMethodAndArg() {
-            return new PromiseImpl(function(resolve8, reject) {
-              invoke(method, arg, resolve8, reject);
-            });
-          }
-          return previousPromise = // If enqueue has been called before, then we want to wait until
-          // all previous Promises have been resolved before calling invoke,
-          // so that results are always delivered in the correct order. If
-          // enqueue has not been called before, then it is important to
-          // call invoke immediately, without waiting on a callback to fire,
-          // so that the async generator function has the opportunity to do
-          // any necessary setup in a predictable way. This predictability
-          // is why the Promise constructor synchronously invokes its
-          // executor callback, and why async functions synchronously
-          // execute code before the first await. Since we implement simple
-          // async functions in terms of async generators, it is especially
-          // important to get this right, even though it requires care.
-          previousPromise ? previousPromise.then(
-            callInvokeWithMethodAndArg,
-            // Avoid propagating failures to Promises returned by later
-            // invocations of the iterator.
-            callInvokeWithMethodAndArg
-          ) : callInvokeWithMethodAndArg();
-        }
-        defineProperty(this, "_invoke", { value: enqueue });
-      }
-      defineIteratorMethods(AsyncIterator.prototype);
-      define2(AsyncIterator.prototype, asyncIteratorSymbol, function() {
-        return this;
-      });
-      exports3.AsyncIterator = AsyncIterator;
-      exports3.async = function(innerFn, outerFn, self2, tryLocsList, PromiseImpl) {
-        if (PromiseImpl === void 0) PromiseImpl = Promise;
-        var iter = new AsyncIterator(
-          wrap(innerFn, outerFn, self2, tryLocsList),
-          PromiseImpl
-        );
-        return exports3.isGeneratorFunction(outerFn) ? iter : iter.next().then(function(result) {
-          return result.done ? result.value : iter.next();
-        });
-      };
-      function makeInvokeMethod(innerFn, self2, context) {
-        var state = GenStateSuspendedStart;
-        return function invoke(method, arg) {
-          if (state === GenStateExecuting) {
-            throw new Error("Generator is already running");
-          }
-          if (state === GenStateCompleted) {
-            if (method === "throw") {
-              throw arg;
-            }
-            return doneResult();
-          }
-          context.method = method;
-          context.arg = arg;
-          while (true) {
-            var delegate = context.delegate;
-            if (delegate) {
-              var delegateResult = maybeInvokeDelegate(delegate, context);
-              if (delegateResult) {
-                if (delegateResult === ContinueSentinel) continue;
-                return delegateResult;
-              }
-            }
-            if (context.method === "next") {
-              context.sent = context._sent = context.arg;
-            } else if (context.method === "throw") {
-              if (state === GenStateSuspendedStart) {
-                state = GenStateCompleted;
-                throw context.arg;
-              }
-              context.dispatchException(context.arg);
-            } else if (context.method === "return") {
-              context.abrupt("return", context.arg);
-            }
-            state = GenStateExecuting;
-            var record2 = tryCatch(innerFn, self2, context);
-            if (record2.type === "normal") {
-              state = context.done ? GenStateCompleted : GenStateSuspendedYield;
-              if (record2.arg === ContinueSentinel) {
-                continue;
-              }
-              return {
-                value: record2.arg,
-                done: context.done
-              };
-            } else if (record2.type === "throw") {
-              state = GenStateCompleted;
-              context.method = "throw";
-              context.arg = record2.arg;
-            }
-          }
-        };
-      }
-      function maybeInvokeDelegate(delegate, context) {
-        var methodName = context.method;
-        var method = delegate.iterator[methodName];
-        if (method === undefined2) {
-          context.delegate = null;
-          if (methodName === "throw" && delegate.iterator["return"]) {
-            context.method = "return";
-            context.arg = undefined2;
-            maybeInvokeDelegate(delegate, context);
-            if (context.method === "throw") {
-              return ContinueSentinel;
-            }
-          }
-          if (methodName !== "return") {
-            context.method = "throw";
-            context.arg = new TypeError(
-              "The iterator does not provide a '" + methodName + "' method"
-            );
-          }
-          return ContinueSentinel;
-        }
-        var record2 = tryCatch(method, delegate.iterator, context.arg);
-        if (record2.type === "throw") {
-          context.method = "throw";
-          context.arg = record2.arg;
-          context.delegate = null;
-          return ContinueSentinel;
-        }
-        var info2 = record2.arg;
-        if (!info2) {
-          context.method = "throw";
-          context.arg = new TypeError("iterator result is not an object");
-          context.delegate = null;
-          return ContinueSentinel;
-        }
-        if (info2.done) {
-          context[delegate.resultName] = info2.value;
-          context.next = delegate.nextLoc;
-          if (context.method !== "return") {
-            context.method = "next";
-            context.arg = undefined2;
-          }
-        } else {
-          return info2;
-        }
-        context.delegate = null;
-        return ContinueSentinel;
-      }
-      defineIteratorMethods(Gp);
-      define2(Gp, toStringTagSymbol, "Generator");
-      define2(Gp, iteratorSymbol, function() {
-        return this;
-      });
-      define2(Gp, "toString", function() {
-        return "[object Generator]";
-      });
-      function pushTryEntry(locs) {
-        var entry = { tryLoc: locs[0] };
-        if (1 in locs) {
-          entry.catchLoc = locs[1];
-        }
-        if (2 in locs) {
-          entry.finallyLoc = locs[2];
-          entry.afterLoc = locs[3];
-        }
-        this.tryEntries.push(entry);
-      }
-      function resetTryEntry(entry) {
-        var record2 = entry.completion || {};
-        record2.type = "normal";
-        delete record2.arg;
-        entry.completion = record2;
-      }
-      function Context(tryLocsList) {
-        this.tryEntries = [{ tryLoc: "root" }];
-        tryLocsList.forEach(pushTryEntry, this);
-        this.reset(true);
-      }
-      exports3.keys = function(val) {
-        var object2 = Object(val);
-        var keys = [];
-        for (var key in object2) {
-          keys.push(key);
-        }
-        keys.reverse();
-        return function next() {
-          while (keys.length) {
-            var key2 = keys.pop();
-            if (key2 in object2) {
-              next.value = key2;
-              next.done = false;
-              return next;
-            }
-          }
-          next.done = true;
-          return next;
-        };
-      };
-      function values(iterable) {
-        if (iterable) {
-          var iteratorMethod = iterable[iteratorSymbol];
-          if (iteratorMethod) {
-            return iteratorMethod.call(iterable);
-          }
-          if (typeof iterable.next === "function") {
-            return iterable;
-          }
-          if (!isNaN(iterable.length)) {
-            var i2 = -1, next = function next2() {
-              while (++i2 < iterable.length) {
-                if (hasOwn3.call(iterable, i2)) {
-                  next2.value = iterable[i2];
-                  next2.done = false;
-                  return next2;
-                }
-              }
-              next2.value = undefined2;
-              next2.done = true;
-              return next2;
-            };
-            return next.next = next;
-          }
-        }
-        return { next: doneResult };
-      }
-      exports3.values = values;
-      function doneResult() {
-        return { value: undefined2, done: true };
-      }
-      Context.prototype = {
-        constructor: Context,
-        reset: function(skipTempReset) {
-          this.prev = 0;
-          this.next = 0;
-          this.sent = this._sent = undefined2;
-          this.done = false;
-          this.delegate = null;
-          this.method = "next";
-          this.arg = undefined2;
-          this.tryEntries.forEach(resetTryEntry);
-          if (!skipTempReset) {
-            for (var name in this) {
-              if (name.charAt(0) === "t" && hasOwn3.call(this, name) && !isNaN(+name.slice(1))) {
-                this[name] = undefined2;
-              }
-            }
-          }
-        },
-        stop: function() {
-          this.done = true;
-          var rootEntry = this.tryEntries[0];
-          var rootRecord = rootEntry.completion;
-          if (rootRecord.type === "throw") {
-            throw rootRecord.arg;
-          }
-          return this.rval;
-        },
-        dispatchException: function(exception) {
-          if (this.done) {
-            throw exception;
-          }
-          var context = this;
-          function handle(loc, caught) {
-            record2.type = "throw";
-            record2.arg = exception;
-            context.next = loc;
-            if (caught) {
-              context.method = "next";
-              context.arg = undefined2;
-            }
-            return !!caught;
-          }
-          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
-            var entry = this.tryEntries[i2];
-            var record2 = entry.completion;
-            if (entry.tryLoc === "root") {
-              return handle("end");
-            }
-            if (entry.tryLoc <= this.prev) {
-              var hasCatch = hasOwn3.call(entry, "catchLoc");
-              var hasFinally = hasOwn3.call(entry, "finallyLoc");
-              if (hasCatch && hasFinally) {
-                if (this.prev < entry.catchLoc) {
-                  return handle(entry.catchLoc, true);
-                } else if (this.prev < entry.finallyLoc) {
-                  return handle(entry.finallyLoc);
-                }
-              } else if (hasCatch) {
-                if (this.prev < entry.catchLoc) {
-                  return handle(entry.catchLoc, true);
-                }
-              } else if (hasFinally) {
-                if (this.prev < entry.finallyLoc) {
-                  return handle(entry.finallyLoc);
-                }
-              } else {
-                throw new Error("try statement without catch or finally");
-              }
-            }
-          }
-        },
-        abrupt: function(type, arg) {
-          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
-            var entry = this.tryEntries[i2];
-            if (entry.tryLoc <= this.prev && hasOwn3.call(entry, "finallyLoc") && this.prev < entry.finallyLoc) {
-              var finallyEntry = entry;
-              break;
-            }
-          }
-          if (finallyEntry && (type === "break" || type === "continue") && finallyEntry.tryLoc <= arg && arg <= finallyEntry.finallyLoc) {
-            finallyEntry = null;
-          }
-          var record2 = finallyEntry ? finallyEntry.completion : {};
-          record2.type = type;
-          record2.arg = arg;
-          if (finallyEntry) {
-            this.method = "next";
-            this.next = finallyEntry.finallyLoc;
-            return ContinueSentinel;
-          }
-          return this.complete(record2);
-        },
-        complete: function(record2, afterLoc) {
-          if (record2.type === "throw") {
-            throw record2.arg;
-          }
-          if (record2.type === "break" || record2.type === "continue") {
-            this.next = record2.arg;
-          } else if (record2.type === "return") {
-            this.rval = this.arg = record2.arg;
-            this.method = "return";
-            this.next = "end";
-          } else if (record2.type === "normal" && afterLoc) {
-            this.next = afterLoc;
-          }
-          return ContinueSentinel;
-        },
-        finish: function(finallyLoc) {
-          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
-            var entry = this.tryEntries[i2];
-            if (entry.finallyLoc === finallyLoc) {
-              this.complete(entry.completion, entry.afterLoc);
-              resetTryEntry(entry);
-              return ContinueSentinel;
-            }
-          }
-        },
-        "catch": function(tryLoc) {
-          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
-            var entry = this.tryEntries[i2];
-            if (entry.tryLoc === tryLoc) {
-              var record2 = entry.completion;
-              if (record2.type === "throw") {
-                var thrown = record2.arg;
-                resetTryEntry(entry);
-              }
-              return thrown;
-            }
-          }
-          throw new Error("illegal catch attempt");
-        },
-        delegateYield: function(iterable, resultName, nextLoc) {
-          this.delegate = {
-            iterator: values(iterable),
-            resultName,
-            nextLoc
-          };
-          if (this.method === "next") {
-            this.arg = undefined2;
-          }
-          return ContinueSentinel;
-        }
-      };
-      return exports3;
-    })(
-      // If this script is executing as a CommonJS module, use module.exports
-      // as the regeneratorRuntime namespace. Otherwise create a new empty
-      // object. Either way, the resulting object will be used to initialize
-      // the regeneratorRuntime variable at the top of this file.
-      typeof module2 === "object" ? module2.exports : {}
-    );
-    try {
-      regeneratorRuntime = runtime;
-    } catch (accidentalStrictMode) {
-      if (typeof globalThis === "object") {
-        globalThis.regeneratorRuntime = runtime;
-      } else {
-        Function("r", "regeneratorRuntime = r")(runtime);
-      }
-    }
-  }
-});
-
-// node_modules/tesseract.js/src/utils/getId.js
-var require_getId = __commonJS({
-  "node_modules/tesseract.js/src/utils/getId.js"(exports2, module2) {
-    "use strict";
-    module2.exports = (prefix, cnt) => `${prefix}-${cnt}-${Math.random().toString(16).slice(3, 8)}`;
-  }
-});
-
-// node_modules/tesseract.js/src/createJob.js
-var require_createJob = __commonJS({
-  "node_modules/tesseract.js/src/createJob.js"(exports2, module2) {
-    "use strict";
-    var getId = require_getId();
-    var jobCounter = 0;
-    module2.exports = ({
-      id: _id,
-      action,
-      payload = {}
-    }) => {
-      let id = _id;
-      if (typeof id === "undefined") {
-        id = getId("Job", jobCounter);
-        jobCounter += 1;
-      }
-      return {
-        id,
-        action,
-        payload
-      };
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/utils/log.js
-var require_log = __commonJS({
-  "node_modules/tesseract.js/src/utils/log.js"(exports2) {
-    "use strict";
-    var logging = false;
-    exports2.logging = logging;
-    exports2.setLogging = (_logging) => {
-      logging = _logging;
-    };
-    exports2.log = (...args) => logging ? console.log.apply(exports2, args) : null;
-  }
-});
-
-// node_modules/tesseract.js/src/createScheduler.js
-var require_createScheduler = __commonJS({
-  "node_modules/tesseract.js/src/createScheduler.js"(exports2, module2) {
-    "use strict";
-    var createJob = require_createJob();
-    var { log: log2 } = require_log();
-    var getId = require_getId();
-    var schedulerCounter = 0;
-    module2.exports = () => {
-      const id = getId("Scheduler", schedulerCounter);
-      const workers = {};
-      const runningWorkers = {};
-      let jobQueue = [];
-      schedulerCounter += 1;
-      const getQueueLen = () => jobQueue.length;
-      const getNumWorkers = () => Object.keys(workers).length;
-      const dequeue = () => {
-        if (jobQueue.length !== 0) {
-          const wIds = Object.keys(workers);
-          for (let i2 = 0; i2 < wIds.length; i2 += 1) {
-            if (typeof runningWorkers[wIds[i2]] === "undefined") {
-              jobQueue[0](workers[wIds[i2]]);
-              break;
-            }
-          }
-        }
-      };
-      const queue = (action, payload) => new Promise((resolve8, reject) => {
-        const job = createJob({ action, payload });
-        jobQueue.push(async (w2) => {
-          jobQueue.shift();
-          runningWorkers[w2.id] = job;
-          try {
-            resolve8(await w2[action].apply(exports2, [...payload, job.id]));
-          } catch (err) {
-            reject(err);
-          } finally {
-            delete runningWorkers[w2.id];
-            dequeue();
-          }
-        });
-        log2(`[${id}]: Add ${job.id} to JobQueue`);
-        log2(`[${id}]: JobQueue length=${jobQueue.length}`);
-        dequeue();
-      });
-      const addWorker = (w2) => {
-        workers[w2.id] = w2;
-        log2(`[${id}]: Add ${w2.id}`);
-        log2(`[${id}]: Number of workers=${getNumWorkers()}`);
-        dequeue();
-        return w2.id;
-      };
-      const addJob = async (action, ...payload) => {
-        if (getNumWorkers() === 0) {
-          throw Error(`[${id}]: You need to have at least one worker before adding jobs`);
-        }
-        return queue(action, payload);
-      };
-      const terminate = async () => {
-        Object.keys(workers).forEach(async (wid) => {
-          await workers[wid].terminate();
-        });
-        jobQueue = [];
-      };
-      return {
-        addWorker,
-        addJob,
-        terminate,
-        getQueueLen,
-        getNumWorkers
-      };
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/utils/getEnvironment.js
-var require_getEnvironment = __commonJS({
-  "node_modules/tesseract.js/src/utils/getEnvironment.js"(exports2, module2) {
-    "use strict";
-    module2.exports = (key) => {
-      const env = {};
-      if (typeof WorkerGlobalScope !== "undefined") {
-        env.type = "webworker";
-      } else if (typeof document === "object") {
-        env.type = "browser";
-      } else if (typeof process === "object" && typeof require === "function") {
-        env.type = "node";
-      }
-      if (typeof key === "undefined") {
-        return env;
-      }
-      return env[key];
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/utils/resolvePaths.js
-var require_resolvePaths = __commonJS({
-  "node_modules/tesseract.js/src/utils/resolvePaths.js"(exports2, module2) {
-    "use strict";
-    var isBrowser = require_getEnvironment()("type") === "browser";
-    var resolveURL = isBrowser ? (s2) => new URL(s2, window.location.href).href : (s2) => s2;
-    module2.exports = (options) => {
-      const opts = { ...options };
-      ["corePath", "workerPath", "langPath"].forEach((key) => {
-        if (options[key]) {
-          opts[key] = resolveURL(opts[key]);
-        }
-      });
-      return opts;
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/constants/OEM.js
-var require_OEM = __commonJS({
-  "node_modules/tesseract.js/src/constants/OEM.js"(exports2, module2) {
-    "use strict";
-    module2.exports = {
-      TESSERACT_ONLY: 0,
-      LSTM_ONLY: 1,
-      TESSERACT_LSTM_COMBINED: 2,
-      DEFAULT: 3
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/constants/defaultOptions.js
-var require_defaultOptions = __commonJS({
-  "node_modules/tesseract.js/src/constants/defaultOptions.js"(exports2, module2) {
-    "use strict";
-    module2.exports = {
-      /*
-       * Use BlobURL for worker script by default
-       * TODO: remove this option
-       *
-       */
-      workerBlobURL: true,
-      logger: () => {
-      }
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/worker/node/defaultOptions.js
-var require_defaultOptions2 = __commonJS({
-  "node_modules/tesseract.js/src/worker/node/defaultOptions.js"(exports2, module2) {
-    "use strict";
-    var path28 = require("path");
-    var defaultOptions2 = require_defaultOptions();
-    module2.exports = {
-      ...defaultOptions2,
-      workerPath: path28.join(__dirname, "..", "..", "worker-script", "node", "index.js")
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/worker/node/spawnWorker.js
-var require_spawnWorker = __commonJS({
-  "node_modules/tesseract.js/src/worker/node/spawnWorker.js"(exports2, module2) {
-    "use strict";
-    var { Worker } = require("worker_threads");
-    module2.exports = ({ workerPath }) => new Worker(workerPath);
-  }
-});
-
-// node_modules/tesseract.js/src/worker/node/terminateWorker.js
-var require_terminateWorker = __commonJS({
-  "node_modules/tesseract.js/src/worker/node/terminateWorker.js"(exports2, module2) {
-    "use strict";
-    module2.exports = (worker) => {
-      worker.terminate();
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/worker/node/onMessage.js
-var require_onMessage = __commonJS({
-  "node_modules/tesseract.js/src/worker/node/onMessage.js"(exports2, module2) {
-    "use strict";
-    module2.exports = (worker, handler2) => {
-      worker.on("message", handler2);
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/worker/node/send.js
-var require_send = __commonJS({
-  "node_modules/tesseract.js/src/worker/node/send.js"(exports2, module2) {
-    "use strict";
-    module2.exports = async (worker, packet) => {
-      worker.postMessage(packet);
-    };
-  }
-});
-
-// node_modules/is-url/index.js
-var require_is_url = __commonJS({
-  "node_modules/is-url/index.js"(exports2, module2) {
-    module2.exports = isUrl;
-    var protocolAndDomainRE = /^(?:\w+:)?\/\/(\S+)$/;
-    var localhostDomainRE = /^localhost[\:?\d]*(?:[^\:?\d]\S*)?$/;
-    var nonLocalhostDomainRE = /^[^\s\.]+\.\S{2,}$/;
-    function isUrl(string4) {
-      if (typeof string4 !== "string") {
-        return false;
-      }
-      var match = string4.match(protocolAndDomainRE);
-      if (!match) {
-        return false;
-      }
-      var everythingAfterProtocol = match[1];
-      if (!everythingAfterProtocol) {
-        return false;
-      }
-      if (localhostDomainRE.test(everythingAfterProtocol) || nonLocalhostDomainRE.test(everythingAfterProtocol)) {
-        return true;
-      }
-      return false;
-    }
-  }
-});
-
-// node_modules/tesseract.js/src/worker/node/loadImage.js
-var require_loadImage = __commonJS({
-  "node_modules/tesseract.js/src/worker/node/loadImage.js"(exports2, module2) {
-    "use strict";
-    var util = require("util");
-    var fs4 = require("fs");
-    var fetch3 = global.fetch || require_lib2();
-    var isURL = require_is_url();
-    var readFile3 = util.promisify(fs4.readFile);
-    module2.exports = async (image) => {
-      let data = image;
-      if (typeof image === "undefined") {
-        return image;
-      }
-      if (typeof image === "string") {
-        if (isURL(image) || image.startsWith("moz-extension://") || image.startsWith("chrome-extension://") || image.startsWith("file://")) {
-          const resp = await fetch3(image);
-          data = await resp.arrayBuffer();
-        } else if (/data:image\/([a-zA-Z]*);base64,([^"]*)/.test(image)) {
-          data = Buffer.from(image.split(",")[1], "base64");
-        } else {
-          data = await readFile3(image);
-        }
-      } else if (Buffer.isBuffer(image)) {
-        data = image;
-      }
-      return new Uint8Array(data);
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/worker/node/index.js
-var require_node = __commonJS({
-  "node_modules/tesseract.js/src/worker/node/index.js"(exports2, module2) {
-    "use strict";
-    var defaultOptions2 = require_defaultOptions2();
-    var spawnWorker = require_spawnWorker();
-    var terminateWorker = require_terminateWorker();
-    var onMessage = require_onMessage();
-    var send = require_send();
-    var loadImage = require_loadImage();
-    module2.exports = {
-      defaultOptions: defaultOptions2,
-      spawnWorker,
-      terminateWorker,
-      onMessage,
-      send,
-      loadImage
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/createWorker.js
-var require_createWorker = __commonJS({
-  "node_modules/tesseract.js/src/createWorker.js"(exports2, module2) {
-    "use strict";
-    var resolvePaths = require_resolvePaths();
-    var createJob = require_createJob();
-    var { log: log2 } = require_log();
-    var getId = require_getId();
-    var OEM = require_OEM();
-    var {
-      defaultOptions: defaultOptions2,
-      spawnWorker,
-      terminateWorker,
-      onMessage,
-      loadImage,
-      send
-    } = require_node();
-    var workerCounter = 0;
-    module2.exports = async (langs = "eng", oem = OEM.LSTM_ONLY, _options = {}, config2 = {}) => {
-      const id = getId("Worker", workerCounter);
-      const {
-        logger: logger2,
-        errorHandler,
-        ...options
-      } = resolvePaths({
-        ...defaultOptions2,
-        ..._options
-      });
-      const promises3 = {};
-      const currentLangs = typeof langs === "string" ? langs.split("+") : langs;
-      let currentOem = oem;
-      let currentConfig = config2;
-      const lstmOnlyCore = [OEM.DEFAULT, OEM.LSTM_ONLY].includes(oem) && !options.legacyCore;
-      let workerResReject;
-      let workerResResolve;
-      const workerRes = new Promise((resolve8, reject) => {
-        workerResResolve = resolve8;
-        workerResReject = reject;
-      });
-      const workerError = (event) => {
-        workerResReject(event.message);
-      };
-      let worker = spawnWorker(options);
-      worker.onerror = workerError;
-      workerCounter += 1;
-      const startJob = ({ id: jobId, action, payload }) => new Promise((resolve8, reject) => {
-        log2(`[${id}]: Start ${jobId}, action=${action}`);
-        const promiseId = `${action}-${jobId}`;
-        promises3[promiseId] = { resolve: resolve8, reject };
-        send(worker, {
-          workerId: id,
-          jobId,
-          action,
-          payload
-        });
-      });
-      const load = () => console.warn("`load` is depreciated and should be removed from code (workers now come pre-loaded)");
-      const loadInternal = (jobId) => startJob(createJob({
-        id: jobId,
-        action: "load",
-        payload: { options: { lstmOnly: lstmOnlyCore, corePath: options.corePath, logging: options.logging } }
-      }));
-      const writeText = (path28, text, jobId) => startJob(createJob({
-        id: jobId,
-        action: "FS",
-        payload: { method: "writeFile", args: [path28, text] }
-      }));
-      const readText = (path28, jobId) => startJob(createJob({
-        id: jobId,
-        action: "FS",
-        payload: { method: "readFile", args: [path28, { encoding: "utf8" }] }
-      }));
-      const removeFile = (path28, jobId) => startJob(createJob({
-        id: jobId,
-        action: "FS",
-        payload: { method: "unlink", args: [path28] }
-      }));
-      const FS = (method, args, jobId) => startJob(createJob({
-        id: jobId,
-        action: "FS",
-        payload: { method, args }
-      }));
-      const loadLanguageInternal = (_langs, jobId) => startJob(createJob({
-        id: jobId,
-        action: "loadLanguage",
-        payload: {
-          langs: _langs,
-          options: {
-            langPath: options.langPath,
-            dataPath: options.dataPath,
-            cachePath: options.cachePath,
-            cacheMethod: options.cacheMethod,
-            gzip: options.gzip,
-            lstmOnly: [OEM.DEFAULT, OEM.LSTM_ONLY].includes(currentOem) && !options.legacyLang
-          }
-        }
-      }));
-      const initializeInternal = (_langs, _oem, _config, jobId) => startJob(createJob({
-        id: jobId,
-        action: "initialize",
-        payload: { langs: _langs, oem: _oem, config: _config }
-      }));
-      const reinitialize = (langs2 = "eng", oem2, config3, jobId) => {
-        if (lstmOnlyCore && [OEM.TESSERACT_ONLY, OEM.TESSERACT_LSTM_COMBINED].includes(oem2)) throw Error("Legacy model requested but code missing.");
-        const _oem = oem2 || currentOem;
-        currentOem = _oem;
-        const _config = config3 || currentConfig;
-        currentConfig = _config;
-        const langsArr = typeof langs2 === "string" ? langs2.split("+") : langs2;
-        const _langs = langsArr.filter((x2) => !currentLangs.includes(x2));
-        currentLangs.push(..._langs);
-        if (_langs.length > 0) {
-          return loadLanguageInternal(_langs, jobId).then(() => initializeInternal(langs2, _oem, _config, jobId));
-        }
-        return initializeInternal(langs2, _oem, _config, jobId);
-      };
-      const setParameters = (params = {}, jobId) => startJob(createJob({
-        id: jobId,
-        action: "setParameters",
-        payload: { params }
-      }));
-      const recognize = async (image, opts = {}, output2 = {
-        text: true
-      }, jobId) => startJob(createJob({
-        id: jobId,
-        action: "recognize",
-        payload: { image: await loadImage(image), options: opts, output: output2 }
-      }));
-      const detect = async (image, jobId) => {
-        if (lstmOnlyCore) throw Error("`worker.detect` requires Legacy model, which was not loaded.");
-        return startJob(createJob({
-          id: jobId,
-          action: "detect",
-          payload: { image: await loadImage(image) }
-        }));
-      };
-      const terminate = async () => {
-        if (worker !== null) {
-          terminateWorker(worker);
-          worker = null;
-        }
-        return Promise.resolve();
-      };
-      onMessage(worker, ({
-        workerId,
-        jobId,
-        status,
-        action,
-        data
-      }) => {
-        const promiseId = `${action}-${jobId}`;
-        if (status === "resolve") {
-          log2(`[${workerId}]: Complete ${jobId}`);
-          promises3[promiseId].resolve({ jobId, data });
-          delete promises3[promiseId];
-        } else if (status === "reject") {
-          promises3[promiseId].reject(data);
-          delete promises3[promiseId];
-          if (action === "load") workerResReject(data);
-          if (errorHandler) {
-            errorHandler(data);
-          } else {
-            throw Error(data);
-          }
-        } else if (status === "progress") {
-          logger2({ ...data, userJobId: jobId });
-        }
-      });
-      const resolveObj = {
-        id,
-        worker,
-        load,
-        writeText,
-        readText,
-        removeFile,
-        FS,
-        reinitialize,
-        setParameters,
-        recognize,
-        detect,
-        terminate
-      };
-      loadInternal().then(() => loadLanguageInternal(langs)).then(() => initializeInternal(langs, oem, config2)).then(() => workerResResolve(resolveObj)).catch(() => {
-      });
-      return workerRes;
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/Tesseract.js
-var require_Tesseract = __commonJS({
-  "node_modules/tesseract.js/src/Tesseract.js"(exports2, module2) {
-    "use strict";
-    var createWorker = require_createWorker();
-    var recognize = async (image, langs, options) => {
-      const worker = await createWorker(langs, 1, options);
-      return worker.recognize(image).finally(async () => {
-        await worker.terminate();
-      });
-    };
-    var detect = async (image, options) => {
-      const worker = await createWorker("osd", 0, options);
-      return worker.detect(image).finally(async () => {
-        await worker.terminate();
-      });
-    };
-    module2.exports = {
-      recognize,
-      detect
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/constants/languages.js
-var require_languages = __commonJS({
-  "node_modules/tesseract.js/src/constants/languages.js"(exports2, module2) {
-    "use strict";
-    module2.exports = {
-      AFR: "afr",
-      AMH: "amh",
-      ARA: "ara",
-      ASM: "asm",
-      AZE: "aze",
-      AZE_CYRL: "aze_cyrl",
-      BEL: "bel",
-      BEN: "ben",
-      BOD: "bod",
-      BOS: "bos",
-      BUL: "bul",
-      CAT: "cat",
-      CEB: "ceb",
-      CES: "ces",
-      CHI_SIM: "chi_sim",
-      CHI_TRA: "chi_tra",
-      CHR: "chr",
-      CYM: "cym",
-      DAN: "dan",
-      DEU: "deu",
-      DZO: "dzo",
-      ELL: "ell",
-      ENG: "eng",
-      ENM: "enm",
-      EPO: "epo",
-      EST: "est",
-      EUS: "eus",
-      FAS: "fas",
-      FIN: "fin",
-      FRA: "fra",
-      FRK: "frk",
-      FRM: "frm",
-      GLE: "gle",
-      GLG: "glg",
-      GRC: "grc",
-      GUJ: "guj",
-      HAT: "hat",
-      HEB: "heb",
-      HIN: "hin",
-      HRV: "hrv",
-      HUN: "hun",
-      IKU: "iku",
-      IND: "ind",
-      ISL: "isl",
-      ITA: "ita",
-      ITA_OLD: "ita_old",
-      JAV: "jav",
-      JPN: "jpn",
-      KAN: "kan",
-      KAT: "kat",
-      KAT_OLD: "kat_old",
-      KAZ: "kaz",
-      KHM: "khm",
-      KIR: "kir",
-      KOR: "kor",
-      KUR: "kur",
-      LAO: "lao",
-      LAT: "lat",
-      LAV: "lav",
-      LIT: "lit",
-      MAL: "mal",
-      MAR: "mar",
-      MKD: "mkd",
-      MLT: "mlt",
-      MSA: "msa",
-      MYA: "mya",
-      NEP: "nep",
-      NLD: "nld",
-      NOR: "nor",
-      ORI: "ori",
-      PAN: "pan",
-      POL: "pol",
-      POR: "por",
-      PUS: "pus",
-      RON: "ron",
-      RUS: "rus",
-      SAN: "san",
-      SIN: "sin",
-      SLK: "slk",
-      SLV: "slv",
-      SPA: "spa",
-      SPA_OLD: "spa_old",
-      SQI: "sqi",
-      SRP: "srp",
-      SRP_LATN: "srp_latn",
-      SWA: "swa",
-      SWE: "swe",
-      SYR: "syr",
-      TAM: "tam",
-      TEL: "tel",
-      TGK: "tgk",
-      TGL: "tgl",
-      THA: "tha",
-      TIR: "tir",
-      TUR: "tur",
-      UIG: "uig",
-      UKR: "ukr",
-      URD: "urd",
-      UZB: "uzb",
-      UZB_CYRL: "uzb_cyrl",
-      VIE: "vie",
-      YID: "yid"
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/constants/PSM.js
-var require_PSM = __commonJS({
-  "node_modules/tesseract.js/src/constants/PSM.js"(exports2, module2) {
-    "use strict";
-    module2.exports = {
-      OSD_ONLY: "0",
-      AUTO_OSD: "1",
-      AUTO_ONLY: "2",
-      AUTO: "3",
-      SINGLE_COLUMN: "4",
-      SINGLE_BLOCK_VERT_TEXT: "5",
-      SINGLE_BLOCK: "6",
-      SINGLE_LINE: "7",
-      SINGLE_WORD: "8",
-      CIRCLE_WORD: "9",
-      SINGLE_CHAR: "10",
-      SPARSE_TEXT: "11",
-      SPARSE_TEXT_OSD: "12",
-      RAW_LINE: "13"
-    };
-  }
-});
-
-// node_modules/tesseract.js/src/index.js
-var require_src = __commonJS({
-  "node_modules/tesseract.js/src/index.js"(exports2, module2) {
-    "use strict";
-    require_runtime();
-    var createScheduler = require_createScheduler();
-    var createWorker = require_createWorker();
-    var Tesseract = require_Tesseract();
-    var languages = require_languages();
-    var OEM = require_OEM();
-    var PSM = require_PSM();
-    var { setLogging } = require_log();
-    module2.exports = {
-      languages,
-      OEM,
-      PSM,
-      createScheduler,
-      createWorker,
-      setLogging,
-      ...Tesseract
-    };
-  }
-});
-
 // node_modules/yaml/dist/nodes/identity.js
 var require_identity = __commonJS({
   "node_modules/yaml/dist/nodes/identity.js"(exports2) {
@@ -30748,7 +29539,7 @@ ${ctx.indent}`;
 });
 
 // node_modules/yaml/dist/log.js
-var require_log2 = __commonJS({
+var require_log = __commonJS({
   "node_modules/yaml/dist/log.js"(exports2) {
     "use strict";
     var node_process = require("process");
@@ -30833,7 +29624,7 @@ var require_merge = __commonJS({
 var require_addPairToJSMap = __commonJS({
   "node_modules/yaml/dist/nodes/addPairToJSMap.js"(exports2) {
     "use strict";
-    var log2 = require_log2();
+    var log2 = require_log();
     var merge3 = require_merge();
     var stringify2 = require_stringify();
     var identity = require_identity();
@@ -36298,7 +35089,7 @@ var require_public_api2 = __commonJS({
     var composer = require_composer();
     var Document = require_Document();
     var errors = require_errors2();
-    var log2 = require_log2();
+    var log2 = require_log();
     var identity = require_identity();
     var lineCounter = require_line_counter();
     var parser = require_parser();
@@ -36437,6 +35228,1215 @@ var require_dist = __commonJS({
     exports2.stringify = publicApi.stringify;
     exports2.visit = visit2.visit;
     exports2.visitAsync = visit2.visitAsync;
+  }
+});
+
+// node_modules/regenerator-runtime/runtime.js
+var require_runtime = __commonJS({
+  "node_modules/regenerator-runtime/runtime.js"(exports2, module2) {
+    var runtime = (function(exports3) {
+      "use strict";
+      var Op = Object.prototype;
+      var hasOwn3 = Op.hasOwnProperty;
+      var defineProperty = Object.defineProperty || function(obj, key, desc) {
+        obj[key] = desc.value;
+      };
+      var undefined2;
+      var $Symbol = typeof Symbol === "function" ? Symbol : {};
+      var iteratorSymbol = $Symbol.iterator || "@@iterator";
+      var asyncIteratorSymbol = $Symbol.asyncIterator || "@@asyncIterator";
+      var toStringTagSymbol = $Symbol.toStringTag || "@@toStringTag";
+      function define2(obj, key, value) {
+        Object.defineProperty(obj, key, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+        return obj[key];
+      }
+      try {
+        define2({}, "");
+      } catch (err) {
+        define2 = function(obj, key, value) {
+          return obj[key] = value;
+        };
+      }
+      function wrap(innerFn, outerFn, self2, tryLocsList) {
+        var protoGenerator = outerFn && outerFn.prototype instanceof Generator ? outerFn : Generator;
+        var generator = Object.create(protoGenerator.prototype);
+        var context = new Context(tryLocsList || []);
+        defineProperty(generator, "_invoke", { value: makeInvokeMethod(innerFn, self2, context) });
+        return generator;
+      }
+      exports3.wrap = wrap;
+      function tryCatch(fn, obj, arg) {
+        try {
+          return { type: "normal", arg: fn.call(obj, arg) };
+        } catch (err) {
+          return { type: "throw", arg: err };
+        }
+      }
+      var GenStateSuspendedStart = "suspendedStart";
+      var GenStateSuspendedYield = "suspendedYield";
+      var GenStateExecuting = "executing";
+      var GenStateCompleted = "completed";
+      var ContinueSentinel = {};
+      function Generator() {
+      }
+      function GeneratorFunction() {
+      }
+      function GeneratorFunctionPrototype() {
+      }
+      var IteratorPrototype = {};
+      define2(IteratorPrototype, iteratorSymbol, function() {
+        return this;
+      });
+      var getProto = Object.getPrototypeOf;
+      var NativeIteratorPrototype = getProto && getProto(getProto(values([])));
+      if (NativeIteratorPrototype && NativeIteratorPrototype !== Op && hasOwn3.call(NativeIteratorPrototype, iteratorSymbol)) {
+        IteratorPrototype = NativeIteratorPrototype;
+      }
+      var Gp = GeneratorFunctionPrototype.prototype = Generator.prototype = Object.create(IteratorPrototype);
+      GeneratorFunction.prototype = GeneratorFunctionPrototype;
+      defineProperty(Gp, "constructor", { value: GeneratorFunctionPrototype, configurable: true });
+      defineProperty(
+        GeneratorFunctionPrototype,
+        "constructor",
+        { value: GeneratorFunction, configurable: true }
+      );
+      GeneratorFunction.displayName = define2(
+        GeneratorFunctionPrototype,
+        toStringTagSymbol,
+        "GeneratorFunction"
+      );
+      function defineIteratorMethods(prototype) {
+        ["next", "throw", "return"].forEach(function(method) {
+          define2(prototype, method, function(arg) {
+            return this._invoke(method, arg);
+          });
+        });
+      }
+      exports3.isGeneratorFunction = function(genFun) {
+        var ctor = typeof genFun === "function" && genFun.constructor;
+        return ctor ? ctor === GeneratorFunction || // For the native GeneratorFunction constructor, the best we can
+        // do is to check its .name property.
+        (ctor.displayName || ctor.name) === "GeneratorFunction" : false;
+      };
+      exports3.mark = function(genFun) {
+        if (Object.setPrototypeOf) {
+          Object.setPrototypeOf(genFun, GeneratorFunctionPrototype);
+        } else {
+          genFun.__proto__ = GeneratorFunctionPrototype;
+          define2(genFun, toStringTagSymbol, "GeneratorFunction");
+        }
+        genFun.prototype = Object.create(Gp);
+        return genFun;
+      };
+      exports3.awrap = function(arg) {
+        return { __await: arg };
+      };
+      function AsyncIterator(generator, PromiseImpl) {
+        function invoke(method, arg, resolve8, reject) {
+          var record2 = tryCatch(generator[method], generator, arg);
+          if (record2.type === "throw") {
+            reject(record2.arg);
+          } else {
+            var result = record2.arg;
+            var value = result.value;
+            if (value && typeof value === "object" && hasOwn3.call(value, "__await")) {
+              return PromiseImpl.resolve(value.__await).then(function(value2) {
+                invoke("next", value2, resolve8, reject);
+              }, function(err) {
+                invoke("throw", err, resolve8, reject);
+              });
+            }
+            return PromiseImpl.resolve(value).then(function(unwrapped) {
+              result.value = unwrapped;
+              resolve8(result);
+            }, function(error63) {
+              return invoke("throw", error63, resolve8, reject);
+            });
+          }
+        }
+        var previousPromise;
+        function enqueue(method, arg) {
+          function callInvokeWithMethodAndArg() {
+            return new PromiseImpl(function(resolve8, reject) {
+              invoke(method, arg, resolve8, reject);
+            });
+          }
+          return previousPromise = // If enqueue has been called before, then we want to wait until
+          // all previous Promises have been resolved before calling invoke,
+          // so that results are always delivered in the correct order. If
+          // enqueue has not been called before, then it is important to
+          // call invoke immediately, without waiting on a callback to fire,
+          // so that the async generator function has the opportunity to do
+          // any necessary setup in a predictable way. This predictability
+          // is why the Promise constructor synchronously invokes its
+          // executor callback, and why async functions synchronously
+          // execute code before the first await. Since we implement simple
+          // async functions in terms of async generators, it is especially
+          // important to get this right, even though it requires care.
+          previousPromise ? previousPromise.then(
+            callInvokeWithMethodAndArg,
+            // Avoid propagating failures to Promises returned by later
+            // invocations of the iterator.
+            callInvokeWithMethodAndArg
+          ) : callInvokeWithMethodAndArg();
+        }
+        defineProperty(this, "_invoke", { value: enqueue });
+      }
+      defineIteratorMethods(AsyncIterator.prototype);
+      define2(AsyncIterator.prototype, asyncIteratorSymbol, function() {
+        return this;
+      });
+      exports3.AsyncIterator = AsyncIterator;
+      exports3.async = function(innerFn, outerFn, self2, tryLocsList, PromiseImpl) {
+        if (PromiseImpl === void 0) PromiseImpl = Promise;
+        var iter = new AsyncIterator(
+          wrap(innerFn, outerFn, self2, tryLocsList),
+          PromiseImpl
+        );
+        return exports3.isGeneratorFunction(outerFn) ? iter : iter.next().then(function(result) {
+          return result.done ? result.value : iter.next();
+        });
+      };
+      function makeInvokeMethod(innerFn, self2, context) {
+        var state = GenStateSuspendedStart;
+        return function invoke(method, arg) {
+          if (state === GenStateExecuting) {
+            throw new Error("Generator is already running");
+          }
+          if (state === GenStateCompleted) {
+            if (method === "throw") {
+              throw arg;
+            }
+            return doneResult();
+          }
+          context.method = method;
+          context.arg = arg;
+          while (true) {
+            var delegate = context.delegate;
+            if (delegate) {
+              var delegateResult = maybeInvokeDelegate(delegate, context);
+              if (delegateResult) {
+                if (delegateResult === ContinueSentinel) continue;
+                return delegateResult;
+              }
+            }
+            if (context.method === "next") {
+              context.sent = context._sent = context.arg;
+            } else if (context.method === "throw") {
+              if (state === GenStateSuspendedStart) {
+                state = GenStateCompleted;
+                throw context.arg;
+              }
+              context.dispatchException(context.arg);
+            } else if (context.method === "return") {
+              context.abrupt("return", context.arg);
+            }
+            state = GenStateExecuting;
+            var record2 = tryCatch(innerFn, self2, context);
+            if (record2.type === "normal") {
+              state = context.done ? GenStateCompleted : GenStateSuspendedYield;
+              if (record2.arg === ContinueSentinel) {
+                continue;
+              }
+              return {
+                value: record2.arg,
+                done: context.done
+              };
+            } else if (record2.type === "throw") {
+              state = GenStateCompleted;
+              context.method = "throw";
+              context.arg = record2.arg;
+            }
+          }
+        };
+      }
+      function maybeInvokeDelegate(delegate, context) {
+        var methodName = context.method;
+        var method = delegate.iterator[methodName];
+        if (method === undefined2) {
+          context.delegate = null;
+          if (methodName === "throw" && delegate.iterator["return"]) {
+            context.method = "return";
+            context.arg = undefined2;
+            maybeInvokeDelegate(delegate, context);
+            if (context.method === "throw") {
+              return ContinueSentinel;
+            }
+          }
+          if (methodName !== "return") {
+            context.method = "throw";
+            context.arg = new TypeError(
+              "The iterator does not provide a '" + methodName + "' method"
+            );
+          }
+          return ContinueSentinel;
+        }
+        var record2 = tryCatch(method, delegate.iterator, context.arg);
+        if (record2.type === "throw") {
+          context.method = "throw";
+          context.arg = record2.arg;
+          context.delegate = null;
+          return ContinueSentinel;
+        }
+        var info2 = record2.arg;
+        if (!info2) {
+          context.method = "throw";
+          context.arg = new TypeError("iterator result is not an object");
+          context.delegate = null;
+          return ContinueSentinel;
+        }
+        if (info2.done) {
+          context[delegate.resultName] = info2.value;
+          context.next = delegate.nextLoc;
+          if (context.method !== "return") {
+            context.method = "next";
+            context.arg = undefined2;
+          }
+        } else {
+          return info2;
+        }
+        context.delegate = null;
+        return ContinueSentinel;
+      }
+      defineIteratorMethods(Gp);
+      define2(Gp, toStringTagSymbol, "Generator");
+      define2(Gp, iteratorSymbol, function() {
+        return this;
+      });
+      define2(Gp, "toString", function() {
+        return "[object Generator]";
+      });
+      function pushTryEntry(locs) {
+        var entry = { tryLoc: locs[0] };
+        if (1 in locs) {
+          entry.catchLoc = locs[1];
+        }
+        if (2 in locs) {
+          entry.finallyLoc = locs[2];
+          entry.afterLoc = locs[3];
+        }
+        this.tryEntries.push(entry);
+      }
+      function resetTryEntry(entry) {
+        var record2 = entry.completion || {};
+        record2.type = "normal";
+        delete record2.arg;
+        entry.completion = record2;
+      }
+      function Context(tryLocsList) {
+        this.tryEntries = [{ tryLoc: "root" }];
+        tryLocsList.forEach(pushTryEntry, this);
+        this.reset(true);
+      }
+      exports3.keys = function(val) {
+        var object2 = Object(val);
+        var keys = [];
+        for (var key in object2) {
+          keys.push(key);
+        }
+        keys.reverse();
+        return function next() {
+          while (keys.length) {
+            var key2 = keys.pop();
+            if (key2 in object2) {
+              next.value = key2;
+              next.done = false;
+              return next;
+            }
+          }
+          next.done = true;
+          return next;
+        };
+      };
+      function values(iterable) {
+        if (iterable) {
+          var iteratorMethod = iterable[iteratorSymbol];
+          if (iteratorMethod) {
+            return iteratorMethod.call(iterable);
+          }
+          if (typeof iterable.next === "function") {
+            return iterable;
+          }
+          if (!isNaN(iterable.length)) {
+            var i2 = -1, next = function next2() {
+              while (++i2 < iterable.length) {
+                if (hasOwn3.call(iterable, i2)) {
+                  next2.value = iterable[i2];
+                  next2.done = false;
+                  return next2;
+                }
+              }
+              next2.value = undefined2;
+              next2.done = true;
+              return next2;
+            };
+            return next.next = next;
+          }
+        }
+        return { next: doneResult };
+      }
+      exports3.values = values;
+      function doneResult() {
+        return { value: undefined2, done: true };
+      }
+      Context.prototype = {
+        constructor: Context,
+        reset: function(skipTempReset) {
+          this.prev = 0;
+          this.next = 0;
+          this.sent = this._sent = undefined2;
+          this.done = false;
+          this.delegate = null;
+          this.method = "next";
+          this.arg = undefined2;
+          this.tryEntries.forEach(resetTryEntry);
+          if (!skipTempReset) {
+            for (var name in this) {
+              if (name.charAt(0) === "t" && hasOwn3.call(this, name) && !isNaN(+name.slice(1))) {
+                this[name] = undefined2;
+              }
+            }
+          }
+        },
+        stop: function() {
+          this.done = true;
+          var rootEntry = this.tryEntries[0];
+          var rootRecord = rootEntry.completion;
+          if (rootRecord.type === "throw") {
+            throw rootRecord.arg;
+          }
+          return this.rval;
+        },
+        dispatchException: function(exception) {
+          if (this.done) {
+            throw exception;
+          }
+          var context = this;
+          function handle(loc, caught) {
+            record2.type = "throw";
+            record2.arg = exception;
+            context.next = loc;
+            if (caught) {
+              context.method = "next";
+              context.arg = undefined2;
+            }
+            return !!caught;
+          }
+          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
+            var entry = this.tryEntries[i2];
+            var record2 = entry.completion;
+            if (entry.tryLoc === "root") {
+              return handle("end");
+            }
+            if (entry.tryLoc <= this.prev) {
+              var hasCatch = hasOwn3.call(entry, "catchLoc");
+              var hasFinally = hasOwn3.call(entry, "finallyLoc");
+              if (hasCatch && hasFinally) {
+                if (this.prev < entry.catchLoc) {
+                  return handle(entry.catchLoc, true);
+                } else if (this.prev < entry.finallyLoc) {
+                  return handle(entry.finallyLoc);
+                }
+              } else if (hasCatch) {
+                if (this.prev < entry.catchLoc) {
+                  return handle(entry.catchLoc, true);
+                }
+              } else if (hasFinally) {
+                if (this.prev < entry.finallyLoc) {
+                  return handle(entry.finallyLoc);
+                }
+              } else {
+                throw new Error("try statement without catch or finally");
+              }
+            }
+          }
+        },
+        abrupt: function(type, arg) {
+          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
+            var entry = this.tryEntries[i2];
+            if (entry.tryLoc <= this.prev && hasOwn3.call(entry, "finallyLoc") && this.prev < entry.finallyLoc) {
+              var finallyEntry = entry;
+              break;
+            }
+          }
+          if (finallyEntry && (type === "break" || type === "continue") && finallyEntry.tryLoc <= arg && arg <= finallyEntry.finallyLoc) {
+            finallyEntry = null;
+          }
+          var record2 = finallyEntry ? finallyEntry.completion : {};
+          record2.type = type;
+          record2.arg = arg;
+          if (finallyEntry) {
+            this.method = "next";
+            this.next = finallyEntry.finallyLoc;
+            return ContinueSentinel;
+          }
+          return this.complete(record2);
+        },
+        complete: function(record2, afterLoc) {
+          if (record2.type === "throw") {
+            throw record2.arg;
+          }
+          if (record2.type === "break" || record2.type === "continue") {
+            this.next = record2.arg;
+          } else if (record2.type === "return") {
+            this.rval = this.arg = record2.arg;
+            this.method = "return";
+            this.next = "end";
+          } else if (record2.type === "normal" && afterLoc) {
+            this.next = afterLoc;
+          }
+          return ContinueSentinel;
+        },
+        finish: function(finallyLoc) {
+          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
+            var entry = this.tryEntries[i2];
+            if (entry.finallyLoc === finallyLoc) {
+              this.complete(entry.completion, entry.afterLoc);
+              resetTryEntry(entry);
+              return ContinueSentinel;
+            }
+          }
+        },
+        "catch": function(tryLoc) {
+          for (var i2 = this.tryEntries.length - 1; i2 >= 0; --i2) {
+            var entry = this.tryEntries[i2];
+            if (entry.tryLoc === tryLoc) {
+              var record2 = entry.completion;
+              if (record2.type === "throw") {
+                var thrown = record2.arg;
+                resetTryEntry(entry);
+              }
+              return thrown;
+            }
+          }
+          throw new Error("illegal catch attempt");
+        },
+        delegateYield: function(iterable, resultName, nextLoc) {
+          this.delegate = {
+            iterator: values(iterable),
+            resultName,
+            nextLoc
+          };
+          if (this.method === "next") {
+            this.arg = undefined2;
+          }
+          return ContinueSentinel;
+        }
+      };
+      return exports3;
+    })(
+      // If this script is executing as a CommonJS module, use module.exports
+      // as the regeneratorRuntime namespace. Otherwise create a new empty
+      // object. Either way, the resulting object will be used to initialize
+      // the regeneratorRuntime variable at the top of this file.
+      typeof module2 === "object" ? module2.exports : {}
+    );
+    try {
+      regeneratorRuntime = runtime;
+    } catch (accidentalStrictMode) {
+      if (typeof globalThis === "object") {
+        globalThis.regeneratorRuntime = runtime;
+      } else {
+        Function("r", "regeneratorRuntime = r")(runtime);
+      }
+    }
+  }
+});
+
+// node_modules/tesseract.js/src/utils/getId.js
+var require_getId = __commonJS({
+  "node_modules/tesseract.js/src/utils/getId.js"(exports2, module2) {
+    "use strict";
+    module2.exports = (prefix, cnt) => `${prefix}-${cnt}-${Math.random().toString(16).slice(3, 8)}`;
+  }
+});
+
+// node_modules/tesseract.js/src/createJob.js
+var require_createJob = __commonJS({
+  "node_modules/tesseract.js/src/createJob.js"(exports2, module2) {
+    "use strict";
+    var getId = require_getId();
+    var jobCounter = 0;
+    module2.exports = ({
+      id: _id,
+      action,
+      payload = {}
+    }) => {
+      let id = _id;
+      if (typeof id === "undefined") {
+        id = getId("Job", jobCounter);
+        jobCounter += 1;
+      }
+      return {
+        id,
+        action,
+        payload
+      };
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/utils/log.js
+var require_log2 = __commonJS({
+  "node_modules/tesseract.js/src/utils/log.js"(exports2) {
+    "use strict";
+    var logging = false;
+    exports2.logging = logging;
+    exports2.setLogging = (_logging) => {
+      logging = _logging;
+    };
+    exports2.log = (...args) => logging ? console.log.apply(exports2, args) : null;
+  }
+});
+
+// node_modules/tesseract.js/src/createScheduler.js
+var require_createScheduler = __commonJS({
+  "node_modules/tesseract.js/src/createScheduler.js"(exports2, module2) {
+    "use strict";
+    var createJob = require_createJob();
+    var { log: log2 } = require_log2();
+    var getId = require_getId();
+    var schedulerCounter = 0;
+    module2.exports = () => {
+      const id = getId("Scheduler", schedulerCounter);
+      const workers = {};
+      const runningWorkers = {};
+      let jobQueue = [];
+      schedulerCounter += 1;
+      const getQueueLen = () => jobQueue.length;
+      const getNumWorkers = () => Object.keys(workers).length;
+      const dequeue = () => {
+        if (jobQueue.length !== 0) {
+          const wIds = Object.keys(workers);
+          for (let i2 = 0; i2 < wIds.length; i2 += 1) {
+            if (typeof runningWorkers[wIds[i2]] === "undefined") {
+              jobQueue[0](workers[wIds[i2]]);
+              break;
+            }
+          }
+        }
+      };
+      const queue = (action, payload) => new Promise((resolve8, reject) => {
+        const job = createJob({ action, payload });
+        jobQueue.push(async (w2) => {
+          jobQueue.shift();
+          runningWorkers[w2.id] = job;
+          try {
+            resolve8(await w2[action].apply(exports2, [...payload, job.id]));
+          } catch (err) {
+            reject(err);
+          } finally {
+            delete runningWorkers[w2.id];
+            dequeue();
+          }
+        });
+        log2(`[${id}]: Add ${job.id} to JobQueue`);
+        log2(`[${id}]: JobQueue length=${jobQueue.length}`);
+        dequeue();
+      });
+      const addWorker = (w2) => {
+        workers[w2.id] = w2;
+        log2(`[${id}]: Add ${w2.id}`);
+        log2(`[${id}]: Number of workers=${getNumWorkers()}`);
+        dequeue();
+        return w2.id;
+      };
+      const addJob = async (action, ...payload) => {
+        if (getNumWorkers() === 0) {
+          throw Error(`[${id}]: You need to have at least one worker before adding jobs`);
+        }
+        return queue(action, payload);
+      };
+      const terminate = async () => {
+        Object.keys(workers).forEach(async (wid) => {
+          await workers[wid].terminate();
+        });
+        jobQueue = [];
+      };
+      return {
+        addWorker,
+        addJob,
+        terminate,
+        getQueueLen,
+        getNumWorkers
+      };
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/utils/getEnvironment.js
+var require_getEnvironment = __commonJS({
+  "node_modules/tesseract.js/src/utils/getEnvironment.js"(exports2, module2) {
+    "use strict";
+    module2.exports = (key) => {
+      const env = {};
+      if (typeof WorkerGlobalScope !== "undefined") {
+        env.type = "webworker";
+      } else if (typeof document === "object") {
+        env.type = "browser";
+      } else if (typeof process === "object" && typeof require === "function") {
+        env.type = "node";
+      }
+      if (typeof key === "undefined") {
+        return env;
+      }
+      return env[key];
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/utils/resolvePaths.js
+var require_resolvePaths = __commonJS({
+  "node_modules/tesseract.js/src/utils/resolvePaths.js"(exports2, module2) {
+    "use strict";
+    var isBrowser = require_getEnvironment()("type") === "browser";
+    var resolveURL = isBrowser ? (s2) => new URL(s2, window.location.href).href : (s2) => s2;
+    module2.exports = (options) => {
+      const opts = { ...options };
+      ["corePath", "workerPath", "langPath"].forEach((key) => {
+        if (options[key]) {
+          opts[key] = resolveURL(opts[key]);
+        }
+      });
+      return opts;
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/constants/OEM.js
+var require_OEM = __commonJS({
+  "node_modules/tesseract.js/src/constants/OEM.js"(exports2, module2) {
+    "use strict";
+    module2.exports = {
+      TESSERACT_ONLY: 0,
+      LSTM_ONLY: 1,
+      TESSERACT_LSTM_COMBINED: 2,
+      DEFAULT: 3
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/constants/defaultOptions.js
+var require_defaultOptions = __commonJS({
+  "node_modules/tesseract.js/src/constants/defaultOptions.js"(exports2, module2) {
+    "use strict";
+    module2.exports = {
+      /*
+       * Use BlobURL for worker script by default
+       * TODO: remove this option
+       *
+       */
+      workerBlobURL: true,
+      logger: () => {
+      }
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/worker/node/defaultOptions.js
+var require_defaultOptions2 = __commonJS({
+  "node_modules/tesseract.js/src/worker/node/defaultOptions.js"(exports2, module2) {
+    "use strict";
+    var path28 = require("path");
+    var defaultOptions2 = require_defaultOptions();
+    module2.exports = {
+      ...defaultOptions2,
+      workerPath: path28.join(__dirname, "..", "..", "worker-script", "node", "index.js")
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/worker/node/spawnWorker.js
+var require_spawnWorker = __commonJS({
+  "node_modules/tesseract.js/src/worker/node/spawnWorker.js"(exports2, module2) {
+    "use strict";
+    var { Worker } = require("worker_threads");
+    module2.exports = ({ workerPath }) => new Worker(workerPath);
+  }
+});
+
+// node_modules/tesseract.js/src/worker/node/terminateWorker.js
+var require_terminateWorker = __commonJS({
+  "node_modules/tesseract.js/src/worker/node/terminateWorker.js"(exports2, module2) {
+    "use strict";
+    module2.exports = (worker) => {
+      worker.terminate();
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/worker/node/onMessage.js
+var require_onMessage = __commonJS({
+  "node_modules/tesseract.js/src/worker/node/onMessage.js"(exports2, module2) {
+    "use strict";
+    module2.exports = (worker, handler2) => {
+      worker.on("message", handler2);
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/worker/node/send.js
+var require_send = __commonJS({
+  "node_modules/tesseract.js/src/worker/node/send.js"(exports2, module2) {
+    "use strict";
+    module2.exports = async (worker, packet) => {
+      worker.postMessage(packet);
+    };
+  }
+});
+
+// node_modules/is-url/index.js
+var require_is_url = __commonJS({
+  "node_modules/is-url/index.js"(exports2, module2) {
+    module2.exports = isUrl;
+    var protocolAndDomainRE = /^(?:\w+:)?\/\/(\S+)$/;
+    var localhostDomainRE = /^localhost[\:?\d]*(?:[^\:?\d]\S*)?$/;
+    var nonLocalhostDomainRE = /^[^\s\.]+\.\S{2,}$/;
+    function isUrl(string4) {
+      if (typeof string4 !== "string") {
+        return false;
+      }
+      var match = string4.match(protocolAndDomainRE);
+      if (!match) {
+        return false;
+      }
+      var everythingAfterProtocol = match[1];
+      if (!everythingAfterProtocol) {
+        return false;
+      }
+      if (localhostDomainRE.test(everythingAfterProtocol) || nonLocalhostDomainRE.test(everythingAfterProtocol)) {
+        return true;
+      }
+      return false;
+    }
+  }
+});
+
+// node_modules/tesseract.js/src/worker/node/loadImage.js
+var require_loadImage = __commonJS({
+  "node_modules/tesseract.js/src/worker/node/loadImage.js"(exports2, module2) {
+    "use strict";
+    var util = require("util");
+    var fs4 = require("fs");
+    var fetch3 = global.fetch || require_lib2();
+    var isURL = require_is_url();
+    var readFile3 = util.promisify(fs4.readFile);
+    module2.exports = async (image) => {
+      let data = image;
+      if (typeof image === "undefined") {
+        return image;
+      }
+      if (typeof image === "string") {
+        if (isURL(image) || image.startsWith("moz-extension://") || image.startsWith("chrome-extension://") || image.startsWith("file://")) {
+          const resp = await fetch3(image);
+          data = await resp.arrayBuffer();
+        } else if (/data:image\/([a-zA-Z]*);base64,([^"]*)/.test(image)) {
+          data = Buffer.from(image.split(",")[1], "base64");
+        } else {
+          data = await readFile3(image);
+        }
+      } else if (Buffer.isBuffer(image)) {
+        data = image;
+      }
+      return new Uint8Array(data);
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/worker/node/index.js
+var require_node = __commonJS({
+  "node_modules/tesseract.js/src/worker/node/index.js"(exports2, module2) {
+    "use strict";
+    var defaultOptions2 = require_defaultOptions2();
+    var spawnWorker = require_spawnWorker();
+    var terminateWorker = require_terminateWorker();
+    var onMessage = require_onMessage();
+    var send = require_send();
+    var loadImage = require_loadImage();
+    module2.exports = {
+      defaultOptions: defaultOptions2,
+      spawnWorker,
+      terminateWorker,
+      onMessage,
+      send,
+      loadImage
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/createWorker.js
+var require_createWorker = __commonJS({
+  "node_modules/tesseract.js/src/createWorker.js"(exports2, module2) {
+    "use strict";
+    var resolvePaths = require_resolvePaths();
+    var createJob = require_createJob();
+    var { log: log2 } = require_log2();
+    var getId = require_getId();
+    var OEM = require_OEM();
+    var {
+      defaultOptions: defaultOptions2,
+      spawnWorker,
+      terminateWorker,
+      onMessage,
+      loadImage,
+      send
+    } = require_node();
+    var workerCounter = 0;
+    module2.exports = async (langs = "eng", oem = OEM.LSTM_ONLY, _options = {}, config2 = {}) => {
+      const id = getId("Worker", workerCounter);
+      const {
+        logger: logger2,
+        errorHandler,
+        ...options
+      } = resolvePaths({
+        ...defaultOptions2,
+        ..._options
+      });
+      const promises3 = {};
+      const currentLangs = typeof langs === "string" ? langs.split("+") : langs;
+      let currentOem = oem;
+      let currentConfig = config2;
+      const lstmOnlyCore = [OEM.DEFAULT, OEM.LSTM_ONLY].includes(oem) && !options.legacyCore;
+      let workerResReject;
+      let workerResResolve;
+      const workerRes = new Promise((resolve8, reject) => {
+        workerResResolve = resolve8;
+        workerResReject = reject;
+      });
+      const workerError = (event) => {
+        workerResReject(event.message);
+      };
+      let worker = spawnWorker(options);
+      worker.onerror = workerError;
+      workerCounter += 1;
+      const startJob = ({ id: jobId, action, payload }) => new Promise((resolve8, reject) => {
+        log2(`[${id}]: Start ${jobId}, action=${action}`);
+        const promiseId = `${action}-${jobId}`;
+        promises3[promiseId] = { resolve: resolve8, reject };
+        send(worker, {
+          workerId: id,
+          jobId,
+          action,
+          payload
+        });
+      });
+      const load = () => console.warn("`load` is depreciated and should be removed from code (workers now come pre-loaded)");
+      const loadInternal = (jobId) => startJob(createJob({
+        id: jobId,
+        action: "load",
+        payload: { options: { lstmOnly: lstmOnlyCore, corePath: options.corePath, logging: options.logging } }
+      }));
+      const writeText = (path28, text, jobId) => startJob(createJob({
+        id: jobId,
+        action: "FS",
+        payload: { method: "writeFile", args: [path28, text] }
+      }));
+      const readText = (path28, jobId) => startJob(createJob({
+        id: jobId,
+        action: "FS",
+        payload: { method: "readFile", args: [path28, { encoding: "utf8" }] }
+      }));
+      const removeFile = (path28, jobId) => startJob(createJob({
+        id: jobId,
+        action: "FS",
+        payload: { method: "unlink", args: [path28] }
+      }));
+      const FS = (method, args, jobId) => startJob(createJob({
+        id: jobId,
+        action: "FS",
+        payload: { method, args }
+      }));
+      const loadLanguageInternal = (_langs, jobId) => startJob(createJob({
+        id: jobId,
+        action: "loadLanguage",
+        payload: {
+          langs: _langs,
+          options: {
+            langPath: options.langPath,
+            dataPath: options.dataPath,
+            cachePath: options.cachePath,
+            cacheMethod: options.cacheMethod,
+            gzip: options.gzip,
+            lstmOnly: [OEM.DEFAULT, OEM.LSTM_ONLY].includes(currentOem) && !options.legacyLang
+          }
+        }
+      }));
+      const initializeInternal = (_langs, _oem, _config, jobId) => startJob(createJob({
+        id: jobId,
+        action: "initialize",
+        payload: { langs: _langs, oem: _oem, config: _config }
+      }));
+      const reinitialize = (langs2 = "eng", oem2, config3, jobId) => {
+        if (lstmOnlyCore && [OEM.TESSERACT_ONLY, OEM.TESSERACT_LSTM_COMBINED].includes(oem2)) throw Error("Legacy model requested but code missing.");
+        const _oem = oem2 || currentOem;
+        currentOem = _oem;
+        const _config = config3 || currentConfig;
+        currentConfig = _config;
+        const langsArr = typeof langs2 === "string" ? langs2.split("+") : langs2;
+        const _langs = langsArr.filter((x2) => !currentLangs.includes(x2));
+        currentLangs.push(..._langs);
+        if (_langs.length > 0) {
+          return loadLanguageInternal(_langs, jobId).then(() => initializeInternal(langs2, _oem, _config, jobId));
+        }
+        return initializeInternal(langs2, _oem, _config, jobId);
+      };
+      const setParameters = (params = {}, jobId) => startJob(createJob({
+        id: jobId,
+        action: "setParameters",
+        payload: { params }
+      }));
+      const recognize = async (image, opts = {}, output2 = {
+        text: true
+      }, jobId) => startJob(createJob({
+        id: jobId,
+        action: "recognize",
+        payload: { image: await loadImage(image), options: opts, output: output2 }
+      }));
+      const detect = async (image, jobId) => {
+        if (lstmOnlyCore) throw Error("`worker.detect` requires Legacy model, which was not loaded.");
+        return startJob(createJob({
+          id: jobId,
+          action: "detect",
+          payload: { image: await loadImage(image) }
+        }));
+      };
+      const terminate = async () => {
+        if (worker !== null) {
+          terminateWorker(worker);
+          worker = null;
+        }
+        return Promise.resolve();
+      };
+      onMessage(worker, ({
+        workerId,
+        jobId,
+        status,
+        action,
+        data
+      }) => {
+        const promiseId = `${action}-${jobId}`;
+        if (status === "resolve") {
+          log2(`[${workerId}]: Complete ${jobId}`);
+          promises3[promiseId].resolve({ jobId, data });
+          delete promises3[promiseId];
+        } else if (status === "reject") {
+          promises3[promiseId].reject(data);
+          delete promises3[promiseId];
+          if (action === "load") workerResReject(data);
+          if (errorHandler) {
+            errorHandler(data);
+          } else {
+            throw Error(data);
+          }
+        } else if (status === "progress") {
+          logger2({ ...data, userJobId: jobId });
+        }
+      });
+      const resolveObj = {
+        id,
+        worker,
+        load,
+        writeText,
+        readText,
+        removeFile,
+        FS,
+        reinitialize,
+        setParameters,
+        recognize,
+        detect,
+        terminate
+      };
+      loadInternal().then(() => loadLanguageInternal(langs)).then(() => initializeInternal(langs, oem, config2)).then(() => workerResResolve(resolveObj)).catch(() => {
+      });
+      return workerRes;
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/Tesseract.js
+var require_Tesseract = __commonJS({
+  "node_modules/tesseract.js/src/Tesseract.js"(exports2, module2) {
+    "use strict";
+    var createWorker = require_createWorker();
+    var recognize = async (image, langs, options) => {
+      const worker = await createWorker(langs, 1, options);
+      return worker.recognize(image).finally(async () => {
+        await worker.terminate();
+      });
+    };
+    var detect = async (image, options) => {
+      const worker = await createWorker("osd", 0, options);
+      return worker.detect(image).finally(async () => {
+        await worker.terminate();
+      });
+    };
+    module2.exports = {
+      recognize,
+      detect
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/constants/languages.js
+var require_languages = __commonJS({
+  "node_modules/tesseract.js/src/constants/languages.js"(exports2, module2) {
+    "use strict";
+    module2.exports = {
+      AFR: "afr",
+      AMH: "amh",
+      ARA: "ara",
+      ASM: "asm",
+      AZE: "aze",
+      AZE_CYRL: "aze_cyrl",
+      BEL: "bel",
+      BEN: "ben",
+      BOD: "bod",
+      BOS: "bos",
+      BUL: "bul",
+      CAT: "cat",
+      CEB: "ceb",
+      CES: "ces",
+      CHI_SIM: "chi_sim",
+      CHI_TRA: "chi_tra",
+      CHR: "chr",
+      CYM: "cym",
+      DAN: "dan",
+      DEU: "deu",
+      DZO: "dzo",
+      ELL: "ell",
+      ENG: "eng",
+      ENM: "enm",
+      EPO: "epo",
+      EST: "est",
+      EUS: "eus",
+      FAS: "fas",
+      FIN: "fin",
+      FRA: "fra",
+      FRK: "frk",
+      FRM: "frm",
+      GLE: "gle",
+      GLG: "glg",
+      GRC: "grc",
+      GUJ: "guj",
+      HAT: "hat",
+      HEB: "heb",
+      HIN: "hin",
+      HRV: "hrv",
+      HUN: "hun",
+      IKU: "iku",
+      IND: "ind",
+      ISL: "isl",
+      ITA: "ita",
+      ITA_OLD: "ita_old",
+      JAV: "jav",
+      JPN: "jpn",
+      KAN: "kan",
+      KAT: "kat",
+      KAT_OLD: "kat_old",
+      KAZ: "kaz",
+      KHM: "khm",
+      KIR: "kir",
+      KOR: "kor",
+      KUR: "kur",
+      LAO: "lao",
+      LAT: "lat",
+      LAV: "lav",
+      LIT: "lit",
+      MAL: "mal",
+      MAR: "mar",
+      MKD: "mkd",
+      MLT: "mlt",
+      MSA: "msa",
+      MYA: "mya",
+      NEP: "nep",
+      NLD: "nld",
+      NOR: "nor",
+      ORI: "ori",
+      PAN: "pan",
+      POL: "pol",
+      POR: "por",
+      PUS: "pus",
+      RON: "ron",
+      RUS: "rus",
+      SAN: "san",
+      SIN: "sin",
+      SLK: "slk",
+      SLV: "slv",
+      SPA: "spa",
+      SPA_OLD: "spa_old",
+      SQI: "sqi",
+      SRP: "srp",
+      SRP_LATN: "srp_latn",
+      SWA: "swa",
+      SWE: "swe",
+      SYR: "syr",
+      TAM: "tam",
+      TEL: "tel",
+      TGK: "tgk",
+      TGL: "tgl",
+      THA: "tha",
+      TIR: "tir",
+      TUR: "tur",
+      UIG: "uig",
+      UKR: "ukr",
+      URD: "urd",
+      UZB: "uzb",
+      UZB_CYRL: "uzb_cyrl",
+      VIE: "vie",
+      YID: "yid"
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/constants/PSM.js
+var require_PSM = __commonJS({
+  "node_modules/tesseract.js/src/constants/PSM.js"(exports2, module2) {
+    "use strict";
+    module2.exports = {
+      OSD_ONLY: "0",
+      AUTO_OSD: "1",
+      AUTO_ONLY: "2",
+      AUTO: "3",
+      SINGLE_COLUMN: "4",
+      SINGLE_BLOCK_VERT_TEXT: "5",
+      SINGLE_BLOCK: "6",
+      SINGLE_LINE: "7",
+      SINGLE_WORD: "8",
+      CIRCLE_WORD: "9",
+      SINGLE_CHAR: "10",
+      SPARSE_TEXT: "11",
+      SPARSE_TEXT_OSD: "12",
+      RAW_LINE: "13"
+    };
+  }
+});
+
+// node_modules/tesseract.js/src/index.js
+var require_src = __commonJS({
+  "node_modules/tesseract.js/src/index.js"(exports2, module2) {
+    "use strict";
+    require_runtime();
+    var createScheduler = require_createScheduler();
+    var createWorker = require_createWorker();
+    var Tesseract = require_Tesseract();
+    var languages = require_languages();
+    var OEM = require_OEM();
+    var PSM = require_PSM();
+    var { setLogging } = require_log2();
+    module2.exports = {
+      languages,
+      OEM,
+      PSM,
+      createScheduler,
+      createWorker,
+      setLogging,
+      ...Tesseract
+    };
   }
 });
 
@@ -79953,6 +79953,7 @@ function makeReadRepoContextFileTool(deps) {
 }
 
 // src/references/text.ts
+var import_yaml = __toESM(require_dist(), 1);
 var ENTITY_MAP = {
   amp: "&",
   lt: "<",
@@ -80363,19 +80364,186 @@ function normalizeDocumentText(raw, contentType) {
   const text = isHtml ? htmlToMarkdownText(lf) : lf;
   return text.split("\n").map((line) => line.replace(/[ \t]+$/g, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+function unquoteYamlScalar(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') || trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+function extractAppliesToValue(raw) {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? [trimmed] : void 0;
+  }
+  if (Array.isArray(raw)) {
+    const items = raw.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+    return items.length > 0 ? items : void 0;
+  }
+  return void 0;
+}
 function parseYamlFrontmatter(text) {
   const lf = text.replace(/\r\n?/g, "\n");
   const m2 = lf.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
-  if (!m2) return { body: lf };
+  if (!m2) return { body: lf, bodyStartLine: 1 };
   const yaml = m2[1];
   const body = lf.slice(m2[0].length);
-  const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
-  if (!titleMatch?.[1]) return { body };
-  let title = titleMatch[1].trim();
-  if (title.startsWith('"') && title.endsWith('"') || title.startsWith("'") && title.endsWith("'")) {
-    title = title.slice(1, -1).trim();
+  const bodyStartLine = 1 + (lf.slice(0, m2[0].length).match(/\n/g)?.length ?? 0);
+  let title;
+  let appliesTo;
+  try {
+    const parsed = (0, import_yaml.parse)(yaml);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const rec = parsed;
+      if (typeof rec.title === "string" && rec.title.trim()) {
+        title = rec.title.trim();
+      }
+      appliesTo = extractAppliesToValue(rec.applies_to);
+    }
+  } catch {
+    const titleMatch = yaml.match(/^\s*title\s*:\s*(.+?)\s*$/m);
+    if (titleMatch?.[1]) title = unquoteYamlScalar(titleMatch[1]);
   }
-  return { ...title ? { title } : {}, body };
+  return {
+    ...title ? { title } : {},
+    ...appliesTo ? { applies_to: appliesTo } : {},
+    body,
+    bodyStartLine
+  };
+}
+function finalizeSectionRanges(starts, totalLines) {
+  return starts.map((s2, i2) => {
+    let endLine = totalLines;
+    for (let j2 = i2 + 1; j2 < starts.length; j2 += 1) {
+      if (starts[j2].level <= s2.level) {
+        endLine = Math.max(s2.start_line, starts[j2].start_line - 1);
+        break;
+      }
+    }
+    return { level: s2.level, title: s2.title, start_line: s2.start_line, end_line: endLine };
+  });
+}
+function extractJsonSections(lines, startIdx) {
+  const starts = [];
+  let depth = 0;
+  let inPathsBlock = false;
+  let inString = false;
+  let escapeNext = false;
+  for (let i2 = startIdx; i2 < lines.length; i2 += 1) {
+    const line = lines[i2];
+    const trimmed = line.trim();
+    const depthAtLineStart = depth;
+    if (depthAtLineStart === 1) {
+      const topMatch = trimmed.match(/^"([^"]+)"\s*:/);
+      if (topMatch?.[1]) {
+        const key = topMatch[1];
+        starts.push({ level: 1, title: key, start_line: i2 + 1 });
+        inPathsBlock = key === "paths";
+      }
+    } else if (depthAtLineStart === 2 && inPathsBlock) {
+      const pathMatch = trimmed.match(/^"([^"]+)"\s*:/);
+      if (pathMatch?.[1]) {
+        starts.push({ level: 2, title: pathMatch[1], start_line: i2 + 1 });
+      }
+    }
+    for (let c2 = 0; c2 < line.length; c2 += 1) {
+      const ch = line[c2];
+      if (inString) {
+        if (escapeNext) {
+          escapeNext = false;
+        } else if (ch === "\\") {
+          escapeNext = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === "{") {
+        depth += 1;
+      } else if (ch === "}") {
+        depth = Math.max(0, depth - 1);
+        if (depth <= 1) inPathsBlock = false;
+      }
+    }
+  }
+  return finalizeSectionRanges(starts, lines.length);
+}
+function extractYamlOpenApiSections(lines, startIdx) {
+  const starts = [];
+  let currentTop = "";
+  for (let i2 = startIdx; i2 < lines.length; i2 += 1) {
+    const line = lines[i2];
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const topMatch = line.match(/^(['"]?[A-Za-z0-9_.-]+['"]?)\s*:/);
+    if (topMatch?.[1]) {
+      currentTop = unquoteYamlScalar(topMatch[1]);
+      starts.push({ level: 1, title: currentTop, start_line: i2 + 1 });
+      continue;
+    }
+    if (currentTop === "paths") {
+      const routeMatch = line.match(/^\s{1,6}(['"]?\/[^'"\s:]+['"]?)\s*:/);
+      if (routeMatch?.[1]) {
+        starts.push({
+          level: 2,
+          title: unquoteYamlScalar(routeMatch[1]),
+          start_line: i2 + 1
+        });
+      }
+    }
+  }
+  return finalizeSectionRanges(starts, lines.length);
+}
+function extractDocumentSections(content, sourceHint) {
+  const lf = content.replace(/\r\n?/g, "\n");
+  const lines = lf.split("\n");
+  const lowerHint = sourceHint?.toLowerCase() ?? "";
+  const isYamlExt = lowerHint.endsWith(".yaml") || lowerHint.endsWith(".yml");
+  const isMarkdownOrTextExt = /\.(?:md|mdx|markdown|txt)$/i.test(lowerHint);
+  const { body, bodyStartLine } = isYamlExt ? { body: lf, bodyStartLine: 1 } : parseYamlFrontmatter(lf);
+  const startIdx = Math.max(0, bodyStartLine - 1);
+  const bodyTrimmed = body.trimStart();
+  if (lowerHint.endsWith(".json") || bodyTrimmed.startsWith("{") && !isMarkdownOrTextExt) {
+    return extractJsonSections(lines, startIdx);
+  }
+  if (isYamlExt || !isMarkdownOrTextExt && /^(?:(?:#[^\n]*\n|\s*\n)*)(?:openapi|swagger|asyncapi)\s*:/i.test(bodyTrimmed)) {
+    return extractYamlOpenApiSections(lines, startIdx);
+  }
+  const starts = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+  for (let i2 = startIdx; i2 < lines.length; i2 += 1) {
+    const trimmed = lines[i2].trim();
+    if (fenceChar !== null) {
+      const closeRe = fenceChar === "`" ? /^(`{3,})$/ : /^(~{3,})$/;
+      const closeMatch = closeRe.exec(trimmed);
+      if (closeMatch && closeMatch[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const openMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (openMatch) {
+      const marker = openMatch[1];
+      const info2 = openMatch[2];
+      if (!(marker[0] === "`" && info2.includes("`"))) {
+        fenceChar = marker[0] === "~" ? "~" : "`";
+        fenceLen = marker.length;
+        continue;
+      }
+    }
+    const m2 = trimmed.match(/^(#{1,4})\s+(.+?)\s*#*$/);
+    if (m2?.[1] && m2[2]) {
+      starts.push({
+        level: m2[1].length,
+        title: m2[2].trim(),
+        start_line: i2 + 1
+      });
+    }
+  }
+  return finalizeSectionRanges(starts, lines.length);
 }
 function extractDocumentHeadings(markdown, maxHeadings = 8) {
   const { body } = parseYamlFrontmatter(markdown);
@@ -80446,6 +80614,12 @@ function truncateUtf8Bytes(text, maxBytes) {
 // src/references/search.ts
 var DEFAULT_SLICE_LINES = 120;
 var MAX_SLICE_BYTES = 8192;
+var DEFAULT_MAX_SEARCH_HITS = 15;
+var DEFAULT_MAX_HITS_PER_DOC = 3;
+var MAX_CATALOG_SECTIONS = 12;
+var MAX_SNIPPET_CHARS = 500;
+var BM25_K1 = 1.2;
+var BM25_B = 0.75;
 function listReferenceCatalog(corpus) {
   return corpus.docs.map((d2) => ({
     id: d2.id,
@@ -80453,7 +80627,12 @@ function listReferenceCatalog(corpus) {
     kind: d2.kind,
     placement: d2.placement,
     byte_length: d2.byte_length,
-    headings: d2.headings
+    headings: d2.headings,
+    ...d2.sections && d2.sections.length > 0 ? {
+      sections: d2.sections.slice(0, MAX_CATALOG_SECTIONS),
+      ...d2.sections.length > MAX_CATALOG_SECTIONS ? { total_sections: d2.sections.length, sections_truncated: true } : {}
+    } : {},
+    ...d2.applies_to && d2.applies_to.length > 0 ? { applies_to: d2.applies_to } : {}
   }));
 }
 function readReferenceSlice(corpus, opts) {
@@ -80515,27 +80694,211 @@ function readReferenceSlice(corpus, opts) {
     content: kept.join("\n")
   };
 }
-function searchReferenceCorpus(corpus, query, maxMatches = 15) {
+function getDocSections(doc) {
+  return doc.sections && doc.sections.length > 0 ? doc.sections : extractDocumentSections(doc.content, doc.source);
+}
+function readReferenceSection(corpus, opts) {
+  const doc = corpus.docs.find((d2) => d2.id === opts.id);
+  if (!doc) {
+    return {
+      ok: false,
+      error: `Reference document '${opts.id}' was not found.`,
+      available_ids: corpus.docs.map((d2) => d2.id)
+    };
+  }
+  const sections = getDocSections(doc);
+  const needle = opts.section.trim().toLowerCase();
+  const match = sections.find((s2) => s2.title.toLowerCase() === needle) ?? sections.find((s2) => s2.title.toLowerCase().includes(needle));
+  if (!match) {
+    const preview = sections.slice(0, 12).map((s2) => `'${s2.title}'`).join(", ");
+    const detail = sections.length > 0 ? `Available sections: ${preview}${sections.length > 12 ? ", ..." : ""}.` : "This document has no indexed section headings.";
+    return {
+      ok: false,
+      error: `Section '${opts.section}' was not found in '${doc.id}'. ${detail}`,
+      available_ids: corpus.docs.map((d2) => d2.id)
+    };
+  }
+  return readReferenceSlice(corpus, {
+    id: doc.id,
+    start_line: match.start_line,
+    end_line: match.end_line,
+    ...opts.max_bytes !== void 0 ? { max_bytes: opts.max_bytes } : {}
+  });
+}
+function tokenizeSearchText(text) {
+  return text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+function buildSearchUnits(doc) {
+  const lines = doc.content.split("\n");
+  const totalLines = lines.length;
+  const sections = getDocSections(doc);
+  const ranges = [];
+  if (sections.length === 0) {
+    ranges.push({ start_line: 1, end_line: totalLines });
+  } else {
+    const firstStart = sections[0].start_line;
+    if (firstStart > 1 && lines.slice(0, firstStart - 1).some((l2) => l2.trim().length > 0)) {
+      ranges.push({ start_line: 1, end_line: firstStart - 1 });
+    }
+    for (let i2 = 0; i2 < sections.length; i2++) {
+      const s2 = sections[i2];
+      const nextStart = i2 + 1 < sections.length ? sections[i2 + 1].start_line : totalLines + 1;
+      const ownEnd = Math.min(s2.end_line, Math.max(s2.start_line, nextStart - 1));
+      ranges.push({ section: s2.title, start_line: s2.start_line, end_line: ownEnd });
+    }
+  }
+  const docTitleTokens = tokenizeSearchText(doc.title);
+  return ranges.map((r2) => {
+    const sliceText = lines.slice(r2.start_line - 1, r2.end_line).join("\n");
+    const bodyTokens = tokenizeSearchText(sliceText);
+    const titleTokens = [...docTitleTokens, ...r2.section ? tokenizeSearchText(r2.section) : []];
+    const tokenFreq = /* @__PURE__ */ new Map();
+    for (const tok of bodyTokens) {
+      tokenFreq.set(tok, (tokenFreq.get(tok) ?? 0) + 1);
+    }
+    for (const tok of titleTokens) {
+      tokenFreq.set(tok, (tokenFreq.get(tok) ?? 0) + 2);
+    }
+    const titleLower = `${doc.title}
+${r2.section ?? ""}`.toLowerCase();
+    const fullLower = `${titleLower}
+${sliceText}`.toLowerCase();
+    return {
+      doc,
+      lines,
+      ...r2.section ? { section: r2.section } : {},
+      start_line: r2.start_line,
+      end_line: r2.end_line,
+      bodyTokens,
+      titleTokens,
+      tokenFreq,
+      uniqueTokens: [...tokenFreq.keys()],
+      fullLower,
+      titleLower,
+      dl: bodyTokens.length + titleTokens.length * 2
+    };
+  });
+}
+function tokenUnitFrequency(unit, queryToken) {
+  const exact = unit.tokenFreq.get(queryToken) ?? 0;
+  if (exact > 0) return exact;
+  let partial2 = 0;
+  for (const tok of unit.uniqueTokens) {
+    if (tok.includes(queryToken)) {
+      partial2 += (unit.tokenFreq.get(tok) ?? 1) * 0.5;
+    }
+  }
+  return partial2;
+}
+function selectAnchorLine(unit, phraseLower, tokens) {
+  let bestLine = unit.start_line;
+  let bestLineScore = -1;
+  for (let ln = unit.start_line; ln <= unit.end_line; ln++) {
+    const raw = unit.lines[ln - 1] ?? "";
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    let score = phraseLower && lower.includes(phraseLower) ? 10 : 0;
+    const lineToks = new Set(tokenizeSearchText(lower));
+    let matchedDistinct = 0;
+    for (const q2 of tokens) {
+      if (lineToks.has(q2)) {
+        matchedDistinct += 1;
+        score += 2;
+      } else if (lower.includes(q2)) {
+        matchedDistinct += 1;
+        score += 1;
+      }
+    }
+    if (matchedDistinct > 0) {
+      score += matchedDistinct * 0.5;
+      if (score > bestLineScore) {
+        bestLineScore = score;
+        bestLine = ln;
+      }
+    }
+  }
+  return bestLine;
+}
+function searchReferenceCorpus(corpus, query, optsOrMaxMatches = DEFAULT_MAX_SEARCH_HITS) {
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) return [];
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
-  const hits = [];
-  for (const doc of corpus.docs) {
-    const lines = doc.content.split("\n");
-    for (let i2 = 0; i2 < lines.length; i2++) {
-      const line = lines[i2];
-      const lower = line.toLowerCase();
-      const matched = lower.includes(trimmed) || tokens.length > 1 && tokens.every((t2) => lower.includes(t2));
-      if (!matched) continue;
-      const clean = line.trim();
-      hits.push({
-        id: doc.id,
-        title: doc.title,
-        line: i2 + 1,
-        excerpt: clean.length <= 200 ? clean : `${clean.slice(0, 197)}...`
-      });
-      if (hits.length >= maxMatches) return hits;
+  const opts = typeof optsOrMaxMatches === "number" ? { maxMatches: optsOrMaxMatches } : optsOrMaxMatches;
+  const maxMatches = opts.maxMatches ?? DEFAULT_MAX_SEARCH_HITS;
+  const maxPerDoc = opts.maxPerDoc ?? (opts.id !== void 0 ? maxMatches : DEFAULT_MAX_HITS_PER_DOC);
+  const tokensRaw = tokenizeSearchText(trimmed);
+  const queryTokens = Array.from(new Set(tokensRaw.length > 0 ? tokensRaw : [trimmed]));
+  const useRawSubstring = tokensRaw.length === 0;
+  const allUnits = corpus.docs.flatMap((doc) => buildSearchUnits(doc));
+  if (allUnits.length === 0) return [];
+  const avgdl = allUnits.reduce((sum, u2) => sum + u2.dl, 0) / allUnits.length || 1;
+  const docCount = allUnits.length;
+  const dfMap = /* @__PURE__ */ new Map();
+  for (const q2 of queryTokens) {
+    let df = 0;
+    for (const u2 of allUnits) {
+      const hit = useRawSubstring ? u2.fullLower.includes(q2) : tokenUnitFrequency(u2, q2) > 0;
+      if (hit) df += 1;
     }
+    dfMap.set(q2, df);
+  }
+  const candidateUnits = opts.id ? allUnits.filter((u2) => u2.doc.id === opts.id) : allUnits;
+  const scored = [];
+  for (const u2 of candidateUnits) {
+    let bm25 = 0;
+    let matchedCount = 0;
+    let titleMatchedCount = 0;
+    for (const q2 of queryTokens) {
+      const tf = useRawSubstring ? u2.fullLower.includes(q2) ? 1 : 0 : tokenUnitFrequency(u2, q2);
+      if (tf <= 0) continue;
+      matchedCount += 1;
+      if (u2.titleLower.includes(q2)) {
+        titleMatchedCount += 1;
+      }
+      const df = dfMap.get(q2) ?? 1;
+      const idf = Math.log(1 + (docCount - df + 0.5) / (df + 0.5));
+      const norm = tf + BM25_K1 * (1 - BM25_B + BM25_B * (u2.dl / avgdl));
+      bm25 += idf * (tf * (BM25_K1 + 1) / (norm || 1));
+    }
+    if (matchedCount === 0) continue;
+    const coverage = matchedCount / queryTokens.length;
+    const titleRatio = titleMatchedCount / queryTokens.length;
+    const exactPhraseInBody = u2.fullLower.includes(trimmed);
+    const exactPhraseInTitle = u2.titleLower.includes(trimmed);
+    let score = bm25 * (0.5 + 0.5 * coverage);
+    score += titleRatio * 1.5;
+    if (exactPhraseInBody) score += 2.5;
+    if (exactPhraseInTitle) score += 2;
+    const anchorLine = selectAnchorLine(u2, trimmed, queryTokens);
+    const totalLines = u2.lines.length;
+    const winStart = Math.max(1, anchorLine - 2);
+    const winEnd = Math.min(totalLines, anchorLine + 2);
+    const anchorClean = (u2.lines[anchorLine - 1] ?? "").trim();
+    const excerpt2 = anchorClean.length <= 200 ? anchorClean : `${anchorClean.slice(0, 197)}...`;
+    const rawSnippet = u2.lines.slice(winStart - 1, winEnd).join("\n").trim();
+    const snippet = rawSnippet.length <= MAX_SNIPPET_CHARS ? rawSnippet : `${rawSnippet.slice(0, MAX_SNIPPET_CHARS - 3)}...`;
+    scored.push({
+      id: u2.doc.id,
+      title: u2.doc.title,
+      placement: u2.doc.placement,
+      ...u2.section ? { section: u2.section } : {},
+      line: anchorLine,
+      start_line: u2.start_line,
+      end_line: u2.end_line,
+      score: Number(score.toFixed(4)),
+      excerpt: excerpt2,
+      snippet
+    });
+  }
+  scored.sort((a2, b2) => b2.score - a2.score || a2.id.localeCompare(b2.id) || a2.line - b2.line);
+  const hits = [];
+  const perDocCount = /* @__PURE__ */ new Map();
+  for (const hit of scored) {
+    const count = perDocCount.get(hit.id) ?? 0;
+    if (count >= maxPerDoc) continue;
+    perDocCount.set(hit.id, count + 1);
+    hits.push(hit);
+    if (hits.length >= maxMatches) break;
   }
   return hits;
 }
@@ -80544,10 +80907,13 @@ function searchReferenceCorpus(corpus, query, maxMatches = 15) {
 function makeReadReferenceDocTool(deps) {
   return tool(
     "read_reference_doc",
-    "Reads or searches configured team/org reference documentation and engineering standards. Call with `{ query }` first to locate relevant sections, `{ id, start_line, end_line }` to read an on-demand reference document slice from the catalog, or `{}` to list all available document IDs.",
+    "Reads or searches configured team/org reference documentation and engineering standards. Call with `{ query }` or `{ id, query }` to run BM25 section search, `{ id, section }` to jump directly to a heading/section, `{ id, start_line, end_line }` to read a line range of an on-demand document, or `{}` to list all available document IDs.",
     {
       id: external_exports.string().min(1).optional().describe("Document ID from the reference docs catalog."),
-      query: external_exports.string().min(1).optional().describe("Case-insensitive keyword or phrase to search across all reference docs."),
+      section: external_exports.string().min(1).optional().describe("Heading or section title (case-insensitive) to jump directly to within `id`."),
+      query: external_exports.string().min(1).optional().describe(
+        "Keyword or phrase to search across all reference docs (or within `id` when paired with `id`)."
+      ),
       start_line: external_exports.number().int().positive().optional().describe("1-based starting line."),
       end_line: external_exports.number().int().positive().optional().describe("1-based inclusive end line.")
     },
@@ -80555,6 +80921,28 @@ function makeReadReferenceDocTool(deps) {
       const corpus = deps.references;
       if (!corpus || corpus.docs.length === 0) {
         return textResult("No reference documentation is loaded for this review.", true);
+      }
+      if (args.id && args.query) {
+        const doc = corpus.docs.find((d2) => d2.id === args.id);
+        if (!doc) {
+          return textResult(
+            `Reference document '${args.id}' was not found. Available IDs: ${corpus.docs.map((d2) => d2.id).join(", ")}`,
+            true
+          );
+        }
+        const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
+        return jsonResult({
+          query: args.query,
+          id: args.id,
+          match_count: matches.length,
+          matches
+        });
+      }
+      if (args.section && !args.id) {
+        return textResult(
+          `'section' requires 'id'. Available IDs: ${corpus.docs.map((d2) => d2.id).join(", ")}`,
+          true
+        );
       }
       if (args.id) {
         const doc = corpus.docs.find((d2) => d2.id === args.id);
@@ -80579,7 +80967,11 @@ function makeReadReferenceDocTool(deps) {
             true
           );
         }
-        const res = readReferenceSlice(corpus, {
+        const res = args.section ? readReferenceSection(corpus, {
+          id: args.id,
+          section: args.section,
+          max_bytes: remainingBytes
+        }) : readReferenceSlice(corpus, {
           id: args.id,
           max_bytes: remainingBytes,
           ...args.start_line !== void 0 ? { start_line: args.start_line } : {},
@@ -82078,14 +82470,15 @@ function sanitizeExternalDocContent(content) {
   return out.join("\n");
 }
 function inlineDocStabilityRank(doc) {
-  if (doc.kind === "url") return 0;
+  const scopeOffset = doc.applies_to && doc.applies_to.length > 0 ? 4 : 0;
+  if (doc.kind === "url") return scopeOffset + 0;
   if (doc.kind === "github") {
     const atIdx = doc.source.lastIndexOf("@");
     const ref = atIdx > 0 ? doc.source.slice(atIdx + 1) : "HEAD";
     const isPinned = /^[0-9a-f]{7,40}$/i.test(ref) || /^v?\d+\.\d+/.test(ref);
-    return isPinned ? 1 : 2;
+    return scopeOffset + (isPinned ? 1 : 2);
   }
-  return 3;
+  return scopeOffset + 3;
 }
 function renderInlineReferenceBlocks(inlineDocs) {
   if (inlineDocs.length === 0) return "";
@@ -82123,14 +82516,14 @@ function renderReferencesPrompt(corpus) {
       "",
       "#### Additional reference docs (on-demand via `read_reference_doc`)",
       "",
-      "These documents exceeded the inline prompt budget or are marked on-demand. Whenever a change touches their domain, call `read_reference_doc({ id })` or `read_reference_doc({ query })` to verify compliance:",
+      "These documents exceeded the inline prompt budget or are marked on-demand. Whenever a change touches their domain, call `read_reference_doc({ id })`, `read_reference_doc({ id, section })`, `read_reference_doc({ id, query })`, or `read_reference_doc({ query })` to verify compliance:",
       "",
       "| ID | Title | Size | Key sections |",
       "|---|---|---|---|"
     );
     for (const doc of corpus.on_demand_docs) {
       const sizeKb = `${Math.max(1, Math.round(doc.byte_length / 1024))} KB`;
-      const sections = doc.headings.length > 0 ? doc.headings.slice(0, 4).join(", ") : "\u2014";
+      const sections = doc.sections && doc.sections.length > 0 ? doc.sections.slice(0, 6).map((s2) => `${s2.title} (L${s2.start_line}-${s2.end_line})`).join(", ") : doc.headings.length > 0 ? doc.headings.slice(0, 4).join(", ") : "\u2014";
       lines.push(
         `| \`${escapeMarkdownTableCell(doc.id)}\` | ${escapeMarkdownTableCell(doc.title)} | ${sizeKb} | ${escapeMarkdownTableCell(sections)} |`
       );
@@ -82518,7 +82911,7 @@ function renderBlastRadius(map2, maxBytes = MAX_BLAST_RADIUS_BYTES) {
 }
 
 // src/config/loader.ts
-var import_yaml = __toESM(require_dist(), 1);
+var import_yaml2 = __toESM(require_dist(), 1);
 
 // src/config/defaults.ts
 var DEFAULT_CONFIG = {
@@ -82844,7 +83237,8 @@ var referenceSourceObjectSchema = external_exports.object({
   url: external_exports.string().url().optional(),
   github: external_exports.string().min(1).optional(),
   mode: referenceModeSchema.optional(),
-  ttl_seconds: external_exports.number().int().nonnegative().optional()
+  ttl_seconds: external_exports.number().int().nonnegative().optional(),
+  applies_to: external_exports.union([external_exports.string().min(1), external_exports.array(external_exports.string().min(1)).min(1)]).optional()
 }).strict();
 var referenceSourceSchema = external_exports.union([external_exports.string().min(1), referenceSourceObjectSchema]);
 var referencesSchema = external_exports.object({
@@ -82947,7 +83341,7 @@ function loadConfigWithRawFromString(yaml) {
   }
   let parsed;
   try {
-    parsed = (0, import_yaml.parse)(yaml);
+    parsed = (0, import_yaml2.parse)(yaml);
   } catch (err) {
     void logger.warn(`Failed to parse .vor.yml: ${err.message}. Using defaults.`);
     return { config: DEFAULT_CONFIG, raw: {} };
@@ -87925,7 +88319,7 @@ function dedupKeptScannerComments(kept) {
 }
 
 // src/scanners/ignore-list.ts
-var import_yaml2 = __toESM(require_dist(), 1);
+var import_yaml3 = __toESM(require_dist(), 1);
 var import_semver = __toESM(require_semver2(), 1);
 
 // src/scanners/canonicalize.ts
@@ -88021,7 +88415,7 @@ var IgnoreList = class _IgnoreList {
     }
     let parsed;
     try {
-      parsed = (0, import_yaml2.parse)(raw);
+      parsed = (0, import_yaml3.parse)(raw);
     } catch (err) {
       void logger.warn(
         `Failed to parse ${sourceLabel}: ${err.message}. Treating as empty.`
@@ -88272,7 +88666,7 @@ var yarnLockParser = new YarnLockParser();
 
 // src/scanners/parsers/pnpm-lock.ts
 var import_node_path5 = __toESM(require("node:path"), 1);
-var import_yaml3 = __toESM(require_dist(), 1);
+var import_yaml4 = __toESM(require_dist(), 1);
 function parsePnpmKey(rawKey) {
   let s2 = rawKey.startsWith("/") ? rawKey.slice(1) : rawKey;
   const parenIdx = s2.indexOf("(");
@@ -88343,7 +88737,7 @@ var PnpmLockParser = class {
   parse(content) {
     let doc;
     try {
-      doc = (0, import_yaml3.parse)(content);
+      doc = (0, import_yaml4.parse)(content);
     } catch {
       return [];
     }
@@ -92728,7 +93122,7 @@ var import_node_path24 = require("node:path");
 // src/architecture/loader.ts
 var import_node_fs9 = require("node:fs");
 var import_node_path23 = require("node:path");
-var import_yaml4 = __toESM(require_dist(), 1);
+var import_yaml5 = __toESM(require_dist(), 1);
 var DEFAULT_BASELINE_FILE = ".vor/arch-baseline.json";
 var baselineFileSchema = external_exports.object({
   version: external_exports.literal(1),
@@ -92757,7 +93151,7 @@ function validateArchitectureRules(rules) {
 function parseExternalArchitectureYamlStrict(yaml) {
   let parsed;
   try {
-    parsed = (0, import_yaml4.parse)(yaml);
+    parsed = (0, import_yaml5.parse)(yaml);
   } catch (err) {
     throw new ConfigError(`Architecture YAML parse error: ${err.message}`, {
       cause: err
@@ -93888,7 +94282,7 @@ function createArchitectureScanner(spec, options = {}) {
 }
 
 // src/architecture/presets.ts
-var import_yaml5 = __toESM(require_dist(), 1);
+var import_yaml6 = __toESM(require_dist(), 1);
 var DEFAULT_DB_FORBIDDEN_PACKAGES = [
   // TypeScript / JavaScript
   "prisma",
@@ -95459,11 +95853,13 @@ function normalizeSourceInput(entry, warnings) {
   }
   const obj = entry;
   const mode = obj.mode ?? "auto";
+  const appliesTo = obj.applies_to === void 0 ? void 0 : Array.isArray(obj.applies_to) ? obj.applies_to : [obj.applies_to];
   const common = {
     ...obj.id !== void 0 ? { id: obj.id } : {},
     ...obj.title !== void 0 ? { title: obj.title } : {},
     mode,
-    ...obj.ttl_seconds !== void 0 ? { ttl_seconds: obj.ttl_seconds } : {}
+    ...obj.ttl_seconds !== void 0 ? { ttl_seconds: obj.ttl_seconds } : {},
+    ...appliesTo && appliesTo.length > 0 ? { applies_to: appliesTo } : {}
   };
   if (obj.url) return { kind: "url", url: obj.url, ...common };
   if (obj.github) {
@@ -95804,6 +96200,8 @@ async function listRepoGlobFiles(pattern, input2, warnings, treeCache) {
 }
 function materializeNormalizedDoc(normalized, opts) {
   const { content, truncated } = truncateUtf8Bytes(normalized, opts.maxDocBytes);
+  const fm = parseYamlFrontmatter(content);
+  const appliesTo = opts.explicitAppliesTo && opts.explicitAppliesTo.length > 0 ? opts.explicitAppliesTo : fm.applies_to;
   return {
     id: opts.id,
     title: inferTitle(opts.explicitTitle, content, opts.source),
@@ -95814,6 +96212,8 @@ function materializeNormalizedDoc(normalized, opts) {
     byte_length: Buffer.byteLength(content, "utf-8"),
     content_sha256: sha256Hex(content),
     headings: extractDocumentHeadings(content),
+    sections: extractDocumentSections(content, opts.source),
+    ...appliesTo && appliesTo.length > 0 ? { applies_to: appliesTo } : {},
     truncated,
     cache_status: opts.cacheStatus
   };
@@ -95874,6 +96274,7 @@ function buildRepoCacheHit(cached2, docId, normPath, metaOpts, maxDocBytes) {
   return materializeNormalizedDoc(cached2.content, {
     id: docId,
     explicitTitle: metaOpts.title ?? cached2.meta.title,
+    ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
     source: normPath,
     kind: "repo",
     mode: metaOpts.mode,
@@ -96042,6 +96443,7 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
       return materializeNormalizedDoc(normalized2, {
         id: docId,
         ...metaOpts.title !== void 0 ? { explicitTitle: metaOpts.title } : {},
+        ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
         source: normPath,
         kind: "repo",
         mode: metaOpts.mode,
@@ -96074,6 +96476,7 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
       return materializeNormalizedDoc(staleFallbackEntry.content, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleFallbackEntry.meta.title,
+        ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
         source: normPath,
         kind: "repo",
         mode: metaOpts.mode,
@@ -96104,6 +96507,7 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
   return materializeNormalizedDoc(normalized, {
     id: docId,
     ...metaOpts.title !== void 0 ? { explicitTitle: metaOpts.title } : {},
+    ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
     source: normPath,
     kind: "repo",
     mode: metaOpts.mode,
@@ -96368,6 +96772,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       return materializeNormalizedDoc(lookup.content, {
         id: docId,
         explicitTitle: src.title ?? lookup.meta.title,
+        ...src.applies_to !== void 0 ? { explicitAppliesTo: src.applies_to } : {},
         source: src.url,
         kind: "url",
         mode: src.mode,
@@ -96425,6 +96830,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: src.title ?? staleMeta.title,
+        ...src.applies_to !== void 0 ? { explicitAppliesTo: src.applies_to } : {},
         source: src.url,
         kind: "url",
         mode: src.mode,
@@ -96469,6 +96875,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
     return materializeNormalizedDoc(normalized, {
       id: docId,
       ...src.title !== void 0 ? { explicitTitle: src.title } : {},
+      ...src.applies_to !== void 0 ? { explicitAppliesTo: src.applies_to } : {},
       source: src.url,
       kind: "url",
       mode: src.mode,
@@ -96483,6 +96890,7 @@ async function loadRemoteUrl(src, input2, cache, warnings) {
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: src.title ?? staleMeta.title,
+        ...src.applies_to !== void 0 ? { explicitAppliesTo: src.applies_to } : {},
         source: src.url,
         kind: "url",
         mode: src.mode,
@@ -96515,6 +96923,7 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
       return materializeNormalizedDoc(lookup.content, {
         id: docId,
         explicitTitle: metaOpts.title ?? lookup.meta.title,
+        ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
         source: sourceLabel,
         kind: "github",
         mode: metaOpts.mode,
@@ -96534,6 +96943,7 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleMeta.title,
+        ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
         source: sourceLabel,
         kind: "github",
         mode: metaOpts.mode,
@@ -96610,6 +97020,7 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
     return materializeNormalizedDoc(normalized, {
       id: docId,
       ...metaOpts.title !== void 0 ? { explicitTitle: metaOpts.title } : {},
+      ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
       source: sourceLabel,
       kind: "github",
       mode: metaOpts.mode,
@@ -96626,6 +97037,7 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleMeta.title,
+        ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
         source: sourceLabel,
         kind: "github",
         mode: metaOpts.mode,
@@ -96640,6 +97052,7 @@ async function loadGithubFile(owner, repo, filePath, ref, metaOpts, input2, cach
       return materializeNormalizedDoc(staleContent, {
         id: docId,
         explicitTitle: metaOpts.title ?? staleMeta.title,
+        ...metaOpts.applies_to !== void 0 ? { explicitAppliesTo: metaOpts.applies_to } : {},
         source: sourceLabel,
         kind: "github",
         mode: metaOpts.mode,
@@ -96672,7 +97085,8 @@ async function loadGithubSource(src, input2, cache, warnings, treeCache, remaini
         ...src.id !== void 0 ? { id: src.id } : {},
         ...src.title !== void 0 ? { title: src.title } : {},
         mode: src.mode,
-        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
+        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {},
+        ...src.applies_to !== void 0 ? { applies_to: src.applies_to } : {}
       },
       input2,
       cache,
@@ -96719,7 +97133,8 @@ async function loadGithubSource(src, input2, cache, warnings, treeCache, remaini
       src.ref,
       {
         mode: src.mode,
-        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
+        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {},
+        ...src.applies_to !== void 0 ? { applies_to: src.applies_to } : {}
       },
       input2,
       cache,
@@ -96748,28 +97163,49 @@ function deduplicateIds(docs) {
     return { ...doc, id: candidate };
   });
 }
-function allocatePlacements(rawDocs, maxInlineBytes, warnings) {
+function allocatePlacements(rawDocs, maxInlineBytes, warnings, changedFiles) {
   let inlineBytes = 0;
   const placements = new Array(rawDocs.length).fill("on_demand");
-  for (let i2 = 0; i2 < rawDocs.length; i2++) {
-    const d2 = rawDocs[i2];
-    if (d2.mode !== "inline") continue;
-    if (inlineBytes + d2.byte_length <= maxInlineBytes) {
-      placements[i2] = "inline";
-      inlineBytes += d2.byte_length;
-    } else {
-      warnings.push(
-        `Reference '${d2.id}' (${d2.byte_length} bytes) exceeds remaining inline budget (${maxInlineBytes - inlineBytes} bytes); serving on-demand via read_reference_doc.`
-      );
+  const tryPlaceMode = (predicate, warnOnOverflow) => {
+    for (let i2 = 0; i2 < rawDocs.length; i2++) {
+      const d2 = rawDocs[i2];
+      if (!predicate(d2)) continue;
+      if (inlineBytes + d2.byte_length <= maxInlineBytes) {
+        placements[i2] = "inline";
+        inlineBytes += d2.byte_length;
+      } else if (warnOnOverflow) {
+        warnings.push(
+          `Reference '${d2.id}' (${d2.byte_length} bytes) exceeds remaining inline budget (${maxInlineBytes - inlineBytes} bytes); serving on-demand via read_reference_doc.`
+        );
+      }
     }
-  }
-  for (let i2 = 0; i2 < rawDocs.length; i2++) {
-    const d2 = rawDocs[i2];
-    if (d2.mode !== "auto") continue;
-    if (inlineBytes + d2.byte_length <= maxInlineBytes) {
-      placements[i2] = "inline";
-      inlineBytes += d2.byte_length;
-    }
+  };
+  if (changedFiles === void 0) {
+    tryPlaceMode((d2) => d2.mode === "inline", true);
+    tryPlaceMode((d2) => d2.mode === "auto", false);
+  } else {
+    const scopeStatus = rawDocs.map((d2) => {
+      if (!d2.applies_to || d2.applies_to.length === 0) return "unscoped";
+      return changedFiles.some((f2) => matchesAnyGlob(f2, d2.applies_to)) ? "matched" : "unmatched";
+    });
+    const tryByScope = (targetScope, targetMode, warnOnOverflow) => {
+      for (let i2 = 0; i2 < rawDocs.length; i2++) {
+        const d2 = rawDocs[i2];
+        if (scopeStatus[i2] !== targetScope || d2.mode !== targetMode) continue;
+        if (inlineBytes + d2.byte_length <= maxInlineBytes) {
+          placements[i2] = "inline";
+          inlineBytes += d2.byte_length;
+        } else if (warnOnOverflow) {
+          warnings.push(
+            `Reference '${d2.id}' (${d2.byte_length} bytes) exceeds remaining inline budget (${maxInlineBytes - inlineBytes} bytes); serving on-demand via read_reference_doc.`
+          );
+        }
+      }
+    };
+    tryByScope("unscoped", "inline", true);
+    tryByScope("unscoped", "auto", false);
+    tryByScope("matched", "inline", true);
+    tryByScope("matched", "auto", false);
   }
   return rawDocs.map((d2, i2) => ({
     id: d2.id,
@@ -96781,6 +97217,8 @@ function allocatePlacements(rawDocs, maxInlineBytes, warnings) {
     byte_length: d2.byte_length,
     content_sha256: d2.content_sha256,
     headings: d2.headings,
+    sections: d2.sections,
+    ...d2.applies_to && d2.applies_to.length > 0 ? { applies_to: d2.applies_to } : {},
     truncated: d2.truncated,
     cache_status: d2.cache_status
   }));
@@ -96796,7 +97234,8 @@ async function loadSingleNormalizedSource(src, input2, cache, warnings, treeCach
         ...src.id !== void 0 ? { id: src.id } : {},
         ...src.title !== void 0 ? { title: src.title } : {},
         mode: src.mode,
-        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
+        ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {},
+        ...src.applies_to !== void 0 ? { applies_to: src.applies_to } : {}
       },
       input2,
       cache,
@@ -96879,7 +97318,8 @@ async function loadReferences(input2) {
           item.path,
           {
             mode: src.mode,
-            ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {}
+            ...src.ttl_seconds !== void 0 ? { ttl_seconds: src.ttl_seconds } : {},
+            ...src.applies_to !== void 0 ? { applies_to: src.applies_to } : {}
           },
           input2,
           cache,
@@ -96909,7 +97349,12 @@ async function loadReferences(input2) {
     );
   }
   const uniqueDocs = deduplicateIds(rawDocs);
-  const docs = allocatePlacements(uniqueDocs, input2.config.max_inline_bytes, warnings);
+  const docs = allocatePlacements(
+    uniqueDocs,
+    input2.config.max_inline_bytes,
+    warnings,
+    input2.changedFiles
+  );
   const inline_docs = docs.filter((d2) => d2.placement === "inline");
   const on_demand_docs = docs.filter((d2) => d2.placement === "on_demand");
   const total_inline_bytes = inline_docs.reduce((s2, d2) => s2 + d2.byte_length, 0);
@@ -97185,7 +97630,8 @@ async function runOrchestrator(input2) {
         workspaceDir: input2.workspace_dir,
         fileReader,
         octokit,
-        githubOctokit: referenceOctokit
+        githubOctokit: referenceOctokit,
+        changedFiles: prContext.files.map((f2) => f2.path)
       });
       referenceWarnings.push(...referenceCorpus.warnings);
       for (const w2 of referenceCorpus.warnings) {

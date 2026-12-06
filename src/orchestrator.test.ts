@@ -2780,4 +2780,78 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
       rmSync(cacheDir, { recursive: true, force: true });
     }
   });
+
+  it('forwards changed PR file paths to reference loading so applies_to promotes matching docs inline', async () => {
+    const base = buildBaseDiff();
+    const ws = mkdtempSync(join(tmpdir(), 'vor-orch-applies-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-orch-applies-cache-'));
+    try {
+      mkdirSync(join(ws, 'docs'), { recursive: true });
+      writeFileSync(join(ws, 'docs/global.md'), '# Global\nAlways follow repo style.\n');
+      writeFileSync(join(ws, 'docs/billing.md'), '# Billing\nRequire idempotency keys.\n');
+      writeFileSync(join(ws, 'docs/app-rules.md'), '# App\nKeep app entry clean.\n');
+
+      const vorYml = [
+        'security:',
+        '  enabled: false',
+        'references:',
+        '  enabled: true',
+        '  max_inline_bytes: 100',
+        '  sources:',
+        '    - path: docs/global.md',
+        '    - path: docs/billing.md',
+        '      applies_to: ["src/billing/**"]',
+        '    - path: docs/app-rules.md',
+        '      applies_to: ["src/**"]',
+        '  cache:',
+        `    dir: "${cacheDir}"`,
+      ].join('\n');
+
+      const localOctokit = buildLocalOctokit({
+        owner: 'local',
+        repo: 'local',
+        baseSha: 'a'.repeat(40),
+        headSha: 'WORKTREE',
+        files: base.filesApi.map((f) => ({
+          path: f.filename,
+          status: 'modified',
+          additions: f.changes,
+          deletions: 0,
+        })),
+        diff: base.diff,
+        prMeta: { title: 'App PR', body: '', author: 'dev', additions: 2, deletions: 0 },
+        resolveBytes: (filePath) => {
+          if (filePath === '.vor.yml') return Buffer.from(vorYml, 'utf-8');
+          if (filePath === 'docs/global.md')
+            return Buffer.from('# Global\nAlways follow repo style.\n');
+          if (filePath === 'docs/billing.md')
+            return Buffer.from('# Billing\nRequire idempotency keys.\n');
+          if (filePath === 'docs/app-rules.md')
+            return Buffer.from('# App\nKeep app entry clean.\n');
+          return null;
+        },
+      });
+
+      scriptSummaryOnly();
+      await runOrchestrator({
+        ...baseInput({ workspace_dir: ws }),
+        owner: 'local',
+        repo: 'local',
+        pull_number: 0,
+        dry_run: true,
+        octokitFactory: () => localOctokit,
+        referenceOctokitFactory: () => null,
+      });
+
+      const sysText = String(
+        (anthropicCreateCalls[0]?.system as Array<{ text: string }> | undefined)?.[0]?.text ?? '',
+      );
+      expect(sysText).toContain('Always follow repo style.');
+      expect(sysText).toContain('Keep app entry clean.');
+      expect(sysText).not.toContain('Require idempotency keys.');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
 });

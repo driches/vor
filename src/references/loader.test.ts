@@ -1953,4 +1953,65 @@ describe('loadReferences', () => {
       rmSync(cacheDir, { recursive: true, force: true });
     }
   });
+
+  it('scopes inline promotion with applies_to (config + frontmatter) and keeps unscoped prefix first', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-ref-applies-ws-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-ref-applies-cache-'));
+    try {
+      mkdirSync(join(ws, 'docs'), { recursive: true });
+      writeFileSync(join(ws, 'docs/global.md'), '# Global Rules\nGeneral baseline.\n');
+      writeFileSync(join(ws, 'docs/db.md'), '# Database Rules\nUse migrations carefully.\n');
+      writeFileSync(
+        join(ws, 'docs/payments.md'),
+        [
+          '---',
+          'title: Payments Security',
+          'applies_to: ["src/payments/**"]',
+          '---',
+          '# Idempotency',
+          'Require keys.',
+        ].join('\n'),
+      );
+
+      const config = {
+        ...DEFAULT_CONFIG.references,
+        enabled: true,
+        // Small inline budget fits ~2 docs, so matched payments/global must push unmatched db out.
+        max_inline_bytes: 170,
+        sources: [
+          { path: 'docs/global.md', mode: 'auto' as const },
+          { path: 'docs/db.md', mode: 'inline' as const, applies_to: 'src/db/**' },
+          { path: 'docs/payments.md', mode: 'auto' as const },
+        ],
+        cache: { ...DEFAULT_CONFIG.references.cache, dir: cacheDir },
+      };
+
+      // Case 1: PR touches src/payments/charge.ts -> global (unscoped) + payments (matched) inline; db stays on_demand without overflow warning.
+      const resPayments = await loadReferences({
+        config,
+        workspaceDir: ws,
+        changedFiles: ['src/payments/charge.ts'],
+      });
+      const byId = new Map(resPayments.docs.map((d) => [d.id, d]));
+      expect(byId.get('docs/global.md')?.placement).toBe('inline');
+      expect(byId.get('docs/payments.md')?.placement).toBe('inline');
+      expect(byId.get('docs/payments.md')?.applies_to).toEqual(['src/payments/**']);
+      expect(byId.get('docs/payments.md')?.sections).toEqual([
+        { level: 1, title: 'Idempotency', start_line: 5, end_line: 6 },
+      ]);
+      expect(byId.get('docs/db.md')?.placement).toBe('on_demand');
+      expect(resPayments.warnings.some((w) => w.includes('docs/db.md'))).toBe(false);
+
+      // Case 2: changedFiles omitted (e.g. `vor refs sync`) -> preserves declaration/mode order regardless of applies_to.
+      const resUnfiltered = await loadReferences({
+        config,
+        workspaceDir: ws,
+      });
+      const unfilteredById = new Map(resUnfiltered.docs.map((d) => [d.id, d]));
+      expect(unfilteredById.get('docs/db.md')?.placement).toBe('inline');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
 });

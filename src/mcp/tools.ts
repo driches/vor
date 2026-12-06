@@ -22,6 +22,7 @@ import { createOctokit } from '../github/client.js';
 import { loadReferences, type LoadedReferenceCorpus } from '../references/loader.js';
 import {
   listReferenceCatalog,
+  readReferenceSection,
   readReferenceSlice,
   searchReferenceCorpus,
 } from '../references/search.js';
@@ -86,6 +87,7 @@ export const listReferencesInput = {
 export const readReferenceInput = {
   config_path: z.string().optional(),
   id: z.string().min(1).optional(),
+  section: z.string().min(1).optional(),
   query: z.string().min(1).optional(),
   start_line: z.number().int().positive().optional(),
   end_line: z.number().int().positive().optional(),
@@ -277,12 +279,29 @@ export function createHandlers(deps: VorToolDeps) {
           );
         }
         const corpus = await getReferenceCorpus(cfg.references);
+        if (args.id && args.query) {
+          const doc = corpus.docs.find((d) => d.id === args.id);
+          if (!doc) {
+            return fail(
+              `Reference document '${args.id}' was not found. Available IDs: ${corpus.docs.map((d) => d.id).join(', ')}`,
+            );
+          }
+          const matches = searchReferenceCorpus(corpus, args.query, { id: args.id });
+          return ok({ query: args.query, id: args.id, match_count: matches.length, matches });
+        }
+        if (args.section && !args.id) {
+          return fail(
+            `'section' requires 'id'. Available IDs: ${corpus.docs.map((d) => d.id).join(', ')}`,
+          );
+        }
         if (args.id) {
-          const slice = readReferenceSlice(corpus, {
-            id: args.id,
-            ...(args.start_line !== undefined ? { start_line: args.start_line } : {}),
-            ...(args.end_line !== undefined ? { end_line: args.end_line } : {}),
-          });
+          const slice = args.section
+            ? readReferenceSection(corpus, { id: args.id, section: args.section })
+            : readReferenceSlice(corpus, {
+                id: args.id,
+                ...(args.start_line !== undefined ? { start_line: args.start_line } : {}),
+                ...(args.end_line !== undefined ? { end_line: args.end_line } : {}),
+              });
           if (!slice.ok) {
             return fail(`${slice.error} Available IDs: ${slice.available_ids.join(', ')}`);
           }
