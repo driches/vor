@@ -226,8 +226,10 @@ export interface CLikeScanOptions {
   rawBackticks?: boolean;
   /** Recognize `"""..."""` (and `'''...'''`) multi-line strings (Dart, Java, Kotlin, C#). */
   tripleQuotes?: boolean;
-  /** Treat `"""..."""` (and C# 11 `""""...""""`) as raw strings without `\` escapes (Kotlin, C# 11). */
+  /** Treat `"""..."""` as raw strings without `\` escapes (Kotlin, C# 11). */
   rawTripleQuotes?: boolean;
+  /** Allow 4+ consecutive `"` delimiters for C# 11 variable-width raw string literals. */
+  variableRawTripleQuotes?: boolean;
   /** Recognize Dart raw strings `r"..."`, `r'...'`, `r"""..."""`, `r'''...'''`. */
   dartRawStrings?: boolean;
   /** Distinguish Rust `'a` lifetimes from `'x'` / `'\n'` char literals. */
@@ -686,7 +688,11 @@ export function scanCLikeSource(
     ) {
       let quoteCount = 3;
       const isRaw = ch === '"' && Boolean(opts.rawTripleQuotes);
-      if (isRaw) {
+      // Kotlin raw strings always use fixed 3-quote delimiters (`"""`), whereas C# 11
+      // raw string literals allow 4+ quotes (`""""...""""`). Only consume extra quotes
+      // when `variableRawTripleQuotes` is enabled so `""""""` in Kotlin stays an empty string;
+      // addressing #4819154783 (review).
+      if (isRaw && opts.variableRawTripleQuotes) {
         while (chars[i + quoteCount] === '"') quoteCount += 1;
       }
       active = { kind: 'triple', quote: ch, quoteCount, raw: isRaw, spanStart: i };
@@ -2223,6 +2229,7 @@ function extractCSharpImports(content: string): {
   const { cleaned, stringSpans } = scanCLikeSource(content, {
     tripleQuotes: true,
     rawTripleQuotes: true,
+    variableRawTripleQuotes: true,
     csharpVerbatimStrings: true,
   });
   const starts = buildLineStarts(cleaned);
@@ -4191,20 +4198,34 @@ function resolveAbsolutePythonSpec(
   ctx: WorkspaceResolveContext,
 ): { resolvedPath?: string; packageName?: string; matchedRepo: boolean } {
   const modPath = specifier.replace(/\./g, '/');
-  const searchRoots: string[] = ['', 'src'];
-  const addRoot = (r: string): void => {
+  const candidateRoots: string[] = [];
+  const addCandidateRoot = (r: string): void => {
     const clean = normalizePath(r);
     const val = clean === '.' ? '' : clean;
-    if (!searchRoots.includes(val)) searchRoots.push(val);
+    if (!candidateRoots.includes(val)) candidateRoots.push(val);
   };
-  for (const r of ctx.pythonRoots ?? []) addRoot(r);
+  addCandidateRoot('');
+  addCandidateRoot('src');
+  for (const r of ctx.pythonRoots ?? []) addCandidateRoot(r);
   if (ctx.knownFiles) {
-    for (const r of getPythonRootsFromKnownFiles(ctx.knownFiles)) addRoot(r);
+    for (const r of getPythonRootsFromKnownFiles(ctx.knownFiles)) addCandidateRoot(r);
   }
   for (const dir of listAncestorDirs(normSource)) {
     if (dir && (dir === 'src' || dir.endsWith('/src') || dir === 'backend')) {
-      addRoot(dir);
+      addCandidateRoot(dir);
     }
+  }
+
+  // Prioritize non-empty roots that enclose `normSource` (longest/most specific first)
+  // before fallback repo roots and sibling service roots so same-named modules inside
+  // another monorepo service cannot shadow the importing service's own module;
+  // addressing #4819154790 (review).
+  const enclosingRoots = candidateRoots
+    .filter((r) => r !== '' && normSource.startsWith(`${r}/`))
+    .sort((a, b) => b.length - a.length);
+  const searchRoots: string[] = [...enclosingRoots];
+  for (const r of ['', 'src', ...candidateRoots]) {
+    if (!searchRoots.includes(r)) searchRoots.push(r);
   }
 
   for (const root of searchRoots) {

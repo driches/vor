@@ -2305,9 +2305,22 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
 
       // Monorepo container heuristic discovers nested Python package containers (e.g. services/<pkg>).
       const monorepoCtx = loadWorkspaceResolveContext(ws, {
-        knownFiles: new Set(['services/orders/orders_core/__init__.py']),
+        knownFiles: new Set([
+          'services/orders/orders_core/__init__.py',
+          'services/a/src/app/db.py',
+          'services/b/src/app/db.py',
+          'services/b/src/app/api.py',
+        ]),
       });
       expect(monorepoCtx.pythonRoots).toContain('services/orders');
+
+      // Prefer the importing service's own source root over sibling monorepo services with same-named modules.
+      const { imports: pySvcImports } = extractImports(
+        'services/b/src/app/api.py',
+        'import app.db\n',
+      );
+      const pySvcRes = resolveImports(pySvcImports, 'services/b/src/app/api.py', monorepoCtx);
+      expect(pySvcRes[0]?.resolvedPath).toBe('services/b/src/app/db.py');
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
@@ -2323,6 +2336,14 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
     const ktParsed = extractImports('src/main/kotlin/com/acme/adapters/in/Web.kt', ktRaw);
     expect(ktParsed.meta.declaredPackage).toBe('com.acme.adapters.in');
     expect(ktParsed.imports.map((i) => i.specifier)).toEqual(['com.acme.adapters.in.Controller']);
+
+    // Kotlin empty raw string `""""""` closes at 3 quotes rather than consuming 6 as C# variable-width delimiters.
+    const ktEmptyRaw = ['@file:Suppress("""""")', 'package app', 'import infra.Database'].join(
+      '\n',
+    );
+    const ktEmptyParsed = extractImports('src/main/kotlin/app/Svc.kt', ktEmptyRaw);
+    expect(ktEmptyParsed.meta.declaredPackage).toBe('app');
+    expect(ktEmptyParsed.imports.map((i) => i.specifier)).toEqual(['infra.Database']);
 
     const csRaw = [
       'namespace App.Handlers;',

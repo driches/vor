@@ -76499,7 +76499,7 @@ function scanCLikeSource(src, opts = {}) {
     if (opts.tripleQuotes && (ch === '"' || ch === "'") && chars[i2 + 1] === ch && chars[i2 + 2] === ch) {
       let quoteCount = 3;
       const isRaw = ch === '"' && Boolean(opts.rawTripleQuotes);
-      if (isRaw) {
+      if (isRaw && opts.variableRawTripleQuotes) {
         while (chars[i2 + quoteCount] === '"') quoteCount += 1;
       }
       active = { kind: "triple", quote: ch, quoteCount, raw: isRaw, spanStart: i2 };
@@ -77766,6 +77766,7 @@ function extractCSharpImports(content) {
   const { cleaned, stringSpans } = scanCLikeSource(content, {
     tripleQuotes: true,
     rawTripleQuotes: true,
+    variableRawTripleQuotes: true,
     csharpVerbatimStrings: true
   });
   const starts = buildLineStarts(cleaned);
@@ -79292,20 +79293,27 @@ function resolveRelativePythonSpec(specifier, normSource, ctx) {
 }
 function resolveAbsolutePythonSpec(specifier, normSource, ctx) {
   const modPath = specifier.replace(/\./g, "/");
-  const searchRoots = ["", "src"];
-  const addRoot = (r2) => {
+  const candidateRoots = [];
+  const addCandidateRoot = (r2) => {
     const clean = normalizePath(r2);
     const val = clean === "." ? "" : clean;
-    if (!searchRoots.includes(val)) searchRoots.push(val);
+    if (!candidateRoots.includes(val)) candidateRoots.push(val);
   };
-  for (const r2 of ctx.pythonRoots ?? []) addRoot(r2);
+  addCandidateRoot("");
+  addCandidateRoot("src");
+  for (const r2 of ctx.pythonRoots ?? []) addCandidateRoot(r2);
   if (ctx.knownFiles) {
-    for (const r2 of getPythonRootsFromKnownFiles(ctx.knownFiles)) addRoot(r2);
+    for (const r2 of getPythonRootsFromKnownFiles(ctx.knownFiles)) addCandidateRoot(r2);
   }
   for (const dir of listAncestorDirs(normSource)) {
     if (dir && (dir === "src" || dir.endsWith("/src") || dir === "backend")) {
-      addRoot(dir);
+      addCandidateRoot(dir);
     }
+  }
+  const enclosingRoots = candidateRoots.filter((r2) => r2 !== "" && normSource.startsWith(`${r2}/`)).sort((a2, b2) => b2.length - a2.length);
+  const searchRoots = [...enclosingRoots];
+  for (const r2 of ["", "src", ...candidateRoots]) {
+    if (!searchRoots.includes(r2)) searchRoots.push(r2);
   }
   for (const root of searchRoots) {
     const base = root ? `${root}/${modPath}` : modPath;
