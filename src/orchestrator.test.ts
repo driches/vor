@@ -69,7 +69,13 @@ let onFirstOsvCall: (() => void) | undefined;
 // Octokit mock — state mutated between tests.
 interface OctokitState {
   diff: string;
-  filesApi: Array<{ filename: string; changes: number; patch: string | null | undefined }>;
+  filesApi: Array<{
+    filename: string;
+    changes: number;
+    patch: string | null | undefined;
+    status?: string;
+    previous_filename?: string;
+  }>;
   pullData: Record<string, unknown>;
   // Path → string content (or null for 404).
   contents: Map<string, string | null>;
@@ -2237,6 +2243,55 @@ describe('runOrchestrator — image-ocr binary findings route to the summary', (
     expect(call.body).toContain('### Security findings in binary files');
     expect(call.body).toContain('`docs/leak.png`');
     expect(call.body).toContain('OCR confidence 90%');
+  });
+
+  it('routes anchorless rename-only architecture findings to the PR summary without posting invalid inline comments', async () => {
+    const renameDiff = [
+      'diff --git a/src/adapters/out/order.ts b/src/domain/order.ts',
+      'similarity index 100%',
+      'rename from src/adapters/out/order.ts',
+      'rename to src/domain/order.ts',
+    ].join('\n');
+    octokitState.diff = `${renameDiff}\n`;
+    octokitState.filesApi = [
+      {
+        filename: 'src/domain/order.ts',
+        previous_filename: 'src/adapters/out/order.ts',
+        status: 'renamed',
+        changes: 0,
+        patch: null,
+      },
+    ];
+    octokitState.contents.set(
+      'src/domain/order.ts',
+      "import { Repo } from '../adapters/out/repo';\nexport const run = () => new Repo();\n",
+    );
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'security:',
+        '  enabled: false',
+        'architecture:',
+        '  enabled: true',
+        '  preset: hexagonal',
+        '  deterministic_enforcement: true',
+        '  llm_enforcement: false',
+      ].join('\n'),
+    );
+
+    scriptSummaryOnly();
+    await runOrchestrator(baseInput());
+
+    expect(octokitState.createReviewCalls).toHaveLength(1);
+    const call = octokitState.createReviewCalls[0]!.args as {
+      comments: Array<{ path: string }>;
+      body: string;
+    };
+    expect(call.comments).toEqual([]);
+    expect(call.body).toContain('### Important findings');
+    expect(call.body).toContain('### Architecture findings on renamed files');
+    expect(call.body).toContain('`src/domain/order.ts:1`');
+    expect(call.body).toContain('`arch:layer:domain-to-adapters_out`');
   });
 });
 

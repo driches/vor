@@ -79,6 +79,18 @@ function scannerMinSeverity(id: ScannerId, cfg: ReviewConfig): Severity | undefi
   return cfg.security.scanners[key].min_severity;
 }
 
+function isUnanchoredRenameArchitectureFinding(
+  finding: ScanFinding,
+  file: ChangedFile | undefined,
+): boolean {
+  return (
+    finding.scanner === 'architecture' &&
+    file !== undefined &&
+    !file.is_binary &&
+    file.status === 'renamed'
+  );
+}
+
 function filterScannerFindingsForPrompt(
   findings: readonly ScanFinding[],
   config: ReviewConfig,
@@ -96,7 +108,14 @@ function filterScannerFindingsForPrompt(
     ) {
       return false;
     }
-    return validateScanFinding(finding, { changedFiles: changedFilesMap }).ok;
+    const file = changedFilesMap.get(finding.file_path);
+    if (validateScanFinding(finding, { changedFiles: changedFilesMap }).ok) {
+      return true;
+    }
+    // Pure cross-boundary PR renames have empty `reviewable_lines`; still pass them
+    // into the agent prompt and summary reporting instead of silently dropping them;
+    // addressing #4819240461 (review).
+    return isUnanchoredRenameArchitectureFinding(finding, file);
   });
 }
 
@@ -786,6 +805,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // surface them in a dedicated summary section instead of dropping the
   // security signal at the validator.
   const binaryFindings: ScanFinding[] = [];
+  const unanchoredFindings: ScanFinding[] = [];
   for (const finding of scanRunResult.findings) {
     // Per-scanner min_severity (separate from the global severity.floor that
     // filterComments applies later). Lets operators tighten a noisy scanner
@@ -816,6 +836,16 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     }
     const valid = validateScanFinding(finding, { changedFiles: changedFilesMap });
     if (!valid.ok) {
+      if (isUnanchoredRenameArchitectureFinding(finding, file)) {
+        if (SEVERITY_RANK[finding.severity] >= SEVERITY_RANK[config.severity.floor]) {
+          unanchoredFindings.push(finding);
+        } else {
+          await logger.debug(
+            `Skipping unanchored rename finding from ${finding.scanner} (severity=${finding.severity} below severity.floor=${config.severity.floor})`,
+          );
+        }
+        continue;
+      }
       await logger.debug(`Skipping scanner finding from ${finding.scanner}: ${valid.reason}`);
       continue;
     }
@@ -831,6 +861,9 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
         `${addedScannerComments} added to review` +
         (binaryFindings.length > 0
           ? `, ${binaryFindings.length} binary-file finding(s) in summary`
+          : '') +
+        (unanchoredFindings.length > 0
+          ? `, ${unanchoredFindings.length} unanchored rename finding(s) in summary`
           : '') +
         (scannerErrors.length > 0 ? `, ${scannerErrors.length} non-fatal error(s)` : ''),
     );
@@ -904,6 +937,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     agentEnded: result.ended,
     unreviewedPaths: agentScope.unreviewedPaths,
     binaryFindings,
+    unanchoredFindings,
     scannerStatus,
     ...(referenceWarnings.length > 0 ? { referenceStatus: { warnings: referenceWarnings } } : {}),
   });
@@ -925,6 +959,12 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   if (!config.review.post_summary && binaryFindings.length > 0) {
     await logger.warn(
       `review.post_summary is false — ${binaryFindings.length} binary-file finding(s) have no ` +
+        `inline anchor and will not be reported.`,
+    );
+  }
+  if (!config.review.post_summary && unanchoredFindings.length > 0) {
+    await logger.warn(
+      `review.post_summary is false — ${unanchoredFindings.length} unanchored rename finding(s) have no ` +
         `inline anchor and will not be reported.`,
     );
   }

@@ -153,14 +153,18 @@ architecture:
 | `preset` | `hexagonal` (or `custom` if `layers`/`contexts`/`rules` are defined) | Built-in architecture preset. |
 | `root` | — | Optional directory prefix scoping default preset globs (e.g. `src`, `app`, `internal`). |
 | `severity` | `important` | Default severity (`critical` \| `important` \| `minor` \| `nit`). |
-| `layers` | — | Map of layer definitions or partial overrides (`paths`, `can_import`, `cannot_import`, `forbid_packages`, `allow_packages`, `severity`, `description`). |
-| `contexts` | — | Bounded-context or module isolation rules (`pattern`, `public_api`, `shared`, `allow_public_api_imports`, `allow_dependencies`, `severity`). |
-| `rules` | — | Custom rules (`id`, `from`, `forbid_imports`, `forbid_packages`, `severity`, `reason`). |
+| `layers` | — | Map of layer definitions or partial overrides (`paths`, `can_import`, `cannot_import`, `forbid_packages`, `allow_packages`, `allow_type_imports`, `max_fan_out`, `max_fan_in`, `severity`, `description`). |
+| `contexts` | — | Bounded-context or module isolation rules (`pattern`, `public_api`, `shared`, `allow_public_api_imports`, `allow_dependencies`, `allow_type_imports`, `max_fan_out`, `max_fan_in`, `severity`). |
+| `cycles` | `modular-monolith`: `{ contexts: true }` | Tarjan SCC cycle detection across `contexts`, `layers`, and `files`, with optional `ignore_type_imports` and `severity`. |
+| `barrel_depth` | `0` | Maximum transitive re-export (`export ... from` / `pub use`) hops (`0`–`2`) traced during `vor arch check` to catch violations routed through unmapped helpers or barrels. |
+| `strict_layers` | `false` | Shorthand setting `unmapped_policy: "forbid"` when `unmapped_policy` is omitted. |
+| `unmapped_policy` | `"ignore"` | Policy for source files matching no configured layer (`"ignore"` \| `"warn"` \| `"forbid"`). Whole-repo scans also warn explicitly when `0` files match any layer. |
+| `rules` | — | Custom rules (`id`, `from`, `forbid_imports`, `forbid_packages`, `allow_type_imports`, `severity`, `reason`). |
 | `principles` | — | Natural-language semantic rules appended to the LLM review prompt. |
 | `include_preset_principles` | `true` | Include curated semantic principles from the active preset. |
 | `llm_enforcement` | `true` | Inject architecture standards into the PR review agent prompt. |
-| `deterministic_enforcement` | `true` | Run the static import/boundary scanner on PRs and `vor arch check`. |
-| `ignore_tests` | `true` | Skip test/spec files so integration wiring tests do not trigger boundary violations. |
+| `deterministic_enforcement` | `true` | Run the static import/boundary scanner on PRs and `vor arch check` (including full-file scanning when a PR renames a file across layers/contexts or out of ignored test/excluded paths). |
+| `ignore_tests` | `true` | Skip test/spec files and Rust inline `#[cfg(test)]` modules so test wiring does not trigger boundary violations. |
 | `exclude` | — | Additional repo-relative globs excluded from deterministic architecture checks. |
 | `baseline_file` | `.vor/arch-baseline.json` | Optional baseline file suppressing pre-existing violations during PR scans (loaded from PR HEAD) and whole-repo checks. |
 

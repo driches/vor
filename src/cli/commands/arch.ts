@@ -82,7 +82,15 @@ export function renderArchCheck(result: RepoArchCheckResult): string {
     lines.push(color('dim', `Suppressed: ${bits.join(', ')}`));
   }
 
-  if (result.layers_matched === 0 && result.contexts_matched === 0 && result.files_scanned > 0) {
+  if (result.warnings && result.warnings.length > 0) {
+    for (const warning of result.warnings) {
+      lines.push(color('yellow', warning.startsWith('Warning:') ? warning : `Warning: ${warning}`));
+    }
+  } else if (
+    result.layers_matched === 0 &&
+    result.contexts_matched === 0 &&
+    result.files_scanned > 0
+  ) {
     lines.push(
       color(
         'yellow',

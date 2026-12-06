@@ -2388,4 +2388,97 @@ describe('monorepo workspace resolution & extractor hardening (#150)', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('tracks isTypeOnly (TS & Python TYPE_CHECKING), isReExport, Rust #[cfg(test)], and cached prefix lookups', () => {
+    // 1. TypeScript type-only vs mixed runtime imports + re-export flag
+    const tsSrc = [
+      "import type { Order } from './domain/order';",
+      "export type { User } from './domain/user';",
+      "import { type Id, type Stamp as S } from './domain/ids';",
+      "import { type Helper, run } from './infra/runner';",
+      "import Def, { type Opts } from './infra/default';",
+      "export * from './shared/facade';",
+    ].join('\n');
+    const tsExtracted = extractImports('src/app/service.ts', tsSrc).imports;
+    expect(tsExtracted.find((i) => i.specifier === './domain/order')?.isTypeOnly).toBe(true);
+    expect(tsExtracted.find((i) => i.specifier === './domain/user')?.isTypeOnly).toBe(true);
+    expect(tsExtracted.find((i) => i.specifier === './domain/user')?.isReExport).toBe(true);
+    expect(tsExtracted.find((i) => i.specifier === './domain/ids')?.isTypeOnly).toBe(true);
+    expect(tsExtracted.find((i) => i.specifier === './infra/runner')?.isTypeOnly).toBeUndefined();
+    expect(tsExtracted.find((i) => i.specifier === './infra/default')?.isTypeOnly).toBeUndefined();
+    expect(tsExtracted.find((i) => i.specifier === './shared/facade')?.isReExport).toBe(true);
+
+    // 2. Python if TYPE_CHECKING: / if typing.TYPE_CHECKING: blocks + else branch staying runtime
+    const pySrc = [
+      'import typing',
+      'from typing import TYPE_CHECKING',
+      'if TYPE_CHECKING:',
+      '    from infra import repo',
+      '    import infra.db',
+      'else:',
+      '    from runtime_pkg import live',
+      'if typing.TYPE_CHECKING: import solo.mod',
+      'from app import service',
+    ].join('\n');
+    const pyCtx = {
+      knownFiles: new Set([
+        'infra/__init__.py',
+        'infra/repo.py',
+        'infra/db.py',
+        'runtime_pkg/__init__.py',
+        'solo/mod.py',
+        'app/service.py',
+      ]),
+    };
+    const pyResolved = resolveImports(
+      extractImports('app/usecase.py', pySrc).imports,
+      'app/usecase.py',
+      pyCtx,
+    );
+    expect(pyResolved.find((r) => r.resolvedPath === 'infra/repo.py')?.isTypeOnly).toBe(true);
+    expect(pyResolved.find((r) => r.resolvedPath === 'infra/db.py')?.isTypeOnly).toBe(true);
+    expect(pyResolved.find((r) => r.resolvedPath === 'solo/mod.py')?.isTypeOnly).toBe(true);
+    expect(pyResolved.find((r) => r.resolvedPath === 'runtime_pkg')?.isTypeOnly).toBeUndefined();
+    expect(pyResolved.find((r) => r.resolvedPath === 'app/service.py')?.isTypeOnly).toBeUndefined();
+
+    // 3. Rust #[cfg(test)] inline modules & attributes vs #[cfg(not(test))] + pub use
+    const rsSrc = [
+      'pub use crate::domain::Order;',
+      '#[cfg(not(test))]',
+      'use crate::infra::ProdDb;',
+      '#[cfg(all(test, feature = "mock"))]',
+      'use mockall::automock;',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    use super::*;',
+      '    use crate::infra::TestFixture;',
+      '    mod test_helpers;',
+      '}',
+    ].join('\n');
+    const rsImports = extractImports('src/domain/order.rs', rsSrc).imports;
+    const prodPub = rsImports.find((i) => i.specifier === 'crate::domain::Order');
+    expect(prodPub?.isReExport).toBe(true);
+    expect(prodPub?.isTestOnly).toBeUndefined();
+    expect(
+      rsImports.find((i) => i.specifier === 'crate::infra::ProdDb')?.isTestOnly,
+    ).toBeUndefined();
+    expect(rsImports.find((i) => i.specifier === 'mockall::automock')?.isTestOnly).toBe(true);
+    expect(rsImports.find((i) => i.specifier === 'crate::infra::TestFixture')?.isTestOnly).toBe(
+      true,
+    );
+    expect(rsImports.find((i) => i.specifier === 'mod:test_helpers')?.isTestOnly).toBe(true);
+
+    // 4. Cached prefix & Rust single-file lookups work consistently with knownFiles + extraFiles
+    const prefixCtx = {
+      knownFiles: new Set(['src/main/java/com/acme/shared/Helper.java', 'crates/a/src/bin/cli.rs']),
+      extraFiles: new Set(['src/main/java/com/acme/extra/NewUtil.java']),
+    };
+    const javaRes = resolveImport(
+      extractImports('src/main/java/com/acme/App.java', 'import com.acme.extra.*;').imports[0]!,
+      'src/main/java/com/acme/App.java',
+      prefixCtx,
+      { declaredPackage: 'com.acme' },
+    );
+    expect(javaRes.resolvedPath).toBe('src/main/java/com/acme/extra');
+  });
 });

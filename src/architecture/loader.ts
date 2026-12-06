@@ -158,6 +158,10 @@ export function mergeArchitectureConfig(
   }
 
   const enabled = external.enabled === false ? false : inline.enabled;
+  const mergedCycles =
+    inline.cycles || external.cycles
+      ? { ...(external.cycles ?? {}), ...(inline.cycles ?? {}) }
+      : undefined;
 
   return {
     enabled,
@@ -178,6 +182,22 @@ export function mergeArchitectureConfig(
       ? { contexts: inline.contexts }
       : external.contexts !== undefined
         ? { contexts: external.contexts }
+        : {}),
+    ...(mergedCycles !== undefined ? { cycles: mergedCycles } : {}),
+    ...(inline.barrel_depth !== undefined
+      ? { barrel_depth: inline.barrel_depth }
+      : external.barrel_depth !== undefined
+        ? { barrel_depth: external.barrel_depth }
+        : {}),
+    ...(inline.strict_layers !== undefined
+      ? { strict_layers: inline.strict_layers }
+      : external.strict_layers !== undefined
+        ? { strict_layers: external.strict_layers }
+        : {}),
+    ...(inline.unmapped_policy !== undefined
+      ? { unmapped_policy: inline.unmapped_policy }
+      : external.unmapped_policy !== undefined
+        ? { unmapped_policy: external.unmapped_policy }
         : {}),
     ...(inline.rules !== undefined
       ? { rules: inline.rules }

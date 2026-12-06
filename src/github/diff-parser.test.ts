@@ -77,4 +77,33 @@ describe('parseUnifiedDiff', () => {
   it('returns empty array for empty diff', () => {
     expect(parseUnifiedDiff('')).toEqual([]);
   });
+
+  it('keeps pure 100%-similarity text renames non-binary while marking binary files binary', () => {
+    const pureRenameDiff = [
+      'diff --git a/src/adapters/out/order.ts b/src/domain/order.ts',
+      'similarity index 100%',
+      'rename from src/adapters/out/order.ts',
+      'rename to src/domain/order.ts',
+      'diff --git a/docs/logo.png b/docs/brand.png',
+      'similarity index 100%',
+      'rename from docs/logo.png',
+      'rename to docs/brand.png',
+      'Binary files a/docs/logo.png and b/docs/brand.png differ',
+    ].join('\n');
+    const files = parseUnifiedDiff(`${pureRenameDiff}\n`);
+    expect(files).toHaveLength(2);
+    expect(files[0]).toMatchObject({
+      path: 'src/domain/order.ts',
+      previous_path: 'src/adapters/out/order.ts',
+      status: 'renamed',
+      is_binary: false,
+      reviewable_lines: [],
+    });
+    expect(files[1]).toMatchObject({
+      path: 'docs/brand.png',
+      previous_path: 'docs/logo.png',
+      status: 'renamed',
+      is_binary: true,
+    });
+  });
 });

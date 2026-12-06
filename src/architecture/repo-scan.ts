@@ -14,7 +14,19 @@ import type { ScanFinding } from '../scanners/types.js';
 import { SEVERITY_RANK, type Severity } from '../types.js';
 import { ConfigError } from '../util/errors.js';
 import { logger } from '../util/logger.js';
-import { classifyLayer, evaluateFileArchitecture, type ArchViolation } from './evaluator.js';
+import {
+  classifyLayer,
+  evaluateFileArchitecture,
+  evaluateFileArchitectureDetailed,
+  fingerprintOf,
+  type ArchViolation,
+} from './evaluator.js';
+import {
+  detectBarrelViolations,
+  detectCouplingBudgetViolations,
+  detectCycleViolations,
+  type ArchEdge,
+} from './graph.js';
 import {
   extractContext,
   isTestFile,
@@ -69,6 +81,9 @@ export interface RepoArchCheckResult {
   files_scanned: number;
   layers_matched: number;
   contexts_matched: number;
+  unclassified_files: number;
+  unclassified_paths?: string[];
+  warnings?: string[];
   suppressed_by_ignore: number;
   suppressed_by_baseline: number;
   violations: ArchViolation[];
@@ -200,12 +215,15 @@ function scanPartitionedRepoFiles(
   workspaceDir: string,
   repoFiles: Iterable<string>,
   extRe: RegExp,
+  excludeGlobs: readonly string[],
   onFile: (normRelPath: string, content: string) => void,
+  onCapHit?: (eligibleCount: number) => void,
 ): void {
   const prodFiles: string[] = [];
   const testFiles: string[] = [];
   for (const f of repoFiles) {
     if (!extRe.test(f)) continue;
+    if (excludeGlobs.length > 0 && matchesAnyGlob(f, excludeGlobs)) continue;
     if (isTestFile(f)) testFiles.push(f);
     else prodFiles.push(f);
   }
@@ -216,7 +234,10 @@ function scanPartitionedRepoFiles(
   let scanned = 0;
   for (const list of [prodFiles, testFiles]) {
     for (const relPath of list) {
-      if (scanned >= MAX_SYMBOL_INDEX_FILES) return;
+      if (scanned >= MAX_SYMBOL_INDEX_FILES) {
+        onCapHit?.(prodFiles.length + testFiles.length);
+        return;
+      }
       const absPath = resolve(root, relPath);
       let content: string;
       try {
@@ -235,31 +256,49 @@ function scanPartitionedRepoFiles(
 function buildCSharpNamespaceIndex(
   workspaceDir: string,
   repoFiles: Iterable<string>,
+  excludeGlobs: readonly string[] = [],
+  onCapHit?: (eligibleCount: number) => void,
 ): Map<string, string> {
   const fileNamespaces = new Map<string, string>();
-  scanPartitionedRepoFiles(workspaceDir, repoFiles, /\.cs$/i, (normPath, content) => {
-    const ns = extractCSharpNamespace(content);
-    if (ns) fileNamespaces.set(normPath, ns);
-  });
+  scanPartitionedRepoFiles(
+    workspaceDir,
+    repoFiles,
+    /\.cs$/i,
+    excludeGlobs,
+    (normPath, content) => {
+      const ns = extractCSharpNamespace(content);
+      if (ns) fileNamespaces.set(normPath, ns);
+    },
+    onCapHit,
+  );
   return buildCSharpNamespaceMap(fileNamespaces);
 }
 
 function buildKotlinSymbolIndex(
   workspaceDir: string,
   repoFiles: Iterable<string>,
+  excludeGlobs: readonly string[] = [],
+  onCapHit?: (eligibleCount: number) => void,
 ): Map<string, string> {
   const index = new Map<string, string>();
-  scanPartitionedRepoFiles(workspaceDir, repoFiles, /\.(?:kt|kts)$/i, (normPath, content) => {
-    const decl = extractKotlinDeclarations(content);
-    if (!decl.packageName) return;
-    for (const sym of decl.symbols) {
-      const fqn = `${decl.packageName}.${sym}`;
-      // Sorted prodFiles run before testFiles, so production declarations win deterministically.
-      if (!index.has(fqn)) {
-        index.set(fqn, normPath);
+  scanPartitionedRepoFiles(
+    workspaceDir,
+    repoFiles,
+    /\.(?:kt|kts)$/i,
+    excludeGlobs,
+    (normPath, content) => {
+      const decl = extractKotlinDeclarations(content);
+      if (!decl.packageName) return;
+      for (const sym of decl.symbols) {
+        const fqn = `${decl.packageName}.${sym}`;
+        // Sorted prodFiles run before testFiles, so production declarations win deterministically.
+        if (!index.has(fqn)) {
+          index.set(fqn, normPath);
+        }
       }
-    }
-  });
+    },
+    onCapHit,
+  );
   return index;
 }
 
@@ -273,12 +312,14 @@ export async function runRepoArchitectureCheck(
   const resolveCtx = loadWorkspaceResolveContext(opts.workspaceDir, { knownFiles });
 
   const excludePaths = opts.excludePaths ?? [];
+  const allExcludeGlobs = [...excludePaths, ...opts.spec.exclude];
+  const warnings: string[] = [];
   let hasScannableCSharp = false;
   let hasScannableKotlin = false;
   for (const filePath of allRepoFiles) {
     const lang = detectArchLanguage(filePath);
     if (lang !== 'csharp' && lang !== 'kotlin') continue;
-    if (matchesAnyGlob(filePath, excludePaths) || matchesAnyGlob(filePath, opts.spec.exclude)) {
+    if (matchesAnyGlob(filePath, allExcludeGlobs)) {
       continue;
     }
     if (opts.spec.ignore_tests && isTestFile(filePath)) continue;
@@ -290,10 +331,28 @@ export async function runRepoArchitectureCheck(
   // and MAX_INDEX_FILE_BYTES) before the main MAX_SCAN_FILES evaluation pass so
   // namespace/package imports can resolve accurately against symbol declarations.
   if (hasScannableCSharp) {
-    resolveCtx.csharpNamespaces = buildCSharpNamespaceIndex(opts.workspaceDir, allRepoFiles);
+    resolveCtx.csharpNamespaces = buildCSharpNamespaceIndex(
+      opts.workspaceDir,
+      allRepoFiles,
+      allExcludeGlobs,
+      (totalEligible) => {
+        const msg = `C# symbol index capped at ${MAX_SYMBOL_INDEX_FILES} files (${totalEligible} eligible). Narrow spec.exclude if needed.`;
+        warnings.push(msg);
+        void logger.warn(msg);
+      },
+    );
   }
   if (hasScannableKotlin) {
-    resolveCtx.kotlinSymbols = buildKotlinSymbolIndex(opts.workspaceDir, allRepoFiles);
+    resolveCtx.kotlinSymbols = buildKotlinSymbolIndex(
+      opts.workspaceDir,
+      allRepoFiles,
+      allExcludeGlobs,
+      (totalEligible) => {
+        const msg = `Kotlin symbol index capped at ${MAX_SYMBOL_INDEX_FILES} files (${totalEligible} eligible). Narrow spec.exclude if needed.`;
+        warnings.push(msg);
+        void logger.warn(msg);
+      },
+    );
   }
 
   const ignoreList = loadLocalIgnoreList(
@@ -312,8 +371,34 @@ export async function runRepoArchitectureCheck(
   let suppressedByIgnore = 0;
   let suppressedByBaseline = 0;
 
+  const hasLayerRules = Object.keys(opts.spec.layers).length > 0;
+  const scannedFiles: string[] = [];
+  const unclassifiedFiles: string[] = [];
+  const edges: ArchEdge[] = [];
+  const directViolations: ArchViolation[] = [];
   const violations: ArchViolation[] = [];
   const allFingerprints: string[] = [];
+
+  const recordViolation = (v: ArchViolation): void => {
+    const probe = violationToIgnoreProbe(v);
+    const ignoreMatch = ignoreList.matches(probe);
+    if (ignoreMatch.ignored) {
+      suppressedByIgnore += 1;
+      if (ignoreMatch.expired) {
+        void logger.notice(expiredIgnoreNotice('architecture', probe, ignoreMatch));
+      }
+      return;
+    }
+
+    allFingerprints.push(v.fingerprint);
+
+    if (baseline.has(v.fingerprint)) {
+      suppressedByBaseline += 1;
+      return;
+    }
+
+    violations.push(v);
+  };
 
   for (const filePath of allRepoFiles) {
     if (detectArchLanguage(filePath) === null) continue;
@@ -331,9 +416,9 @@ export async function runRepoArchitectureCheck(
       // false cap warning on a repo with <= MAX_SCAN_FILES eligible files;
       // addressing #136 (review 4653035762).
       if (filesScanned >= MAX_SCAN_FILES) {
-        void logger.warn(
-          `Architecture scan capped at ${MAX_SCAN_FILES} scanned source files; narrow spec.exclude or root to scan remaining files.`,
-        );
+        const capMsg = `Architecture scan capped at ${MAX_SCAN_FILES} scanned source files; narrow spec.exclude or root to scan remaining files.`;
+        warnings.push(capMsg);
+        void logger.warn(capMsg);
         break;
       }
       content = readFileSync(absPath, 'utf-8');
@@ -342,37 +427,85 @@ export async function runRepoArchitectureCheck(
     }
 
     filesScanned += 1;
-    if (classifyLayer(filePath, opts.spec)) layersMatched += 1;
-    if (opts.spec.contexts && extractContext(filePath, opts.spec.contexts.pattern)) {
-      contextsMatched += 1;
-    }
+    const normFile = normalizePath(filePath);
+    scannedFiles.push(normFile);
 
-    const fileViolations = evaluateFileArchitecture({
-      filePath,
+    const fileRes = evaluateFileArchitectureDetailed({
+      filePath: normFile,
       content,
       spec: opts.spec,
       resolveCtx,
     });
 
-    for (const v of fileViolations) {
-      const probe = violationToIgnoreProbe(v);
-      const ignoreMatch = ignoreList.matches(probe);
-      if (ignoreMatch.ignored) {
-        suppressedByIgnore += 1;
-        if (ignoreMatch.expired) {
-          void logger.notice(expiredIgnoreNotice('architecture', probe, ignoreMatch));
-        }
-        continue;
+    if (fileRes.sourceLayer) {
+      layersMatched += 1;
+    } else if (hasLayerRules) {
+      unclassifiedFiles.push(normFile);
+    }
+    if (fileRes.sourceContext) {
+      contextsMatched += 1;
+    }
+
+    for (const resolved of fileRes.resolvedImports) {
+      if (!resolved.resolvedPath) continue;
+      edges.push({
+        fromFile: normFile,
+        toFile: normalizePath(resolved.resolvedPath),
+        line: resolved.line,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        isReExport: resolved.isReExport === true,
+        isTypeOnly: resolved.isTypeOnly === true,
+      });
+    }
+
+    for (const v of fileRes.violations) {
+      directViolations.push(v);
+      recordViolation(v);
+    }
+  }
+
+  for (const v of detectCycleViolations(edges, opts.spec)) {
+    recordViolation(v);
+  }
+  for (const v of detectBarrelViolations(edges, opts.spec, directViolations)) {
+    recordViolation(v);
+  }
+  for (const v of detectCouplingBudgetViolations(edges, scannedFiles, opts.spec)) {
+    recordViolation(v);
+  }
+
+  if (hasLayerRules && filesScanned > 0 && layersMatched === 0) {
+    const zeroMsg =
+      'Warning: 0 files matched any configured layer glob. Verify `root` or `layers.*.paths`.';
+    warnings.push(zeroMsg);
+    void logger.warn(zeroMsg);
+  }
+
+  const unmappedPolicy =
+    opts.spec.unmapped_policy ?? (opts.spec.strict_layers ? 'forbid' : 'ignore');
+  if (hasLayerRules && unclassifiedFiles.length > 0) {
+    if (unmappedPolicy === 'warn') {
+      const sample = unclassifiedFiles.slice(0, 5).join(', ');
+      const suffix = unclassifiedFiles.length > 5 ? ` (+${unclassifiedFiles.length - 5} more)` : '';
+      const msg = `${unclassifiedFiles.length} source file(s) did not match any configured architecture layer: ${sample}${suffix}.`;
+      warnings.push(msg);
+      void logger.warn(msg);
+    } else if (unmappedPolicy === 'forbid') {
+      for (const unmappedPath of unclassifiedFiles) {
+        const rule_id = 'arch:unmapped-layer';
+        recordViolation({
+          rule_id,
+          file_path: unmappedPath,
+          line: 1,
+          severity: opts.spec.severity,
+          title: 'Source file does not belong to any configured architecture layer',
+          description: `\`${unmappedPath}\` matched none of the configured layer globs under preset \`${opts.spec.preset}\` with strict layer mapping enabled. Assign it to a layer or exclude it via \`architecture.exclude\`.`,
+          fingerprint: fingerprintOf(rule_id, unmappedPath, unmappedPath, 0),
+          specifier: unmappedPath,
+          snippet: unmappedPath,
+        });
       }
-
-      allFingerprints.push(v.fingerprint);
-
-      if (baseline.has(v.fingerprint)) {
-        suppressedByBaseline += 1;
-        continue;
-      }
-
-      violations.push(v);
     }
   }
 
@@ -391,6 +524,11 @@ export async function runRepoArchitectureCheck(
     files_scanned: filesScanned,
     layers_matched: layersMatched,
     contexts_matched: contextsMatched,
+    unclassified_files: unclassifiedFiles.length,
+    ...(unclassifiedFiles.length > 0 && unmappedPolicy !== 'ignore'
+      ? { unclassified_paths: unclassifiedFiles.slice(0, 50) }
+      : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
     suppressed_by_ignore: suppressedByIgnore,
     suppressed_by_baseline: suppressedByBaseline,
     violations,
