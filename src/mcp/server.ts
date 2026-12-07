@@ -12,10 +12,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { useStderr } from '../util/logger.js';
+import { packageVersion } from '../util/package-version.js';
 import {
   checkArchitectureInput,
   createHandlers,
   defaultDeps,
+  explainArchitectureInput,
   getConfigInput,
   getRunInput,
   listReferencesInput,
@@ -26,7 +28,7 @@ import {
 } from './tools.js';
 
 export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
-  const server = new McpServer({ name: 'vor', version: '1.0.0' });
+  const server = new McpServer({ name: 'vor', version: packageVersion() });
   const handlers = createHandlers(deps);
 
   server.registerTool(
@@ -76,6 +78,16 @@ export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
       inputSchema: checkArchitectureInput,
     },
     handlers.check_architecture,
+  );
+
+  server.registerTool(
+    'explain_architecture',
+    {
+      description:
+        'Explain which architecture layer and bounded context a file belongs to, and check each of its imports against configured architecture rules.',
+      inputSchema: explainArchitectureInput,
+    },
+    handlers.explain_architecture,
   );
 
   server.registerTool(

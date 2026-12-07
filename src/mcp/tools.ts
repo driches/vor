@@ -13,7 +13,7 @@ import type { Octokit } from '@octokit/rest';
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
-import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
+import { explainFileArchitecture, runRepoArchitectureCheck } from '../architecture/repo-scan.js';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { architecturePresetSchema } from '../config/schema.js';
 import type { ReferencesConfig } from '../config/types.js';
@@ -79,6 +79,13 @@ export const checkArchitectureInput = {
   fail_on: z.enum(['critical', 'important', 'minor', 'nit']).optional(),
   use_baseline: z.boolean().optional(),
 };
+export const explainArchitectureInput = {
+  file: z.string().min(1),
+  config_path: z.string().optional(),
+  arch_config_path: z.string().optional(),
+  preset: architecturePresetSchema.optional(),
+  root: z.string().optional(),
+};
 export const listReferencesInput = {
   config_path: z.string().optional(),
   refresh: z.boolean().optional(),
@@ -90,6 +97,7 @@ export const readReferenceInput = {
   query: z.string().min(1).optional(),
   start_line: z.number().int().positive().optional(),
   end_line: z.number().int().positive().optional(),
+  refresh: z.boolean().optional(),
 };
 
 type ReviewArgs = z.infer<z.ZodObject<typeof reviewInput>>;
@@ -97,6 +105,7 @@ type ListRunsArgs = z.infer<z.ZodObject<typeof listRunsInput>>;
 type GetRunArgs = z.infer<z.ZodObject<typeof getRunInput>>;
 type GetConfigArgs = z.infer<z.ZodObject<typeof getConfigInput>>;
 type CheckArchitectureArgs = z.infer<z.ZodObject<typeof checkArchitectureInput>>;
+type ExplainArchitectureArgs = z.infer<z.ZodObject<typeof explainArchitectureInput>>;
 type ListReferencesArgs = z.infer<z.ZodObject<typeof listReferencesInput>>;
 type ReadReferenceArgs = z.infer<z.ZodObject<typeof readReferenceInput>>;
 
@@ -237,9 +246,42 @@ export function createHandlers(deps: VorToolDeps) {
           ...(args.fail_on !== undefined ? { failOn: args.fail_on } : {}),
           ...(args.use_baseline !== undefined ? { useBaseline: args.use_baseline } : {}),
         });
-        return ok(result);
+        // Omit raw baseline fingerprints so large repos do not bloat MCP context windows.
+        const { all_fingerprints: _omitted, ...summary } = result;
+        void _omitted;
+        return ok(summary);
       } catch (err) {
         return fail(`Architecture check failed: ${(err as Error).message}`);
+      }
+    },
+
+    explain_architecture: async (args: ExplainArchitectureArgs): Promise<ToolResult> => {
+      try {
+        const resolved = resolveWorkspaceArchitectureConfig({
+          workspaceDir: workspace,
+          ...(args.config_path !== undefined ? { configPath: args.config_path } : {}),
+          ...(args.arch_config_path !== undefined ? { archConfigPath: args.arch_config_path } : {}),
+          ...(args.preset !== undefined ? { preset: args.preset } : {}),
+          ...(args.root !== undefined ? { root: args.root } : {}),
+          strict: true,
+        });
+
+        if (!resolved.architecture.enabled) {
+          return fail(
+            'No architecture configuration found. Configure `architecture` in .vor.yml, create .vor/architecture.yml, or pass a `preset`.',
+          );
+        }
+
+        const spec = resolveArchitectureSpec(resolved.architecture);
+        const explanation = explainFileArchitecture(
+          workspace,
+          args.file,
+          spec,
+          resolved.reviewConfig.exclude.paths,
+        );
+        return ok(explanation);
+      } catch (err) {
+        return fail(`Architecture explain failed: ${(err as Error).message}`);
       }
     },
 
@@ -278,7 +320,7 @@ export function createHandlers(deps: VorToolDeps) {
             'Reference documentation is not enabled in .vor.yml (`references.enabled: true`).',
           );
         }
-        const corpus = await getReferenceCorpus(cfg.references);
+        const corpus = await getReferenceCorpus(cfg.references, Boolean(args.refresh));
         if (args.id && args.query) {
           const doc = corpus.docs.find((d) => d.id === args.id);
           if (!doc) {

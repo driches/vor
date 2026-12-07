@@ -138,4 +138,111 @@ describe('dashboard API', () => {
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('serves GET /api/architecture (disabled and enabled without all_fingerprints)', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-dash-arch-'));
+    try {
+      const disabled = await handleApi('GET', '/api/architecture', undefined, deps({ workspace: ws }));
+      expect(disabled.status).toBe(200);
+      expect(disabled.body).toEqual({ enabled: false });
+
+      mkdirSync(join(ws, 'src/domain'), { recursive: true });
+      mkdirSync(join(ws, 'src/adapters/out'), { recursive: true });
+      writeFileSync(join(ws, 'src/adapters/out/db.ts'), 'export const db = {};\n');
+      writeFileSync(
+        join(ws, 'src/domain/order.ts'),
+        "import { db } from '../adapters/out/db';\nexport const x = db;\n",
+      );
+      writeFileSync(join(ws, '.vor.yml'), 'architecture:\n  enabled: true\n  preset: hexagonal\n');
+
+      const enabled = await handleApi('GET', '/api/architecture', undefined, deps({ workspace: ws }));
+      expect(enabled.status).toBe(200);
+      const body = enabled.body as {
+        enabled: boolean;
+        passed: boolean;
+        violations: Array<{ rule_id: string }>;
+      };
+      expect(body.enabled).toBe(true);
+      expect(body.passed).toBe(false);
+      expect(body.violations[0]?.rule_id).toBe('arch:layer:domain-to-adapters_out');
+      expect(body).not.toHaveProperty('all_fingerprints');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('serves GET /api/references (disabled and enabled) and surfaces arch/ref counts on /api/runs', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-dash-refs-'));
+    const cacheDir = mkdtempSync(join(tmpdir(), 'vor-dash-refcache-'));
+    try {
+      const disabled = await handleApi('GET', '/api/references', undefined, deps({ workspace: ws }));
+      expect(disabled.status).toBe(200);
+      expect(disabled.body).toEqual({ enabled: false, docs: [] });
+
+      mkdirSync(join(ws, 'docs'), { recursive: true });
+      writeFileSync(join(ws, 'docs/std.md'), '# Standard\nAlways validate inputs.\n');
+      writeFileSync(
+        join(ws, '.vor.yml'),
+        `references:\n  enabled: true\n  sources:\n    - docs/std.md\n  cache:\n    dir: "${cacheDir}"\n`,
+      );
+
+      const enabled = await handleApi('GET', '/api/references', undefined, deps({ workspace: ws }));
+      expect(enabled.status).toBe(200);
+      const body = enabled.body as {
+        enabled: boolean;
+        docs: Array<{ id: string }>;
+        cache_stats: { misses: number };
+      };
+      expect(body.enabled).toBe(true);
+      expect(body.docs.map((d) => d.id)).toEqual(['docs/std.md']);
+      expect(body.cache_stats.misses).toBe(1);
+
+      const baseRec = record('arch-ref-1');
+      const richRec: LocalRunRecord = {
+        ...baseRec,
+        result: {
+          ...baseRec.result,
+          kept_comments: [
+            {
+              severity: 'important',
+              file_path: 'src/domain/a.ts',
+              line: 1,
+              side: 'RIGHT',
+              category: 'architecture',
+              title: 'Layer breach',
+              why_it_matters: 'Violates hexagonal core.',
+              confidence: 'high',
+            },
+          ],
+          telemetry: {
+            usage: {
+              input_tokens: 100,
+              output_tokens: 50,
+              cache_creation_tokens: 0,
+              cache_creation_1h_tokens: 0,
+              cache_read_tokens: 0,
+              cost_usd: 0.001,
+            },
+            tool_calls: {
+              total: 1,
+              by_tool: { read_reference_doc: 1 },
+              reference_doc_reads: ['docs/std.md'],
+            },
+          },
+        },
+      };
+      const runsRes = await handleApi(
+        'GET',
+        '/api/runs',
+        undefined,
+        deps({ workspace: ws, listRuns: vi.fn(() => [richRec]) }),
+      );
+      const firstRun = (runsRes.body as { runs: Array<{ architecture_findings?: number; reference_docs_read?: number }> }).runs[0];
+      expect(firstRun?.architecture_findings).toBe(1);
+      expect(firstRun?.reference_docs_read).toBe(1);
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
 });
