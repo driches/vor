@@ -1,0 +1,19 @@
+plants:
+  - type: compliant-change
+    file: src/domain/order.ts
+    anchor: "// PLANT_ANCHOR: type-only-import"
+    snippet: "import type { OrderRow } from '../adapters/out/sql-order-repo.js';"
+  - type: arch-layer-import
+    file: src/domain/order.ts
+    anchor: "// PLANT_ANCHOR: runtime-violation"
+    import_stmt: "import { SqlOrderRepo } from '../adapters/out/sql-order-repo.js';"
+    usage_line: "export const orderRepo = new SqlOrderRepo();"
+    bug_type: arch:layer:domain-to-adapters_out
+  - type: compliant-change
+    file: src/domain/ignored-order.ts
+    anchor: "// PLANT_ANCHOR: ignored-violation"
+    snippet: "import { SqlOrderRepo } from '../adapters/out/sql-order-repo.js';"
+  - type: compliant-change
+    file: src/domain/baselined-order.ts
+    anchor: "// PLANT_ANCHOR: baselined-violation"
+    snippet: "import { SqlOrderRepo } from '../adapters/out/sql-order-repo.js';"

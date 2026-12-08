@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { scoreRun } from './scoring.js';
-import type { RunRecord, TruthEntry } from './types.js';
+import { aggregateDomainMetrics, buildSuiteAccuracyReport, scoreRun } from './scoring.js';
+import type { EvalDomain, RunRecord, TruthEntry } from './types.js';
 import type { PostedComment } from '../../src/types.js';
 
 function finding(over: Partial<PostedComment> = {}): PostedComment {
@@ -574,5 +574,58 @@ describe('architecture and reference breakdown metrics', () => {
     expect(missedCitation.tp).toBe(1);
     expect(missedCitation.fn).toBe(1);
     expect(missedCitation.metrics?.citation_accuracy).toBe(0.5);
+  });
+});
+
+describe('aggregateDomainMetrics & buildSuiteAccuracyReport', () => {
+  it('groups scores by domain and flags negative-control false positives', () => {
+    const s1 = scoreRun({
+      case_id: 'single-aws-key',
+      config_name: 'det',
+      truths: [truth()],
+      findings: [finding()],
+      cost: { ...cost, cost_usd: 0, cache_read_input_tokens: 100 },
+    });
+    const negClean = scoreRun({
+      case_id: 'secrets-negative-control',
+      config_name: 'det',
+      truths: [],
+      findings: [],
+      cost: { ...cost, cost_usd: 0, cache_read_input_tokens: 0 },
+    });
+    const negNoisy = scoreRun({
+      case_id: 'clean-pr-negative-control',
+      config_name: 'det',
+      truths: [],
+      findings: [finding({ file_path: 'src/clean.ts' })],
+      cost: { ...cost, cost_usd: 0 },
+    });
+
+    const domainOf = (id: string): EvalDomain =>
+      id.includes('negative-control') ? 'negative-control' : 'secrets';
+
+    const domains = aggregateDomainMetrics([s1, negClean, negNoisy], domainOf);
+    expect(domains).toHaveLength(2);
+    expect(domains[0]!.domain).toBe('secrets');
+    expect(domains[0]!.recall).toBe(1);
+    expect(domains[0]!.precision).toBe(1);
+    expect(domains[1]!.domain).toBe('negative-control');
+    expect(domains[1]!.recall).toBe(1);
+    expect(domains[1]!.precision).toBe(0);
+    expect(domains[1]!.fp).toBe(1);
+    expect(domains[1]!.fp_per_case).toBe(0.5);
+
+    const report = buildSuiteAccuracyReport({
+      timestamp: '2026-12-08T00:00:00Z',
+      suite: 'test',
+      model: 'deterministic',
+      scores: [s1, negClean, negNoisy],
+      domainOf,
+    });
+    expect(report.totals.cases).toBe(3);
+    expect(report.totals.tp).toBe(1);
+    expect(report.totals.fp).toBe(1);
+    expect(report.totals.negative_control_fp).toBe(1);
+    expect(report.totals.precision).toBe(0.5);
   });
 });

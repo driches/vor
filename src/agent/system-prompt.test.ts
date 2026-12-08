@@ -336,6 +336,11 @@ describe('buildSystemPrompt', () => {
     expect(blocks[1]!.cache).toBe(false);
     expect(blocks[0]!.text).toContain('### Reference documentation & standards');
     expect(blocks[0]!.text).toContain('read_reference_doc({ query })');
+    expect(blocks[0]!.text).toContain(
+      'Explicitly configured Reference documentation & standards always apply',
+    );
+    expect(blocks[0]!.text).toContain('checkout_unavailable');
+    expect(blocks[0]!.text).toContain('speculative bug in a hypothetical future subclass');
     expect(blocks[1]!.text).toContain('Software architecture standards');
     expect(blocks[1]!.text).toContain('Repo-specific instructions');
     expect(blocks[1]!.text).toContain('Use TypeScript strict mode.');

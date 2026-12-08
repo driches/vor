@@ -15,6 +15,12 @@ import { archLayerImportTemplate } from './arch-layer-import.js';
 import { archSemanticViolationTemplate } from './arch-semantic-violation.js';
 import { refStandardViolationTemplate } from './ref-standard-violation.js';
 import { compliantChangeTemplate } from './compliant-change.js';
+import { secretVendorTokenTemplate } from './secret-vendor-token.js';
+import { debrisArtifactTemplate } from './debris-artifact.js';
+import { migrationUnsafeDdlTemplate } from './migration-unsafe-ddl.js';
+import { depHygieneIssueTemplate } from './dep-hygiene-issue.js';
+import { vulnDepEcosystemTemplate } from './vuln-dep-ecosystem.js';
+import { semanticBugTemplate } from './semantic-bug.js';
 
 const TEMPLATES: ReadonlyArray<PlantTemplate> = [
   awsAccessKeyTemplate,
@@ -33,6 +39,12 @@ const TEMPLATES: ReadonlyArray<PlantTemplate> = [
   archSemanticViolationTemplate,
   refStandardViolationTemplate,
   compliantChangeTemplate,
+  secretVendorTokenTemplate,
+  debrisArtifactTemplate,
+  migrationUnsafeDdlTemplate,
+  depHygieneIssueTemplate,
+  vulnDepEcosystemTemplate,
+  semanticBugTemplate,
 ];
 
 const BY_TYPE = new Map<string, PlantTemplate>(TEMPLATES.map((t) => [t.type, t]));

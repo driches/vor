@@ -143,18 +143,29 @@ export function validateInlineComment(
     };
   }
 
-  // 9. Dedup — same (file, line, normalized title) already posted
-  const dup = ctx.postedComments.find(
+  // 9. Dedup — same (file, line, normalized title) OR intra-file near-duplicate
+  //    (same file within ±2 lines with overlapping title keywords, or same line
+  //    & category with overlapping title+body keywords; addressing #171).
+  const exactDup = ctx.postedComments.find(
     (c) =>
       c.file_path === input.file_path &&
       c.line === input.line &&
       normalizeForCompare(c.title) === normalizeForCompare(input.title),
   );
-  if (dup) {
+  if (exactDup) {
     return {
       ok: false,
       reason: 'duplicate of an already-posted comment',
       hint: `You already commented on '${input.file_path}':${input.line} with this title.`,
+    };
+  }
+
+  const nearDup = findNearDuplicateComment(input, ctx.postedComments);
+  if (nearDup) {
+    return {
+      ok: false,
+      reason: `near-duplicate of existing comment on line ${nearDup.line} ('${nearDup.title}')`,
+      hint: `A closely related finding already exists at '${input.file_path}':${nearDup.line}. Skip the secondary comment or consolidate distinct points.`,
     };
   }
 
@@ -207,6 +218,69 @@ export function validateInlineComment(
   }
 
   return { ok: true };
+}
+
+const DEDUP_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'this',
+  'that',
+  'into',
+  'when',
+  'line',
+  'not',
+  'are',
+  'use',
+  'uses',
+  'using',
+]);
+
+function tokenizeForDedup(text: string): Set<string> {
+  const matches = text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+  const tokens = new Set<string>();
+  for (const m of matches) {
+    if (!DEDUP_STOPWORDS.has(m)) tokens.add(m);
+  }
+  return tokens;
+}
+
+function jaccardSimilarity(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const tok of a) {
+    if (b.has(tok)) intersection += 1;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
+function findNearDuplicateComment(
+  input: PostInlineCommentInput,
+  postedComments: readonly PostedComment[],
+): PostedComment | undefined {
+  const inTitleTokens = tokenizeForDedup(input.title);
+  const inBodyTokens = tokenizeForDedup(`${input.title} ${input.why_it_matters}`);
+
+  for (const existing of postedComments) {
+    if (existing.file_path !== input.file_path) continue;
+    if (Math.abs(existing.line - input.line) > 2) continue;
+
+    const exTitleTokens = tokenizeForDedup(existing.title);
+    if (jaccardSimilarity(inTitleTokens, exTitleTokens) >= 0.4) {
+      return existing;
+    }
+
+    const exBodyTokens = tokenizeForDedup(`${existing.title} ${existing.why_it_matters}`);
+    const bodyThreshold =
+      existing.line === input.line && existing.category === input.category ? 0.35 : 0.45;
+    if (jaccardSimilarity(inBodyTokens, exBodyTokens) >= bodyThreshold) {
+      return existing;
+    }
+  }
+  return undefined;
 }
 
 function normalizeForCompare(s: string): string {

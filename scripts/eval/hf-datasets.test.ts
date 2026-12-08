@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import {
+  formatQodoRulesMarkdown,
+  invertUnifiedDiff,
+  isCodePathForCircl,
+  parseGitHubPrUrl,
+  stratifyRoundRobin,
+} from './hf-datasets.js';
+import { parseJudgeJson, scoreHfCase } from './hf-judge.js';
+import type { PostedComment } from '../../src/types.js';
+
+describe('hf-datasets helpers', () => {
+  it('parses Qodo GitHub PR URLs accurately', () => {
+    expect(parseGitHubPrUrl('https://github.com/agentic-review-benchmarks/Ghost/pull/12')).toEqual({
+      owner: 'agentic-review-benchmarks',
+      repo: 'Ghost',
+      pull_number: 12,
+    });
+    expect(() => parseGitHubPrUrl('https://example.com/foo')).toThrow(/Invalid GitHub PR URL/);
+  });
+
+  it('stratifies round-robin across subgroups', () => {
+    const items = [
+      { repo: 'a', id: 1 },
+      { repo: 'a', id: 2 },
+      { repo: 'b', id: 3 },
+      { repo: 'c', id: 4 },
+    ];
+    expect(stratifyRoundRobin(items, (x) => x.repo, 3).map((x) => x.id)).toEqual([1, 3, 4]);
+  });
+
+  it('formats Qodo repo rules into concise markdown', () => {
+    const md = formatQodoRulesMarkdown('Ghost', [
+      {
+        title: 'Use Yarn',
+        objective: 'Standardize package manager commands.',
+        success_criteria: 'Docs reference yarn',
+        failure_criteria: 'Docs reference npm install',
+      },
+    ]);
+    expect(md).toContain('# Repository Engineering Rules (Ghost)');
+    expect(md).toContain('## Rule 1: Use Yarn');
+    expect(md).toContain('**Violation:** Docs reference npm install');
+  });
+
+  it('filters test and doc paths out of CIRCL code evaluation', () => {
+    expect(isCodePathForCircl('src/auth/verify.ts')).toBe(true);
+    expect(isCodePathForCircl('tests/unit/test_sql.py')).toBe(false);
+    expect(isCodePathForCircl('docs/changelog.md')).toBe(false);
+  });
+
+  it('inverts unified security fix diffs into vulnerable PRs with line-aligned content', () => {
+    const rawFix = [
+      'From 1234 Mon Sep 17 00:00:00 2001',
+      'Subject: [PATCH] fix path traversal',
+      '',
+      'diff --git a/tests/test_files.py b/tests/test_files.py',
+      'index 111..222 100644',
+      '--- a/tests/test_files.py',
+      '+++ b/tests/test_files.py',
+      '@@ -1,2 +1,3 @@',
+      ' def test_ok():',
+      '+    assert True',
+      '     pass',
+      'diff --git a/src/files.py b/src/files.py',
+      'index 333..444 100644',
+      '--- a/src/files.py',
+      '+++ b/src/files.py',
+      '@@ -10,4 +10,4 @@ def read_item(name):',
+      ' def read_item(name):',
+      '-    return open(name).read()',
+      '+    safe = sanitize(name)',
+      '+    return open(safe).read()',
+    ].join('\n');
+
+    const inverted = invertUnifiedDiff(rawFix);
+    expect(inverted).not.toBeNull();
+    // Test file must be filtered out; only src/files.py remains.
+    expect(inverted!.files).toHaveLength(1);
+    const file = inverted!.files[0]!;
+    expect(file.path).toBe('src/files.py');
+    expect(file.addedLineRanges).toEqual([[11, 11]]);
+    // After content (the vulnerable state) places `return open(name).read()` at line 11.
+    expect(file.afterContent.split('\n')[10]).toBe('    return open(name).read()');
+    expect(inverted!.diff).toContain('+    return open(name).read()');
+    expect(inverted!.diff).toContain('-    safe = sanitize(name)');
+  });
+
+  it('scores HF cases cleanly in location-overlap mode without judge calls', async () => {
+    const comment = (over: Partial<PostedComment>): PostedComment => ({
+      severity: 'important',
+      file_path: 'ghost/core/boot.js',
+      line: 365,
+      side: 'LEFT',
+      category: 'bug',
+      title: 'Removed slack.listen()',
+      why_it_matters: 'Slack listeners never register.',
+      confidence: 'high',
+      ...over,
+    });
+
+    const res = await scoreHfCase({
+      case_id: 'qodo:Ghost#1',
+      dataset: 'qodo',
+      subgroup: 'Ghost',
+      allowLeftSide: true,
+      truths: [
+        {
+          id: 't1',
+          file_path: 'ghost/core/boot.js',
+          line_range: [351, 377],
+          title: 'Slack listeners never registered',
+        },
+        {
+          id: 't2',
+          file_path: 'ghost/core/boot.js',
+          line_range: [313, 313],
+          title: 'NPM referenced instead of Yarn',
+        },
+      ],
+      findings: [comment({})],
+    });
+
+    expect(res.loc_tp).toBe(1);
+    expect(res.loc_fn).toBe(1);
+    expect(res.loc_fp).toBe(0);
+    expect(res.recall).toBe(0.5);
+    expect(res.precision).toBe(1);
+  });
+
+  it('parses judge JSON even when preceded or followed by explanatory prose', () => {
+    const raw = `Here is the matching output:
+{"truth_matches": [{"truth_id": "t-0", "finding_index": 1, "reason": "Exact match"}], "unmatched_assessments": []}
+Note that comment 0 did not match any ground truth.`;
+    const parsed = parseJudgeJson(raw);
+    expect(parsed.truth_matches).toHaveLength(1);
+    expect(parsed.truth_matches[0]?.truth_id).toBe('t-0');
+    expect(parsed.truth_matches[0]?.finding_index).toBe(1);
+    expect(parsed.unmatched_assessments).toEqual([]);
+  });
+});

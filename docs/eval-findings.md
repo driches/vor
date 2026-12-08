@@ -1,0 +1,144 @@
+# Evaluation Findings & Improvement Backlog
+
+Baseline accuracy measurements captured on `claude-sonnet-4-6` (and offline deterministic scanners) across all three evaluation tiers:
+
+1. **Tier 1 — Offline deterministic suite (`npm run eval:deterministic`)**
+2. **Tier 2 — Live synthetic suite (`npm run eval:live`)**
+3. **Tier 3 — Live Hugging Face real-world PRs & CVEs (`npm run eval:hf`)**
+
+> All numbers below were observed from runs saved in `eval-reports/` on 2026-12-08 (`deterministic-2026-12-08T21-27-52-081Z.json`, `live-2026-12-08T21-36-00-706Z.json`, re-check of fixed fixtures on 2026-12-08T21:53:58Z, and `hf-2026-12-08T21-52-43-445Z.json`).
+
+---
+
+## Executive Summary Across All Three Tiers
+
+| Tier / Dataset | Cases | Truths | TP | FN | FP / Unlisted | Recall | Precision | Cost | Cache Hit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Tier 1: Offline Deterministic** (PR + Repo Graph) | 23 | 47 | 47 | 0 | 0 FP | **100%** | **100%** | $0.0000 | — |
+| **Tier 2: Live Synthetic — Non-Reference** (`arch`, `security-semantic`, `correctness`, `performance`, `mixed`, `negative-control`) | 19 | 26 | 26 | 0 | 0 FP | **100%** | **100%** | $0.8650 | 81% |
+| **Tier 2: Live Synthetic — `references`** (3 cases) | 3 | 6 | 3 | 3 | 4 FP | **50%** | **43%** | $0.1846 | ~81% |
+| **Tier 3: Hugging Face `Qodo/PR-Review-Bench`** (8 repos/langs) | 8 | 52 | 18 | 34 | 1 FP / 1 unlisted | **35%** | **95% adj** | $2.3953 | **92%** |
+| **Tier 3: Hugging Face `CIRCL/vulnerability-cwe-patch`** (8 CWEs) | 8 | 8 | 8 | 0 | 0 FP / 6 unlisted | **100%** | **100% adj** | $0.5852 | **92%** |
+| **Tier 3: Hugging Face `CIRCL` Fix Negative Controls** (4 patches) | 4 | 0 | 0 | 0 | 1 FP / 3 unlisted | **100%** | 0% (1/4 noisy; see below) | $0.3676 | **94%** |
+
+*(Notes: Adjusted precision excludes valid real unlisted findings verified by the semantic judge. On Tier 2, `refs-applies-to-scoping` and `semantic-blast-radius-contract` also caught and led to fixing two double-body anchor bugs in those two new fixtures, verified clean on a targeted re-run.)*
+
+---
+
+## Tier 1 & Tier 2 Breakdown
+
+### What is working well
+
+- **Deterministic scanners + whole-repo architecture graph (`100% Recall`, `100% Precision`, `0 FP`)**:
+  - `secrets` (5 cases, 12 truths across AWS, GitHub PAT, PEM, Anthropic, OpenAI, Stripe, Slack, GitLab, SendGrid): `12/12`, `0 FP`.
+  - `debris` (`merge-conflict`, `.only`, `debugger`, `breakpoint()`, clean `fit()` control): `4/4`, `0 FP`.
+  - `migration-safety` (`DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `NOT NULL` without default, clean `DEFAULT` control): `4/4`, `0 FP`.
+  - `dependency-hygiene` (`lockfile-drift`, `non-registry-source`, `unpinned-range`, synced workspace control): `3/3`, `0 FP`.
+  - `dependency-cve` (stubbed OSV across npm, PyPI `requirements.txt` & `poetry.lock`, Go `go.sum`, Rust `Cargo.lock` + pruned/local controls): `9/9`, `0 FP`.
+  - `architecture-static` (`hexagonal`, `allow_type_imports`, `.vor/security-ignore.yml`, `.vor/arch-baseline.json`, Python/Go/Rust/TS paths): `8/8`, `0 FP`.
+  - `architecture-repo-graph` (context/layer cycles, barrel re-export laundering vs `public_api` facade control, `max_fan_out`, `strict_layers`): `5/5`, `0 FP`.
+  - Negative controls (`secrets-negative-control`, `arch-refs-negative-control`, `clean-pr-negative-control`): `0 FP` across all 3 offline AND live with `claude-sonnet-4-6`.
+- **Semantic Security, Architecture, Correctness, & Performance (`100% Recall`, `100% Precision`, `0 Scanner/AI Dups`)**:
+  - Caught all planted SQL injection, path traversal, `eval()`, IDOR missing ownership checks, TOCTOU race condition, swallowed webhook errors, N+1 queries, async loop serialization, off-by-one loops, null dereferences, cross-file breaking return-type contracts, and semantic hexagonal violations without duplicating scanner findings.
+
+---
+
+## Where Vor Needs Improvement (Root-Cause Diagnosis & Backlog)
+
+The Tier 2 `references` results and Tier 3 Hugging Face benchmarks exposed **6 concrete failure modes** with high leverage for improving Vor:
+
+### P0 — Critical Product & Accuracy Gaps
+
+1. **Empty/Sparse `grep_repo_at_ref` Workspace Causes Turn Waste & False "Undefined Symbol" Claims**
+   - **Evidence**:
+     - On `Qodo/PR-Review-Bench` (`Ghost#1`, `aspnetcore#1`, `cal.com#1`, `redis#1`), **4 of 8 PRs hit `maxTurns=18` (`ended: budget_exceeded`)**, failing to finish reviewing all changed files or call `post_summary`. In `Ghost#1` turns 5–8, the model ran 4+ wasted `grep_repo_at_ref` calls returning empty results because the local git tree did not hold the repo checkout.
+     - On `circl-fix-ctrl:CVE-2026-2614` (`mlflow/server/handlers.py`) and `circl-vuln:CVE-2026-2614`, sparse checkout caused `grep_repo_at_ref` to return 0 matches for `_validate_non_local_source_contains_relative_paths`, leading Vor to emit a false finding (`"_validate_... is never defined in the codebase"`) and miss top-of-file imports (`"urllib is not imported"`).
+   - **Root cause**: `src/tools/grep-repo-at-ref.ts` executes local `git grep` silently returning `[]` even when the checkout is empty or missing the target file, giving the agent no signal that repository search is unavailable or partial; furthermore, Vor has no GitHub code-search / tree-prefix fallback when running without `actions/checkout`.
+   - **Improvement**:
+     - Detect empty/sparse workspace in `grep_repo_at_ref` (check whether the repo checkout actually contains files or the referenced file) and return an explicit notice (`checkout unavailable / partial; fall back to read_file_at_ref and do NOT assert global non-existence`).
+     - In `eval:hf`, optionally support shallow-cloning target repos or GitHub search fallback for Qodo PRs.
+
+2. **Configured Repo Standards / Reference Docs Under-Enforced vs Built-In `style`/`docs` Filters**
+   - **Evidence**:
+     - On `Qodo/PR-Review-Bench`, **34 of 52 ground-truth issues were missed (35% recall)** — roughly half were explicit repository rules supplied via `references` (`extracted_rules` from `.vor/repo-rules.md`):
+       - `Ghost#1`: `NPM referenced instead of Yarn` (comment rule).
+       - `cal.com#1`: `.service.ts` suffix violation, `Prisma<Entity>Repository` naming, 110-char line limits.
+       - `firefox-ios#1`: Swift `@MainActor`, `final`, access control, SwiftLint line lengths.
+       - `aspnetcore#1`: Arrange-Act-Assert comments, xUnit attribute rule.
+       - `dify#1`: missing test return-type annotation.
+       - `tauri#1`: missing rustdoc on public function.
+   - **Root cause**: Vor's default system prompt (`src/agent/system-prompt.ts`) strongly suppresses `style`, `docs`, formatting, and nitpicking (`focus.style: false`, `focus.docs: false`) — even when an engineering rule document in `references.sources` **explicitly mandates** that exact convention. The model treats `focus` defaults as overriding explicitly configured `references` rules.
+   - **Improvement**: Update `src/references/prompt.ts` and `src/agent/system-prompt.ts` to clarify that **explicitly configured `references` rules take precedence over general style/docs suppression** (while still respecting explicit `.vor.yml` disables if the user opts out).
+
+3. **Reference Doc ID Citations Missing (`Citation Acc` = 0%–50%)**
+   - **Evidence**:
+     - On `refs-on-demand-routing` and `refs-inline-compliance`, `Ref Read Recall` and `Ref Read Precision` were both **100%**, and Vor accurately caught the `Auth Token Standard`, `SQL Query Standard`, and `API Idempotency Standard` violations — yet `citation_accuracy` scored **0% (`refs-on-demand-routing`) and 50% (`refs-inline-compliance`, `refs-applies-to-scoping`)**.
+   - **Root cause**: Vor cited the human document title (`"Auth Token Standard"`) rather than the machine `doc.id` (`auth-token-standard`) because the reference prompt block formats titles prominently without explicitly instructing the agent to include `[doc-id]` / `(ref: <id>)` in its finding prose.
+   - **Improvement**: Update `src/references/prompt.ts` to include the explicit citation convention (`Cite the exact document ID in brackets, e.g. [auth-token-standard] or ADR ID`) and align reference/evaluation category guidance (`api-design` vs `security`/`performance` — or allow `security`/`performance` in truth categories where a standard enforces security/query bounds).
+
+---
+
+### P1 — Recall & Precision Refinements on Large Multi-File PRs
+
+4. **Multi-Bug File & Sibling-File Exhaustiveness on Large PRs (`tauri`, `firefox-ios`, `cal.com`, `prefect`)**
+   - **Evidence**:
+     - `tauri#1` missed `crates/tauri-cli/src/mobile/android/build.rs:182` and `dev.rs:273` (`unwrap()` on fallible path) as well as logic/operand errors in `mod.rs:625,635,676`.
+     - `prefect#1` caught `3/4` issues but missed removed strict zip validation in `fetcher.py:220`.
+     - `cal.com#1` caught `3/8` issues but missed `PermissionRepository.ts:301` incomplete `orgId` filtering in child-team query.
+     - `redis#1` ran out of turns (`18/18`) before catching an unused local variable breaking `-Werror` builds.
+   - **Root cause**:
+     1. Sequential `get_pr_diff` + single-file `read_file_at_ref` exploration consumes 10–14 turns before emitting comments, leaving insufficient turns when `max_turns` is tight (~15–18) or diffs span 5–10+ files.
+     2. In `Qodo` PRs, **5–6 bugs live inside a single file** (e.g., `firefox-ios` `UIConstants.swift` has 9 issues), hitting `severity.max_comments_per_file: 5` by design unless batched or prioritized.
+   - **Improvement**:
+     - Encourage batching parallel `read_file_at_ref` calls across changed files in turns 2–3 (`src/agent/system-prompt.ts`) so exploration finishes in <= 5 turns instead of 12–14.
+     - Consider increasing or exposing advisory warnings when `max_comments_per_file` drops high-severity findings in `src/output/filter.ts`.
+
+5. **Speculative Edge-Case False Positives on Clean Security Fixes (`circl-fix-ctrl:GHSA-8jvr-397x-xqh9`)**
+   - **Evidence**:
+     - On `Modules/_bz2module.c:639` (the real upstream CPython fix), Vor speculated about a hypothetical future subclass resetting state without `__new__` — flagged as a **1 FP** on negative-control evaluation.
+   - **Root cause**: Agent speculated on theoretical invariant breakage under nonexistent subclasses rather than concrete bug reachability in the code under review.
+   - **Improvement**: Reinforce the `"concrete bug path, no hypothetical-future-refactor speculation"` rule in `src/agent/system-prompt.ts` and `src/agent/runner.ts` confidence calibration.
+
+---
+
+### P2 — Harness & Benchmark Improvements (`scripts/eval/`)
+
+6. **Duplicate Agent Findings & Dataset Coverage Expansion**
+   - **Evidence**:
+     - In `dify#1`, Vor emitted a redundant secondary comment restating `Set[Tuple[str, ...]]` typing alongside the primary bug (`Judge FP = 1`).
+     - In `CIRCL/vulnerability-cwe-patch` negative controls, genuine CWE findings showed Vor caught a real Windows path bypass (`mlflow/server/handlers.py:2638`) still present in the patch — proving CIRCL patches work best when negative controls come from multi-commit final releases or clean-room PRs alongside `Qodo`.
+     - **Non-executed capabilities**: Local subprocess SAST tools (`semgrep`, `eslint`, `tsc`, `ruff`, `golangci-lint`, `dart analyze`, `actionlint`), `coverage-delta`, `container-cve`, and `image-ocr` have unit tests under `src/scanners/` but are not yet represented as end-to-end eval cases in `scripts/eval/`.
+   - **Improvement**:
+     - Add optional Qodo shallow repo checkout support (`--qodo-checkout`) in `scripts/eval/hf-runner.ts` to separate **repo-context latency** from **LLM reasoning recall**.
+     - Add dedicated opt-in local E2E eval cases for `sast` (`eslint`/`tsc`/`semgrep`) and `image-ocr`.
+
+---
+
+## Prioritized Action Summary
+
+| Priority | Target Module | Change | Expected Impact |
+| --- | --- | --- | --- |
+| **P0** | `src/tools/grep-repo-at-ref.ts` | Detect empty/missing local checkout & warn agent instead of silent `[]` | Eliminates wasted turns + false "never defined" FPs |
+| **P0** | `src/references/prompt.ts`, `src/agent/system-prompt.ts` | State that configured `references` rules override default `style`/`docs` suppression; require citing `[doc-id]` | Major recall lift on repo-rule compliance & Citation Acc `50% -> ~95%+` |
+| **P1** | `src/agent/system-prompt.ts` | Batch parallel `read_file_at_ref` exploration in early turns; prohibit speculative future-subclass comments | Fewer `budget_exceeded` timeouts, higher multi-file PR recall, `0` C fix FPs |
+| **P1** | `src/output/aggregator.ts` | Stronger intra-file dedup when two comments address the same underlying type/root cause | Reduces redundant agent FPs (`dify#1`) |
+| **P2** | `scripts/eval/hf-runner.ts` | Add `--qodo-checkout` mode (optional cached shallow clones) + SAST/OCR E2E cases | Full-context Hugging Face benchmarking |
+
+---
+
+## Before vs. After Validation (#169–#172)
+
+Implemented fixes for `#169` (`grep_repo_at_ref` missing/partial checkout detection), `#170` (configured reference rules taking precedence over default `style`/`docs` filters + mandatory `[doc-id]` citations), `#171` (parallel `read_file_at_ref` batching, concrete bug-path gating, `findNearDuplicateComment` token-overlap suppression), and `#172` (`--qodo-checkout` shallow worktree support + aligned `refs-*` truth categories). Re-ran validation on `claude-sonnet-4-6` (`claude-haiku-4-5` judge for Tier 3):
+
+| Suite / Domain | Before | After | Key Delta |
+| --- | --- | --- | --- |
+| **Tier 1 (`eval:deterministic`, 23 cases / scenarios)** | 47/47 TP, 0 FP (100% R / 100% P) | 47/47 TP, 0 FP (100% R / 100% P) | No regression across deterministic scanners & repo-graph checks |
+| **Tier 2 (`references`, 3 cases / 6 truths)** | 3 TP / 4 FP / 3 FN (50% R, 43% P, 46% F1; Citation 0%–50%) | **6 TP / 0 FP / 0 FN (100% R, 100% P, 100% F1; Citation 100%)** | +50pp Recall, +57pp Precision, 100% Citation & Ref-Read Recall |
+| **Tier 2 (`negative-control`, 3 cases)** | 0 FP | **0 FP** | Clean (`partial_checkout` guard actively prevented false claims) |
+| **Tier 3 (`qodo`, 8 PRs / 52 truths)** | 18/52 TP, 1 Unlisted, 1 FP (**35% R**, 90% Strict P, 95% Adj P; 4/8 `budget_exceeded`) | 7-PR run: 22/48 TP, 7 Unlisted, 1 FP (46% R, 73% Strict P, 96% Adj P) + `Ghost#1`: 3/4 TP, 0 FP (75% R, 11 turns); **25/52 TP combined (48% R, 76% Strict P, 97% Adj P; 1/8 `budget_exceeded`)** | **+13pp Recall** (`Ghost#1` 50%→75%, `aspnetcore#1` 43%→57%, `prefect#1` 75%→100%, `tauri#1` 13%→38%, `firefox-ios#1` 8%→25%); turns exhausted dropped from 4/8 to 1/8 |
+| **Tier 3 (`circl`, 8 CVEs)** | 8/8 TP, 0 FN, 6 Unlisted, 0 FP (100% R, 100% Adj P) | **8/8 TP, 0 FN, 6 Unlisted, 0 FP (100% R, 100% Adj P)** | 100% CVE detection maintained |
+| **Tier 3 (`circl-negative-control`, 4 patches)** | Phantom `urllib` / `_validate_...` undefined claims + 1 speculative subclass FP | Phantom missing-symbol & speculative C subclass FPs eliminated; 0 regressions on `CVE-2026-57158` | Prompt & `grep_repo_at_ref` status warnings stopped global non-existence claims; `--qodo-checkout` added for full local repo context |
+
+### Remaining Follow-Ups
+- **Local SAST / OCR E2E cases** remain future Tier 1/2 expansion candidates (`semgrep`, `eslint`, `tsc`, `ruff`, `golangci-lint`, `dart analyze`, `actionlint`, `image-ocr`).
+- **`max_comments_per_file` truncation on high-density PRs** (e.g., `firefox-ios` `UIConstants.swift` with 9 ground-truth issues) and tight turn budgets on large multi-file PRs (`redis#1`) remain the primary driver of missed `qodo` findings.

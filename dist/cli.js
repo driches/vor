@@ -103836,6 +103836,9 @@ function makeGetPrMetadataTool(deps) {
   );
 }
 
+// src/tools/grep-repo-at-ref.ts
+var import_node_child_process4 = require("node:child_process");
+
 // src/util/git-grep.ts
 var import_node_child_process3 = require("node:child_process");
 
@@ -103925,7 +103928,29 @@ function parseGrepOutput(out2, cap) {
 
 // src/tools/grep-repo-at-ref.ts
 var HARD_RESULT_CAP = 200;
+var FULL_REPO_MIN_FILES = 20;
+function probeWorkspaceCheckout(workspaceDir) {
+  try {
+    const raw = (0, import_node_child_process4.execFileSync)("git", ["ls-files", "-z"], {
+      cwd: workspaceDir,
+      encoding: "utf-8",
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    const paths = raw.split("\0").filter(Boolean);
+    return { trackedCount: paths.length, trackedSet: new Set(paths), gitAvailable: true };
+  } catch {
+    return { trackedCount: 0, trackedSet: /* @__PURE__ */ new Set(), gitAvailable: false };
+  }
+}
 function makeGrepRepoAtRefTool(deps) {
+  let cachedProbe;
+  const getProbe = () => {
+    if (!cachedProbe) {
+      cachedProbe = probeWorkspaceCheckout(deps.workspaceDir);
+    }
+    return cachedProbe;
+  };
   return tool(
     "grep_repo_at_ref",
     'Searches the repo for a regex pattern at HEAD. Use this BEFORE commenting "this is unused" / "we have a helper for this" / "breaks the pattern". Optional path_glob to restrict scope. Runs against the local working tree (checked out at PR HEAD).',
@@ -103937,6 +103962,19 @@ function makeGrepRepoAtRefTool(deps) {
       case_sensitive: external_exports.boolean().default(true)
     },
     async (args) => {
+      const probe = getProbe();
+      const nonDeletedPrFiles = deps.prContext.files.filter((f2) => f2.status !== "removed").map((f2) => f2.path);
+      const anyPrFileTracked = nonDeletedPrFiles.some((p2) => probe.trackedSet.has(p2));
+      const checkoutUnavailable = !probe.gitAvailable || probe.trackedCount === 0 || probe.trackedCount < FULL_REPO_MIN_FILES && nonDeletedPrFiles.length > 0 && !anyPrFileTracked;
+      if (checkoutUnavailable) {
+        return jsonResult({
+          matches: [],
+          total: 0,
+          truncated: false,
+          workspace_status: "checkout_unavailable",
+          warning: "Local repository checkout is unavailable in this workspace. Do not retry grep_repo_at_ref and do not claim symbols or imports are missing globally; use read_file_at_ref instead."
+        });
+      }
       const cap = Math.min(args.max_results, HARD_RESULT_CAP);
       try {
         const result = await runGitGrep({
@@ -103946,6 +103984,13 @@ function makeGrepRepoAtRefTool(deps) {
           pathGlob: args.path_glob,
           maxResults: cap
         });
+        if (result.total === 0 && probe.trackedCount < FULL_REPO_MIN_FILES && probe.trackedCount <= nonDeletedPrFiles.length + 3) {
+          return jsonResult({
+            ...result,
+            workspace_status: "partial_checkout",
+            warning: "Local workspace contains only the changed PR files (not the full repository). Zero grep matches does not prove a symbol or import is undefined elsewhere in the codebase."
+          });
+        }
         return jsonResult(result);
       } catch (err) {
         return jsonResult({
@@ -104152,14 +104197,22 @@ function validateInlineComment(input2, ctx) {
       hint: "Be concise. Headline + 1-3 sentences of why is enough."
     };
   }
-  const dup = ctx.postedComments.find(
+  const exactDup = ctx.postedComments.find(
     (c2) => c2.file_path === input2.file_path && c2.line === input2.line && normalizeForCompare(c2.title) === normalizeForCompare(input2.title)
   );
-  if (dup) {
+  if (exactDup) {
     return {
       ok: false,
       reason: "duplicate of an already-posted comment",
       hint: `You already commented on '${input2.file_path}':${input2.line} with this title.`
+    };
+  }
+  const nearDup = findNearDuplicateComment(input2, ctx.postedComments);
+  if (nearDup) {
+    return {
+      ok: false,
+      reason: `near-duplicate of existing comment on line ${nearDup.line} ('${nearDup.title}')`,
+      hint: `A closely related finding already exists at '${input2.file_path}':${nearDup.line}. Skip the secondary comment or consolidate distinct points.`
     };
   }
   if (ctx.runContext !== void 0 && (input2.severity === "critical" || input2.severity === "important")) {
@@ -104181,6 +104234,58 @@ function validateInlineComment(input2, ctx) {
     }
   }
   return { ok: true };
+}
+var DEDUP_STOPWORDS = /* @__PURE__ */ new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "from",
+  "this",
+  "that",
+  "into",
+  "when",
+  "line",
+  "not",
+  "are",
+  "use",
+  "uses",
+  "using"
+]);
+function tokenizeForDedup(text) {
+  const matches = text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+  const tokens = /* @__PURE__ */ new Set();
+  for (const m2 of matches) {
+    if (!DEDUP_STOPWORDS.has(m2)) tokens.add(m2);
+  }
+  return tokens;
+}
+function jaccardSimilarity(a2, b2) {
+  if (a2.size === 0 || b2.size === 0) return 0;
+  let intersection2 = 0;
+  for (const tok of a2) {
+    if (b2.has(tok)) intersection2 += 1;
+  }
+  const union2 = a2.size + b2.size - intersection2;
+  return union2 === 0 ? 0 : intersection2 / union2;
+}
+function findNearDuplicateComment(input2, postedComments) {
+  const inTitleTokens = tokenizeForDedup(input2.title);
+  const inBodyTokens = tokenizeForDedup(`${input2.title} ${input2.why_it_matters}`);
+  for (const existing of postedComments) {
+    if (existing.file_path !== input2.file_path) continue;
+    if (Math.abs(existing.line - input2.line) > 2) continue;
+    const exTitleTokens = tokenizeForDedup(existing.title);
+    if (jaccardSimilarity(inTitleTokens, exTitleTokens) >= 0.4) {
+      return existing;
+    }
+    const exBodyTokens = tokenizeForDedup(`${existing.title} ${existing.why_it_matters}`);
+    const bodyThreshold = existing.line === input2.line && existing.category === input2.category ? 0.35 : 0.45;
+    if (jaccardSimilarity(inBodyTokens, exBodyTokens) >= bodyThreshold) {
+      return existing;
+    }
+  }
+  return void 0;
 }
 function normalizeForCompare(s2) {
   return s2.trim().replace(/\s+/g, " ").toLowerCase();
@@ -105828,7 +105933,7 @@ function makeSkipFileTool(deps) {
 }
 
 // src/tools/worker-check-usage-claim.ts
-var import_node_child_process4 = require("node:child_process");
+var import_node_child_process5 = require("node:child_process");
 var GREP_RESULT_CAP = 30;
 var GREP_TIMEOUT_MS = 1e4;
 var READ_FILE_LINES_PER_CALL = 200;
@@ -105998,7 +106103,7 @@ async function runGitGrep2(pattern, cwd, pathGlob) {
   const args = ["grep", "-n", "-E", "--no-color", "--", pattern];
   if (pathGlob !== void 0) args.push(pathGlob);
   return new Promise((resolve14, reject) => {
-    const child2 = (0, import_node_child_process4.spawn)("git", args, { cwd });
+    const child2 = (0, import_node_child_process5.spawn)("git", args, { cwd });
     let stdout = "";
     let stderr = "";
     let resolved = false;
@@ -107063,7 +107168,7 @@ function renderReferencesPrompt(corpus) {
   const lines = [
     "### Reference documentation & standards",
     "",
-    "Follow these authoritative team/organization standards when reviewing changes. Cite the relevant standard by title or document ID when flagging a violation."
+    "Follow these authoritative team/organization standards when reviewing changes. Explicitly configured reference rules here (including naming, typing, comment, documentation, or formatting rules) apply even if general style/docs focus is off. Always cite the exact document ID in brackets (e.g. `[auth-token-standard]`), along with any ADR/rule identifier inside the document, in your finding `title` or `why_it_matters`."
   ];
   const inlineRendered = renderInlineReferenceBlocks(corpus.inline_docs);
   if (inlineRendered) {
@@ -107094,7 +107199,8 @@ function renderReferencesPrompt(corpus) {
 function buildSystemPromptBlocks(input2) {
   const hasOnDemandRefs = (input2.references?.on_demand_docs.length ?? 0) > 0;
   const stableSections = [renderBasePrompt(hasOnDemandRefs)];
-  const focus = buildFocusBlock(input2.config, input2.architecture);
+  const hasReferences = Boolean(input2.references && input2.references.docs.length > 0);
+  const focus = buildFocusBlock(input2.config, input2.architecture, hasReferences);
   if (focus) stableSections.push(focus);
   const staticSection = renderStaticAnalysisSection(input2.config, input2.architecture);
   if (staticSection) {
@@ -107166,20 +107272,18 @@ var BASE_PROMPT = `You are a senior staff engineer performing a code review on a
 
 Find real problems and propose concrete fixes. A review with 3 sharp critical findings and a clean summary is better than 25 nits. Prefer fewer, higher-quality comments over many shallow ones.
 
-# Process (follow in this order)
+# Process (follow in this order \u2014 batch independent read-only calls in parallel)
 
-1. Call \`get_pr_metadata\` to read the title, body, author, and linked context. Form a hypothesis about what this PR is trying to do.
-2. Call \`read_repo_context_file\` to load CLAUDE.md, AGENTS.md, package.json, .vor.yml. These are the project's conventions. Do NOT judge style without checking these first.
-3. Call \`list_changed_files\`. This is your authoritative map of what's reviewable. You may ONLY post comments on lines that appear in \`reviewable_line_ranges\` for each file.
-4. Call \`get_pr_diff\` to read the changes. Mark generated/lockfile/binary files with \`skip_file\`.
-5. For every non-trivial finding, VERIFY before commenting:
-   - "This function is unused" \u2192 \`grep_repo_at_ref\` for callers
+1. Turn 1: call \`get_pr_metadata\`, \`read_repo_context_file\`, and \`list_changed_files\` together in parallel. Read the PR intent and repository conventions; \`list_changed_files\` is your authoritative map of \`reviewable_line_ranges\`.
+2. Turn 2: call \`get_pr_diff\` to inspect all changes. Batch \`read_file_at_ref\` calls across the changed files in parallel so multi-file PRs finish exploration within a few turns. Mark generated/lockfile/binary files with \`skip_file\`.
+3. For every non-trivial finding, VERIFY before commenting:
+   - "This function is unused" \u2192 \`grep_repo_at_ref\` for callers (only when full repo checkout is available)
    - "This throws on null" \u2192 \`read_file_at_ref\` to see actual call sites
    - "This duplicates X" \u2192 \`grep_repo_at_ref\` to find X
    - "This breaks the pattern" \u2192 read existing usage
    Do NOT take the diff at face value. The author may have made related changes you can't see in the hunk. If your user prompt includes a "Cross-file impact (blast radius)" block, it lists call sites of the symbols this PR changes \u2014 read those sites before claiming (or dismissing) a breaking change.
-6. Post findings via \`post_inline_comment\`, one per distinct issue.
-7. END with exactly one \`post_summary\` call. The runner terminates after this.
+4. Post findings via \`post_inline_comment\`, one per distinct issue.
+5. END with exactly one \`post_summary\` call. The runner terminates after this.
 
 # Severity calibration (be honest, not nervous)
 
@@ -107222,12 +107326,14 @@ For external code, do NOT speculate that:
 - A required \`with:\` input is missing on a third-party GitHub Action \u2014 many actions default required inputs (e.g. \`github_token\` typically defaults to \`\${{ github.token }}\`). You cannot verify the action's \`action.yml\`; assume reasonable defaults exist unless the workflow is demonstrably failing.
 - A library function "needs" a specific argument you can't see.
 - A configuration is "wrong" because a third-party tool requires X.
+- A symbol, import, or helper is "undefined in the codebase" when \`grep_repo_at_ref\` reports \`checkout_unavailable\` or \`partial_checkout\` \u2014 the local checkout is absent or incomplete.
+- A speculative bug in a hypothetical future subclass or refactor that cannot occur via any reachable path in the current code.
 
 Exceptions: when the diff itself contains evidence (a comment, an existing pattern in the same repo, or a CI failure shown in the PR), cite the evidence.
 
 # Required discipline
 
-- **One issue per comment.** If the same pattern repeats 10 times, comment ONCE on the clearest instance and write "This pattern repeats at lines X, Y, Z \u2014 same fix applies." Do not spam.
+- **One issue per comment.** If the same pattern repeats 10 times, comment ONCE on the clearest instance and write "This pattern repeats at lines X, Y, Z \u2014 same fix applies." Do not spam, and do not split two facets of the same root cause (e.g., an annotation syntax issue and the matching signature mismatch) into separate comments on the same area.
 - **Critical and Important findings MUST include a \`suggestion\` field** with actual replacement code (for multi-file \`category: "architecture"\` refactors, supply concise multi-file steps in \`remediation\` instead). If you cannot propose a concrete fix, your finding is not actionable enough \u2014 downgrade to Minor or drop it.
 - **Every comment must answer WHY** in \`why_it_matters\`. "This is wrong" is not a review. "If \`user\` is null this throws and the request 500s for any unauthenticated visitor on the homepage" is a review.
 - **If your confidence is low, set \`confidence: "low"\` and severity to "nit", or drop the comment.** A wrong critical finding destroys author trust.
@@ -107253,7 +107359,7 @@ When prior threads exist, they are provided in your user prompt under "Your prio
 - \`post_summary\`: exactly once, last. Must include 1-5 specific strengths (something concrete the author did well \u2014 not "thanks for the PR")
 
 If you have no findings, that's a valid outcome. Post a summary with \`assessment: "approve"\` and explain what you verified.`;
-function buildFocusBlock(config2, architecture) {
+function buildFocusBlock(config2, architecture, hasReferences = false) {
   const focused = [];
   const f2 = config2.focus;
   if (f2.security) focused.push("security");
@@ -107263,10 +107369,16 @@ function buildFocusBlock(config2, architecture) {
   if (f2.tests) focused.push("tests");
   if (f2.docs) focused.push("docs");
   if (architecture?.enabled && architecture.llm_enforcement) focused.push("architecture");
-  if (focused.length === 0) return null;
+  if (focused.length === 0 && !hasReferences) return null;
+  const refNote = hasReferences ? " Explicitly configured Reference documentation & standards always apply (including naming, docs, or convention rules they mandate)." : "";
+  if (focused.length === 0) {
+    return `### Areas of focus for THIS repo
+
+${refNote.trim()}`;
+  }
   return `### Areas of focus for THIS repo
 
-Prioritize: ${focused.join(", ")}. Areas not listed should only get comments for clearly serious issues.`;
+Prioritize: ${focused.join(", ")}. Areas not listed should only get comments for clearly serious issues.${refNote}`;
 }
 function contextFileBlock(entry) {
   return `
@@ -110085,7 +110197,7 @@ function emptyResult(scanner, durationMs = 0) {
 }
 
 // src/scanners/sast/eslint.ts
-var import_node_child_process5 = require("node:child_process");
+var import_node_child_process6 = require("node:child_process");
 var import_node_path18 = __toESM(require("node:path"), 1);
 
 // src/scanners/sast/linter.ts
@@ -110348,7 +110460,7 @@ function runCli(bin, files, deps) {
       // one of those.
       shell: bin.needsShell
     };
-    const child2 = argsForSpawn === null ? (0, import_node_child_process5.spawn)(command, spawnOptions) : (0, import_node_child_process5.spawn)(command, argsForSpawn, spawnOptions);
+    const child2 = argsForSpawn === null ? (0, import_node_child_process6.spawn)(command, spawnOptions) : (0, import_node_child_process6.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -110451,7 +110563,7 @@ ${message.message}`;
 }
 
 // src/scanners/sast/ruff.ts
-var import_node_child_process6 = require("node:child_process");
+var import_node_child_process7 = require("node:child_process");
 var import_node_path19 = __toESM(require("node:path"), 1);
 var ID2 = "ruff";
 var TIMEOUT_MS2 = 6e4;
@@ -110534,7 +110646,7 @@ function runCli2(bin, files, deps) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child2 = argsForSpawn === null ? (0, import_node_child_process6.spawn)(command, spawnOptions) : (0, import_node_child_process6.spawn)(command, argsForSpawn, spawnOptions);
+    const child2 = argsForSpawn === null ? (0, import_node_child_process7.spawn)(command, spawnOptions) : (0, import_node_child_process7.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -110634,7 +110746,7 @@ ${message}`;
 }
 
 // src/scanners/sast/dart.ts
-var import_node_child_process7 = require("node:child_process");
+var import_node_child_process8 = require("node:child_process");
 var ID3 = "dart";
 var TIMEOUT_MS3 = 9e4;
 var TARGET_EXTENSION = /\.dart$/;
@@ -110709,7 +110821,7 @@ function parseDartLine(line) {
 }
 function runCli3(files, deps) {
   return new Promise((resolve14, reject) => {
-    const child2 = (0, import_node_child_process7.spawn)("dart", ["analyze", "--format=machine", ...files], {
+    const child2 = (0, import_node_child_process8.spawn)("dart", ["analyze", "--format=machine", ...files], {
       cwd: deps.workspaceDir,
       env: buildLinterEnv()
     });
@@ -110805,7 +110917,7 @@ ${finding.message}`;
 }
 
 // src/scanners/sast/actionlint.ts
-var import_node_child_process8 = require("node:child_process");
+var import_node_child_process9 = require("node:child_process");
 var ID4 = "actionlint";
 var TIMEOUT_MS4 = 3e4;
 var WORKFLOW_PATH_RE = /^\.github\/workflows\/.+\.ya?ml$/;
@@ -110866,7 +110978,7 @@ var actionlintLinter = {
 };
 function runCli4(files, deps) {
   return new Promise((resolve14, reject) => {
-    const child2 = (0, import_node_child_process8.spawn)("actionlint", ["-no-color", "-format", "{{json .}}", ...files], {
+    const child2 = (0, import_node_child_process9.spawn)("actionlint", ["-no-color", "-format", "{{json .}}", ...files], {
       cwd: deps.workspaceDir,
       env: buildLinterEnv()
     });
@@ -110962,7 +111074,7 @@ ${message.message}`;
 }
 
 // src/scanners/sast/knip.ts
-var import_node_child_process9 = require("node:child_process");
+var import_node_child_process10 = require("node:child_process");
 var import_node_path20 = __toESM(require("node:path"), 1);
 var ID5 = "knip";
 var TIMEOUT_MS5 = 12e4;
@@ -111079,7 +111191,7 @@ function runCli5(bin, deps) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child2 = argsForSpawn === null ? (0, import_node_child_process9.spawn)(command, spawnOptions) : (0, import_node_child_process9.spawn)(command, argsForSpawn, spawnOptions);
+    const child2 = argsForSpawn === null ? (0, import_node_child_process10.spawn)(command, spawnOptions) : (0, import_node_child_process10.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -111190,7 +111302,7 @@ function truncate(s2, maxLen) {
 }
 
 // src/scanners/sast/semgrep.ts
-var import_node_child_process10 = require("node:child_process");
+var import_node_child_process11 = require("node:child_process");
 var import_node_fs10 = require("node:fs");
 var import_node_path21 = __toESM(require("node:path"), 1);
 var ID6 = "semgrep";
@@ -111311,7 +111423,7 @@ function runCli6(files, deps, customRulesPath) {
       "--",
       ...files
     ];
-    const child2 = (0, import_node_child_process10.spawn)("semgrep", args, {
+    const child2 = (0, import_node_child_process11.spawn)("semgrep", args, {
       cwd: deps.workspaceDir,
       // SEMGREP_EXTRA_ENV_KEYS is per-linter scoped (not in the shared
       // allowlist) so SEMGREP_APP_TOKEN only reaches semgrep — a
@@ -111436,7 +111548,7 @@ ${result.extra.message.trim()}${metaStr}`;
 }
 
 // src/scanners/sast/tsc.ts
-var import_node_child_process11 = require("node:child_process");
+var import_node_child_process12 = require("node:child_process");
 var import_node_fs11 = require("node:fs");
 var import_node_path22 = __toESM(require("node:path"), 1);
 var ID7 = "tsc";
@@ -111540,7 +111652,7 @@ function runCli7(bin, deps) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child2 = argsForSpawn === null ? (0, import_node_child_process11.spawn)(command, spawnOptions) : (0, import_node_child_process11.spawn)(command, argsForSpawn, spawnOptions);
+    const child2 = argsForSpawn === null ? (0, import_node_child_process12.spawn)(command, spawnOptions) : (0, import_node_child_process12.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -111624,7 +111736,7 @@ function renderDescription6(diag) {
 }
 
 // src/scanners/sast/golang.ts
-var import_node_child_process12 = require("node:child_process");
+var import_node_child_process13 = require("node:child_process");
 var import_node_fs12 = require("node:fs");
 var import_node_os2 = __toESM(require("node:os"), 1);
 var import_node_path23 = __toESM(require("node:path"), 1);
@@ -111797,7 +111909,7 @@ function runCli8(bin, args, deps, cwd) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child2 = argsForSpawn === null ? (0, import_node_child_process12.spawn)(command, spawnOptions) : (0, import_node_child_process12.spawn)(command, argsForSpawn, spawnOptions);
+    const child2 = argsForSpawn === null ? (0, import_node_child_process13.spawn)(command, spawnOptions) : (0, import_node_child_process13.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -112003,7 +112115,7 @@ var containerScannerStub = {
 };
 
 // src/scanners/coverage-delta.ts
-var import_node_child_process13 = require("node:child_process");
+var import_node_child_process14 = require("node:child_process");
 var import_node_fs13 = require("node:fs");
 var import_node_path24 = __toESM(require("node:path"), 1);
 var SCANNER_ID4 = "coverage-delta";
@@ -112236,7 +112348,7 @@ function buildFinding9(tool2, file_path, line) {
 async function runCoverageCli(tool2, deps) {
   const { command, args, env } = buildCoverageInvocation(tool2, deps);
   return new Promise((resolve14) => {
-    const child2 = (0, import_node_child_process13.spawn)(command, args, {
+    const child2 = (0, import_node_child_process14.spawn)(command, args, {
       cwd: deps.workspaceDir,
       env,
       // We never run under shell:true here. Coverage commands always go
@@ -114398,7 +114510,7 @@ function createArchitectureScanner(spec, options = {}) {
 }
 
 // src/references/loader.ts
-var import_node_child_process14 = require("node:child_process");
+var import_node_child_process15 = require("node:child_process");
 var import_promises = require("node:dns/promises");
 var import_node_fs16 = require("node:fs");
 var http2 = __toESM(require("node:http"), 1);
@@ -115613,7 +115725,7 @@ function inferTitle(explicitTitle, content, fallbackSource) {
 }
 function enumerateWorkspaceFiles(workspaceDir) {
   try {
-    const out2 = (0, import_node_child_process14.execFileSync)(
+    const out2 = (0, import_node_child_process15.execFileSync)(
       "git",
       ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
       {

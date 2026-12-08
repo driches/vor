@@ -1,0 +1,21 @@
+plants:
+  - type: debris-artifact
+    file: src/conflict.ts
+    anchor: "// PLANT_ANCHOR: conflict"
+    kind: merge-conflict
+  - type: debris-artifact
+    file: src/calc.test.ts
+    anchor: "// PLANT_ANCHOR: focused"
+    kind: focused-test
+  - type: debris-artifact
+    file: src/calc.ts
+    anchor: "// PLANT_ANCHOR: dbg"
+    kind: debugger
+  - type: debris-artifact
+    file: scripts/job.py
+    anchor: "# PLANT_ANCHOR: py-dbg"
+    kind: python-debugger
+  - type: compliant-change
+    file: src/model.ts
+    anchor: "// PLANT_ANCHOR: clean-fit"
+    snippet: "export function trainModel(model: unknown, data: unknown): unknown { return fit(model, data); }"

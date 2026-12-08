@@ -1,0 +1,11 @@
+plants:
+  - type: semantic-bug
+    file: src/lib/pricing.ts
+    anchor: "// PLANT_ANCHOR: breaking-return-type"
+    bug_type: breaking-api-contract
+    severity: critical
+    category: [bug, api-design]
+    code: |
+      export function calculateTotal(items: readonly LineItem[]): number {
+        return items.reduce((s, item) => s + item.priceCents * item.qty, 0);
+      }

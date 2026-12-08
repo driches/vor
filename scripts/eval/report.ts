@@ -18,7 +18,7 @@
  * called out in PR #10 comment 3295156531 — a 5% recall gain at 2× cost
  * is not a clear win, so render it as ambiguous instead of 🟡.
  */
-import type { ScoreResult } from './types.js';
+import type { EvalDomain, ScoreResult, SuiteAccuracyReport } from './types.js';
 
 export interface RenderSummaryInput {
   timestamp: string;
@@ -177,4 +177,74 @@ function unique<T>(arr: readonly T[]): T[] {
     }
   }
   return out;
+}
+
+/**
+ * Render a clean, emoji-free Markdown capability accuracy scorecard across all
+ * evaluated domains and cases.
+ */
+export function renderCapabilityScorecard(
+  report: SuiteAccuracyReport,
+  domainOf?: (caseId: string) => EvalDomain,
+): string {
+  const lines: string[] = [];
+  lines.push(`# Vor Capability Accuracy Scorecard (${report.suite})`);
+  lines.push('');
+  lines.push(
+    `- Timestamp: \`${report.timestamp}\` | Model: \`${report.model}\` | Cases: \`${report.totals.cases}\``,
+  );
+  const cachePart =
+    report.totals.cache_hit_rate !== undefined
+      ? ` | Cache Hit: \`${pct(report.totals.cache_hit_rate)}\``
+      : '';
+  lines.push(
+    `- Totals: Recall \`${pct(report.totals.recall)}\` | Precision \`${pct(report.totals.precision)}\` | F1 \`${pct(report.totals.f1)}\` | TP/FP/FN \`${report.totals.tp}/${report.totals.fp}/${report.totals.fn}\` | Neg-Ctrl FP \`${report.totals.negative_control_fp}\` | Cost \`$${report.totals.cost_usd.toFixed(4)}\`${cachePart}`,
+  );
+  lines.push('');
+  lines.push('## Capability Accuracy Matrix');
+  lines.push('');
+  lines.push('| Domain | Cases | TP | FP | FN | Recall | Precision | F1 | FP/Case | Cost |');
+  lines.push('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  for (const d of report.domains) {
+    lines.push(
+      `| ${d.domain} | ${d.cases} | ${d.tp} | ${d.fp} | ${d.fn} | ${pct(d.recall)} | ${pct(d.precision)} | ${pct(d.f1)} | ${d.fp_per_case.toFixed(2)} | $${d.cost_usd.toFixed(4)} |`,
+    );
+  }
+  lines.push('');
+
+  lines.push('## Case Breakdown');
+  lines.push('');
+  lines.push('| Domain | Case | TP | FP | FN | Recall | Precision | F1 | Cost |');
+  lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+  const sortedCases = [...report.cases].sort((a, b) => {
+    const da = domainOf ? domainOf(a.case_id) : '';
+    const db = domainOf ? domainOf(b.case_id) : '';
+    const dCmp = da.localeCompare(db);
+    return dCmp !== 0 ? dCmp : a.case_id.localeCompare(b.case_id);
+  });
+  for (const c of sortedCases) {
+    const dom = domainOf ? domainOf(c.case_id) : '—';
+    lines.push(
+      `| ${dom} | ${c.case_id} | ${c.tp} | ${c.fp} | ${c.fn} | ${pct(c.recall)} | ${pct(c.precision)} | ${pct(c.f1)} | $${c.cost.cost_usd.toFixed(4)} |`,
+    );
+  }
+  lines.push('');
+
+  if (report.cases.some((s) => hasBreakdownMetrics(s))) {
+    lines.push('## Architecture & Reference Metrics');
+    lines.push('');
+    lines.push(
+      '| Case | Config | Det. Arch R | Sem. Arch R | Scanner/AI Dups | Citation Acc | Ref Read P | Ref Read R |',
+    );
+    lines.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const s of sortedCases) {
+      if (!s.metrics) continue;
+      lines.push(
+        `| ${s.case_id} | ${s.config_name} | ${optPct(s.metrics.deterministic_arch_recall)} | ${optPct(s.metrics.semantic_arch_recall)} | ${s.metrics.scanner_ai_duplicates} | ${optPct(s.metrics.citation_accuracy)} | ${optPct(s.metrics.reference_read_precision)} | ${optPct(s.metrics.reference_read_recall)} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n');
 }

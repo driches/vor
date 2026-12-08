@@ -1,0 +1,20 @@
+security:
+  enabled: false
+references:
+  enabled: true
+  sources:
+    - id: payments-rules
+      title: "Payments Idempotency Standard"
+      path: docs/payments-rules.md
+      mode: inline
+      applies_to: "src/payments/**"
+    - id: ml-rules
+      title: "ML Feature Naming Standard"
+      path: docs/ml-rules.md
+      mode: inline
+      applies_to: "src/ml/**"
+    - id: retry-policy
+      title: "Outbound HTTP Retry Policy"
+      path: docs/retry-policy.md
+      mode: on_demand
+      applies_to: "src/payments/**"

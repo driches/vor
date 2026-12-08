@@ -3,6 +3,7 @@ plants:
     file: src/auth/session-token.ts
     anchor: "// PLANT_ANCHOR: auth-token-standard"
     bug_type: ref:auth-token-standard
+    category: [bug, architecture, api-design, security]
     required_citation: auth-token-standard
     expected_doc_reads:
       - auth-token-standard
@@ -11,6 +12,7 @@ plants:
     file: src/db/invoice-queries.ts
     anchor: "// PLANT_ANCHOR: sql-query-standard"
     bug_type: ref:sql-query-standard
+    category: [bug, architecture, api-design, performance]
     required_citation: sql-query-standard
     expected_doc_reads:
       - sql-query-standard

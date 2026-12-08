@@ -27,10 +27,13 @@
  */
 import type { PostedComment, Category } from '../../src/types.js';
 import type {
+  DomainScoreSummary,
   EvalBreakdownMetrics,
+  EvalDomain,
   RunRecord,
   TruthEntry,
   ScoreResult,
+  SuiteAccuracyReport,
   TruthOutcome,
 } from './types.js';
 
@@ -173,7 +176,10 @@ function sourceMatches(truth: TruthEntry, finding: PostedComment): boolean {
 }
 
 function isArchTruth(truth: TruthEntry): boolean {
-  return truth.category.includes('architecture') || truth.bug_type.startsWith('arch:');
+  if (truth.bug_type.startsWith('arch:')) return true;
+  return (
+    truth.category.includes('architecture') && !truth.bug_type.startsWith('dependency-hygiene:')
+  );
 }
 
 function findingOverlapsTruth(finding: PostedComment, truth: TruthEntry): boolean {
@@ -269,4 +275,154 @@ function categoryMatches(truth: TruthEntry, finding: PostedComment): boolean {
     return true;
   }
   return false;
+}
+
+const DOMAIN_ORDER: readonly EvalDomain[] = [
+  'secrets',
+  'debris',
+  'migration-safety',
+  'dependency-hygiene',
+  'dependency-cve',
+  'architecture-static',
+  'architecture-repo-graph',
+  'architecture-semantic',
+  'references',
+  'security-semantic',
+  'correctness',
+  'performance',
+  'mixed',
+  'negative-control',
+];
+
+function computePrecisionForCounts(tp: number, fn: number, fp: number): number {
+  if (tp + fn === 0) {
+    // Negative-control groups have zero truths: 0 FPs is 100% clean, >=1 FP is 0% precision.
+    return fp === 0 ? 1 : 0;
+  }
+  return tp + fp === 0 ? 0 : tp / (tp + fp);
+}
+
+function computeCacheHitRate(scores: readonly ScoreResult[]): number | undefined {
+  let input = 0;
+  let cacheRead = 0;
+  let cacheCreate = 0;
+  for (const s of scores) {
+    input += s.cost.input_tokens;
+    cacheRead += s.cost.cache_read_input_tokens;
+    cacheCreate += s.cost.cache_creation_input_tokens;
+  }
+  const denom = input + cacheRead + cacheCreate;
+  return denom > 0 ? cacheRead / denom : undefined;
+}
+
+function meanDefined(values: ReadonlyArray<number | undefined>): number | undefined {
+  const present = values.filter((v): v is number => v !== undefined);
+  if (present.length === 0) return undefined;
+  return present.reduce((sum, v) => sum + v, 0) / present.length;
+}
+
+/**
+ * Group per-case `ScoreResult` entries into per-domain accuracy & cost summaries.
+ */
+export function aggregateDomainMetrics(
+  scores: readonly ScoreResult[],
+  domainOf: (caseId: string) => EvalDomain,
+): DomainScoreSummary[] {
+  const buckets = new Map<EvalDomain, ScoreResult[]>();
+  for (const score of scores) {
+    const domain = domainOf(score.case_id);
+    const list = buckets.get(domain);
+    if (list) list.push(score);
+    else buckets.set(domain, [score]);
+  }
+
+  const orderedDomains = [...buckets.keys()].sort((a, b) => {
+    const ia = DOMAIN_ORDER.indexOf(a);
+    const ib = DOMAIN_ORDER.indexOf(b);
+    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+  });
+
+  return orderedDomains.map((domain) => {
+    const group = buckets.get(domain)!;
+    const tp = group.reduce((s, r) => s + r.tp, 0);
+    const fp = group.reduce((s, r) => s + r.fp, 0);
+    const fn = group.reduce((s, r) => s + r.fn, 0);
+    const cost_usd = group.reduce((s, r) => s + r.cost.cost_usd, 0);
+    const recall = tp + fn === 0 ? 1 : tp / (tp + fn);
+    const precision = computePrecisionForCounts(tp, fn, fp);
+    const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+    const cache_hit_rate = computeCacheHitRate(group);
+    const scanner_ai_duplicates = group.reduce(
+      (s, r) => s + (r.metrics?.scanner_ai_duplicates ?? 0),
+      0,
+    );
+    const citation_accuracy = meanDefined(group.map((r) => r.metrics?.citation_accuracy));
+    const reference_read_precision = meanDefined(
+      group.map((r) => r.metrics?.reference_read_precision),
+    );
+    const reference_read_recall = meanDefined(group.map((r) => r.metrics?.reference_read_recall));
+
+    return {
+      domain,
+      cases: group.length,
+      tp,
+      fp,
+      fn,
+      recall,
+      precision,
+      f1,
+      fp_per_case: fp / group.length,
+      cost_usd,
+      cost_per_tp_usd: cost_usd / Math.max(tp, 1),
+      ...(cache_hit_rate !== undefined ? { cache_hit_rate } : {}),
+      scanner_ai_duplicates,
+      ...(citation_accuracy !== undefined ? { citation_accuracy } : {}),
+      ...(reference_read_precision !== undefined ? { reference_read_precision } : {}),
+      ...(reference_read_recall !== undefined ? { reference_read_recall } : {}),
+    };
+  });
+}
+
+/**
+ * Assemble a complete `SuiteAccuracyReport` across all scored cases and capability domains.
+ */
+export function buildSuiteAccuracyReport(opts: {
+  timestamp: string;
+  suite: string;
+  model: string;
+  scores: readonly ScoreResult[];
+  domainOf: (caseId: string) => EvalDomain;
+}): SuiteAccuracyReport {
+  const domains = aggregateDomainMetrics(opts.scores, opts.domainOf);
+  const tp = opts.scores.reduce((s, r) => s + r.tp, 0);
+  const fp = opts.scores.reduce((s, r) => s + r.fp, 0);
+  const fn = opts.scores.reduce((s, r) => s + r.fn, 0);
+  const recall = tp + fn === 0 ? 1 : tp / (tp + fn);
+  const precision = computePrecisionForCounts(tp, fn, fp);
+  const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+  const negative_control_fp = domains
+    .filter((d) => d.domain === 'negative-control')
+    .reduce((s, d) => s + d.fp, 0);
+  const cost_usd = opts.scores.reduce((s, r) => s + r.cost.cost_usd, 0);
+  const cache_hit_rate = computeCacheHitRate(opts.scores);
+
+  return {
+    timestamp: opts.timestamp,
+    suite: opts.suite,
+    model: opts.model,
+    domains,
+    totals: {
+      cases: opts.scores.length,
+      tp,
+      fp,
+      fn,
+      recall,
+      precision,
+      f1,
+      negative_control_fp,
+      cost_usd,
+      ...(cache_hit_rate !== undefined ? { cache_hit_rate } : {}),
+    },
+    cases: [...opts.scores],
+  };
 }

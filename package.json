@@ -44,6 +44,9 @@
     "golden:discover": "tsx scripts/golden/discover.ts",
     "golden:eval": "tsx scripts/golden/eval.ts",
     "golden:plant": "tsx scripts/plant.ts",
+    "eval:deterministic": "tsx scripts/eval/run-deterministic.ts",
+    "eval:live": "tsx scripts/eval/run-live.ts",
+    "eval:hf": "tsx scripts/eval/run-hf.ts",
     "local-review": "tsx scripts/local-review.ts"
   },
   "dependencies": {

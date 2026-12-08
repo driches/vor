@@ -1,4 +1,85 @@
 /**
+ * Canonical capability domains covered by the Vor evaluation suite.
+ */
+export type EvalDomain =
+  | 'secrets'
+  | 'debris'
+  | 'migration-safety'
+  | 'dependency-hygiene'
+  | 'dependency-cve'
+  | 'architecture-static'
+  | 'architecture-repo-graph'
+  | 'architecture-semantic'
+  | 'references'
+  | 'security-semantic'
+  | 'correctness'
+  | 'performance'
+  | 'negative-control'
+  | 'mixed';
+
+/**
+ * Execution mode indicating whether a case tests deterministic scanners,
+ * LLM semantic reasoning, both, or clean-code negative controls.
+ */
+export type EvalExecutionMode = 'deterministic' | 'hybrid' | 'semantic' | 'negative-control';
+
+/**
+ * Manifest metadata describing a single public synthetic eval case.
+ */
+export interface CaseManifestEntry {
+  case_id: string;
+  domain: EvalDomain;
+  mode: EvalExecutionMode;
+  description: string;
+  uses_osv_stub?: boolean;
+}
+
+/**
+ * Per-domain accuracy & efficiency aggregate across a suite run.
+ */
+export interface DomainScoreSummary {
+  domain: EvalDomain;
+  cases: number;
+  tp: number;
+  fp: number;
+  fn: number;
+  recall: number;
+  precision: number;
+  f1: number;
+  fp_per_case: number;
+  cost_usd: number;
+  cost_per_tp_usd: number;
+  cache_hit_rate?: number;
+  scanner_ai_duplicates: number;
+  citation_accuracy?: number;
+  reference_read_precision?: number;
+  reference_read_recall?: number;
+}
+
+/**
+ * Full multi-domain evaluation scorecard report emitted by `eval:deterministic` and `eval:live`.
+ */
+export interface SuiteAccuracyReport {
+  timestamp: string;
+  suite: string;
+  model: string;
+  domains: DomainScoreSummary[];
+  totals: {
+    cases: number;
+    tp: number;
+    fp: number;
+    fn: number;
+    recall: number;
+    precision: number;
+    f1: number;
+    negative_control_fp: number;
+    cost_usd: number;
+    cache_hit_rate?: number;
+  };
+  cases: ScoreResult[];
+}
+
+/**
  * Shared types for the eval harness.
  *
  * Boundaries:

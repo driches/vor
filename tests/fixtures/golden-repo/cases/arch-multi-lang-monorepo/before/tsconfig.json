@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@acme/adapters/*": ["packages/adapters/src/*"]
+    }
+  }
+}

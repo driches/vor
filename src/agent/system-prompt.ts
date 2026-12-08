@@ -42,7 +42,8 @@ export function buildSystemPromptBlocks(input: BuildSystemPromptInput): SystemPr
   const hasOnDemandRefs = (input.references?.on_demand_docs.length ?? 0) > 0;
   const stableSections: string[] = [renderBasePrompt(hasOnDemandRefs)];
 
-  const focus = buildFocusBlock(input.config, input.architecture);
+  const hasReferences = Boolean(input.references && input.references.docs.length > 0);
+  const focus = buildFocusBlock(input.config, input.architecture, hasReferences);
   if (focus) stableSections.push(focus);
 
   // Tell the agent what static analysis is covering for it, so it
@@ -166,20 +167,18 @@ const BASE_PROMPT = `You are a senior staff engineer performing a code review on
 
 Find real problems and propose concrete fixes. A review with 3 sharp critical findings and a clean summary is better than 25 nits. Prefer fewer, higher-quality comments over many shallow ones.
 
-# Process (follow in this order)
+# Process (follow in this order — batch independent read-only calls in parallel)
 
-1. Call \`get_pr_metadata\` to read the title, body, author, and linked context. Form a hypothesis about what this PR is trying to do.
-2. Call \`read_repo_context_file\` to load CLAUDE.md, AGENTS.md, package.json, .vor.yml. These are the project's conventions. Do NOT judge style without checking these first.
-3. Call \`list_changed_files\`. This is your authoritative map of what's reviewable. You may ONLY post comments on lines that appear in \`reviewable_line_ranges\` for each file.
-4. Call \`get_pr_diff\` to read the changes. Mark generated/lockfile/binary files with \`skip_file\`.
-5. For every non-trivial finding, VERIFY before commenting:
-   - "This function is unused" → \`grep_repo_at_ref\` for callers
+1. Turn 1: call \`get_pr_metadata\`, \`read_repo_context_file\`, and \`list_changed_files\` together in parallel. Read the PR intent and repository conventions; \`list_changed_files\` is your authoritative map of \`reviewable_line_ranges\`.
+2. Turn 2: call \`get_pr_diff\` to inspect all changes. Batch \`read_file_at_ref\` calls across the changed files in parallel so multi-file PRs finish exploration within a few turns. Mark generated/lockfile/binary files with \`skip_file\`.
+3. For every non-trivial finding, VERIFY before commenting:
+   - "This function is unused" → \`grep_repo_at_ref\` for callers (only when full repo checkout is available)
    - "This throws on null" → \`read_file_at_ref\` to see actual call sites
    - "This duplicates X" → \`grep_repo_at_ref\` to find X
    - "This breaks the pattern" → read existing usage
    Do NOT take the diff at face value. The author may have made related changes you can't see in the hunk. If your user prompt includes a "Cross-file impact (blast radius)" block, it lists call sites of the symbols this PR changes — read those sites before claiming (or dismissing) a breaking change.
-6. Post findings via \`post_inline_comment\`, one per distinct issue.
-7. END with exactly one \`post_summary\` call. The runner terminates after this.
+4. Post findings via \`post_inline_comment\`, one per distinct issue.
+5. END with exactly one \`post_summary\` call. The runner terminates after this.
 
 # Severity calibration (be honest, not nervous)
 
@@ -222,12 +221,14 @@ For external code, do NOT speculate that:
 - A required \`with:\` input is missing on a third-party GitHub Action — many actions default required inputs (e.g. \`github_token\` typically defaults to \`\${{ github.token }}\`). You cannot verify the action's \`action.yml\`; assume reasonable defaults exist unless the workflow is demonstrably failing.
 - A library function "needs" a specific argument you can't see.
 - A configuration is "wrong" because a third-party tool requires X.
+- A symbol, import, or helper is "undefined in the codebase" when \`grep_repo_at_ref\` reports \`checkout_unavailable\` or \`partial_checkout\` — the local checkout is absent or incomplete.
+- A speculative bug in a hypothetical future subclass or refactor that cannot occur via any reachable path in the current code.
 
 Exceptions: when the diff itself contains evidence (a comment, an existing pattern in the same repo, or a CI failure shown in the PR), cite the evidence.
 
 # Required discipline
 
-- **One issue per comment.** If the same pattern repeats 10 times, comment ONCE on the clearest instance and write "This pattern repeats at lines X, Y, Z — same fix applies." Do not spam.
+- **One issue per comment.** If the same pattern repeats 10 times, comment ONCE on the clearest instance and write "This pattern repeats at lines X, Y, Z — same fix applies." Do not spam, and do not split two facets of the same root cause (e.g., an annotation syntax issue and the matching signature mismatch) into separate comments on the same area.
 - **Critical and Important findings MUST include a \`suggestion\` field** with actual replacement code (for multi-file \`category: "architecture"\` refactors, supply concise multi-file steps in \`remediation\` instead). If you cannot propose a concrete fix, your finding is not actionable enough — downgrade to Minor or drop it.
 - **Every comment must answer WHY** in \`why_it_matters\`. "This is wrong" is not a review. "If \`user\` is null this throws and the request 500s for any unauthenticated visitor on the homepage" is a review.
 - **If your confidence is low, set \`confidence: "low"\` and severity to "nit", or drop the comment.** A wrong critical finding destroys author trust.
@@ -257,6 +258,7 @@ If you have no findings, that's a valid outcome. Post a summary with \`assessmen
 function buildFocusBlock(
   config: ReviewConfig,
   architecture?: ResolvedArchitectureSpec | null,
+  hasReferences = false,
 ): string | null {
   const focused: string[] = [];
   const f = config.focus;
@@ -268,8 +270,14 @@ function buildFocusBlock(
   if (f.docs) focused.push('docs');
   if (architecture?.enabled && architecture.llm_enforcement) focused.push('architecture');
 
-  if (focused.length === 0) return null;
-  return `### Areas of focus for THIS repo\n\nPrioritize: ${focused.join(', ')}. Areas not listed should only get comments for clearly serious issues.`;
+  if (focused.length === 0 && !hasReferences) return null;
+  const refNote = hasReferences
+    ? ' Explicitly configured Reference documentation & standards always apply (including naming, docs, or convention rules they mandate).'
+    : '';
+  if (focused.length === 0) {
+    return `### Areas of focus for THIS repo\n\n${refNote.trim()}`;
+  }
+  return `### Areas of focus for THIS repo\n\nPrioritize: ${focused.join(', ')}. Areas not listed should only get comments for clearly serious issues.${refNote}`;
 }
 
 function contextFileBlock(entry: RepoContextEntry): string {

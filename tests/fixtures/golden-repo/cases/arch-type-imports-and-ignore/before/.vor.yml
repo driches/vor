@@ -1,0 +1,12 @@
+architecture:
+  enabled: true
+  preset: hexagonal
+  llm_enforcement: false
+  deterministic_enforcement: true
+  baseline_file: .vor/arch-baseline.json
+  layers:
+    domain:
+      allow_type_imports: true
+security:
+  enabled: false
+  ignore_file: .vor/security-ignore.yml

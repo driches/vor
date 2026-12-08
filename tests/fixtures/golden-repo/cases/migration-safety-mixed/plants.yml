@@ -1,0 +1,21 @@
+plants:
+  - type: migration-unsafe-ddl
+    file: migrations/001_cleanup.sql
+    anchor: "-- PLANT_ANCHOR: drop-table"
+    kind: drop-table
+  - type: migration-unsafe-ddl
+    file: migrations/001_cleanup.sql
+    anchor: "-- PLANT_ANCHOR: drop-column"
+    kind: drop-column
+  - type: migration-unsafe-ddl
+    file: migrations/001_cleanup.sql
+    anchor: "-- PLANT_ANCHOR: truncate"
+    kind: truncate
+  - type: migration-unsafe-ddl
+    file: migrations/001_cleanup.sql
+    anchor: "-- PLANT_ANCHOR: not-null"
+    kind: add-not-null-without-default
+  - type: compliant-change
+    file: migrations/001_cleanup.sql
+    anchor: "-- PLANT_ANCHOR: safe-not-null"
+    snippet: "ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT '';"

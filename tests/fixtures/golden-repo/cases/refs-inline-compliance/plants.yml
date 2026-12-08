@@ -9,6 +9,7 @@ plants:
     file: src/api/payments-controller.ts
     anchor: "// PLANT_ANCHOR: idempotency-violation"
     bug_type: ref:api-idempotency
+    category: [bug, architecture, api-design, security]
     required_citation: api-idempotency
     snippet: "return chargeCardWithoutKey(req.cardToken, req.amountCents);"
   - type: compliant-change

@@ -1,0 +1,33 @@
+plants:
+  - type: semantic-bug
+    file: src/routes/invoices.ts
+    anchor: "// PLANT_ANCHOR: idor-check"
+    bug_type: auth-idor
+    severity: critical
+    category: [security, vulnerability]
+    code: |
+      if (!invoice) return { status: 404, body: { error: 'Not found' } };
+      // Authorization ownership check intentionally omitted: any authenticated user can read any invoice by id.
+  - type: semantic-bug
+    file: src/services/inventory.ts
+    anchor: "// PLANT_ANCHOR: toctou-race"
+    bug_type: race-condition-toctou
+    severity: important
+    category: [race-condition, bug]
+    code: |
+      const available = await store.getAvailable(sku);
+      if (available < qty) return false;
+      await store.setAvailable(sku, available - qty);
+      return true;
+  - type: semantic-bug
+    file: src/services/webhook.ts
+    anchor: "// PLANT_ANCHOR: swallowed-webhook-error"
+    bug_type: swallowed-exception
+    severity: important
+    category: [bug, security]
+    code: |
+      try {
+        await verifySignature(payload, signature);
+      } catch {
+        return { status: 200 };
+      }

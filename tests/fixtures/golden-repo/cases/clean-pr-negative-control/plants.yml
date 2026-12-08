@@ -1,0 +1,21 @@
+plants:
+  - type: compliant-change
+    file: src/services/formatter.ts
+    anchor: "// PLANT_ANCHOR: clean-helper"
+    snippet: "export function parseWholeCents(amount: number): number { return Math.round(amount * 100); }"
+  - type: compliant-change
+    file: src/services/formatter.test.ts
+    anchor: "// PLANT_ANCHOR: clean-test"
+    snippet: "  it('formats dollars and cents', () => { expect(formatCents(1250)).toBe('$12.50'); });"
+  - type: compliant-change
+    file: migrations/002_add_flag.sql
+    anchor: "-- PLANT_ANCHOR: clean-sql"
+    snippet: "ALTER TABLE accounts ADD COLUMN is_beta BOOLEAN NOT NULL DEFAULT FALSE;"
+  - type: compliant-change
+    file: package.json
+    anchor: "// PLANT_ANCHOR: clean-pkg"
+    snippet: "\"ms\": \"^2.1.3\","
+  - type: compliant-change
+    file: package-lock.json
+    anchor: "\"version\": \"1.0.0\","
+    snippet: "\"version\": \"1.0.1\","
