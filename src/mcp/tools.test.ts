@@ -3,9 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { resolveArchitectureSpec } from '../architecture/presets.js';
+import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
 import { saveArchBaseline } from '../architecture/loader.js';
 import { repoRoot } from '../local/git.js';
 import type { LocalRunRecord } from '../local/types.js';
+import { packageVersion } from '../util/package-version.js';
+import { buildMcpServer } from './server.js';
 import { createHandlers, type VorToolDeps } from './tools.js';
 
 function record(id: string): LocalRunRecord {
@@ -176,23 +180,41 @@ describe('MCP tool handlers', () => {
       );
       const dirty = parse(await h.check_architecture({})) as {
         passed: boolean;
-        violations: Array<{ rule_id: string }>;
+        unclassified_files_count: number;
+        stale_baseline_count: number;
+        violations: Array<{ rule_id: string; fingerprint: string }>;
       };
       expect(dirty.passed).toBe(false);
       expect(dirty.violations[0]?.rule_id).toBe('arch:layer:domain-to-adapters_out');
+      expect(dirty).not.toHaveProperty('all_fingerprints');
+      expect(dirty.unclassified_files_count).toBe(0);
+      expect(dirty.stale_baseline_count).toBe(0);
 
-      const withAllFingerprints = parse(await h.check_architecture({})) as {
-        all_fingerprints: string[];
-      };
-      saveArchBaseline(repo, '.vor/arch-baseline.json', withAllFingerprints.all_fingerprints);
+      const directScan = await runRepoArchitectureCheck({
+        workspaceDir: repo,
+        spec: resolveArchitectureSpec({
+          enabled: true,
+          preset: 'hexagonal',
+          severity: 'important',
+          llm_enforcement: true,
+          deterministic_enforcement: true,
+          ignore_tests: true,
+        }),
+      });
+      saveArchBaseline(repo, '.vor/arch-baseline.json', [
+        ...directScan.all_fingerprints,
+        'stale-entry-1',
+      ]);
 
       const suppressed = parse(await h.check_architecture({})) as {
         passed: boolean;
         suppressed_by_baseline: number;
+        stale_baseline_count: number;
         violations: unknown[];
       };
       expect(suppressed.passed).toBe(true);
       expect(suppressed.suppressed_by_baseline).toBe(1);
+      expect(suppressed.stale_baseline_count).toBe(1);
       expect(suppressed.violations).toEqual([]);
 
       const unbaselined = parse(await h.check_architecture({ use_baseline: false })) as {
@@ -308,9 +330,60 @@ describe('MCP tool handlers', () => {
 
       await h.list_references({ refresh: true });
       expect(getContent).toHaveBeenCalledTimes(2);
+
+      await h.read_reference({ id: 'github:acme/standards/docs/ddd.md', refresh: true });
+      expect(getContent).toHaveBeenCalledTimes(3);
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+
+  it('explain_architecture explains a file imports/layer/context and guards escaping paths', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'vor-mcp-explain-'));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    mkdirSync(join(repo, 'src/domain'), { recursive: true });
+    mkdirSync(join(repo, 'src/adapters/out'), { recursive: true });
+    writeFileSync(join(repo, 'src/adapters/out/db.ts'), 'export const db = {};\n');
+    writeFileSync(
+      join(repo, 'src/domain/order.ts'),
+      "import { db } from '../adapters/out/db';\nexport const x = db;\n",
+    );
+    writeFileSync(join(repo, '.vor.yml'), 'architecture:\n  enabled: true\n  preset: hexagonal\n');
+
+    try {
+      const h = createHandlers(deps({ workspace: repo }));
+      const explained = parse(await h.explain_architecture({ file: 'src/domain/order.ts' })) as {
+        file_path: string;
+        layer: { name: string } | null;
+        imports: Array<{ target_layer: string | null; violations: Array<{ rule_id: string }> }>;
+      };
+      expect(explained.file_path).toBe('src/domain/order.ts');
+      expect(explained.layer?.name).toBe('domain');
+      expect(explained.imports[0]?.target_layer).toBe('adapters_out');
+      expect(explained.imports[0]?.violations[0]?.rule_id).toBe(
+        'arch:layer:domain-to-adapters_out',
+      );
+
+      const escaped = await h.explain_architecture({ file: '../outside.ts' });
+      expect(escaped.isError).toBe(true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('buildMcpServer uses packageVersion() and registers explain_architecture', () => {
+    const server = buildMcpServer(deps());
+    const serverInfo = (
+      server as unknown as {
+        server?: { _serverInfo?: { name: string; version: string } };
+        _registeredTools?: Record<string, unknown>;
+      }
+    ).server?._serverInfo;
+    expect(serverInfo?.name).toBe('vor');
+    expect(serverInfo?.version).toBe(packageVersion());
+    const registered = (server as unknown as { _registeredTools?: Record<string, unknown> })
+      ._registeredTools;
+    expect(registered).toHaveProperty('explain_architecture');
   });
 });
