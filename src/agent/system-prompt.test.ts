@@ -381,4 +381,25 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('runs the deterministic `architecture` scanner automatically');
     expect(prompt).toContain('remediation');
   });
+
+  it('batches Turn 1 calls with get_pr_diff, batches inline comments, exempts reference rules from linter skip, and suppresses comment-wording nits', () => {
+    const prompt = buildSystemPrompt({
+      config: DEFAULT_CONFIG,
+      repoName: 'driches/vor',
+      contextFiles: [],
+    });
+
+    expect(prompt).toContain(
+      'Turn 1: call `get_pr_metadata`, `read_repo_context_file`, `list_changed_files`, and `get_pr_diff` together in parallel.',
+    );
+    expect(prompt).toContain(
+      'Batch multiple verified `post_inline_comment` calls in parallel in the same turn to conserve turns.',
+    );
+    expect(prompt).toContain(
+      'UNLESS an explicitly configured Reference document or Repo context file mandates that rule',
+    );
+    expect(prompt).toContain(
+      'Suggesting explanatory comments or critiquing comment wording on functionally correct code',
+    );
+  });
 });

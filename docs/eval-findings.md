@@ -140,5 +140,20 @@ Implemented fixes for `#169` (`grep_repo_at_ref` missing/partial checkout detect
 | **Tier 3 (`circl-negative-control`, 4 patches)** | Phantom `urllib` / `_validate_...` undefined claims + 1 speculative subclass FP | Phantom missing-symbol & speculative C subclass FPs eliminated; 0 regressions on `CVE-2026-57158` | Prompt & `grep_repo_at_ref` status warnings stopped global non-existence claims; `--qodo-checkout` added for full local repo context |
 
 ### Remaining Follow-Ups
-- **Local SAST / OCR E2E cases** remain future Tier 1/2 expansion candidates (`semgrep`, `eslint`, `tsc`, `ruff`, `golangci-lint`, `dart analyze`, `actionlint`, `image-ocr`).
-- **`max_comments_per_file` truncation on high-density PRs** (e.g., `firefox-ios` `UIConstants.swift` with 9 ground-truth issues) and tight turn budgets on large multi-file PRs (`redis#1`) remain the primary driver of missed `qodo` findings.
+- **Remaining un-exercised local binaries** in Tier 1 offline E2E: `semgrep`, `ruff`, `golangci-lint`, `dart analyze`, `actionlint`, and `container-cve` remain covered by unit tests rather than live E2E fixtures.
+- **High-density style/lint checks on large PRs** (e.g., line lengths, naming suffixes, rustdoc/SwiftLint conventions in `Qodo`) are best offloaded to deterministic repo linters where installed rather than expecting exhaustive LLM policing under turn and per-file comment budgets (`redis#1` 18-turn cap).
+
+---
+
+## Follow-Up Validation: Parallel Batching, Critical Preservation, Scanner E2E, & `--qodo-checkout`
+
+Implemented parallel Turn-1 metadata/diff bootstrap (`get_pr_metadata`, `read_repo_context_file`, `list_changed_files`, `get_pr_diff`) and parallel `post_inline_comment` batching, exempted configured Reference rules from generic linter suppression while suppressing comment-wording nits on functionally correct code (`src/agent/user-prompt.ts`, `src/agent/system-prompt.ts`), preserved `critical` findings past `maxCommentsPerFile` (`src/output/filter.ts`) with high-severity drop advisories in PR summaries (`src/output/formatter.ts`, `src/orchestrator.ts`), added offline deterministic E2E scenarios for `sast` (`tsc` + `eslint`), `image-ocr`, and `coverage-delta` (`scripts/eval/scanner-e2e-suite.ts`), and hardened `eval:hf --qodo-checkout` (`scripts/eval/hf-runner.ts`).
+
+| Suite / Dataset | Baseline / Prior | Latest Validated Result (`claude-sonnet-4-6`) | Key Delta |
+| --- | --- | --- | --- |
+| **Tier 1 (`eval:deterministic`)** | 23 cases / scenarios, 47/47 TP, 0 FP | **26 cases / scenarios across 12 deterministic domains, 52/52 TP, 0 FP (100% R / 100% P)** | Added `sast` (`tsc` + `eslint` subprocesses), `image-ocr` (Unicode-dash PEM + AWS key extraction & redaction), and on-disk Istanbul `coverage-delta`; gated in `scripts/eval/accuracy-suite.test.ts` |
+| **Tier 2 (`references`, 3 cases / 6 truths)** | Post-`#170`: 6/6 TP, 0 FP | **6/6 TP, 0 FP (100% Recall / 100% Precision)** (`live-2026-12-08T22-41-30-609Z.md`, `$0.1797`) | Preserved 100% accuracy under updated prompts |
+| **Tier 2 (`negative-control`, 3 cases)** | 0 FP | **0 FP (100% Clean)** (`live-2026-12-08T22-41-30-609Z.md`, `$0.1448`) | Zero regressions |
+| **Tier 3 (`qodo`, 8 PRs / 52 truths with `--qodo-checkout`)** | API-only baseline: 18/52 TP, 35% R, 95% Adj P, 4/8 `budget_exceeded`, 17.0 mean turns | **21/52 TP, 6 unlisted, 1 FP (40% R, 75% Strict P, 95% Adj P, `$2.7942`, 91% cache hit, 1/8 `budget_exceeded` on `redis#1`)** (`hf-2026-12-08T22-54-55-914Z.md`, 0 failures) | Mean turns across all 8 PRs dropped **17.0 → 12.6 (-26%)** (`prefect#1` 16→8t, `firefox-ios#1` 16→10t, `tauri#1` 16→10t, `Ghost#1` 18→12t, `aspnetcore#1` 18→12t); local cross-file checkout lifted `cal.com#1` (**38%→50%**) and `dify#1` (**40%→60%**, 0 FP) and confirmed remaining misses are mostly mechanical linter/style checks |
+| **Tier 3 (`circl`, 8 CVEs)** | 8/8 TP, 0 FN, 6 unlisted, 0 FP (100% R, 100% Adj P) | **8/8 TP, 0 FN, 6 unlisted, 1 FP (`CVE-2026-54782`), 100% R, 89% Adj P (`$0.6826`, 90% cache hit, 6–10 turns/case)** (`hf-2026-12-08T23-03-54-319Z.md`) | Preserved 100% CVE recall |
+| **Tier 3 (`circl-negative-control`, 4 patches)** | 1/4 clean (comment-critique FPs on `_bz2module.c` & `kill.rs`) | **3/4 completely spotless (0 findings, 0 FP)** (`hf-2026-12-08T23-03-54-319Z.md`, `$0.3265`) | Comment-critique FPs on `GHSA-8jvr-397x-xqh9` (`_bz2module.c`) and `GHSA-gpcg-h6x2-c26p` (`kill.rs`) dropped to **0**; only 2 real incomplete-patch path traversal findings remained on `CVE-2026-2614` (`mlflow`) |

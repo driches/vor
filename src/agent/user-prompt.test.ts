@@ -347,7 +347,10 @@ describe('buildUserPrompt prior-threads injection', () => {
       max_prior_threads: 4,
     });
     expect(out).toContain('(4 shown / 10 total)');
-    expect(out).toContain('Start by calling get_pr_metadata');
+    expect(out).toContain(
+      'Start by calling get_pr_metadata, read_repo_context_file, list_changed_files, and get_pr_diff in parallel.',
+    );
+    expect(out).toContain('batch independent post_inline_comment calls together once verified');
     expect(out).not.toContain('read_reference_doc');
   });
 

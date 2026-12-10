@@ -26,6 +26,7 @@ import { synthesizeDiff } from './diff-synthesis.js';
 import { withStubbedOsvFetch } from './osv-stub.js';
 import { renderCapabilityScorecard } from './report.js';
 import { runRepoArchEvalSuite } from './repo-arch-suite.js';
+import { runScannerE2eEvalSuite } from './scanner-e2e-suite.js';
 import { buildSuiteAccuracyReport, scoreRun } from './scoring.js';
 import { filterManifest, getDomainForCase } from './suite-manifest.js';
 import type { EvalDomain, ScoreResult, SuiteAccuracyReport } from './types.js';
@@ -321,6 +322,12 @@ export async function runDeterministicEvalSuite(
     const repoScores = await runRepoArchEvalSuite({ cases: opts.cases });
     scores.push(...repoScores);
   }
+
+  const scannerE2eScores = await runScannerE2eEvalSuite({
+    domains: opts.domains,
+    cases: opts.cases,
+  });
+  scores.push(...scannerE2eScores);
 
   const report = buildSuiteAccuracyReport({
     timestamp: new Date().toISOString(),

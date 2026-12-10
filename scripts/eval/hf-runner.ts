@@ -199,17 +199,20 @@ function checkoutQodoPrWorktree(item: QodoBenchCase): {
   );
   const remoteUrl = `https://github.com/${item.owner}/${item.repo_name}.git`;
   if (!existsSync(bareDir)) {
-    mkdirSync(join(bareDir, '..'), { recursive: true });
-    execFileSync('git', ['clone', '--bare', '--depth', '1', '--quiet', remoteUrl, bareDir], {
+    mkdirSync(bareDir, { recursive: true });
+    execFileSync('git', ['init', '--bare', '--quiet', bareDir], { stdio: 'ignore' });
+    execFileSync('git', ['remote', 'add', 'origin', remoteUrl], {
+      cwd: bareDir,
       stdio: 'ignore',
     });
   }
   const refName = `refs/eval/pr-${item.pull_number}`;
   execFileSync(
     'git',
-    ['fetch', '--depth', '1', '--quiet', 'origin', `pull/${item.pull_number}/head:${refName}`],
+    ['fetch', '--depth', '1', '--quiet', 'origin', `+pull/${item.pull_number}/head:${refName}`],
     { cwd: bareDir, stdio: 'ignore' },
   );
+  execFileSync('git', ['worktree', 'prune'], { cwd: bareDir, stdio: 'ignore' });
   const wtDir = mkdtempSync(join(tmpdir(), `vor-hf-qodo-wt-${item.repo}-`));
   execFileSync('git', ['worktree', 'add', '--detach', '--quiet', wtDir, refName], {
     cwd: bareDir,

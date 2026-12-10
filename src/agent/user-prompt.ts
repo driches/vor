@@ -77,13 +77,13 @@ export function buildUserPrompt(input: {
   }
 
   parts.push(
-    'Start by calling get_pr_metadata, then read_repo_context_file, then list_changed_files.',
+    'Start by calling get_pr_metadata, read_repo_context_file, list_changed_files, and get_pr_diff in parallel.',
     ...(input.has_on_demand_references
       ? [
           'If on-demand reference docs apply to the changed files, search with read_reference_doc({ query }) and read only matching line ranges before finalizing findings.',
         ]
       : []),
-    'Work through the changes and post each finding via post_inline_comment. End with post_summary.',
+    'Inspect every changed code file (batching read_file_at_ref calls in parallel), batch independent post_inline_comment calls together once verified, and end with post_summary.',
   );
   return parts.join('\n');
 }

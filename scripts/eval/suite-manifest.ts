@@ -282,6 +282,9 @@ export function getManifestEntry(caseId: string): CaseManifestEntry | undefined 
 
 export function getDomainForCase(caseId: string): EvalDomain {
   if (caseId.startsWith('repo-arch:')) return 'architecture-repo-graph';
+  if (caseId.startsWith('scanner-e2e:sast-')) return 'sast';
+  if (caseId.startsWith('scanner-e2e:image-ocr-')) return 'image-ocr';
+  if (caseId.startsWith('scanner-e2e:coverage-delta')) return 'coverage-delta';
   return BY_ID.get(caseId)?.domain ?? 'mixed';
 }
 

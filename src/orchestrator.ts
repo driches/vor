@@ -944,6 +944,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     draft: aggregator.snapshot(),
     keptComments: filtered.kept,
     truncatedCount: filtered.dropped,
+    truncatedBySeverity: filtered.droppedBySeverity,
     configEvent: config.review.event,
     modelName: config.model,
     agentEnded: result.ended,

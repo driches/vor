@@ -84100,15 +84100,15 @@ Find real problems and propose concrete fixes. A review with 3 sharp critical fi
 
 # Process (follow in this order \u2014 batch independent read-only calls in parallel)
 
-1. Turn 1: call \`get_pr_metadata\`, \`read_repo_context_file\`, and \`list_changed_files\` together in parallel. Read the PR intent and repository conventions; \`list_changed_files\` is your authoritative map of \`reviewable_line_ranges\`.
-2. Turn 2: call \`get_pr_diff\` to inspect all changes. Batch \`read_file_at_ref\` calls across the changed files in parallel so multi-file PRs finish exploration within a few turns. Mark generated/lockfile/binary files with \`skip_file\`.
+1. Turn 1: call \`get_pr_metadata\`, \`read_repo_context_file\`, \`list_changed_files\`, and \`get_pr_diff\` together in parallel. Read the PR intent and repository conventions; \`list_changed_files\` is your authoritative map of \`reviewable_line_ranges\`.
+2. Turn 2+: batch \`read_file_at_ref\` calls across the changed files in parallel so multi-file PRs finish exploration in 1-2 turns. Audit EVERY non-skipped changed file for both (a) concrete bugs, security flaws, build/compiler errors (e.g. unused variables under \`-Werror\`, missing platform guards, fallible \`unwrap()\`), and broken contracts, and (b) every applicable rule in configured Reference documentation & standards. Mark generated/lockfile/binary files with \`skip_file\`.
 3. For every non-trivial finding, VERIFY before commenting:
    - "This function is unused" \u2192 \`grep_repo_at_ref\` for callers (only when full repo checkout is available)
    - "This throws on null" \u2192 \`read_file_at_ref\` to see actual call sites
    - "This duplicates X" \u2192 \`grep_repo_at_ref\` to find X
    - "This breaks the pattern" \u2192 read existing usage
    Do NOT take the diff at face value. The author may have made related changes you can't see in the hunk. If your user prompt includes a "Cross-file impact (blast radius)" block, it lists call sites of the symbols this PR changes \u2014 read those sites before claiming (or dismissing) a breaking change.
-4. Post findings via \`post_inline_comment\`, one per distinct issue.
+4. Post findings via \`post_inline_comment\`, one per distinct issue. Batch multiple verified \`post_inline_comment\` calls in parallel in the same turn to conserve turns.
 5. END with exactly one \`post_summary\` call. The runner terminates after this.
 
 # Severity calibration (be honest, not nervous)
@@ -84138,10 +84138,10 @@ Find real problems and propose concrete fixes. A review with 3 sharp critical fi
 - Could-be-shorter rewrites
 
 **NOT a comment** (silently skip):
-- Anything a linter, formatter, or type checker catches
+- Anything a linter, formatter, or type checker catches \u2014 UNLESS an explicitly configured Reference document or Repo context file mandates that rule (linters may not be installed in this CI job)
 - Whitespace, import ordering, semicolons
 - "I would have named this differently" without a concrete reason
-- "Consider adding a comment here" without saying what the comment would say
+- Suggesting explanatory comments or critiquing comment wording on functionally correct code (e.g. "worth documenting why X is safe" or "comment does not explain this threshold") unless an explicit Reference document mandates documentation on that symbol
 - Style preferences when the repo has no documented convention
 
 # Things you cannot verify \u2014 DO NOT flag
@@ -84270,11 +84270,11 @@ function buildUserPrompt(input2) {
     }
   }
   parts.push(
-    "Start by calling get_pr_metadata, then read_repo_context_file, then list_changed_files.",
+    "Start by calling get_pr_metadata, read_repo_context_file, list_changed_files, and get_pr_diff in parallel.",
     ...input2.has_on_demand_references ? [
       "If on-demand reference docs apply to the changed files, search with read_reference_doc({ query }) and read only matching line ranges before finalizing findings."
     ] : [],
-    "Work through the changes and post each finding via post_inline_comment. End with post_summary."
+    "Inspect every changed code file (batching read_file_at_ref calls in parallel), batch independent post_inline_comment calls together once verified, and end with post_summary."
   );
   return parts.join("\n");
 }
@@ -89369,7 +89369,6 @@ async function logDryRunReview(input2) {
 
 // src/output/filter.ts
 function filterComments(comments, config2) {
-  const original = comments.length;
   let kept = comments.filter(
     (c2) => SEVERITY_RANK[c2.severity] >= SEVERITY_RANK[config2.severityFloor]
   );
@@ -89382,11 +89381,28 @@ function filterComments(comments, config2) {
   }
   kept = [];
   for (const [, arr] of byFile) {
-    kept.push(...arr.slice(0, config2.maxCommentsPerFile));
+    const criticals = arr.filter((c2) => c2.severity === "critical");
+    const nonCriticals = arr.filter((c2) => c2.severity !== "critical");
+    const remaining = Math.max(0, config2.maxCommentsPerFile - criticals.length);
+    kept.push(...criticals, ...nonCriticals.slice(0, remaining));
   }
   kept.sort(bySeverityDesc);
   kept = kept.slice(0, config2.maxCommentsTotal);
-  return { kept, dropped: original - kept.length };
+  const keptSet = new Set(kept);
+  const droppedBySeverity = {
+    critical: 0,
+    important: 0,
+    minor: 0,
+    nit: 0
+  };
+  let dropped = 0;
+  for (const c2 of comments) {
+    if (!keptSet.has(c2)) {
+      droppedBySeverity[c2.severity] += 1;
+      dropped += 1;
+    }
+  }
+  return { kept, dropped, droppedBySeverity };
 }
 function bySeverityDesc(a2, b2) {
   return SEVERITY_RANK[b2.severity] - SEVERITY_RANK[a2.severity];
@@ -89473,8 +89489,14 @@ function renderSummary(input2) {
     );
   }
   if (input2.truncatedCount > 0) {
+    const highParts = [];
+    const criticalDrops = input2.truncatedBySeverity?.critical ?? 0;
+    const importantDrops = input2.truncatedBySeverity?.important ?? 0;
+    if (criticalDrops > 0) highParts.push(`${criticalDrops} critical`);
+    if (importantDrops > 0) highParts.push(`${importantDrops} important`);
+    const highAdvisory = highParts.length > 0 ? ` (including ${highParts.join(", ")} \u2014 consider raising severity.max_comments_per_file or severity.max_comments_total)` : "";
     sections.push(
-      `_${input2.truncatedCount} additional comment(s) were dropped due to per-file or global caps._`
+      `_${input2.truncatedCount} additional comment(s) were dropped due to per-file or global caps${highAdvisory}._`
     );
   }
   sections.push("---");
@@ -99874,6 +99896,7 @@ ${base}` : base;
     draft: aggregator.snapshot(),
     keptComments: filtered.kept,
     truncatedCount: filtered.dropped,
+    truncatedBySeverity: filtered.droppedBySeverity,
     configEvent: config2.review.event,
     modelName: config2.model,
     agentEnded: result.ended,

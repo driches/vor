@@ -95,4 +95,34 @@ describe('filterComments', () => {
     });
     expect(r.kept).toHaveLength(4); // 2 from a + 2 from b
   });
+
+  it('preserves all critical findings past maxCommentsPerFile and records droppedBySeverity', () => {
+    const cs = [
+      mk('a.ts', 1, 'critical'),
+      mk('a.ts', 2, 'critical'),
+      mk('a.ts', 3, 'critical'),
+      mk('a.ts', 4, 'important'),
+      mk('a.ts', 5, 'minor'),
+    ];
+    const r = filterComments(cs, {
+      severityFloor: 'nit',
+      maxCommentsPerFile: 2,
+      maxCommentsTotal: 30,
+    });
+    expect(r.kept.map((c) => c.line)).toEqual([1, 2, 3]);
+    expect(r.dropped).toBe(2);
+    expect(r.droppedBySeverity).toEqual({ critical: 0, important: 1, minor: 1, nit: 0 });
+  });
+
+  it('still enforces maxCommentsTotal across critical findings and records dropped criticals', () => {
+    const cs = [mk('a.ts', 1, 'critical'), mk('a.ts', 2, 'critical'), mk('b.ts', 3, 'critical')];
+    const r = filterComments(cs, {
+      severityFloor: 'nit',
+      maxCommentsPerFile: 2,
+      maxCommentsTotal: 2,
+    });
+    expect(r.kept).toHaveLength(2);
+    expect(r.dropped).toBe(1);
+    expect(r.droppedBySeverity).toEqual({ critical: 1, important: 0, minor: 0, nit: 0 });
+  });
 });

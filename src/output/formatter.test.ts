@@ -696,4 +696,31 @@ describe('renderSummary — reference status', () => {
     expect(render({ warnings: [] })).toBe(render(undefined));
     expect(render(undefined)).not.toContain('Reference coverage');
   });
+
+  it('includes high-severity advisory only when critical or important comments are dropped by caps', () => {
+    const withHighDrops = renderSummary({
+      draft: baseDraft(),
+      keptComments: [c('critical')],
+      truncatedCount: 4,
+      truncatedBySeverity: { critical: 1, important: 2, minor: 1, nit: 0 },
+      configEvent: 'COMMENT',
+      modelName: 'm',
+    });
+    expect(withHighDrops.body).toContain(
+      '4 additional comment(s) were dropped due to per-file or global caps (including 1 critical, 2 important — consider raising severity.max_comments_per_file or severity.max_comments_total)',
+    );
+
+    const lowDropsOnly = renderSummary({
+      draft: baseDraft(),
+      keptComments: [c('minor')],
+      truncatedCount: 3,
+      truncatedBySeverity: { critical: 0, important: 0, minor: 2, nit: 1 },
+      configEvent: 'COMMENT',
+      modelName: 'm',
+    });
+    expect(lowDropsOnly.body).toContain(
+      '_3 additional comment(s) were dropped due to per-file or global caps._',
+    );
+    expect(lowDropsOnly.body).not.toContain('including');
+  });
 });

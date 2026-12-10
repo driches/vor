@@ -19,6 +19,8 @@ export interface SummaryRenderInput {
   draft: ReviewDraft;
   keptComments: readonly PostedComment[];
   truncatedCount: number;
+  /** Optional severity breakdown of cap/floor-dropped comments for surfacing high-severity drops. */
+  truncatedBySeverity?: Partial<Record<Severity, number>>;
   configEvent: ReviewEvent;
   modelName: string;
   /** Paths removed from the LLM's review scope by deterministic budget gates. */
@@ -198,8 +200,17 @@ export function renderSummary(input: SummaryRenderInput): RenderedSummary {
     );
   }
   if (input.truncatedCount > 0) {
+    const highParts: string[] = [];
+    const criticalDrops = input.truncatedBySeverity?.critical ?? 0;
+    const importantDrops = input.truncatedBySeverity?.important ?? 0;
+    if (criticalDrops > 0) highParts.push(`${criticalDrops} critical`);
+    if (importantDrops > 0) highParts.push(`${importantDrops} important`);
+    const highAdvisory =
+      highParts.length > 0
+        ? ` (including ${highParts.join(', ')} — consider raising severity.max_comments_per_file or severity.max_comments_total)`
+        : '';
     sections.push(
-      `_${input.truncatedCount} additional comment(s) were dropped due to per-file or global caps._`,
+      `_${input.truncatedCount} additional comment(s) were dropped due to per-file or global caps${highAdvisory}._`,
     );
   }
 
