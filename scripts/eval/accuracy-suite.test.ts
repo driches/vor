@@ -5,8 +5,8 @@ describe('deterministic capability accuracy suite', () => {
   it('achieves 100% recall and 0 false positives across every deterministic capability domain and negative control', async () => {
     const { report } = await runDeterministicEvalSuite();
 
-    expect(report.totals.cases).toBeGreaterThanOrEqual(26);
-    expect(report.totals.tp).toBeGreaterThanOrEqual(50);
+    expect(report.totals.cases).toBeGreaterThanOrEqual(27);
+    expect(report.totals.tp).toBeGreaterThanOrEqual(55);
     expect(report.totals.fn).toBe(0);
     expect(report.totals.fp).toBe(0);
     expect(report.totals.negative_control_fp).toBe(0);
@@ -18,6 +18,7 @@ describe('deterministic capability accuracy suite', () => {
       'debris',
       'migration-safety',
       'dependency-hygiene',
+      'conventions',
       'dependency-cve',
       'sast',
       'image-ocr',

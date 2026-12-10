@@ -282,6 +282,7 @@ const DOMAIN_ORDER: readonly EvalDomain[] = [
   'debris',
   'migration-safety',
   'dependency-hygiene',
+  'conventions',
   'dependency-cve',
   'sast',
   'image-ocr',

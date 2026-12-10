@@ -1,5 +1,5 @@
 import type { ProviderId } from '../llm/types.js';
-import type { Severity, ReviewEvent } from '../types.js';
+import type { Category, Severity, ReviewEvent } from '../types.js';
 
 export interface ReviewConfig {
   model: string;
@@ -351,6 +351,12 @@ export interface SecurityConfig {
      */
     dependency_hygiene: ScannerConfig;
     /**
+     * Custom, zero-dependency conventions scanner. Enforces deterministic
+     * max line lengths, file-naming regexes on added/renamed paths, and
+     * regex rules on PR-added lines without spending LLM turns. Off by default.
+     */
+    conventions: ConventionsScannerConfig;
+    /**
      * Deterministic OCR scanner. Reads image files added by the PR, OCRs them
      * with bundled tesseract.js, and runs the same secret patterns the text
      * `secrets` scanner uses over the extracted text — catching credentials
@@ -361,6 +367,37 @@ export interface SecurityConfig {
   };
   cache: { enabled: boolean };
   persistence: { enabled: boolean };
+}
+
+export interface ConventionMaxLineLengthConfig {
+  limit: number;
+  paths?: string[];
+  exclude?: string[];
+  ignore_urls?: boolean;
+  severity?: Severity;
+}
+
+export interface ConventionRuleConfig {
+  id: string;
+  paths?: string[];
+  exclude?: string[];
+  /** Regex that forbidden file paths match (evaluated on added/renamed files). */
+  forbid_path_regex?: string;
+  /** Regex that matching file paths MUST satisfy (evaluated on added/renamed files). */
+  require_path_regex?: string;
+  /** Regex checked against each PR-added line in matching files. */
+  added_line_regex?: string;
+  /** Optional exemption regex: if matched on the same added line, skip the finding. */
+  unless_regex?: string;
+  severity?: Severity;
+  category?: Category;
+  title?: string;
+  message: string;
+}
+
+export interface ConventionsScannerConfig extends ScannerConfig {
+  max_line_length?: ConventionMaxLineLengthConfig;
+  rules?: ConventionRuleConfig[];
 }
 
 export interface ImageOcrConfig extends ScannerConfig {

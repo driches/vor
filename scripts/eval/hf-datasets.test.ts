@@ -6,7 +6,7 @@ import {
   parseGitHubPrUrl,
   stratifyRoundRobin,
 } from './hf-datasets.js';
-import { parseJudgeJson, scoreHfCase } from './hf-judge.js';
+import { aggregateJudgeOutput, parseJudgeJson, scoreHfCase } from './hf-judge.js';
 import type { PostedComment } from '../../src/types.js';
 
 describe('hf-datasets helpers', () => {
@@ -137,5 +137,61 @@ Note that comment 0 did not match any ground truth.`;
     expect(parsed.truth_matches[0]?.truth_id).toBe('t-0');
     expect(parsed.truth_matches[0]?.finding_index).toBe(1);
     expect(parsed.unmatched_assessments).toEqual([]);
+  });
+
+  it('counts multi-component findings matching a single truth without flagging companion findings as false positives', () => {
+    const score = aggregateJudgeOutput({
+      case_id: 'circl-vuln:CVE-2026-54782',
+      dataset: 'circl',
+      subgroup: 'CWE-290',
+      truths: [
+        {
+          id: 'circl-0',
+          file_path: 'src/Saml.cs',
+          line_range: [60, 98],
+          title: 'SAML signature bypass',
+        },
+      ],
+      findings: [
+        {
+          severity: 'critical',
+          file_path: 'src/Saml.cs',
+          line: 60,
+          side: 'RIGHT',
+          category: 'security',
+          title: 'RequireSignedTokens removed',
+          why_it_matters: 'Unsigned tokens accepted.',
+          confidence: 'high',
+        },
+        {
+          severity: 'critical',
+          file_path: 'src/Saml.cs',
+          line: 89,
+          side: 'RIGHT',
+          category: 'security',
+          title: 'SignValidator is a no-op',
+          why_it_matters: 'Signature never verified.',
+          confidence: 'high',
+        },
+      ],
+      loc: { tp: 1, fn: 0, fp: 1 },
+      judged: {
+        truth_matches: [
+          {
+            truth_id: 'circl-0',
+            finding_index: 0,
+            finding_indices: [0, 1],
+            reason: 'Both findings identify parts of the SAML bypass.',
+          },
+        ],
+        unmatched_assessments: [],
+      },
+    });
+
+    expect(score.judge_tp).toBe(1);
+    expect(score.judge_fn).toBe(0);
+    expect(score.judge_fp).toBe(0);
+    expect(score.adjusted_precision).toBe(1);
+    expect(score.false_positives).toEqual([]);
   });
 });

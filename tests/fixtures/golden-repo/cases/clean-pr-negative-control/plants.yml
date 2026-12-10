@@ -5,8 +5,15 @@ plants:
     snippet: "export function parseWholeCents(amount: number): number { return Math.round(amount * 100); }"
   - type: compliant-change
     file: src/services/formatter.test.ts
+    anchor: "// PLANT_ANCHOR: clean-import"
+    snippet: "import { parseWholeCents } from './formatter.js';"
+  - type: compliant-change
+    file: src/services/formatter.test.ts
     anchor: "// PLANT_ANCHOR: clean-test"
-    snippet: "  it('formats dollars and cents', () => { expect(formatCents(1250)).toBe('$12.50'); });"
+    snippet: |
+      it('formats and parses dollar amounts', () => {
+        expect(formatCents(parseWholeCents(12.5))).toBe('$12.50');
+      });
   - type: compliant-change
     file: migrations/002_add_flag.sql
     anchor: "-- PLANT_ANCHOR: clean-sql"

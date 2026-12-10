@@ -6,6 +6,7 @@ export type EvalDomain =
   | 'debris'
   | 'migration-safety'
   | 'dependency-hygiene'
+  | 'conventions'
   | 'dependency-cve'
   | 'sast'
   | 'image-ocr'

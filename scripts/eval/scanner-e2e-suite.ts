@@ -1,7 +1,9 @@
 /**
  * Offline deterministic E2E evaluation scenarios exercising scanners that
- * require compiled workspaces, binary image payloads, or JSON coverage reports:
- *   - `sast`: real `tsc` and `eslint` subprocess runs against temp projects
+ * require compiled workspaces, binary image payloads, JSON coverage reports,
+ * or configured convention rules:
+ *   - `conventions`: max line length, forbidden path suffixes, and added-line regexes
+ *   - `sast`: real `tsc`, `eslint`, `ruff`, and `actionlint` subprocess runs
  *   - `image-ocr`: Unicode-confusable PEM + AWS key extraction with redaction
  *   - `coverage-delta`: real on-disk Istanbul `coverage-final.json` parsing
  */
@@ -14,9 +16,12 @@ import type { FileReader } from '../../src/github/file-reader.js';
 import type { OcrEngine } from '../../src/ocr/recognize.js';
 import { scanFindingToPostedComment } from '../../src/scanners/adapter.js';
 import { InMemoryScanCache } from '../../src/scanners/cache.js';
+import { createConventionsScanner } from '../../src/scanners/conventions.js';
 import { createCoverageDeltaScanner } from '../../src/scanners/coverage-delta.js';
 import { createImageOcrScanner } from '../../src/scanners/image-ocr.js';
+import { actionlintLinter } from '../../src/scanners/sast/actionlint.js';
 import { eslintLinter } from '../../src/scanners/sast/eslint.js';
+import { ruffLinter } from '../../src/scanners/sast/ruff.js';
 import { tscLinter } from '../../src/scanners/sast/tsc.js';
 import type { IgnoreList, ScannerDeps } from '../../src/scanners/types.js';
 import type { ChangedFile, PostedComment } from '../../src/types.js';
@@ -383,15 +388,285 @@ async function runCoverageDeltaScenario(): Promise<ScoreResult> {
   }
 }
 
-const SCENARIO_RUNNERS: ReadonlyArray<{ id: string; run: () => Promise<ScoreResult> }> = [
+async function runConventionsScenario(): Promise<ScoreResult> {
+  const caseId = 'scanner-e2e:conventions-rules';
+  const started = Date.now();
+  const wsDir = realpathSync(mkdtempSync(join(tmpdir(), 'vor-conv-eval-')));
+
+  try {
+    const longLine = `const overloadedConfigExpression = '${'x'.repeat(100)}';`;
+    const longUrlLine = `const specLink = 'https://example.com/specs/${'a'.repeat(110)}';`;
+    const files: ChangedFile[] = [
+      makeChangedFile({
+        path: 'src/services/billing.service.ts',
+        status: 'added',
+        reviewable_lines: [[1, 4]],
+        added_lines: new Set([1, 2, 3, 4]),
+        head_line_text: new Map([
+          [1, 'export function bill(): void {}'],
+          [2, longLine],
+          [3, longUrlLine],
+          [4, 'export const ok = true;'],
+        ]),
+      }),
+      makeChangedFile({
+        path: 'src/services/billing.ts',
+        status: 'added',
+        reviewable_lines: [[1, 1]],
+        added_lines: new Set([1]),
+        head_line_text: new Map([[1, 'export function charge(): number { return 1; }']]),
+      }),
+      makeChangedFile({
+        path: 'tests/RedirectionTest.cs',
+        status: 'modified',
+        reviewable_lines: [[1, 2]],
+        added_lines: new Set([1, 2]),
+        head_line_text: new Map([
+          [1, 'using Microsoft.VisualStudio.TestTools.UnitTesting;'],
+          [2, 'using Xunit;'],
+        ]),
+      }),
+    ];
+
+    const deps: ScannerDeps = {
+      ...makeScannerDeps(wsDir, files),
+      config: {
+        ...DEFAULT_CONFIG.security,
+        scanners: {
+          ...DEFAULT_CONFIG.security.scanners,
+          conventions: {
+            enabled: true,
+            max_line_length: {
+              limit: 110,
+              paths: ['src/**'],
+              ignore_urls: true,
+              severity: 'minor',
+            },
+            rules: [
+              {
+                id: 'no-service-suffix',
+                paths: ['src/services/**'],
+                forbid_path_regex: '\\.service\\.ts$',
+                severity: 'minor',
+                category: 'naming',
+                message: 'Avoid `.service.ts` filename suffixes.',
+              },
+              {
+                id: 'xunit-only',
+                paths: ['tests/**/*.cs'],
+                added_line_regex: 'Microsoft\\.VisualStudio\\.TestTools\\.UnitTesting',
+                unless_regex: 'using Xunit',
+                severity: 'important',
+                category: 'bug',
+                message: 'Use xUnit rather than MSTest in this repository.',
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const res = await createConventionsScanner().scan(deps);
+    if (res.errors.length > 0) {
+      throw new Error(`conventions failed: ${res.errors.map((e) => e.message).join('; ')}`);
+    }
+
+    const findings = res.findings.map(scanFindingToPostedComment);
+    const truths: TruthEntry[] = [
+      {
+        file: 'src/services/billing.service.ts',
+        line_range: [2, 2],
+        bug_type: 'conventions:max-line-length',
+        severity: 'minor',
+        plant_id: 0,
+        category: ['readability'],
+        expected_source: 'scanner',
+      },
+      {
+        file: 'src/services/billing.service.ts',
+        line_range: [1, 1],
+        bug_type: 'conventions:no-service-suffix',
+        severity: 'minor',
+        plant_id: 1,
+        category: ['naming'],
+        expected_source: 'scanner',
+      },
+      {
+        file: 'tests/RedirectionTest.cs',
+        line_range: [1, 1],
+        bug_type: 'conventions:xunit-only',
+        severity: 'important',
+        plant_id: 2,
+        category: ['bug'],
+        expected_source: 'scanner',
+      },
+    ];
+
+    return scoreRun({
+      case_id: caseId,
+      config_name: 'deterministic',
+      truths,
+      findings,
+      cost: { ...ZERO_COST, wall_ms: Math.max(1, Date.now() - started) },
+    });
+  } finally {
+    try {
+      rmSync(wsDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort temp workspace cleanup; OS tmpdir reclaims orphans.
+    }
+  }
+}
+
+async function runRuffScenario(): Promise<ScoreResult | null> {
+  const caseId = 'scanner-e2e:sast-ruff';
+  const started = Date.now();
+  const wsDir = realpathSync(mkdtempSync(join(tmpdir(), 'vor-ruff-eval-')));
+
+  try {
+    const pyAbs = join(wsDir, 'src', 'util.py');
+    mkdirSync(dirname(pyAbs), { recursive: true });
+    writeFileSync(
+      pyAbs,
+      [
+        'import json',
+        '',
+        'def add(a: int, b: int) -> int:',
+        '    unused_val = 42',
+        '    return a + b',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+
+    const changedFile = makeChangedFile({
+      path: 'src/util.py',
+      language: 'python',
+      additions: 5,
+      reviewable_lines: [[1, 5]],
+      added_lines: new Set<number>([1, 2, 3, 4, 5]),
+    });
+    const run = await ruffLinter.run(makeScannerDeps(wsDir, [changedFile]), [changedFile]);
+    if (run.skipped === 'not installed') return null;
+    if (run.errors.length > 0) {
+      throw new Error(`ruff failed: ${run.errors.map((e) => e.message).join('; ')}`);
+    }
+
+    const findings = run.findings.map(scanFindingToPostedComment);
+    const truths: TruthEntry[] = [
+      {
+        file: 'src/util.py',
+        line_range: [1, 1],
+        bug_type: 'ruff/F401',
+        severity: 'important',
+        plant_id: 0,
+        category: ['bug'],
+        expected_source: 'scanner',
+      },
+      {
+        file: 'src/util.py',
+        line_range: [4, 4],
+        bug_type: 'ruff/F841',
+        severity: 'important',
+        plant_id: 1,
+        category: ['bug'],
+        expected_source: 'scanner',
+      },
+    ];
+
+    return scoreRun({
+      case_id: caseId,
+      config_name: 'deterministic',
+      truths,
+      findings,
+      cost: { ...ZERO_COST, wall_ms: Math.max(1, Date.now() - started) },
+    });
+  } finally {
+    try {
+      rmSync(wsDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort temp workspace cleanup; OS tmpdir reclaims orphans.
+    }
+  }
+}
+
+async function runActionlintScenario(): Promise<ScoreResult | null> {
+  const caseId = 'scanner-e2e:sast-actionlint';
+  const started = Date.now();
+  const wsDir = realpathSync(mkdtempSync(join(tmpdir(), 'vor-actionlint-eval-')));
+
+  try {
+    const wfAbs = join(wsDir, '.github', 'workflows', 'ci.yml');
+    mkdirSync(dirname(wfAbs), { recursive: true });
+    writeFileSync(
+      wfAbs,
+      [
+        'name: CI',
+        'on: [push]',
+        'jobs:',
+        '  test:',
+        '    runs-on: nonexistent-runner-xyz',
+        '    steps:',
+        '      - uses: actions/checkout@v4',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+
+    const changedFile = makeChangedFile({
+      path: '.github/workflows/ci.yml',
+      language: 'yaml',
+      additions: 7,
+      reviewable_lines: [[1, 7]],
+      added_lines: new Set<number>([1, 2, 3, 4, 5, 6, 7]),
+    });
+    const run = await actionlintLinter.run(makeScannerDeps(wsDir, [changedFile]), [changedFile]);
+    if (run.skipped === 'not installed') return null;
+    if (run.errors.length > 0) {
+      throw new Error(`actionlint failed: ${run.errors.map((e) => e.message).join('; ')}`);
+    }
+
+    const findings = run.findings.map(scanFindingToPostedComment);
+    const truths: TruthEntry[] = [
+      {
+        file: '.github/workflows/ci.yml',
+        line_range: [5, 5],
+        bug_type: 'actionlint/runner-label',
+        severity: 'minor',
+        plant_id: 0,
+        category: ['readability'],
+        expected_source: 'scanner',
+      },
+    ];
+
+    return scoreRun({
+      case_id: caseId,
+      config_name: 'deterministic',
+      truths,
+      findings,
+      cost: { ...ZERO_COST, wall_ms: Math.max(1, Date.now() - started) },
+    });
+  } finally {
+    try {
+      rmSync(wsDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort temp workspace cleanup; OS tmpdir reclaims orphans.
+    }
+  }
+}
+
+const SCENARIO_RUNNERS: ReadonlyArray<{ id: string; run: () => Promise<ScoreResult | null> }> = [
+  { id: 'scanner-e2e:conventions-rules', run: runConventionsScenario },
   { id: 'scanner-e2e:sast-tsc-and-eslint', run: runSastScenario },
+  { id: 'scanner-e2e:sast-ruff', run: runRuffScenario },
+  { id: 'scanner-e2e:sast-actionlint', run: runActionlintScenario },
   { id: 'scanner-e2e:image-ocr-secrets', run: runImageOcrScenario },
   { id: 'scanner-e2e:coverage-delta', run: runCoverageDeltaScenario },
 ];
 
 /**
- * Execute offline E2E eval scenarios for SAST (`tsc` + `eslint`), `image-ocr`,
- * and `coverage-delta`.
+ * Execute offline E2E eval scenarios for `conventions`, SAST (`tsc`, `eslint`,
+ * and `ruff`/`actionlint` when installed), `image-ocr`, and `coverage-delta`.
  */
 export async function runScannerE2eEvalSuite(
   opts: { domains?: readonly EvalDomain[]; cases?: readonly string[] } = {},
@@ -403,7 +678,8 @@ export async function runScannerE2eEvalSuite(
   for (const scenario of SCENARIO_RUNNERS) {
     if (domainFilter && !domainFilter.has(getDomainForCase(scenario.id))) continue;
     if (caseFilter && !caseFilter.has(scenario.id)) continue;
-    scores.push(await scenario.run());
+    const res = await scenario.run();
+    if (res !== null) scores.push(res);
   }
   return scores;
 }

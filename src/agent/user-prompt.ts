@@ -83,7 +83,7 @@ export function buildUserPrompt(input: {
           'If on-demand reference docs apply to the changed files, search with read_reference_doc({ query }) and read only matching line ranges before finalizing findings.',
         ]
       : []),
-    'Inspect every changed code file (batching read_file_at_ref calls in parallel), batch independent post_inline_comment calls together once verified, and end with post_summary.',
+    'Inspect every changed code file (batching read_file_at_ref calls in parallel), post findings via post_inline_comment or post_inline_comments (batch multiple findings to save turns), and end with post_summary.',
   );
   return parts.join('\n');
 }

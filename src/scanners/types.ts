@@ -170,6 +170,12 @@ export type ScanEvidence =
       tool: 'vitest' | 'jest' | 'pytest-cov';
     }
   | {
+      /** Configured repository convention rule or line-length cap violation. */
+      kind: 'conventions';
+      rule: string;
+      snippet?: string;
+    }
+  | {
       /** Architectural boundary violation (layer import, bounded context, forbidden package, custom rule). */
       kind: 'architecture';
       rule: string;

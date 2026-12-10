@@ -51,7 +51,10 @@ import { makeGetPrDiffTool } from '../tools/get-pr-diff.js';
 import { makeGetPrMetadataTool } from '../tools/get-pr-metadata.js';
 import { makeGrepRepoAtRefTool } from '../tools/grep-repo-at-ref.js';
 import { makeListChangedFilesTool } from '../tools/list-changed-files.js';
-import { makePostInlineCommentTool } from '../tools/post-inline-comment.js';
+import {
+  makePostInlineCommentTool,
+  makePostInlineCommentsTool,
+} from '../tools/post-inline-comment.js';
 import { makePostSummaryTool } from '../tools/post-summary.js';
 import { makeReadFileAtRefTool } from '../tools/read-file-at-ref.js';
 import { makeReadRepoContextFileTool } from '../tools/read-repo-context-file.js';
@@ -431,6 +434,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
             'Budget is nearly exhausted. Stop broad investigation now. Post only already-verified findings, include any intentionally unreviewed paths in `post_summary.unreviewed_paths`, and call `post_summary` on your next turn.',
         });
         wrapUpRequested = true;
+        input.deps.runContext.wrapUpRequested = true;
       }
 
       // Terminate after summary
@@ -534,6 +538,7 @@ function buildToolDefinitions(deps: ToolDeps): ToolDefinition[] {
     makeGrepRepoAtRefTool(deps),
     makeReadRepoContextFileTool(deps),
     makePostInlineCommentTool(deps),
+    makePostInlineCommentsTool(deps),
     makePostSummaryTool(deps),
     makeSkipFileTool(deps),
     ...(deps.references && deps.references.on_demand_docs.length > 0

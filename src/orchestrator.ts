@@ -71,6 +71,7 @@ const SCANNER_CONFIG_KEY = {
   debris: 'debris',
   'migration-safety': 'migration_safety',
   'dependency-hygiene': 'dependency_hygiene',
+  conventions: 'conventions',
   'image-ocr': 'image_ocr',
 } as const satisfies Record<Exclude<ScannerId, 'architecture'>, string>;
 

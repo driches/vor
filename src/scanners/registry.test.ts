@@ -73,6 +73,7 @@ function makeConfig(over: Partial<SecurityConfig> = {}): SecurityConfig {
       debris: { enabled: false },
       migration_safety: { enabled: false },
       dependency_hygiene: { enabled: false },
+      conventions: { enabled: false },
       image_ocr: { enabled: false },
     },
     cache: { enabled: true },
@@ -115,6 +116,7 @@ describe('buildEnabledScanners — default config', () => {
           debris: { enabled: false },
           migration_safety: { enabled: false },
           dependency_hygiene: { enabled: false },
+          conventions: { enabled: false },
           image_ocr: { enabled: true },
         },
       }),
@@ -141,6 +143,7 @@ describe('buildEnabledScanners — security.enabled=false', () => {
           debris: { enabled: true },
           migration_safety: { enabled: true },
           dependency_hygiene: { enabled: true },
+          conventions: { enabled: false },
           image_ocr: { enabled: false },
         },
       }),
@@ -168,6 +171,7 @@ describe('buildEnabledScanners — all scanners disabled individually', () => {
           debris: { enabled: false },
           migration_safety: { enabled: false },
           dependency_hygiene: { enabled: false },
+          conventions: { enabled: false },
           image_ocr: { enabled: false },
         },
       }),
@@ -195,6 +199,7 @@ describe('buildEnabledScanners — secrets.include_generic_entropy threading', (
           debris: { enabled: false },
           migration_safety: { enabled: false },
           dependency_hygiene: { enabled: false },
+          conventions: { enabled: false },
           image_ocr: { enabled: false },
         },
       }),
@@ -227,6 +232,7 @@ describe('buildEnabledScanners — dependency_cve.osv_endpoint threading', () =>
           debris: { enabled: false },
           migration_safety: { enabled: false },
           dependency_hygiene: { enabled: false },
+          conventions: { enabled: false },
           image_ocr: { enabled: false },
         },
       }),
@@ -276,6 +282,7 @@ describe('buildEnabledScanners — factory overrides', () => {
           debris: { enabled: false },
           migration_safety: { enabled: false },
           dependency_hygiene: { enabled: false },
+          conventions: { enabled: false },
           image_ocr: { enabled: false },
         },
       }),
@@ -290,5 +297,20 @@ describe('buildEnabledScanners — factory overrides', () => {
     expect(sastFactory).toHaveBeenCalledTimes(1);
     expect(containerFactory).toHaveBeenCalledTimes(1);
     expect(out).toEqual([fakeSast, fakeContainer]);
+  });
+
+  it('registers conventions scanner only when enabled', () => {
+    const cfgOff = makeConfig();
+    expect(buildEnabledScanners(cfgOff).map((s) => s.id)).not.toContain('conventions');
+
+    const cfgOn = makeConfig({
+      scanners: {
+        ...makeConfig().scanners,
+        dependency_cve: { enabled: false },
+        secrets: { enabled: false, include_generic_entropy: false },
+        conventions: { enabled: true },
+      },
+    });
+    expect(buildEnabledScanners(cfgOn).map((s) => s.id)).toEqual(['conventions']);
   });
 });

@@ -385,6 +385,7 @@ function formatScannerCountsLine(comments: readonly PostedComment[]): string | n
     ['debris', 'debris finding', 'debris findings'],
     ['migration-safety', 'migration risk', 'migration risks'],
     ['dependency-hygiene', 'dependency issue', 'dependency issues'],
+    ['conventions', 'convention issue', 'convention issues'],
     ['image-ocr', 'image OCR finding', 'image OCR findings'],
   ];
   const breakdown = labels

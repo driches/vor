@@ -340,6 +340,7 @@ describe('buildSystemPrompt', () => {
       'Explicitly configured Reference documentation & standards always apply',
     );
     expect(blocks[0]!.text).toContain('checkout_unavailable');
+    expect(blocks[0]!.text).toContain('unused / has no callers / dead code');
     expect(blocks[0]!.text).toContain('speculative bug in a hypothetical future subclass');
     expect(blocks[1]!.text).toContain('Software architecture standards');
     expect(blocks[1]!.text).toContain('Repo-specific instructions');
@@ -382,7 +383,7 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('remediation');
   });
 
-  it('batches Turn 1 calls with get_pr_diff, batches inline comments, exempts reference rules from linter skip, and suppresses comment-wording nits', () => {
+  it('batches Turn 1 calls with get_pr_diff, batches inline comments, audits deleted lines, exempts reference rules from linter skip, and suppresses comment-wording nits', () => {
     const prompt = buildSystemPrompt({
       config: DEFAULT_CONFIG,
       repoName: 'driches/vor',
@@ -392,9 +393,8 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain(
       'Turn 1: call `get_pr_metadata`, `read_repo_context_file`, `list_changed_files`, and `get_pr_diff` together in parallel.',
     );
-    expect(prompt).toContain(
-      'Batch multiple verified `post_inline_comment` calls in parallel in the same turn to conserve turns.',
-    );
+    expect(prompt).toContain('deleted-line (`-`) regressions');
+    expect(prompt).toContain('post_inline_comments');
     expect(prompt).toContain(
       'UNLESS an explicitly configured Reference document or Repo context file mandates that rule',
     );

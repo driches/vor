@@ -56,6 +56,42 @@ export function makePostSummaryTool(deps: ToolDeps) {
         });
       }
 
+      if (
+        !deps.runContext.summaryCoveragePrompted &&
+        !deps.runContext.wrapUpRequested &&
+        deps.runContext.readRanges.size > 0 &&
+        deps.prContext.files.length >= 2
+      ) {
+        const coveredPaths = new Set<string>([
+          ...deps.runContext.readRanges.keys(),
+          ...deps.aggregator.acceptedComments.map((c) => c.file_path),
+          ...deps.aggregator.snapshot().skipped.map((s) => s.file_path),
+          ...(args.unreviewed_paths ?? []),
+        ]);
+        const unreadPaths = deps.prContext.files
+          .filter(
+            (f) =>
+              !f.is_binary &&
+              !f.is_generated &&
+              f.status !== 'removed' &&
+              f.reviewable_lines.length > 0 &&
+              !coveredPaths.has(f.path),
+          )
+          .map((f) => f.path);
+        if (unreadPaths.length > 0) {
+          deps.runContext.summaryCoveragePrompted = true;
+          return jsonResult({
+            accepted: false,
+            reason: `${unreadPaths.length} changed file(s) have not been read or skipped yet`,
+            unread_paths: unreadPaths.slice(0, 15),
+            hint:
+              'Batch read_file_at_ref calls across these files in parallel to check for bugs ' +
+              'and deleted-line regressions, mark clean/trivial ones with skip_file, or list them ' +
+              'in unreviewed_paths before calling post_summary again.',
+          });
+        }
+      }
+
       deps.aggregator.setSummary({
         strengths: args.strengths,
         assessment: args.assessment,

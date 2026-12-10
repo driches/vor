@@ -157,3 +157,29 @@ Implemented parallel Turn-1 metadata/diff bootstrap (`get_pr_metadata`, `read_re
 | **Tier 3 (`qodo`, 8 PRs / 52 truths with `--qodo-checkout`)** | API-only baseline: 18/52 TP, 35% R, 95% Adj P, 4/8 `budget_exceeded`, 17.0 mean turns | **21/52 TP, 6 unlisted, 1 FP (40% R, 75% Strict P, 95% Adj P, `$2.7942`, 91% cache hit, 1/8 `budget_exceeded` on `redis#1`)** (`hf-2026-12-08T22-54-55-914Z.md`, 0 failures) | Mean turns across all 8 PRs dropped **17.0 → 12.6 (-26%)** (`prefect#1` 16→8t, `firefox-ios#1` 16→10t, `tauri#1` 16→10t, `Ghost#1` 18→12t, `aspnetcore#1` 18→12t); local cross-file checkout lifted `cal.com#1` (**38%→50%**) and `dify#1` (**40%→60%**, 0 FP) and confirmed remaining misses are mostly mechanical linter/style checks |
 | **Tier 3 (`circl`, 8 CVEs)** | 8/8 TP, 0 FN, 6 unlisted, 0 FP (100% R, 100% Adj P) | **8/8 TP, 0 FN, 6 unlisted, 1 FP (`CVE-2026-54782`), 100% R, 89% Adj P (`$0.6826`, 90% cache hit, 6–10 turns/case)** (`hf-2026-12-08T23-03-54-319Z.md`) | Preserved 100% CVE recall |
 | **Tier 3 (`circl-negative-control`, 4 patches)** | 1/4 clean (comment-critique FPs on `_bz2module.c` & `kill.rs`) | **3/4 completely spotless (0 findings, 0 FP)** (`hf-2026-12-08T23-03-54-319Z.md`, `$0.3265`) | Comment-critique FPs on `GHSA-8jvr-397x-xqh9` (`_bz2module.c`) and `GHSA-gpcg-h6x2-c26p` (`kill.rs`) dropped to **0**; only 2 real incomplete-patch path traversal findings remained on `CVE-2026-2614` (`mlflow`) |
+
+---
+
+## Deep Validation: `post_inline_comments`, Coverage Guard, `conventions` Scanner, & Qodo A/B (`--worker-delegation`)
+
+Implemented the next round of structural accuracy & throughput fixes (`src/tools/post-inline-comment.ts` `post_inline_comments` batch tool, `src/tools/post-summary.ts` + `src/agent/run-context.ts` one-shot unread-file coverage guard, `src/references/prompt.ts` `>= minor` rule floor, `src/agent/system-prompt.ts` deleted-line `-` regression audit + broadened `partial_checkout` unused-symbol guard, `src/scanners/conventions.ts` deterministic convention scanner, `scripts/eval/hf-judge.ts` multi-component `finding_indices` judge support, and `scripts/eval/scanner-e2e-suite.ts` `conventions`/`ruff`/`actionlint` E2E scenarios). Re-validated across all 3 tiers on `claude-sonnet-4-6`:
+
+### Tier 1 & Tier 2 Validation
+- **Tier 1 (`eval:deterministic`)**: Expanded to **29 cases/scenarios across 13 deterministic domains** (added `conventions`, real `ruff`, and real `actionlint`): **58/58 TP, 0 FP (100% Recall / 100% Precision)**, gated in `scripts/eval/accuracy-suite.test.ts`.
+- **Tier 2 (`references` + `negative-control`, `live-2026-12-10T15-44-02-614Z.md`)**: **6/6 TP, 0 FP (100% Recall / 100% Precision / 100% Citation Accuracy)** on `references` (`$0.1218`) and **0 FP** across all 3 `negative-control` cases (`$0.1132`, 90% cache hit).
+
+### Tier 3 `Qodo/PR-Review-Bench` A/B (`--qodo-checkout`, 8 PRs / 52 truths, 0 failures)
+
+| Configuration | Report | Recall | Strict P | Adj P | TP / Unlisted / FP | `budget_exceeded` | Mean Turns | Cost | Cache Hit |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| **API-only Baseline** | `hf-2026-12-08T21-52-43-445Z.md` | 35% | 90% | 95% | 18 / 1 / 1 | 4 / 8 | 17.0 | $2.3953 | 92% |
+| **Prior `--qodo-checkout`** | `hf-2026-12-08T22-54-55-914Z.md` | 40% | 75% | 95% | 21 / 6 / 1 | 1 / 8 (`redis#1`) | 12.6 | $2.7942 | 91% |
+| **Standard (Current)** | `hf-2026-12-10T15-57-44-556Z.md` | **52%** | **90%** | **100%** | **27 / 3 / 0** | **0 / 8** | **11.5** | **$2.6063** | 90% |
+| **`--worker-delegation` (Haiku A/B)** | `hf-2026-12-10T16-13-16-981Z.md` | 46% | 86% | 100% | 24 / 4 / 0 | **0 / 8** | 11.5 | $2.6796 | 87% |
+
+- **Per-PR Standard highlights:** `prefect#1` **100% (4/4 TP, 8t)** catching removed strict zip validation; `Ghost#1` **75% (3/4 TP, 10t)** catching Yarn rule at `minor`+; `aspnetcore#1` **71% (5/7 TP, 6t)**; `redis#1` **75% (3/4 TP, 17t, finished within budget)**; `tauri#1` **50% (4/8 TP, 11t)** catching both `unwrap()` panics + removed `cargo:rerun-if-changed`; `firefox-ios#1` **25% (3/12 TP, 12t)**.
+- **A/B takeaway:** Standard single-loop Sonnet outperforms `worker_delegation: true` on recall (`52%` vs `46%`), strict precision (`90%` vs `86%`), cost (`$2.61` vs `$2.68`), and cache hit (`90%` vs `87%`), confirming `worker_delegation: false` as the right default.
+
+### Tier 3 `CIRCL/vulnerability-cwe-patch` & Negative Controls (`hf-2026-12-10T16-21-56-100Z.md`)
+- **`circl` (8 CVEs):** **8/8 TP, 0 FN, 0 Unlisted, 0 FP — 100% Recall / 100% Strict P / 100% Adj P (`$0.5674`, 88% cache hit, 5–9 turns/case)** after adding multi-component `finding_indices` judge matching.
+- **`circl-negative-control` (4 upstream fix patches):** Maintained **3/4 completely spotless (`0 findings`, `0 FP`)** (`_bz2module.c`, `CVE-2026-57158`, `kill.rs`); only the 2 genuine incomplete-patch path traversal findings remained on `mlflow` (`CVE-2026-2614`).

@@ -79,6 +79,7 @@ const SCANNER_DEDUP_POLICIES: Readonly<Record<ScannerId, ScannerDedupPolicy | 'e
   debris: SECURITY_DEDUP_POLICY,
   'migration-safety': SECURITY_DEDUP_POLICY,
   'dependency-hygiene': SECURITY_DEDUP_POLICY,
+  conventions: SECURITY_DEDUP_POLICY,
   'image-ocr': SECURITY_DEDUP_POLICY,
   // Handled by the dedicated architecture-dedup pass in dedupKeptScannerCommentsDetailed.
   architecture: 'exempt',

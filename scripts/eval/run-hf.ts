@@ -39,6 +39,7 @@ async function main(): Promise<void> {
   const useJudge = !argv.includes('--no-judge');
   const refreshCache = argv.includes('--refresh');
   const qodoCheckout = argv.includes('--qodo-checkout');
+  const workerDelegation = argv.includes('--worker-delegation');
 
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() ?? '';
   const openaiApiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
@@ -64,6 +65,7 @@ async function main(): Promise<void> {
     githubToken,
     refreshCache,
     qodoCheckout,
+    workerDelegation,
   });
 
   process.stdout.write(`${markdown}\n`);

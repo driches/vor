@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { CATEGORIES } from '../types.js';
 
 const severitySchema = z.enum(['critical', 'important', 'minor', 'nit']);
+const categorySchema = z.enum(CATEGORIES);
 const eventSchema = z.enum(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']);
 const providerSchema = z.enum(['anthropic', 'openai']);
 const openaiReasoningEffortSchema = z.enum([
@@ -49,6 +51,41 @@ const sastSchema = scannerCommon.extend({
   tsc: z.object({ enabled: z.boolean().optional() }).optional(),
 });
 
+const conventionMaxLineLengthSchema = z
+  .object({
+    limit: z.number().int().min(40).max(1000),
+    paths: z.array(z.string().min(1)).optional(),
+    exclude: z.array(z.string().min(1)).optional(),
+    ignore_urls: z.boolean().optional(),
+    severity: severitySchema.optional(),
+  })
+  .strict();
+
+const conventionRuleSchema = z
+  .object({
+    id: z.string().min(1),
+    paths: z.array(z.string().min(1)).optional(),
+    exclude: z.array(z.string().min(1)).optional(),
+    forbid_path_regex: z.string().min(1).optional(),
+    require_path_regex: z.string().min(1).optional(),
+    added_line_regex: z.string().min(1).optional(),
+    unless_regex: z.string().min(1).optional(),
+    severity: severitySchema.optional(),
+    category: categorySchema.optional(),
+    title: z.string().min(1).max(120).optional(),
+    message: z.string().min(1),
+  })
+  .strict()
+  .refine((r) => Boolean(r.forbid_path_regex || r.require_path_regex || r.added_line_regex), {
+    message:
+      'convention rule must specify forbid_path_regex, require_path_regex, or added_line_regex',
+  });
+
+const conventionsSchema = scannerCommon.extend({
+  max_line_length: conventionMaxLineLengthSchema.optional(),
+  rules: z.array(conventionRuleSchema).optional(),
+});
+
 const securitySchema = z.object({
   enabled: z.boolean(),
   ignore_file: z.string(),
@@ -61,6 +98,7 @@ const securitySchema = z.object({
     debris: scannerCommon,
     migration_safety: scannerCommon,
     dependency_hygiene: scannerCommon,
+    conventions: conventionsSchema,
     image_ocr: scannerCommon.extend({
       max_image_bytes: z.number().int().positive().optional(),
       languages: z.array(z.string().min(1)).optional(),

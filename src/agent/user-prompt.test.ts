@@ -350,7 +350,9 @@ describe('buildUserPrompt prior-threads injection', () => {
     expect(out).toContain(
       'Start by calling get_pr_metadata, read_repo_context_file, list_changed_files, and get_pr_diff in parallel.',
     );
-    expect(out).toContain('batch independent post_inline_comment calls together once verified');
+    expect(out).toContain(
+      'post findings via post_inline_comment or post_inline_comments (batch multiple findings to save turns)',
+    );
     expect(out).not.toContain('read_reference_doc');
   });
 

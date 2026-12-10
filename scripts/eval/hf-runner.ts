@@ -32,6 +32,7 @@ export interface HfEvalOptions {
   githubToken: string;
   refreshCache?: boolean;
   qodoCheckout?: boolean;
+  workerDelegation?: boolean;
 }
 
 export interface HfCaseRunRecord {
@@ -121,7 +122,7 @@ function createEmptyGitWorkspace(
   };
 }
 
-function buildQodoVirtualVorConfig(): string {
+function buildQodoVirtualVorConfig(workerDelegation = false): string {
   return stringifyYaml({
     security: {
       enabled: true,
@@ -129,6 +130,16 @@ function buildQodoVirtualVorConfig(): string {
         sast: { enabled: false },
       },
     },
+    ...(workerDelegation
+      ? {
+          experimental: {
+            worker_delegation: {
+              enabled: true,
+              worker_model: 'claude-haiku-4-5',
+            },
+          },
+        }
+      : {}),
     references: {
       enabled: true,
       sources: [
@@ -240,7 +251,7 @@ function checkoutQodoPrWorktree(item: QodoBenchCase): {
 
 async function runOneQodoCase(item: QodoBenchCase, opts: HfEvalOptions): Promise<HfCaseRunRecord> {
   const virtualFiles = new Map<string, string>([
-    ['.vor.yml', buildQodoVirtualVorConfig()],
+    ['.vor.yml', buildQodoVirtualVorConfig(opts.workerDelegation === true)],
     ['.vor/repo-rules.md', item.rules_markdown],
   ]);
   const realOctokit = createOctokit({ auth: opts.githubToken });

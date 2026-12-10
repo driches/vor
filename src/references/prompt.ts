@@ -117,7 +117,7 @@ export function renderReferencesPrompt(corpus: LoadedReferenceCorpus): string | 
   const lines: string[] = [
     '### Reference documentation & standards',
     '',
-    'Follow these authoritative team/organization standards when reviewing changes. Explicitly configured reference rules here (including naming, typing, comment, documentation, or formatting rules) apply even if general style/docs focus is off. Always cite the exact document ID in brackets (e.g. `[auth-token-standard]`), along with any ADR/rule identifier inside the document, in your finding `title` or `why_it_matters`.',
+    'Follow these authoritative team/organization standards when reviewing changes. Explicitly configured reference rules here (including naming, typing, comment, documentation, or formatting rules) apply even if general style/docs focus is off. Violations of explicitly configured Reference rules must be rated at least `minor` (never `nit`) so they are not dropped by the default severity floor. Always cite the exact document ID in brackets (e.g. `[auth-token-standard]`), along with any ADR/rule identifier inside the document, in your finding `title` or `why_it_matters`.',
   ];
 
   const inlineRendered = renderInlineReferenceBlocks(corpus.inline_docs);

@@ -228,6 +228,7 @@ describe('renderReferencesPrompt', () => {
     expect(rendered).toContain('read_reference_doc({ id, section })');
     expect(rendered).toContain('Auth (L1-2), Pagination (L3-4)');
     expect(rendered).toContain('apply even if general style/docs focus is off');
+    expect(rendered).toContain('rated at least `minor` (never `nit`)');
     expect(rendered).toContain('cite the exact document ID in brackets');
   });
 });

@@ -119,6 +119,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
       debris: { enabled: true },
       migration_safety: { enabled: true },
       dependency_hygiene: { enabled: true },
+      conventions: { enabled: false },
       // image-ocr OCRs committed image files and runs the secret patterns over
       // the extracted text (credentials leaked inside screenshots). Off by
       // default — it needs the vendored OCR assets and adds OCR latency. Enable

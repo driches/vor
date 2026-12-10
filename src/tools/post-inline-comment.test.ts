@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { makePostInlineCommentTool, normalizeSuggestion } from './post-inline-comment.js';
+import {
+  makePostInlineCommentTool,
+  makePostInlineCommentsTool,
+  normalizeSuggestion,
+} from './post-inline-comment.js';
 import { buildFakeDeps, callTool, getResultJson, makeFile } from './test-helpers.js';
 
 describe('post_inline_comment tool', () => {
@@ -245,5 +249,73 @@ describe('normalizeSuggestion', () => {
 
   it('strips generic code fences too', () => {
     expect(normalizeSuggestion('```ts\nconst x = 2;\n```')).toBe('const x = 2;');
+  });
+});
+
+describe('post_inline_comments batch tool', () => {
+  it('accepts multiple distinct comments and catches intra-batch duplicates and invalid entries without dropping valid siblings', async () => {
+    const deps = buildFakeDeps({ files: [makeFile()] });
+    const tool = makePostInlineCommentsTool(deps);
+
+    const res = await callTool(tool, {
+      comments: [
+        {
+          severity: 'minor',
+          file_path: 'src/foo.ts',
+          line: 10,
+          category: 'bug',
+          title: 'First issue title',
+          why_it_matters: 'First issue explanation is concrete and actionable.',
+        },
+        {
+          severity: 'minor',
+          file_path: 'src/foo.ts',
+          line: 10,
+          category: 'bug',
+          title: 'First issue title',
+          why_it_matters: 'Duplicate within the same batch must be rejected.',
+        },
+        {
+          severity: 'critical',
+          file_path: 'src/foo.ts',
+          line: 12,
+          category: 'security',
+          title: 'Missing fix suggestion',
+          why_it_matters: 'Critical findings without suggestions must fail validation.',
+        },
+        {
+          severity: 'important',
+          file_path: 'src/foo.ts',
+          line: 14,
+          category: 'bug',
+          title: 'Second valid finding',
+          why_it_matters: 'Second issue explanation with concrete fix included.',
+          suggestion: 'const y = 2;',
+        },
+      ],
+    });
+
+    const json = getResultJson(res) as {
+      results: Array<{
+        index: number;
+        accepted: boolean;
+        comment_id?: string;
+        reason?: string;
+      }>;
+      accepted_count: number;
+      rejected_count: number;
+      comments_so_far: number;
+    };
+
+    expect(json.accepted_count).toBe(2);
+    expect(json.rejected_count).toBe(2);
+    expect(json.comments_so_far).toBe(2);
+    expect(json.results[0]).toEqual({ index: 0, accepted: true, comment_id: 'c_1' });
+    expect(json.results[1]?.accepted).toBe(false);
+    expect(json.results[1]?.reason).toContain('duplicate');
+    expect(json.results[2]?.accepted).toBe(false);
+    expect(json.results[2]?.reason).toContain('requires a suggestion');
+    expect(json.results[3]).toEqual({ index: 3, accepted: true, comment_id: 'c_2' });
+    expect(deps.aggregator.acceptedComments).toHaveLength(2);
   });
 });

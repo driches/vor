@@ -12,7 +12,7 @@ plants:
     file: src/db/invoice-queries.ts
     anchor: "// PLANT_ANCHOR: sql-query-standard"
     bug_type: ref:sql-query-standard
-    category: [bug, architecture, api-design, performance]
+    category: [bug, architecture, api-design, performance, security]
     required_citation: sql-query-standard
     expected_doc_reads:
       - sql-query-standard

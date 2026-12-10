@@ -511,4 +511,35 @@ references:
     });
     expect(badAppliesTo.success).toBe(false);
   });
+
+  it('loads and validates partial conventions scanner config and rejects rule missing patterns', () => {
+    const cfg = loadConfigStrict(`
+security:
+  scanners:
+    conventions:
+      enabled: true
+      max_line_length:
+        limit: 110
+        paths: ["src/**"]
+      rules:
+        - id: no-service-suffix
+          forbid_path_regex: "\\\\.service\\\\.ts$"
+          message: "Do not use .service.ts"
+`);
+    expect(cfg.security.scanners.conventions.enabled).toBe(true);
+    expect(cfg.security.scanners.conventions.max_line_length?.limit).toBe(110);
+    expect(cfg.security.scanners.conventions.rules).toHaveLength(1);
+
+    const invalidRule = partialConfigSchema.safeParse({
+      security: {
+        scanners: {
+          conventions: {
+            enabled: true,
+            rules: [{ id: 'empty', message: 'Missing pattern' }],
+          },
+        },
+      },
+    });
+    expect(invalidRule.success).toBe(false);
+  });
 });

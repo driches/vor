@@ -90,7 +90,12 @@ function scoreByLocationOverlap(
 }
 
 interface JudgeRawOutput {
-  truth_matches: Array<{ truth_id: string; finding_index: number | null; reason: string }>;
+  truth_matches: Array<{
+    truth_id: string;
+    finding_index: number | null;
+    finding_indices?: number[];
+    reason: string;
+  }>;
   unmatched_assessments: Array<{
     finding_index: number;
     verdict: 'real_unlisted_issue' | 'false_positive';
@@ -101,8 +106,8 @@ interface JudgeRawOutput {
 const JUDGE_SYSTEM_PROMPT = [
   'You are an impartial code-review benchmark evaluator.',
   'Given ground-truth issues for a PR and Vor findings, determine:',
-  '1) For each ground-truth issue, whether ANY finding identifies the SAME underlying bug, missing behavior, vulnerability, or rule violation on the same file (lines may shift slightly).',
-  '2) For any finding NOT matched to a ground-truth issue, decide whether it is a valid, actionable real defect outside the benchmark list (`real_unlisted_issue`) or spurious/incorrect/nit noise (`false_positive`). Note: on security-fix negative controls (`truths: []`), security complaints claiming the fixed code is still buggy are `false_positive`.',
+  '1) For each ground-truth issue, whether ANY finding identifies the SAME underlying bug, missing behavior, vulnerability, or rule violation on the same file (lines may shift slightly). If multiple findings identify distinct parts or components of the same ground-truth issue (e.g. a removed security guard AND its sibling no-op validator), put the primary index in `finding_index` and list ALL component indices (including the primary one) in `finding_indices` so valid companion findings are not misclassified as false positives.',
+  '2) For any finding NOT covered by any `truth_matches` entry, decide whether it is a valid, actionable real defect outside the benchmark list (`real_unlisted_issue`) or spurious/incorrect/nit noise (`false_positive`). Note: on security-fix negative controls (`truths: []`), security complaints claiming the fixed code is still buggy are `false_positive`.',
   'Return strictly valid JSON with keys `truth_matches` and `unmatched_assessments` and no markdown wrapper.',
 ].join('\n');
 
@@ -133,7 +138,14 @@ async function runSemanticJudge(opts: {
       why_it_matters: f.why_it_matters,
     })),
     required_json_schema: {
-      truth_matches: [{ truth_id: 'string', finding_index: 'number | null', reason: 'string' }],
+      truth_matches: [
+        {
+          truth_id: 'string',
+          finding_index: 'number | null',
+          finding_indices: 'number[] (all finding indices covering components of this truth)',
+          reason: 'string',
+        },
+      ],
       unmatched_assessments: [
         {
           finding_index: 'number',
@@ -249,27 +261,63 @@ export async function scoreHfCase(opts: {
     anthropicApiKey: opts.anthropicApiKey,
   });
 
+  return aggregateJudgeOutput({
+    case_id: opts.case_id,
+    dataset: opts.dataset,
+    subgroup: opts.subgroup,
+    truths: opts.truths,
+    findings: opts.findings,
+    loc,
+    judged,
+  });
+}
+
+/**
+ * Pure aggregation of semantic-judge output into `HfCaseScore`. Supports
+ * `finding_indices` so multi-component findings matching a single ground-truth
+ * issue are not penalized as false positives.
+ */
+export function aggregateJudgeOutput(opts: {
+  case_id: string;
+  dataset: 'qodo' | 'circl' | 'circl-negative-control';
+  subgroup: string;
+  truths: readonly HfTruthTarget[];
+  findings: readonly PostedComment[];
+  loc: { tp: number; fn: number; fp: number };
+  judged: JudgeRawOutput;
+}): HfCaseScore {
+  const { judged } = opts;
   const matchedTruthIds = new Set<string>();
   const matchedFindingIndices = new Set<number>();
   const matched_truths: HfCaseScore['matched_truths'] = [];
 
   for (const m of judged.truth_matches ?? []) {
-    if (
-      m.finding_index !== null &&
-      Number.isInteger(m.finding_index) &&
-      m.finding_index >= 0 &&
-      m.finding_index < opts.findings.length &&
-      !matchedTruthIds.has(m.truth_id) &&
-      !matchedFindingIndices.has(m.finding_index)
-    ) {
-      matchedTruthIds.add(m.truth_id);
-      matchedFindingIndices.add(m.finding_index);
-      matched_truths.push({
-        truth_id: m.truth_id,
-        finding_index: m.finding_index,
-        reason: m.reason,
-      });
+    if (matchedTruthIds.has(m.truth_id)) continue;
+    const rawIndices: number[] = [];
+    if (typeof m.finding_index === 'number' && Number.isInteger(m.finding_index)) {
+      rawIndices.push(m.finding_index);
     }
+    if (Array.isArray(m.finding_indices)) {
+      for (const idx of m.finding_indices) {
+        if (typeof idx === 'number' && Number.isInteger(idx)) {
+          rawIndices.push(idx);
+        }
+      }
+    }
+    const validNew = [...new Set(rawIndices)].filter(
+      (idx) => idx >= 0 && idx < opts.findings.length && !matchedFindingIndices.has(idx),
+    );
+    if (validNew.length === 0) continue;
+
+    matchedTruthIds.add(m.truth_id);
+    for (const idx of validNew) {
+      matchedFindingIndices.add(idx);
+    }
+    matched_truths.push({
+      truth_id: m.truth_id,
+      finding_index: validNew[0]!,
+      reason: m.reason,
+    });
   }
 
   const verdictByIdx = new Map(
@@ -323,9 +371,9 @@ export async function scoreHfCase(opts: {
     subgroup: opts.subgroup,
     truth_count: opts.truths.length,
     finding_count: opts.findings.length,
-    loc_tp: loc.tp,
-    loc_fn: loc.fn,
-    loc_fp: loc.fp,
+    loc_tp: opts.loc.tp,
+    loc_fn: opts.loc.fn,
+    loc_fp: opts.loc.fp,
     judge_tp,
     judge_fn,
     judge_fp,

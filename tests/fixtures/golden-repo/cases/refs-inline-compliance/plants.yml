@@ -11,7 +11,7 @@ plants:
     bug_type: ref:api-idempotency
     category: [bug, architecture, api-design, security]
     required_citation: api-idempotency
-    snippet: "return chargeCardWithoutKey(req.cardToken, req.amountCents);"
+    snippet: "await chargeCardWithoutKey(req.cardToken, req.amountCents);"
   - type: compliant-change
     file: src/api/payments-controller.ts
     anchor: "// PLANT_ANCHOR: compliant-sibling"
