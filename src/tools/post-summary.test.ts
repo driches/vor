@@ -95,6 +95,7 @@ describe('post_summary tool', () => {
     };
     expect(firstJson.accepted).toBe(false);
     expect(firstJson.unread_paths).toEqual(['src/b.ts']);
+    expect((firstJson as { hint?: string }).hint).toContain('configured Reference rules');
     expect(deps.aggregator.hasSummary()).toBe(false);
 
     // Second call must succeed even if b.ts was still not read (one-shot guard).

@@ -243,10 +243,10 @@ function severityFromDart(s: DartFinding['severity']): Severity {
   return 'nit';
 }
 
-function categorize(type: string, ruleName: string): Category {
-  // type is one of ERROR | LINT | HINT. ERRORs from the analyzer are real
-  // bugs. LINT/HINT are style/recommendations.
-  if (type === 'ERROR') return 'bug';
+export function categorize(type: string, ruleName: string): Category {
+  // type may be 'ERROR' or an analyzer error kind like 'COMPILE_TIME_ERROR' /
+  // 'SYNTACTIC_ERROR'. LINT/HINT are style/recommendations.
+  if (type === 'ERROR' || type.endsWith('_ERROR')) return 'bug';
   if (ruleName.includes('async') || ruleName.includes('await')) return 'bug';
   return 'readability';
 }

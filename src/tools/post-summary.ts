@@ -85,9 +85,9 @@ export function makePostSummaryTool(deps: ToolDeps) {
             reason: `${unreadPaths.length} changed file(s) have not been read or skipped yet`,
             unread_paths: unreadPaths.slice(0, 15),
             hint:
-              'Batch read_file_at_ref calls across these files in parallel to check for bugs ' +
-              'and deleted-line regressions, mark clean/trivial ones with skip_file, or list them ' +
-              'in unreviewed_paths before calling post_summary again.',
+              'Batch read_file_at_ref calls across these files in parallel to check for bugs, ' +
+              'deleted-line regressions, and configured Reference rules, mark clean/trivial ' +
+              'ones with skip_file, or list them in unreviewed_paths before calling post_summary again.',
           });
         }
       }

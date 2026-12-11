@@ -510,6 +510,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       ...((referenceCorpus?.on_demand_docs.length ?? 0) > 0
         ? { has_on_demand_references: true }
         : {}),
+      ...((referenceCorpus?.docs.length ?? 0) > 0 ? { has_references: true } : {}),
       ...(findings.length > 0
         ? {
             scanner_findings: findings,

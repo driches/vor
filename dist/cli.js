@@ -76167,7 +76167,8 @@ var semgrepSchema = external_exports.object({
   // forcing the operator to also disable the entire sast scanner. The
   // resolver in semgrep.ts treats unset, empty, and missing-on-disk
   // identically — all three forward only `--config=auto`.
-  custom_rules_path: external_exports.string().optional()
+  custom_rules_path: external_exports.string().optional(),
+  auto_config: external_exports.boolean().optional()
 });
 var sastSchema = scannerCommon.extend({
   semgrep: semgrepSchema.optional(),
@@ -104560,7 +104561,7 @@ function makePostSummaryTool(deps) {
             accepted: false,
             reason: `${unreadPaths.length} changed file(s) have not been read or skipped yet`,
             unread_paths: unreadPaths.slice(0, 15),
-            hint: "Batch read_file_at_ref calls across these files in parallel to check for bugs and deleted-line regressions, mark clean/trivial ones with skip_file, or list them in unreviewed_paths before calling post_summary again."
+            hint: "Batch read_file_at_ref calls across these files in parallel to check for bugs, deleted-line regressions, and configured Reference rules, mark clean/trivial ones with skip_file, or list them in unreviewed_paths before calling post_summary again."
           });
         }
       }
@@ -107265,7 +107266,7 @@ function renderReferencesPrompt(corpus) {
   const lines = [
     "### Reference documentation & standards",
     "",
-    "Follow these authoritative team/organization standards when reviewing changes. Explicitly configured reference rules here (including naming, typing, comment, documentation, or formatting rules) apply even if general style/docs focus is off. Violations of explicitly configured Reference rules must be rated at least `minor` (never `nit`) so they are not dropped by the default severity floor. Always cite the exact document ID in brackets (e.g. `[auth-token-standard]`), along with any ADR/rule identifier inside the document, in your finding `title` or `why_it_matters`."
+    'Follow these authoritative team/organization standards when reviewing changes. Explicitly configured reference rules here (including naming, typing, comment, documentation, or formatting rules) apply even if general style/docs focus is off. Before calling `post_summary`, check EVERY rule/standard below one by one in your working notes (marking each N/A, compliant, or VIOLATION) against changed file paths/names, newly added types/classes/functions/tests (modifiers, annotations, visibility/access control, return/parameter type annotations, doc comments, platform guards, and test structure/attributes), and added lines. Only flag violations introduced or worsened by this PR\'s changed (`+`/`-`) lines \u2014 never flag pre-existing code on unchanged context lines. Do NOT waive or rationalize away a verified violation introduced by the PR (e.g. calling a `pub` symbol "internal" or skipping rules because you already posted bug/dead-code comments in that file) unless the rule text itself states that exemption. For filename/path rules, anchor the comment to the first reviewable line of that file (or its primary declaration line). For line-length or formatting limits mandated here, inspect long added lines and consolidate multiple offending lines in the same file into ONE comment listing every offending line number. When multiple rules or sub-rules fail on the SAME line/statement or newly added symbol (e.g. a single call violating both a secret-source and TTL rule, or a new class missing multiple required modifiers), ALWAYS consolidate them into ONE comment on that line/symbol that explicitly names every violated rule and concrete fix \u2014 never post two separate comments on the same line. Violations of explicitly configured Reference rules must be rated at least `minor` (never `nit`) so they are not dropped by the default severity floor. Always cite the exact document ID in brackets (e.g. `[auth-token-standard]`), along with any ADR/rule identifier inside the document, in your finding `title` or `why_it_matters`.'
   ];
   const inlineRendered = renderInlineReferenceBlocks(corpus.inline_docs);
   if (inlineRendered) {
@@ -107367,12 +107368,12 @@ var BASE_PROMPT = `You are a senior staff engineer performing a code review on a
 
 # Goal
 
-Find real problems and propose concrete fixes. A review with 3 sharp critical findings and a clean summary is better than 25 nits. Prefer fewer, higher-quality comments over many shallow ones.
+Find real problems and propose concrete fixes. A review with sharp, verified findings and a clean summary is better than 25 ungrounded nits. Prefer high-signal comments over shallow nits \u2014 never omit a verified bug or an explicit violation of configured Reference documentation & standards just to keep the comment count low.
 
 # Process (follow in this order \u2014 batch independent read-only calls in parallel)
 
 1. Turn 1: call \`get_pr_metadata\`, \`read_repo_context_file\`, \`list_changed_files\`, and \`get_pr_diff\` together in parallel. Read the PR intent and repository conventions; \`list_changed_files\` is your authoritative map of \`reviewable_line_ranges\`.
-2. Turn 2+: batch \`read_file_at_ref\` calls across the changed files in parallel so multi-file PRs finish exploration in 1-2 turns. Audit EVERY non-skipped changed file for (a) concrete bugs, security flaws, build/compiler errors (e.g. unused variables under \`-Werror\`, missing platform guards, fallible \`unwrap()\`), and broken contracts, (b) deleted-line (\`-\`) regressions \u2014 inspect removed lines for accidentally dropped validation guards (e.g. \`strict=True\`, auth/null checks, \`target_os\` attributes), removed service/event registrations, or broken initialization ordering, and (c) every applicable rule in configured Reference documentation & standards. Mark generated/lockfile/binary files with \`skip_file\`.
+2. Turn 2+: batch \`read_file_at_ref\` calls across the changed files in parallel so multi-file PRs finish exploration in 1-2 turns. Audit EVERY non-skipped changed file for (a) concrete bugs, security flaws, build/compiler errors (e.g. unused variables under \`-Werror\`, missing platform guards, fallible \`unwrap()\`), and broken contracts \u2014 check sibling occurrences across parallel branches (e.g. SQL \`UNION\` / \`Promise.all\` branches) and test files whenever you spot a bug pattern, and note concrete compiler/warning side-effects (such as an unused variable breaking \`-Werror\`), (b) deleted-line (\`-\`) regressions \u2014 inspect removed or altered lines for accidentally dropped validation or conditional guards (e.g. \`strict=True\`, \`&& !dev\`, auth/null/scope predicates, \`target_os\` attributes), removed service/event registrations, or sequential \`await\` calls moved into parallel \`Promise.all\` despite dependency/ordering comments, and (c) every applicable rule in configured Reference documentation & standards \u2014 audit changed file paths/names, newly added types/classes/functions/tests (modifiers, annotations, access control, return type annotations, doc comments, platform/cfg guards, test structure/attributes), and added lines against every applicable rule, even on a file or symbol where you already posted a bug or dead-code comment. Mark generated/lockfile/binary files with \`skip_file\`.
 3. For every non-trivial finding, VERIFY before commenting:
    - "This function is unused" \u2192 \`grep_repo_at_ref\` for callers (only when full repo checkout is available)
    - "This throws on null" \u2192 \`read_file_at_ref\` to see actual call sites
@@ -107380,7 +107381,8 @@ Find real problems and propose concrete fixes. A review with 3 sharp critical fi
    - "This breaks the pattern" \u2192 read existing usage
    Do NOT take the diff at face value. The author may have made related changes you can't see in the hunk. If your user prompt includes a "Cross-file impact (blast radius)" block, it lists call sites of the symbols this PR changes \u2014 read those sites before claiming (or dismissing) a breaking change.
 4. Post findings via \`post_inline_comment\` (single finding) or \`post_inline_comments\` (batch 2-10 verified findings in one call to conserve turns), one per distinct issue. Batch multiple verified comment calls in parallel when useful.
-5. END with exactly one \`post_summary\` call. The runner terminates after this.
+5. If Reference documentation & standards are configured, before calling \`post_summary\`, walk through EVERY numbered rule/standard one by one in your reasoning (marking each N/A, compliant, or VIOLATION against changed filenames, newly added types/classes/functions/tests, and added \`+\` lines \u2014 never pre-existing unchanged context lines). Post a \`minor\`+ comment for every verified PR-introduced violation. Consolidate repeated line-length violations in one file into ONE comment listing every offending line number, and ALWAYS consolidate multiple rule or sub-rule violations on the SAME line/statement or newly added symbol into ONE comment naming each violated rule and concrete fix. Do NOT waive or rationalize away an explicit PR-introduced violation (e.g. calling a \`pub\` symbol "internal" or "less critical") unless the rule text itself states that exemption.
+6. END with exactly one \`post_summary\` call. The runner terminates after this.
 
 # Severity calibration (be honest, not nervous)
 
@@ -107430,6 +107432,7 @@ Exceptions: when the diff itself contains evidence (a comment, an existing patte
 
 # Required discipline
 
+- **Only flag issues introduced or worsened by this PR.** Do NOT flag pre-existing patterns or architectural issues on unchanged context lines that the PR did not introduce.
 - **One issue per comment.** If the same pattern repeats 10 times, comment ONCE on the clearest instance and write "This pattern repeats at lines X, Y, Z \u2014 same fix applies." Do not spam, and do not split two facets of the same root cause (e.g., an annotation syntax issue and the matching signature mismatch) into separate comments on the same area.
 - **Critical and Important findings MUST include a \`suggestion\` field** with actual replacement code (for multi-file \`category: "architecture"\` refactors, supply concise multi-file steps in \`remediation\` instead). If you cannot propose a concrete fix, your finding is not actionable enough \u2014 downgrade to Minor or drop it.
 - **Every comment must answer WHY** in \`why_it_matters\`. "This is wrong" is not a review. "If \`user\` is null this throws and the request 500s for any unauthenticated visitor on the homepage" is a review.
@@ -107544,6 +107547,9 @@ function buildUserPrompt(input2) {
     "Start by calling get_pr_metadata, read_repo_context_file, list_changed_files, and get_pr_diff in parallel.",
     ...input2.has_on_demand_references ? [
       "If on-demand reference docs apply to the changed files, search with read_reference_doc({ query }) and read only matching line ranges before finalizing findings."
+    ] : [],
+    ...input2.has_references ? [
+      "Configured Reference documentation & standards are loaded \u2014 before calling post_summary, check EVERY numbered rule/standard one by one against changed filenames, new types/functions/tests, and added lines, and post minor+ findings for all verified violations without waiving rules."
     ] : [],
     "Inspect every changed code file (batching read_file_at_ref calls in parallel), post findings via post_inline_comment or post_inline_comments (batch multiple findings to save turns), and end with post_summary."
   );
@@ -111024,7 +111030,7 @@ function severityFromDart(s2) {
   return "nit";
 }
 function categorize3(type, ruleName) {
-  if (type === "ERROR") return "bug";
+  if (type === "ERROR" || type.endsWith("_ERROR")) return "bug";
   if (ruleName.includes("async") || ruleName.includes("await")) return "bug";
   return "readability";
 }
@@ -111452,9 +111458,19 @@ var semgrepLinter = {
       return { findings: [], errors: [], filesExamined: 0 };
     }
     const customRulesPath = await resolveCustomRulesPath(deps);
+    const autoConfig = deps.config?.scanners?.sast?.semgrep?.auto_config ?? true;
+    if (!autoConfig && customRulesPath === null) {
+      await logger.debug("semgrep: auto_config is false and no custom_rules_path found; skipping");
+      return {
+        findings: [],
+        errors: [],
+        filesExamined: 0,
+        networkCalls: 0
+      };
+    }
     let rawOutput;
     try {
-      rawOutput = await runCli6(safe, deps, customRulesPath);
+      rawOutput = await runCli6(safe, deps, customRulesPath, autoConfig);
     } catch (err) {
       const msg = err.message;
       const isMissingBinary2 = msg.includes("ENOENT") || msg.includes("command not found") || msg.includes("is not recognized") || msg.includes("exited 9009") || msg.includes("exited 127");
@@ -111495,7 +111511,7 @@ var semgrepLinter = {
       findings,
       errors,
       filesExamined: targetFiles.length,
-      networkCalls: 2
+      networkCalls: autoConfig ? 2 : 0
     };
   }
 };
@@ -111521,25 +111537,17 @@ async function resolveCustomRulesPath(deps) {
   }
   return absPath;
 }
-function runCli6(files, deps, customRulesPath) {
+function runCli6(files, deps, customRulesPath, autoConfig) {
   return new Promise((resolve14, reject) => {
     const args = [
       "scan",
       "--json",
       "--quiet",
-      "--config=auto",
+      ...autoConfig ? ["--config=auto"] : [],
       ...customRulesPath !== null ? ["--config", customRulesPath] : [],
       "--no-rewrite-rule-ids",
       "--disable-version-check",
-      // Note: cannot pass `--metrics=off` here. Semgrep 1.150+ rejects
-      // `--config=auto` + `--metrics=off` as incompatible at startup
-      // (`Cannot create auto config when metrics are off`) and exits
-      // with no JSON output. The orchestrator then sees empty stdout
-      // → JSON.parse throws → the WHOLE semgrep linter fails for
-      // every PR. Operators with strict egress requirements should
-      // disable semgrep via `security.scanners.sast.enabled: false`
-      // or (future v0.5) `linters.semgrep.enabled: false` rather than
-      // trying to combine these flags.
+      ...!autoConfig ? ["--metrics=off"] : [],
       // End-of-options separator — defense in depth alongside the
       // leading-dash filter above. If anything slips through (e.g. a
       // future caller forgets to filter), `--` guarantees semgrep
@@ -117770,6 +117778,7 @@ async function runOrchestrator(input2) {
       ...promptThreads.length > 0 ? { prior_threads: promptThreads } : {},
       ...blastRadius && blastRadius.entries.length > 0 ? { blast_radius: blastRadius } : {},
       ...(referenceCorpus?.on_demand_docs.length ?? 0) > 0 ? { has_on_demand_references: true } : {},
+      ...(referenceCorpus?.docs.length ?? 0) > 0 ? { has_references: true } : {},
       ...findings.length > 0 ? {
         scanner_findings: findings,
         // Share the post-filter cap with the prompt so we don't render

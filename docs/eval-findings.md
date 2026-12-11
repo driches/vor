@@ -183,3 +183,28 @@ Implemented the next round of structural accuracy & throughput fixes (`src/tools
 ### Tier 3 `CIRCL/vulnerability-cwe-patch` & Negative Controls (`hf-2026-12-10T16-21-56-100Z.md`)
 - **`circl` (8 CVEs):** **8/8 TP, 0 FN, 0 Unlisted, 0 FP — 100% Recall / 100% Strict P / 100% Adj P (`$0.5674`, 88% cache hit, 5–9 turns/case)** after adding multi-component `finding_indices` judge matching.
 - **`circl-negative-control` (4 upstream fix patches):** Maintained **3/4 completely spotless (`0 findings`, `0 FP`)** (`_bz2module.c`, `CVE-2026-57158`, `kill.rs`); only the 2 genuine incomplete-patch path traversal findings remained on `mlflow` (`CVE-2026-2614`).
+
+---
+
+## Final Gap Closure: Offline `semgrep` Mode, Dart Error Categorization, Expanded SAST E2E, & Reference Rule Audit
+
+Implemented offline local-rules `semgrep` mode (`security.scanners.sast.semgrep.auto_config: false` with `--metrics=off` and `networkCalls: 0` in `src/scanners/sast/semgrep.ts`), fixed Dart `COMPILE_TIME_ERROR`/`SYNTACTIC_ERROR` categorization (`type.endsWith('_ERROR')` -> `'bug'` in `src/scanners/sast/dart.ts`), added real subprocess E2E scenarios for `semgrep` (bundled `.vor/semgrep-rules`) and `dart analyze` plus optional `golangci-lint` in `scripts/eval/scanner-e2e-suite.ts`, enabled consolidated multi-truth matching in `scripts/eval/hf-judge.ts`, and added rule-by-rule Reference enumeration, non-waiver, same-line/symbol consolidation, and PR-diff-only scope rules (`src/agent/system-prompt.ts`, `src/references/prompt.ts`, `src/agent/user-prompt.ts`, `src/orchestrator.ts`).
+
+### Tier 1 & Tier 2 Verified Results (`claude-sonnet-4-6`)
+- **Tier 1 (`eval:deterministic`):** Expanded to **31 cases/scenarios across 13 deterministic domains** (adding real offline `semgrep` and real `dart analyze` to `sast`: `5` cases / `9/9` TP), achieving **62/62 TP, 0 FP (100% Recall / 100% Precision, $0.0000)** and gated in `scripts/eval/accuracy-suite.test.ts`.
+- **Tier 2 (`references` + `negative-control`, `live-2026-12-10T23-57-41-774Z.md`):** **6/6 TP, 0 FP (100% Recall / 100% Precision / 100% F1 / 100% Citation Accuracy, $0.3449)** with **0 Neg-Ctrl FP** across all 3 negative-control PRs.
+
+### Tier 3 `Qodo/PR-Review-Bench` Progression (`--qodo-checkout`, 8 PRs / 52 truths, 0 failures)
+
+| Stage | Report | Recall | Strict P | Adj P | TP / Unlisted / FP | `budget_exceeded` | Mean Turns | Cost | Cache Hit |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| **API-only Baseline** | `hf-2026-12-08T21-52-43-445Z.md` | 35% | 90% | 95% | 18 / 1 / 1 | 4 / 8 | 17.0 | $2.3953 | 92% |
+| **Prior `--qodo-checkout`** | `hf-2026-12-08T22-54-55-914Z.md` | 40% | 75% | 95% | 21 / 6 / 1 | 1 / 8 | 12.6 | $2.7942 | 91% |
+| **Batch Tool & Guard Pass** | `hf-2026-12-10T15-57-44-556Z.md` | 52% | 90% | 100% | 27 / 3 / 0 | 0 / 8 | 11.5 | $2.6063 | 90% |
+| **Final Reference Rule Audit** | `hf-2026-12-11T00-13-41-950Z.md` | **65%** | **85%** | **97%** | **34 / 5 / 1** | 1 / 8 (`redis#1` 18t cap) | 13.1 | $3.1593 | 91% |
+
+- **Per-PR Final Highlights:** `prefect#1` **100% (4/4 TP, 12t)**, `aspnetcore#1` **86% (6/7 TP, 0 FP, 10t)**, `firefox-ios#1` **83% (10/12 TP, 0 FP, 15t)**, `Ghost#1` **75% (3/4 TP, 0 FP, 9t)**, `redis#1` **75% (3/4 TP, 0 FP, 18t under `--max-turns 18` cap; production default is `40`)**, `dify#1` **40% (2/5 TP, 0 FP, 12t)**, `cal.com#1` **38% (3/8 TP, 0 FP, 17t)**, `tauri#1` **38% (3/8 TP, 0 FP, 12t)**. Overall Qodo recall moved **+30pp** (`35% -> 65%`, nearly doubling baseline) while keeping **97% Adjusted Precision**.
+
+### Tier 3 `CIRCL/vulnerability-cwe-patch` & Negative Controls (`hf-2026-12-10T23-34-25-857Z.md`)
+- **`circl` (8 CVEs):** **8/8 TP, 0 FN, 0 Unlisted, 0 FP — 100% Recall / 100% Strict P / 100% Adj P (`$0.5976`, 89% cache hit, 5–8 turns/case)**.
+- **`circl-negative-control` (4 upstream fix patches):** Maintained **3/4 completely spotless (`0 findings`, `0 FP`)** (`GHSA-8jvr-397x-xqh9`, `CVE-2026-57158`, `GHSA-gpcg-h6x2-c26p`); only the 2 genuine incomplete-patch path traversal findings remained on `mlflow` (`CVE-2026-2614`).

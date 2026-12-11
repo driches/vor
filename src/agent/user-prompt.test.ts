@@ -364,5 +364,18 @@ describe('buildUserPrompt prior-threads injection', () => {
       has_on_demand_references: true,
     });
     expect(out).toContain('read_reference_doc({ query })');
+    expect(out).not.toContain('Configured Reference documentation & standards are loaded');
+  });
+
+  it('adds dedicated Reference compliance sweep guidance when has_references is true', () => {
+    const out = buildUserPrompt({
+      owner: 'driches',
+      repo: 'vor',
+      pull_number: 1,
+      has_references: true,
+    });
+    expect(out).toContain('Configured Reference documentation & standards are loaded');
+    expect(out).toContain('check EVERY numbered rule/standard one by one');
+    expect(out).toContain('changed filenames, new types/functions/tests, and added lines');
   });
 });

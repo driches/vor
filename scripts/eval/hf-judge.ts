@@ -106,7 +106,7 @@ interface JudgeRawOutput {
 const JUDGE_SYSTEM_PROMPT = [
   'You are an impartial code-review benchmark evaluator.',
   'Given ground-truth issues for a PR and Vor findings, determine:',
-  '1) For each ground-truth issue, whether ANY finding identifies the SAME underlying bug, missing behavior, vulnerability, or rule violation on the same file (lines may shift slightly). If multiple findings identify distinct parts or components of the same ground-truth issue (e.g. a removed security guard AND its sibling no-op validator), put the primary index in `finding_index` and list ALL component indices (including the primary one) in `finding_indices` so valid companion findings are not misclassified as false positives.',
+  '1) For each ground-truth issue, whether ANY finding identifies the SAME underlying bug, missing behavior, vulnerability, or rule violation on the same file (lines may shift slightly). If multiple findings identify distinct parts or components of the same ground-truth issue (e.g. a removed security guard AND its sibling no-op validator), put the primary index in `finding_index` and list ALL component indices (including the primary one) in `finding_indices` so valid companion findings are not misclassified as false positives. Conversely, if ONE consolidated finding explicitly covers multiple ground-truth issues (e.g. listing multiple offending lines for a line-length limit, multiple distinct rule violations on the same class, or duplicate ground-truth entries), match EVERY covered `truth_id` to that finding index.',
   '2) For any finding NOT covered by any `truth_matches` entry, decide whether it is a valid, actionable real defect outside the benchmark list (`real_unlisted_issue`) or spurious/incorrect/nit noise (`false_positive`). Note: on security-fix negative controls (`truths: []`), security complaints claiming the fixed code is still buggy are `false_positive`.',
   'Return strictly valid JSON with keys `truth_matches` and `unmatched_assessments` and no markdown wrapper.',
 ].join('\n');
@@ -304,18 +304,16 @@ export function aggregateJudgeOutput(opts: {
         }
       }
     }
-    const validNew = [...new Set(rawIndices)].filter(
-      (idx) => idx >= 0 && idx < opts.findings.length && !matchedFindingIndices.has(idx),
-    );
-    if (validNew.length === 0) continue;
+    const valid = [...new Set(rawIndices)].filter((idx) => idx >= 0 && idx < opts.findings.length);
+    if (valid.length === 0) continue;
 
     matchedTruthIds.add(m.truth_id);
-    for (const idx of validNew) {
+    for (const idx of valid) {
       matchedFindingIndices.add(idx);
     }
     matched_truths.push({
       truth_id: m.truth_id,
-      finding_index: validNew[0]!,
+      finding_index: valid[0]!,
       reason: m.reason,
     });
   }
@@ -345,7 +343,8 @@ export function aggregateJudgeOutput(opts: {
   const judge_tp = matched_truths.length;
   const judge_fn = opts.truths.length - judge_tp;
   const judge_fp = false_positives.length;
-  const strictFp = opts.findings.length - judge_tp;
+  const matchedFindingCount = matchedFindingIndices.size;
+  const strictFp = Math.max(0, opts.findings.length - matchedFindingCount);
 
   const recall = opts.truths.length === 0 ? 1 : judge_tp / opts.truths.length;
   const precision =
@@ -353,17 +352,17 @@ export function aggregateJudgeOutput(opts: {
       ? strictFp === 0
         ? 1
         : 0
-      : judge_tp + strictFp === 0
+      : opts.findings.length === 0
         ? 0
-        : judge_tp / (judge_tp + strictFp);
+        : matchedFindingCount / opts.findings.length;
   const adjusted_precision =
     opts.truths.length === 0
       ? judge_fp === 0
         ? 1
         : 0
-      : judge_tp + judge_fp === 0
+      : matchedFindingCount + judge_fp === 0
         ? 1
-        : judge_tp / (judge_tp + judge_fp);
+        : matchedFindingCount / (matchedFindingCount + judge_fp);
 
   return {
     case_id: opts.case_id,

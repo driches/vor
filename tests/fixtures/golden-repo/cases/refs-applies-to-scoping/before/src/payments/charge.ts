@@ -9,5 +9,5 @@ export async function submitCharge(input: ChargeInput): Promise<Response> {
 
 export async function postWithRetry(url: string, init: RequestInit): Promise<Response> {
   // PLANT_ANCHOR: bad-retry-loop
-  return fetch(url, init);
+  throw new Error('Request failed after retries');
 }

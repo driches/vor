@@ -424,9 +424,10 @@ export interface SemgrepConfig {
   /**
    * Path (relative to the workspace root, or absolute) to a directory of
    * custom Semgrep rule YAMLs that should be loaded *in addition to* the
-   * built-in `--config=auto` ruleset. When set and present on disk, the
-   * orchestrator appends `--config <abs_path>` to the semgrep invocation;
-   * Semgrep merges multiple `--config` flags into a single rule set.
+   * built-in `--config=auto` ruleset (or standalone when `auto_config: false`).
+   * When set and present on disk, the orchestrator appends `--config <abs_path>`
+   * to the semgrep invocation; Semgrep merges multiple `--config` flags into
+   * a single rule set.
    *
    * Resolves silently when the path is unset OR is configured but missing
    * on disk — repos that don't ship rules just get the default ruleset.
@@ -434,4 +435,11 @@ export interface SemgrepConfig {
    * location the action's bundled rule pack ships at.
    */
   custom_rules_path?: string;
+  /**
+   * When `true` (default when omitted), includes `--config=auto` (registry
+   * rule fetch + metrics). When `false`, runs strictly offline using only
+   * `custom_rules_path` with `--metrics=off` (`networkCalls: 0`), quietly
+   * skipping if no custom rules path exists on disk.
+   */
+  auto_config?: boolean;
 }

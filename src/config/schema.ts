@@ -40,6 +40,7 @@ const semgrepSchema = z.object({
   // resolver in semgrep.ts treats unset, empty, and missing-on-disk
   // identically — all three forward only `--config=auto`.
   custom_rules_path: z.string().optional(),
+  auto_config: z.boolean().optional(),
 });
 
 const sastSchema = scannerCommon.extend({

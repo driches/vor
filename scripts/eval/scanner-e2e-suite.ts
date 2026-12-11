@@ -9,7 +9,7 @@
  */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Octokit } from '@octokit/rest';
 import { DEFAULT_CONFIG } from '../../src/config/defaults.js';
 import type { FileReader } from '../../src/github/file-reader.js';
@@ -20,8 +20,11 @@ import { createConventionsScanner } from '../../src/scanners/conventions.js';
 import { createCoverageDeltaScanner } from '../../src/scanners/coverage-delta.js';
 import { createImageOcrScanner } from '../../src/scanners/image-ocr.js';
 import { actionlintLinter } from '../../src/scanners/sast/actionlint.js';
+import { dartLinter } from '../../src/scanners/sast/dart.js';
 import { eslintLinter } from '../../src/scanners/sast/eslint.js';
+import { golangLinter } from '../../src/scanners/sast/golang.js';
 import { ruffLinter } from '../../src/scanners/sast/ruff.js';
+import { semgrepLinter } from '../../src/scanners/sast/semgrep.js';
 import { tscLinter } from '../../src/scanners/sast/tsc.js';
 import type { IgnoreList, ScannerDeps } from '../../src/scanners/types.js';
 import type { ChangedFile, PostedComment } from '../../src/types.js';
@@ -655,18 +658,253 @@ async function runActionlintScenario(): Promise<ScoreResult | null> {
   }
 }
 
+async function runSemgrepScenario(): Promise<ScoreResult | null> {
+  const caseId = 'scanner-e2e:sast-semgrep';
+  const started = Date.now();
+  const wsDir = realpathSync(mkdtempSync(join(tmpdir(), 'vor-semgrep-eval-')));
+
+  try {
+    const queryAbs = join(wsDir, 'src', 'query.ts');
+    mkdirSync(dirname(queryAbs), { recursive: true });
+    writeFileSync(
+      queryAbs,
+      [
+        "import { readFileSync } from 'node:fs';",
+        'export async function loadUser(id: string): Promise<string> {',
+        "  const sql = 'SELECT ' + id;",
+        "  return readFileSync(sql, 'utf-8');",
+        '}',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+
+    const changedFile = makeChangedFile({
+      path: 'src/query.ts',
+      language: 'typescript',
+      additions: 5,
+      reviewable_lines: [[1, 5]],
+      added_lines: new Set<number>([1, 2, 3, 4, 5]),
+    });
+
+    const baseDeps = makeScannerDeps(wsDir, [changedFile]);
+    const deps: ScannerDeps = {
+      ...baseDeps,
+      config: {
+        ...baseDeps.config,
+        scanners: {
+          ...baseDeps.config.scanners,
+          sast: {
+            ...baseDeps.config.scanners.sast,
+            semgrep: {
+              auto_config: false,
+              custom_rules_path: resolve(process.cwd(), '.vor/semgrep-rules'),
+            },
+          },
+        },
+      },
+    };
+
+    const run = await semgrepLinter.run(deps, [changedFile]);
+    if (run.skipped !== undefined) return null;
+    if (run.errors.length > 0) {
+      throw new Error(`semgrep failed: ${run.errors.map((e) => e.message).join('; ')}`);
+    }
+    if (run.networkCalls !== 0) {
+      throw new Error(`Expected offline semgrep networkCalls === 0, got ${run.networkCalls}`);
+    }
+
+    const findings = run.findings.map(scanFindingToPostedComment);
+    const truths: TruthEntry[] = [
+      {
+        file: 'src/query.ts',
+        line_range: [3, 3],
+        bug_type: 'semgrep/vor.raw-sql-concat.string-plus',
+        severity: 'important',
+        plant_id: 0,
+        category: ['vulnerability', 'security'],
+        expected_source: 'scanner',
+      },
+      {
+        file: 'src/query.ts',
+        line_range: [4, 4],
+        bug_type: 'semgrep/vor.sync-in-async.readFileSync',
+        severity: 'important',
+        plant_id: 1,
+        category: ['performance'],
+        expected_source: 'scanner',
+      },
+    ];
+
+    return scoreRun({
+      case_id: caseId,
+      config_name: 'deterministic',
+      truths,
+      findings,
+      cost: { ...ZERO_COST, wall_ms: Math.max(1, Date.now() - started) },
+    });
+  } finally {
+    try {
+      rmSync(wsDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort temp workspace cleanup; OS tmpdir reclaims orphans.
+    }
+  }
+}
+
+async function runDartScenario(): Promise<ScoreResult | null> {
+  const caseId = 'scanner-e2e:sast-dart';
+  const started = Date.now();
+  const wsDir = realpathSync(mkdtempSync(join(tmpdir(), 'vor-dart-eval-')));
+
+  try {
+    writeFileSync(
+      join(wsDir, 'pubspec.yaml'),
+      ['name: sample', 'environment:', "  sdk: '>=3.0.0 <4.0.0'", ''].join('\n'),
+      'utf-8',
+    );
+    const dartAbs = join(wsDir, 'lib', 'calc.dart');
+    mkdirSync(dirname(dartAbs), { recursive: true });
+    writeFileSync(
+      dartAbs,
+      [
+        'int broken(int a) {',
+        '  int unused = 1;',
+        '  String bad = a;',
+        '  return bad.length;',
+        '}',
+        '',
+      ].join('\n'),
+      'utf-8',
+    );
+
+    const changedFile = makeChangedFile({
+      path: 'lib/calc.dart',
+      language: 'dart',
+      additions: 5,
+      reviewable_lines: [[1, 5]],
+      added_lines: new Set<number>([1, 2, 3, 4, 5]),
+    });
+
+    const run = await dartLinter.run(makeScannerDeps(wsDir, [changedFile]), [changedFile]);
+    if (run.skipped !== undefined) return null;
+    if (run.errors.length > 0) {
+      throw new Error(`dart analyze failed: ${run.errors.map((e) => e.message).join('; ')}`);
+    }
+
+    const findings = run.findings.map(scanFindingToPostedComment);
+    const truths: TruthEntry[] = [
+      {
+        file: 'lib/calc.dart',
+        line_range: [2, 2],
+        bug_type: 'dart/UNUSED_LOCAL_VARIABLE',
+        severity: 'minor',
+        plant_id: 0,
+        category: ['readability'],
+        expected_source: 'scanner',
+      },
+      {
+        file: 'lib/calc.dart',
+        line_range: [3, 3],
+        bug_type: 'dart/INVALID_ASSIGNMENT',
+        severity: 'important',
+        plant_id: 1,
+        category: ['bug'],
+        expected_source: 'scanner',
+      },
+    ];
+
+    return scoreRun({
+      case_id: caseId,
+      config_name: 'deterministic',
+      truths,
+      findings,
+      cost: { ...ZERO_COST, wall_ms: Math.max(1, Date.now() - started) },
+    });
+  } finally {
+    try {
+      rmSync(wsDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort temp workspace cleanup; OS tmpdir reclaims orphans.
+    }
+  }
+}
+
+async function runGolangciScenario(): Promise<ScoreResult | null> {
+  const caseId = 'scanner-e2e:sast-golangci';
+  const started = Date.now();
+  const wsDir = realpathSync(mkdtempSync(join(tmpdir(), 'vor-go-eval-')));
+
+  try {
+    writeFileSync(join(wsDir, 'go.mod'), 'module sample\n\ngo 1.21\n', 'utf-8');
+    const goAbs = join(wsDir, 'calc.go');
+    writeFileSync(
+      goAbs,
+      ['package sample', '', 'func dead(x int) int {', '\tx = 42', '\treturn 7', '}', ''].join(
+        '\n',
+      ),
+      'utf-8',
+    );
+
+    const changedFile = makeChangedFile({
+      path: 'calc.go',
+      language: 'go',
+      additions: 6,
+      reviewable_lines: [[1, 6]],
+      added_lines: new Set<number>([1, 2, 3, 4, 5, 6]),
+    });
+
+    const run = await golangLinter.run(makeScannerDeps(wsDir, [changedFile]), [changedFile]);
+    if (run.skipped !== undefined) return null;
+    if (run.errors.length > 0) {
+      throw new Error(`golangci-lint failed: ${run.errors.map((e) => e.message).join('; ')}`);
+    }
+
+    const findings = run.findings.map(scanFindingToPostedComment);
+    const truths: TruthEntry[] = [
+      {
+        file: 'calc.go',
+        line_range: [4, 4],
+        bug_type: 'golangci-lint/ineffassign',
+        severity: 'important',
+        plant_id: 0,
+        category: ['bug'],
+        expected_source: 'scanner',
+      },
+    ];
+
+    return scoreRun({
+      case_id: caseId,
+      config_name: 'deterministic',
+      truths,
+      findings,
+      cost: { ...ZERO_COST, wall_ms: Math.max(1, Date.now() - started) },
+    });
+  } finally {
+    try {
+      rmSync(wsDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort temp workspace cleanup; OS tmpdir reclaims orphans.
+    }
+  }
+}
+
 const SCENARIO_RUNNERS: ReadonlyArray<{ id: string; run: () => Promise<ScoreResult | null> }> = [
   { id: 'scanner-e2e:conventions-rules', run: runConventionsScenario },
   { id: 'scanner-e2e:sast-tsc-and-eslint', run: runSastScenario },
   { id: 'scanner-e2e:sast-ruff', run: runRuffScenario },
   { id: 'scanner-e2e:sast-actionlint', run: runActionlintScenario },
+  { id: 'scanner-e2e:sast-semgrep', run: runSemgrepScenario },
+  { id: 'scanner-e2e:sast-dart', run: runDartScenario },
+  { id: 'scanner-e2e:sast-golangci', run: runGolangciScenario },
   { id: 'scanner-e2e:image-ocr-secrets', run: runImageOcrScenario },
   { id: 'scanner-e2e:coverage-delta', run: runCoverageDeltaScenario },
 ];
 
 /**
  * Execute offline E2E eval scenarios for `conventions`, SAST (`tsc`, `eslint`,
- * and `ruff`/`actionlint` when installed), `image-ocr`, and `coverage-delta`.
+ * `semgrep`, `dart`, and `ruff`/`actionlint`/`golangci-lint` when installed),
+ * `image-ocr`, and `coverage-delta`.
  */
 export async function runScannerE2eEvalSuite(
   opts: { domains?: readonly EvalDomain[]; cases?: readonly string[] } = {},

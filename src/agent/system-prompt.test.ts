@@ -394,6 +394,15 @@ describe('buildSystemPrompt', () => {
       'Turn 1: call `get_pr_metadata`, `read_repo_context_file`, `list_changed_files`, and `get_pr_diff` together in parallel.',
     );
     expect(prompt).toContain('deleted-line (`-`) regressions');
+    expect(prompt).toContain('SQL `UNION` / `Promise.all` branches');
+    expect(prompt).toContain(
+      'never omit a verified bug or an explicit violation of configured Reference documentation',
+    );
+    expect(prompt).toContain('walk through EVERY numbered rule/standard one by one');
+    expect(prompt).toContain(
+      'Do NOT waive or rationalize away an explicit PR-introduced violation',
+    );
+    expect(prompt).toContain('Only flag issues introduced or worsened by this PR.');
     expect(prompt).toContain('post_inline_comments');
     expect(prompt).toContain(
       'UNLESS an explicitly configured Reference document or Repo context file mandates that rule',

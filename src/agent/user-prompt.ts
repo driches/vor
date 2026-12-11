@@ -42,6 +42,8 @@ export function buildUserPrompt(input: {
   max_prior_threads?: number;
   /** True when `read_reference_doc` has on-demand reference docs available to consult. */
   has_on_demand_references?: boolean;
+  /** True when one or more configured Reference documents are loaded for compliance review. */
+  has_references?: boolean;
 }): string {
   const parts: string[] = [
     `Review pull request #${input.pull_number} in ${input.owner}/${input.repo}.`,
@@ -81,6 +83,11 @@ export function buildUserPrompt(input: {
     ...(input.has_on_demand_references
       ? [
           'If on-demand reference docs apply to the changed files, search with read_reference_doc({ query }) and read only matching line ranges before finalizing findings.',
+        ]
+      : []),
+    ...(input.has_references
+      ? [
+          'Configured Reference documentation & standards are loaded — before calling post_summary, check EVERY numbered rule/standard one by one against changed filenames, new types/functions/tests, and added lines, and post minor+ findings for all verified violations without waiving rules.',
         ]
       : []),
     'Inspect every changed code file (batching read_file_at_ref calls in parallel), post findings via post_inline_comment or post_inline_comments (batch multiple findings to save turns), and end with post_summary.',

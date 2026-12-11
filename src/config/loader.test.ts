@@ -542,4 +542,17 @@ security:
     });
     expect(invalidRule.success).toBe(false);
   });
+
+  it('parses security.scanners.sast.semgrep.auto_config: false', () => {
+    const cfg = loadConfigStrict(`
+security:
+  scanners:
+    sast:
+      semgrep:
+        custom_rules_path: ".vor/semgrep-rules"
+        auto_config: false
+`);
+    expect(cfg.security.scanners.sast.semgrep?.auto_config).toBe(false);
+    expect(cfg.security.scanners.sast.semgrep?.custom_rules_path).toBe('.vor/semgrep-rules');
+  });
 });

@@ -194,4 +194,61 @@ Note that comment 0 did not match any ground truth.`;
     expect(score.adjusted_precision).toBe(1);
     expect(score.false_positives).toEqual([]);
   });
+
+  it('allows one consolidated finding to satisfy multiple ground-truth entries without invalid strict precision', () => {
+    const score = aggregateJudgeOutput({
+      case_id: 'qodo:firefox-ios#1',
+      dataset: 'qodo',
+      subgroup: 'firefox-ios',
+      truths: [
+        {
+          id: 'qodo-7',
+          file_path: 'focus-ios/UIConstants.swift',
+          line_range: [203, 203],
+          title: 'Line 203 exceeds SwiftLint limit',
+        },
+        {
+          id: 'qodo-8',
+          file_path: 'focus-ios/UIConstants.swift',
+          line_range: [204, 204],
+          title: 'Line 204 exceeds SwiftLint limit',
+        },
+      ],
+      findings: [
+        {
+          severity: 'minor',
+          file_path: 'focus-ios/UIConstants.swift',
+          line: 203,
+          side: 'RIGHT',
+          category: 'readability',
+          title: '[repo-rules Rule 2] Lines 203 and 204 exceed 125-char limit',
+          why_it_matters: 'Violates SwiftLint line_length rule on lines 203-204.',
+          confidence: 'high',
+        },
+      ],
+      loc: { tp: 1, fn: 1, fp: 0 },
+      judged: {
+        truth_matches: [
+          {
+            truth_id: 'qodo-7',
+            finding_index: 0,
+            reason: 'Consolidated finding explicitly flags line 203.',
+          },
+          {
+            truth_id: 'qodo-8',
+            finding_index: 0,
+            reason: 'Same consolidated finding explicitly flags line 204.',
+          },
+        ],
+        unmatched_assessments: [],
+      },
+    });
+
+    expect(score.judge_tp).toBe(2);
+    expect(score.judge_fn).toBe(0);
+    expect(score.judge_fp).toBe(0);
+    expect(score.precision).toBe(1);
+    expect(score.adjusted_precision).toBe(1);
+    expect(score.false_positives).toEqual([]);
+  });
 });
