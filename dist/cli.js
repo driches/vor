@@ -56192,10 +56192,6011 @@ function status(line = "") {
 var import_node_fs5 = require("node:fs");
 var import_node_path6 = require("node:path");
 
-// src/architecture/loader.ts
+// src/config/defaults.ts
+var DEFAULT_CONFIG = {
+  model: "claude-sonnet-4-6",
+  max_turns: 40,
+  exclude: {
+    paths: [
+      "**/*.lock",
+      "**/package-lock.json",
+      "**/yarn.lock",
+      "**/pnpm-lock.yaml",
+      "**/go.sum",
+      "**/poetry.lock",
+      "**/Cargo.lock",
+      "**/Gemfile.lock",
+      "**/composer.lock",
+      "dist/**",
+      "build/**",
+      "vendor/**",
+      "node_modules/**",
+      "**/__generated__/**",
+      "**/*.min.js",
+      "**/*.min.css",
+      "**/*.map"
+    ],
+    max_diff_lines_per_file: 1500
+  },
+  focus: {
+    security: true,
+    performance: true,
+    correctness: true,
+    style: false,
+    tests: true,
+    docs: false
+  },
+  severity: {
+    floor: "minor",
+    max_comments_per_file: 5,
+    max_comments_total: 30
+  },
+  context: {
+    include: ["AGENTS.md", "CLAUDE.md"],
+    max_context_bytes: 5e4,
+    // Deterministic cross-file impact pre-pass. Zero LLM cost (a few `git grep`
+    // calls over the checkout), so on by default; opt out per-repo via
+    // `context.blast_radius.enabled: false`.
+    blast_radius: {
+      enabled: true,
+      max_symbols: 30,
+      max_refs_per_symbol: 8
+    }
+  },
+  prompt: {
+    additions: ""
+  },
+  review: {
+    event: "COMMENT",
+    sticky: true,
+    post_summary: true
+  },
+  budget: {
+    max_input_tokens: 5e5,
+    max_output_tokens: 5e4
+  },
+  security: {
+    enabled: true,
+    ignore_file: ".vor/security-ignore.yml",
+    scanners: {
+      dependency_cve: { enabled: true },
+      secrets: { enabled: true, include_generic_entropy: false },
+      // v0.4.0 enables sast by default — runs the repo's own ESLint on
+      // changed TS/JS files. Zero LLM token cost; catches type errors,
+      // unused vars, common pitfalls before they reach Sonnet. Opt out
+      // by setting `security.scanners.sast.enabled: false`.
+      //
+      // v0.4.1 adds an opt-in custom Semgrep ruleset alongside the
+      // existing `--config=auto`. The default path points at the bundled
+      // rule pack under `.vor/semgrep-rules/` (N+1, sync-in-async,
+      // raw SQL, missing auth). When the directory is absent, semgrep is
+      // configured exactly as before — no behavior change for old configs.
+      //
+      // tsc subflag (default on) runs `tsc --noEmit` against the project
+      // when tsconfig.json + node_modules/.bin/tsc are both present. Opt
+      // out per-repo via `security.scanners.sast.tsc.enabled: false` (the
+      // top-level `sast.enabled: false` flag still disables it along with
+      // every other linter).
+      sast: {
+        enabled: true,
+        semgrep: { custom_rules_path: ".vor/semgrep-rules" },
+        tsc: { enabled: true }
+      },
+      container_cve: { enabled: false },
+      // coverage-delta runs the project's existing coverage tool (vitest /
+      // jest / pytest-cov) and emits a finding on every PR-added line that
+      // isn't exercised by the test suite. Opt-in by default — full coverage
+      // runs can be slow and require the project's test deps to be installed
+      // in the workspace. Enable via
+      // `security.scanners.coverage_delta.enabled: true`.
+      coverage_delta: { enabled: false },
+      // debris, migration-safety, and dependency-hygiene are custom,
+      // zero-dependency scanners that only inspect PR-added lines (and, for
+      // dependency-hygiene, the manifest at HEAD). They make no network
+      // calls and spawn no external binaries, so they're on by default —
+      // opt out per-repo via `security.scanners.<name>.enabled: false`.
+      debris: { enabled: true },
+      migration_safety: { enabled: true },
+      dependency_hygiene: { enabled: true },
+      // image-ocr OCRs committed image files and runs the secret patterns over
+      // the extracted text (credentials leaked inside screenshots). Off by
+      // default — it needs the vendored OCR assets and adds OCR latency. Enable
+      // via `security.scanners.image_ocr.enabled: true`.
+      image_ocr: { enabled: false }
+    },
+    cache: { enabled: true },
+    persistence: { enabled: false }
+  },
+  providers: {
+    openai: {}
+  },
+  // Visual understanding of images via a cheap vision model. Off by default —
+  // each call spends image-input tokens. Enable via
+  // `image_understanding.enabled: true`; the model defaults per provider.
+  image_understanding: {
+    enabled: false
+  },
+  // Software architecture standards enforcement. Off by default; opt in via
+  // `architecture.enabled: true` and a preset (`hexagonal`, `ddd`, `clean`,
+  // `layered`, `modular-monolith`, `custom`) or external `.vor/architecture.yml`.
+  architecture: {
+    enabled: false,
+    severity: "important",
+    llm_enforcement: true,
+    deterministic_enforcement: true,
+    ignore_tests: true
+  },
+  // Reference documentation & engineering standards reading + two-layer cache.
+  // Off by default; opt in via `references.enabled: true` and `references.sources`.
+  references: {
+    enabled: false,
+    sources: [],
+    max_inline_bytes: 8e4,
+    max_doc_bytes: 1e5,
+    max_docs: 100,
+    cache: {
+      enabled: true,
+      ttl_seconds: 86400,
+      stale_on_error: true,
+      max_bytes: 50 * 1024 * 1024
+    },
+    prompt_cache: {
+      enabled: true,
+      anthropic_ttl: "5m",
+      auto_openai_cache_key: true,
+      openai_retention: "in_memory"
+    }
+  },
+  experimental: {
+    worker_delegation: {
+      enabled: false,
+      worker_model: "claude-haiku-4-5"
+    },
+    // Default off — sequential ordering trades wall-clock for the chance
+    // at a cost cut; needs A/B data per repo before flipping on.
+    scanner_findings_in_user_prompt: false
+  }
+};
+
+// src/architecture/evaluator.ts
+var import_node_crypto = require("node:crypto");
+
+// src/architecture/glob.ts
+var MAX_REGEX_CACHE = 512;
+var MAX_CONTEXT_REGEX_CACHE = 128;
+var regexCache = /* @__PURE__ */ new Map();
+function setBounded(cache, key, value, limit2 = MAX_REGEX_CACHE) {
+  if (!cache.has(key) && cache.size >= limit2) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== void 0) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+function normalizePath(filePath) {
+  return filePath.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^(?:\.\/)+/, "").replace(/^\/+/, "").replace(/\/+$/, "");
+}
+function escapeRegexChar(ch) {
+  return /[\\^$+?.()|{}[\]]/.test(ch) ? `\\${ch}` : ch;
+}
+function compileGlobBody(pattern) {
+  let out2 = "";
+  for (let i2 = 0; i2 < pattern.length; i2++) {
+    const ch = pattern[i2];
+    if (ch === "{") {
+      const close = pattern.indexOf("}", i2 + 1);
+      if (close !== -1) {
+        const inner = pattern.slice(i2 + 1, close);
+        const parts = inner.split(",").map((p2) => compileGlobBody(p2));
+        out2 += `(?:${parts.join("|")})`;
+        i2 = close;
+        continue;
+      }
+    }
+    if (ch === "*") {
+      const next = pattern[i2 + 1];
+      if (next === "*") {
+        const atSegStart = i2 === 0 || pattern[i2 - 1] === "/";
+        const after = pattern[i2 + 2];
+        if (atSegStart && after === "/") {
+          out2 += "(?:.*/)?";
+          i2 += 2;
+        } else if (atSegStart && after === void 0) {
+          out2 += ".*";
+          i2 += 1;
+        } else {
+          out2 += "[^/]*";
+          i2 += 1;
+        }
+      } else {
+        out2 += "[^/]*";
+      }
+      continue;
+    }
+    if (ch === "?") {
+      out2 += "[^/]";
+      continue;
+    }
+    out2 += escapeRegexChar(ch);
+  }
+  return out2;
+}
+function globToRegExp(pattern) {
+  const norm = normalizePath(pattern);
+  const cached2 = regexCache.get(norm);
+  if (cached2) return cached2;
+  const re2 = new RegExp(`^${compileGlobBody(norm)}$`);
+  setBounded(regexCache, norm, re2);
+  return re2;
+}
+function matchesGlob(filePath, pattern) {
+  const norm = normalizePath(filePath);
+  if (!norm) return false;
+  return globToRegExp(pattern).test(norm);
+}
+function parseNegatedGlob(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("!")) {
+    return { negated: true, pattern: trimmed.slice(1).trim() };
+  }
+  return { negated: false, pattern: trimmed };
+}
+function matchesAnyGlob(filePath, patterns) {
+  if (patterns.length === 0) return false;
+  const norm = normalizePath(filePath);
+  if (!norm) return false;
+  let matchedPositive = false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = globToRegExp(pattern).test(norm);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
+}
+function globSpecificity(pattern) {
+  const norm = normalizePath(pattern);
+  const segments = norm.split("/").filter(Boolean);
+  let literalSegments = 0;
+  let wildcardSegments = 0;
+  for (const seg of segments) {
+    if (seg === "**") continue;
+    if (seg.includes("*") || seg.includes("?") || seg.includes("{")) {
+      wildcardSegments += 1;
+    } else {
+      literalSegments += 1;
+    }
+  }
+  return literalSegments * 100 + wildcardSegments * 10;
+}
+var contextRegexCache = /* @__PURE__ */ new Map();
+function buildContextRegex(pattern) {
+  let norm = normalizePath(pattern);
+  if (norm.endsWith("/**")) {
+    const stripped = norm.slice(0, -3);
+    norm = stripped.split("/").includes("*") ? stripped : `${stripped}/*`;
+  }
+  const cached2 = contextRegexCache.get(norm);
+  if (cached2 !== void 0) return cached2;
+  const segments = norm.split("/").filter(Boolean);
+  const starIdx = segments.indexOf("*");
+  if (starIdx === -1) {
+    setBounded(contextRegexCache, norm, null, MAX_CONTEXT_REGEX_CACHE);
+    return null;
+  }
+  const prefixSegments = segments.slice(0, starIdx);
+  const suffixSegments = segments.slice(starIdx + 1);
+  const compileSegmentPrefix = (segs) => {
+    if (segs.length === 0) return "";
+    const parts = segs.map((s2) => s2 === "**" ? "(?:.*?/)?" : `${compileGlobBody(s2)}/`);
+    return parts.join("");
+  };
+  const prefixBody = compileSegmentPrefix(prefixSegments);
+  const suffixBody = suffixSegments.length > 0 ? `/${suffixSegments.map((s2) => compileGlobBody(s2)).join("/")}` : "";
+  const re2 = new RegExp(`^(${prefixBody}([^/]+)${suffixBody})(?:/(.*))?$`);
+  setBounded(contextRegexCache, norm, re2, MAX_CONTEXT_REGEX_CACHE);
+  return re2;
+}
+function extractContext(filePath, pattern) {
+  const norm = normalizePath(filePath);
+  if (!norm) return null;
+  const re2 = buildContextRegex(pattern);
+  if (!re2) return null;
+  const m2 = norm.match(re2);
+  if (!m2 || !m2[1] || !m2[2]) return null;
+  return {
+    contextRoot: m2[1],
+    context: m2[2],
+    relativePath: m2[3] ?? ""
+  };
+}
+var TEST_FILE_PATTERNS = [
+  /(?:^|\/)(?:__tests__|tests?|spec|specs)\//i,
+  /\.(?:test|spec)\.[^/]+$/i,
+  /_test\.(?:go|py|rs|dart)$/i,
+  /(?:^|\/)test_[^/]+\.py$/i,
+  /(?:Test|Tests|Spec)\.(?:java|kt|kts|cs)$/
+];
+function isTestFile(filePath) {
+  const norm = normalizePath(filePath);
+  return TEST_FILE_PATTERNS.some((re2) => re2.test(norm));
+}
+
+// src/architecture/imports.ts
 var import_node_fs = require("node:fs");
+var import_node_path2 = require("node:path");
+
+// src/architecture/workspaces.ts
 var import_node_path = require("node:path");
+var import_yaml = __toESM(require_dist(), 1);
+var CONDITION_PRIORITY = [
+  "source",
+  "types",
+  "import",
+  "module",
+  "default",
+  "require",
+  "node",
+  "browser"
+];
+function cleanRelSubpath(raw) {
+  const normalized = raw.replace(/\\/g, "/").trim().replace(/^\.\//, "");
+  if (!normalized || normalized.startsWith("/") || normalized === ".." || normalized.startsWith("../")) {
+    return void 0;
+  }
+  return normalized;
+}
+function cleanHashImportTarget(raw) {
+  const normalized = raw.replace(/\\/g, "/").trim();
+  if (!normalized || normalized.startsWith("/")) return void 0;
+  return normalized;
+}
+function rebaseRepoRelativePath(baseDir, relTarget) {
+  const clean = relTarget.replace(/\\/g, "/").trim();
+  if (!clean || clean.startsWith("/")) return void 0;
+  const joined = baseDir ? import_node_path.posix.join(baseDir, clean) : import_node_path.posix.normalize(clean);
+  const norm = normalizePath(joined);
+  if (!norm || norm === ".") return "";
+  if (norm === ".." || norm.startsWith("../")) return void 0;
+  return norm;
+}
+function collectExportConditionTargets(val, out2, seen, requirePrefix) {
+  if (typeof val === "string") {
+    const clean = requirePrefix === "#" ? cleanHashImportTarget(val) : cleanRelSubpath(val);
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out2.push(clean);
+    }
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      collectExportConditionTargets(item, out2, seen, requirePrefix);
+    }
+    return;
+  }
+  if (val && typeof val === "object") {
+    const rec = val;
+    const visited = /* @__PURE__ */ new Set();
+    for (const key of CONDITION_PRIORITY) {
+      if (Object.hasOwn(rec, key)) {
+        visited.add(key);
+        collectExportConditionTargets(rec[key], out2, seen, requirePrefix);
+      }
+    }
+    for (const [k2, v2] of Object.entries(rec)) {
+      if (!visited.has(k2)) {
+        collectExportConditionTargets(v2, out2, seen, requirePrefix);
+      }
+    }
+  }
+}
+function normalizeConditionTargetMap(rawMap, requirePrefix) {
+  if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return void 0;
+  const rec = rawMap;
+  const keys = Object.keys(rec);
+  if (keys.length === 0) return void 0;
+  const isSubpathKeys = keys.some(
+    (k2) => k2 === "." || k2.startsWith(`${requirePrefix === "." ? "./" : "#"}`)
+  );
+  const result = {};
+  if (!isSubpathKeys && requirePrefix === ".") {
+    const targets = [];
+    collectExportConditionTargets(rec, targets, /* @__PURE__ */ new Set(), requirePrefix);
+    if (targets.length > 0) {
+      result["."] = targets;
+    }
+    return Object.keys(result).length > 0 ? result : void 0;
+  }
+  for (const [key, val] of Object.entries(rec)) {
+    if (requirePrefix === "." && key !== "." && !key.startsWith("./")) continue;
+    if (requirePrefix === "#" && !key.startsWith("#")) continue;
+    const targets = [];
+    collectExportConditionTargets(val, targets, /* @__PURE__ */ new Set(), requirePrefix);
+    if (targets.length > 0) {
+      result[key] = targets;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : void 0;
+}
+function parsePackageJsonInfo(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return void 0;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
+  const obj = parsed;
+  const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : void 0;
+  const workspaces = [];
+  if (Array.isArray(obj.workspaces)) {
+    for (const w2 of obj.workspaces) {
+      if (typeof w2 === "string" && w2.trim()) workspaces.push(w2.trim());
+    }
+  } else if (obj.workspaces && typeof obj.workspaces === "object" && Array.isArray(obj.workspaces.packages)) {
+    for (const w2 of obj.workspaces.packages) {
+      if (typeof w2 === "string" && w2.trim()) workspaces.push(w2.trim());
+    }
+  }
+  let main2;
+  for (const field of ["source", "module", "main"]) {
+    if (typeof obj[field] === "string") {
+      const clean = cleanRelSubpath(obj[field]);
+      if (clean) {
+        main2 = clean;
+        break;
+      }
+    }
+  }
+  let exportsMap;
+  if (typeof obj.exports === "string") {
+    const clean = cleanRelSubpath(obj.exports);
+    if (clean) exportsMap = { ".": [clean] };
+  } else {
+    exportsMap = normalizeConditionTargetMap(obj.exports, ".");
+  }
+  const importsMap = normalizeConditionTargetMap(obj.imports, "#");
+  const declaredDeps = /* @__PURE__ */ new Set();
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "peerDependencies",
+    "optionalDependencies"
+  ]) {
+    const depObj = obj[field];
+    if (depObj && typeof depObj === "object" && !Array.isArray(depObj)) {
+      for (const depName of Object.keys(depObj)) {
+        if (depName.trim()) declaredDeps.add(depName.trim());
+      }
+    }
+  }
+  return {
+    ...name !== void 0 ? { name } : {},
+    workspaces,
+    ...main2 !== void 0 ? { main: main2 } : {},
+    ...exportsMap !== void 0 ? { exports: exportsMap } : {},
+    ...importsMap !== void 0 ? { imports: importsMap } : {},
+    ...declaredDeps.size > 0 ? { declaredDependencies: declaredDeps } : {}
+  };
+}
+function parsePnpmWorkspacePatterns(raw) {
+  try {
+    const parsed = (0, import_yaml.parse)(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+    const pkgs = parsed.packages;
+    if (!Array.isArray(pkgs)) return [];
+    return pkgs.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+function matchPackageSubpathPattern(subpathKey, patternMap) {
+  const exact = patternMap[subpathKey];
+  const out2 = [];
+  const seen = /* @__PURE__ */ new Set();
+  const push = (t2) => {
+    if (!seen.has(t2)) {
+      seen.add(t2);
+      out2.push(t2);
+    }
+  };
+  if (exact) {
+    for (const t2 of exact) push(t2);
+  }
+  const wildcardMatches = [];
+  for (const [pattern, targets] of Object.entries(patternMap)) {
+    const starIdx = pattern.indexOf("*");
+    if (starIdx === -1 || pattern.indexOf("*", starIdx + 1) !== -1) continue;
+    const prefix = pattern.slice(0, starIdx);
+    const suffix = pattern.slice(starIdx + 1);
+    if (subpathKey.length >= prefix.length + suffix.length && subpathKey.startsWith(prefix) && subpathKey.endsWith(suffix)) {
+      wildcardMatches.push({
+        prefixLen: prefix.length,
+        suffixLen: suffix.length,
+        wildcard: subpathKey.slice(prefix.length, subpathKey.length - suffix.length),
+        targets
+      });
+    }
+  }
+  wildcardMatches.sort((a2, b2) => b2.prefixLen - a2.prefixLen || b2.suffixLen - a2.suffixLen);
+  for (const m2 of wildcardMatches) {
+    for (const target of m2.targets) {
+      push(target.replace(/\*/g, m2.wildcard));
+    }
+  }
+  return out2;
+}
+function splitNodePackageSpecifier(specifier) {
+  if (specifier.startsWith("@")) {
+    const parts = specifier.split("/");
+    if (parts.length < 2) return { packageName: specifier, subpathKey: "." };
+    const packageName2 = `${parts[0]}/${parts[1]}`;
+    const rest2 = parts.slice(2).join("/");
+    return { packageName: packageName2, subpathKey: rest2 ? `./${rest2}` : "." };
+  }
+  const slash = specifier.indexOf("/");
+  if (slash === -1) return { packageName: specifier, subpathKey: "." };
+  const packageName = specifier.slice(0, slash);
+  const rest = specifier.slice(slash + 1);
+  return { packageName, subpathKey: rest ? `./${rest}` : "." };
+}
+function mirrorBuildToSourceCandidates(relPath) {
+  const candidates = [relPath];
+  const noLeading = relPath.replace(/^\.\//, "");
+  const distReplaced = noLeading.replace(/^(dist|build|out|lib)\//, "src/");
+  const strippedBuilt = noLeading.replace(/^(dist|build|out)\//, "");
+  for (const variant of [distReplaced, strippedBuilt]) {
+    if (variant !== noLeading) candidates.push(variant);
+  }
+  return candidates;
+}
+function resolveNodeWorkspaceSpecifier(specifier, packages, existsFile, resolveCandidate) {
+  const { packageName, subpathKey } = splitNodePackageSpecifier(specifier);
+  const pkg = packages.get(packageName);
+  if (!pkg) return void 0;
+  const relTargets = [];
+  if (pkg.exports) {
+    relTargets.push(...matchPackageSubpathPattern(subpathKey, pkg.exports));
+  }
+  if (subpathKey === "." && pkg.main) {
+    relTargets.push(pkg.main);
+  }
+  if (subpathKey === ".") {
+    relTargets.push("src/index", "index");
+  } else {
+    const relSub = subpathKey.slice(2);
+    relTargets.push(relSub, `src/${relSub}`);
+  }
+  const expandedTargets = [];
+  for (const target of relTargets) {
+    for (const variant of mirrorBuildToSourceCandidates(target)) {
+      const joined = normalizePath(pkg.dir ? import_node_path.posix.join(pkg.dir, variant) : variant);
+      if (joined && joined !== ".." && !joined.startsWith("../")) {
+        expandedTargets.push(joined);
+      }
+    }
+  }
+  for (const joined of expandedTargets) {
+    const resolved = resolveCandidate(joined);
+    if (existsFile(resolved)) return resolved;
+  }
+  return expandedTargets[0];
+}
+function resolvePackageHashImport(specifier, pkgImports, existsFile, resolveCandidate) {
+  const targets = matchPackageSubpathPattern(specifier, pkgImports.imports);
+  if (targets.length === 0) return void 0;
+  let fallback;
+  for (const target of targets) {
+    if (target.startsWith("#")) continue;
+    if (target.startsWith("./") || target.startsWith("../")) {
+      const joined = normalizePath(pkgImports.dir ? import_node_path.posix.join(pkgImports.dir, target) : target);
+      if (!joined || joined === ".." || joined.startsWith("../")) continue;
+      const resolved = resolveCandidate(joined);
+      if (existsFile(resolved)) {
+        return { kind: "file", path: resolved };
+      }
+      fallback ??= { kind: "file", path: resolved };
+      continue;
+    }
+    return { kind: "package", specifier: target };
+  }
+  return fallback;
+}
+function parsePubspecInfo(raw, pubspecDir = "") {
+  const fallbackNameMatch = raw.match(/^[ \t]*name:[ \t]*['"]?([A-Za-z0-9_-]+)['"]?/m);
+  try {
+    const parsed = (0, import_yaml.parse)(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        ...fallbackNameMatch?.[1] ? { name: fallbackNameMatch[1].trim() } : {},
+        workspaceDirs: [],
+        pathDeps: []
+      };
+    }
+    const rec = parsed;
+    const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : fallbackNameMatch?.[1]?.trim();
+    const workspaceDirs = [];
+    if (Array.isArray(rec.workspace)) {
+      for (const entry of rec.workspace) {
+        if (typeof entry !== "string") continue;
+        const rebased = rebaseRepoRelativePath(pubspecDir, entry);
+        if (rebased !== void 0 && !workspaceDirs.includes(rebased)) {
+          workspaceDirs.push(rebased);
+        }
+      }
+    }
+    const pathDeps = [];
+    const seenDeps = /* @__PURE__ */ new Set();
+    for (const section of ["dependencies", "dev_dependencies", "dependency_overrides"]) {
+      const map2 = rec[section];
+      if (!map2 || typeof map2 !== "object" || Array.isArray(map2)) continue;
+      for (const [depName, depSpec] of Object.entries(map2)) {
+        if (!depSpec || typeof depSpec !== "object" || Array.isArray(depSpec)) continue;
+        const rawPath = depSpec.path;
+        if (typeof rawPath !== "string") continue;
+        const rebased = rebaseRepoRelativePath(pubspecDir, rawPath);
+        if (rebased !== void 0 && !seenDeps.has(depName)) {
+          seenDeps.add(depName);
+          pathDeps.push({ name: depName, dir: rebased });
+        }
+      }
+    }
+    return {
+      ...name ? { name } : {},
+      workspaceDirs,
+      pathDeps
+    };
+  } catch {
+    return {
+      // Malformed YAML pubspec falls back cleanly to regex-based name lookup.
+      ...fallbackNameMatch?.[1] ? { name: fallbackNameMatch[1].trim() } : {},
+      workspaceDirs: [],
+      pathDeps: []
+    };
+  }
+}
+function unquoteTomlString(raw) {
+  const t2 = raw.trim();
+  if (t2.startsWith('"') && t2.endsWith('"') || t2.startsWith("'") && t2.endsWith("'")) {
+    return t2.slice(1, -1).trim();
+  }
+  return void 0;
+}
+function parseTomlStringList(rawVal) {
+  const t2 = rawVal.trim();
+  if (!t2.startsWith("[") || !t2.endsWith("]")) return [];
+  const inner = t2.slice(1, -1);
+  const out2 = [];
+  for (const m2 of inner.matchAll(/(['"])([^'"]+)\1/g)) {
+    const val = m2[2]?.trim();
+    if (val) out2.push(val);
+  }
+  return out2;
+}
+function parsePyprojectRoots(raw, manifestDir = "") {
+  const roots = [];
+  const pushRoot = (rel) => {
+    const rebased = rebaseRepoRelativePath(manifestDir, rel);
+    if (rebased !== void 0 && !roots.includes(rebased)) {
+      roots.push(rebased);
+    }
+  };
+  let section = "";
+  const lines = raw.split(/\r?\n/);
+  for (let i2 = 0; i2 < lines.length; i2 += 1) {
+    const noComment = lines[i2].replace(/#.*$/, "").trim();
+    if (!noComment) continue;
+    if (noComment.startsWith("[") && !noComment.startsWith("[[")) {
+      section = noComment.replace(/^\[+|\]+$/g, "").trim();
+      continue;
+    }
+    let stmt = noComment;
+    if (stmt.includes("=")) {
+      const openBrackets = (stmt.match(/\[/g)?.length ?? 0) - (stmt.match(/\]/g)?.length ?? 0);
+      const openBraces = (stmt.match(/\{/g)?.length ?? 0) - (stmt.match(/\}/g)?.length ?? 0);
+      let balance = openBrackets + openBraces;
+      while (balance > 0 && i2 + 1 < lines.length) {
+        i2 += 1;
+        const nextLine = lines[i2].replace(/#.*$/, "").trim();
+        stmt += ` ${nextLine}`;
+        balance += (nextLine.match(/\[/g)?.length ?? 0) - (nextLine.match(/\]/g)?.length ?? 0) + (nextLine.match(/\{/g)?.length ?? 0) - (nextLine.match(/\}/g)?.length ?? 0);
+      }
+    }
+    const eqIdx = stmt.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = stmt.slice(0, eqIdx).trim();
+    const rawVal = stmt.slice(eqIdx + 1).trim();
+    if (section === "tool.setuptools.packages.find" && key === "where") {
+      for (const dir of parseTomlStringList(rawVal)) {
+        pushRoot(dir);
+      }
+    } else if (section === "tool.setuptools.package-dir" && (key === '""' || key === "''")) {
+      const val = unquoteTomlString(rawVal);
+      if (val !== void 0) pushRoot(val);
+    } else if (section === "tool.setuptools" && key === "package-dir") {
+      const m2 = rawVal.match(/["']{2}\s*=\s*(['"])([^'"]+)\1/);
+      if (m2?.[2]) pushRoot(m2[2]);
+    } else if (section === "tool.hatch.build.targets.wheel" && key === "packages") {
+      for (const pkgPath of parseTomlStringList(rawVal)) {
+        const clean = pkgPath.replace(/\\/g, "/").replace(/\/+$/, "");
+        const slash = clean.lastIndexOf("/");
+        if (slash !== -1) {
+          pushRoot(clean.slice(0, slash));
+        } else if (manifestDir) {
+          pushRoot(".");
+        }
+      }
+    } else if (section === "tool.poetry" && key === "packages") {
+      for (const m2 of rawVal.matchAll(/\bfrom\s*=\s*(['"])([^'"]+)\1/g)) {
+        if (m2[2]) pushRoot(m2[2]);
+      }
+    }
+  }
+  return roots;
+}
+
+// src/architecture/imports.ts
+var EXT_TO_LANG = {
+  ts: "typescript",
+  tsx: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  py: "python",
+  go: "go",
+  dart: "dart",
+  rs: "rust",
+  java: "java",
+  kt: "kotlin",
+  kts: "kotlin",
+  cs: "csharp"
+};
+function detectArchLanguage(filePath) {
+  const norm = normalizePath(filePath);
+  const name = norm.split("/").pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot === -1) return null;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return EXT_TO_LANG[ext] ?? null;
+}
+function isIdentChar(ch) {
+  return ch !== void 0 && /[A-Za-z0-9_$]/.test(ch);
+}
+function findRustCharLiteralEnd(chars, openQuote) {
+  const n2 = chars.length;
+  const next = chars[openQuote + 1];
+  if (next === void 0 || next === "\n" || next === "\r" || next === "'") return -1;
+  if (next !== "\\") {
+    return chars[openQuote + 2] === "'" ? openQuote + 2 : -1;
+  }
+  let j2 = openQuote + 1;
+  const limit2 = Math.min(n2, openQuote + 15);
+  while (j2 < limit2) {
+    const ch = chars[j2];
+    if (ch === "\n" || ch === "\r") return -1;
+    if (ch === "\\") {
+      j2 += 2;
+      continue;
+    }
+    if (ch === "'") return j2;
+    if (/\s/.test(ch)) return -1;
+    j2 += 1;
+  }
+  return -1;
+}
+var REGEX_PREFIX_KEYWORDS = /* @__PURE__ */ new Set([
+  "return",
+  "throw",
+  "case",
+  "delete",
+  "void",
+  "typeof",
+  "yield",
+  "await",
+  "in",
+  "instanceof",
+  "of",
+  "new",
+  "else",
+  "do",
+  "export",
+  "default"
+]);
+var CONTROL_PAREN_KEYWORDS = /* @__PURE__ */ new Set(["if", "while", "for", "with"]);
+function findJsRegexLiteralEnd(chars, start) {
+  const n2 = chars.length;
+  let inCharClass = false;
+  let j2 = start + 1;
+  while (j2 < n2) {
+    const ch = chars[j2];
+    if (ch === "\n" || ch === "\r") return -1;
+    if (ch === "\\") {
+      if (j2 + 1 >= n2 || chars[j2 + 1] === "\n" || chars[j2 + 1] === "\r") return -1;
+      j2 += 2;
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      j2 += 1;
+      continue;
+    }
+    if (ch === "]" && inCharClass) {
+      inCharClass = false;
+      j2 += 1;
+      continue;
+    }
+    if (ch === "/" && !inCharClass) {
+      return j2;
+    }
+    j2 += 1;
+  }
+  return -1;
+}
+function isJsxOpeningStart(chars, start) {
+  const n2 = chars.length;
+  if (chars[start + 1] === ">") return true;
+  const first = chars[start + 1];
+  if (first === void 0 || !/[A-Za-z_$]/.test(first)) return false;
+  let j2 = start + 2;
+  while (j2 < n2 && /[A-Za-z0-9_$.:-]/.test(chars[j2])) j2 += 1;
+  const tagName = chars.slice(start + 1, j2).join("");
+  if (chars[j2] === "<") {
+    let angle = 1;
+    j2 += 1;
+    while (j2 < n2 && angle > 0) {
+      const c2 = chars[j2];
+      if (c2 === "\n" || c2 === "\r" || c2 === ";") return false;
+      if (c2 === "<") angle += 1;
+      else if (c2 === ">") angle -= 1;
+      j2 += 1;
+    }
+    if (angle !== 0) return false;
+  }
+  const next = chars[j2];
+  if (next === ">" || next === "/" && chars[j2 + 1] === ">") return true;
+  if (next === void 0 || !/[ \t\n\r]/.test(next)) return false;
+  let k2 = j2 + 1;
+  while (k2 < n2 && /[ \t\n\r]/.test(chars[k2])) k2 += 1;
+  const ch = chars[k2];
+  if (ch === ">" || ch === "/" && chars[k2 + 1] === ">" || ch === "{") return true;
+  if (tagName === "const" || ch === "," || ch === "=") return false;
+  if (ch !== void 0 && /[A-Za-z_$]/.test(ch)) {
+    let wordEnd = k2 + 1;
+    while (wordEnd < n2 && isIdentChar(chars[wordEnd])) wordEnd += 1;
+    const nextWord = chars.slice(k2, wordEnd).join("");
+    if (nextWord === "extends") return false;
+    return true;
+  }
+  return false;
+}
+function scanCLikeSource(src, opts = {}) {
+  const chars = src.split("");
+  const n2 = chars.length;
+  const stringSpans = [];
+  const codeFrames = [];
+  let jsxMode = "none";
+  let jsxDepth = 0;
+  let jsxTextStart = -1;
+  const currentBaseJsxDepth = () => codeFrames.length > 0 ? codeFrames[codeFrames.length - 1].baseJsxDepth : 0;
+  let active = null;
+  let lastToken = "expr_start";
+  const parenStack = [];
+  let i2 = 0;
+  while (i2 < n2) {
+    const ch = chars[i2];
+    if (active !== null) {
+      if (active.kind === "raw_backtick") {
+        if (ch === "`") {
+          stringSpans.push({ start: active.spanStart, end: i2 });
+          active = null;
+          lastToken = "expr_end";
+        }
+        i2 += 1;
+        continue;
+      }
+      if (active.kind === "rust_raw") {
+        if (ch === '"') {
+          let matchedHashes = 0;
+          while (matchedHashes < active.hashes && chars[i2 + 1 + matchedHashes] === "#") {
+            matchedHashes += 1;
+          }
+          if (matchedHashes === active.hashes) {
+            const end = i2 + active.hashes;
+            stringSpans.push({ start: active.spanStart, end });
+            active = null;
+            lastToken = "expr_end";
+            i2 = end + 1;
+            continue;
+          }
+        }
+        i2 += 1;
+        continue;
+      }
+      if (active.kind === "csharp_verbatim") {
+        if (ch === '"') {
+          if (chars[i2 + 1] === '"') {
+            i2 += 2;
+            continue;
+          }
+          stringSpans.push({ start: active.spanStart, end: i2 });
+          active = null;
+          lastToken = "expr_end";
+        }
+        i2 += 1;
+        continue;
+      }
+      if (active.kind === "raw_quote") {
+        if (ch === active.quote || ch === "\n") {
+          stringSpans.push({ start: active.spanStart, end: i2 });
+          active = null;
+          lastToken = "expr_end";
+        }
+        i2 += 1;
+        continue;
+      }
+      if (active.kind === "triple") {
+        if (!active.raw && ch === "\\") {
+          i2 += chars[i2 + 1] === "\r" && chars[i2 + 2] === "\n" ? 3 : 2;
+          continue;
+        }
+        if (ch === active.quote) {
+          let run = 1;
+          while (chars[i2 + run] === active.quote) run += 1;
+          if (run >= active.quoteCount) {
+            const end = i2 + run - 1;
+            stringSpans.push({ start: active.spanStart, end });
+            active = null;
+            lastToken = "expr_end";
+            i2 = end + 1;
+            continue;
+          }
+          i2 += run;
+          continue;
+        }
+        i2 += 1;
+        continue;
+      }
+      if (ch === "\\") {
+        i2 += chars[i2 + 1] === "\r" && chars[i2 + 2] === "\n" ? 3 : 2;
+        continue;
+      }
+      if (opts.templateInterpolation && active.quote === "`" && ch === "$" && chars[i2 + 1] === "{") {
+        stringSpans.push({ start: active.spanStart, end: i2 + 1 });
+        codeFrames.push({
+          kind: "template",
+          braceDepth: 0,
+          baseJsxDepth: jsxDepth,
+          resumeJsxMode: jsxMode === "open_tag" ? "open_tag" : "none"
+        });
+        jsxMode = "none";
+        active = null;
+        lastToken = "expr_start";
+        i2 += 2;
+        continue;
+      }
+      if (ch === active.quote) {
+        stringSpans.push({ start: active.spanStart, end: i2 });
+        active = null;
+        lastToken = "expr_end";
+        i2 += 1;
+        continue;
+      }
+      if (active.quote !== "`" && ch === "\n") {
+        stringSpans.push({ start: active.spanStart, end: i2 });
+        active = null;
+        lastToken = "expr_end";
+        i2 += 1;
+        continue;
+      }
+      i2 += 1;
+      continue;
+    }
+    if (jsxMode === "children") {
+      if (ch === "{") {
+        if (jsxTextStart >= 0 && i2 > jsxTextStart + 1) {
+          stringSpans.push({ start: jsxTextStart, end: i2 });
+        }
+        codeFrames.push({ kind: "jsx_child_expr", braceDepth: 0, baseJsxDepth: jsxDepth });
+        jsxMode = "none";
+        jsxTextStart = -1;
+        lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+      if (ch === "<" && chars[i2 + 1] === "/") {
+        if (jsxTextStart >= 0 && i2 > jsxTextStart + 1) {
+          stringSpans.push({ start: jsxTextStart, end: i2 });
+        }
+        const closeGt = chars.indexOf(">", i2 + 2);
+        if (closeGt === -1) {
+          jsxTextStart = -1;
+          jsxMode = "none";
+          break;
+        }
+        jsxDepth = Math.max(0, jsxDepth - 1);
+        if (jsxDepth > currentBaseJsxDepth()) {
+          jsxMode = "children";
+          jsxTextStart = closeGt;
+        } else {
+          jsxMode = "none";
+          jsxTextStart = -1;
+          lastToken = "expr_end";
+        }
+        i2 = closeGt + 1;
+        continue;
+      }
+      if (ch === "<" && isJsxOpeningStart(chars, i2)) {
+        if (jsxTextStart >= 0 && i2 > jsxTextStart + 1) {
+          stringSpans.push({ start: jsxTextStart, end: i2 });
+        }
+        if (chars[i2 + 1] === ">") {
+          jsxDepth += 1;
+          jsxTextStart = i2 + 1;
+          i2 += 2;
+          continue;
+        }
+        jsxDepth += 1;
+        jsxMode = "open_tag";
+        jsxTextStart = -1;
+        i2 += 1;
+        continue;
+      }
+      i2 += 1;
+      continue;
+    }
+    if (ch === "/" && chars[i2 + 1] === "/") {
+      chars[i2] = " ";
+      chars[i2 + 1] = " ";
+      i2 += 2;
+      while (i2 < n2 && chars[i2] !== "\n") {
+        chars[i2] = " ";
+        i2 += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && chars[i2 + 1] === "*") {
+      chars[i2] = " ";
+      chars[i2 + 1] = " ";
+      i2 += 2;
+      let commentDepth = 1;
+      while (i2 < n2 && commentDepth > 0) {
+        if (opts.nestedBlockComments && chars[i2] === "/" && chars[i2 + 1] === "*") {
+          chars[i2] = " ";
+          chars[i2 + 1] = " ";
+          commentDepth += 1;
+          i2 += 2;
+          continue;
+        }
+        if (chars[i2] === "*" && chars[i2 + 1] === "/") {
+          chars[i2] = " ";
+          chars[i2 + 1] = " ";
+          commentDepth -= 1;
+          i2 += 2;
+          continue;
+        }
+        if (chars[i2] === "\n") {
+          if (lastToken === "close_brace") lastToken = "expr_start";
+        } else {
+          chars[i2] = " ";
+        }
+        i2 += 1;
+      }
+      continue;
+    }
+    if (opts.rustRawStrings && ch === "r" && (!isIdentChar(chars[i2 - 1]) || (chars[i2 - 1] === "b" || chars[i2 - 1] === "c") && !isIdentChar(chars[i2 - 2]))) {
+      let hashes = 0;
+      while (chars[i2 + 1 + hashes] === "#") hashes += 1;
+      if (chars[i2 + 1 + hashes] === '"') {
+        const quotePos = i2 + 1 + hashes;
+        active = { kind: "rust_raw", hashes, spanStart: quotePos };
+        i2 = quotePos + 1;
+        continue;
+      }
+    }
+    if (opts.csharpVerbatimStrings && ch === "@") {
+      if (chars[i2 + 1] === '"') {
+        active = { kind: "csharp_verbatim", spanStart: i2 + 1 };
+        i2 += 2;
+        continue;
+      }
+      if (chars[i2 + 1] === "$" && chars[i2 + 2] === '"') {
+        active = { kind: "csharp_verbatim", spanStart: i2 + 2 };
+        i2 += 3;
+        continue;
+      }
+    }
+    if (opts.dartRawStrings && ch === "r" && !isIdentChar(chars[i2 - 1]) && (chars[i2 + 1] === '"' || chars[i2 + 1] === "'")) {
+      const q2 = chars[i2 + 1];
+      if (chars[i2 + 2] === q2 && chars[i2 + 3] === q2) {
+        active = { kind: "triple", quote: q2, quoteCount: 3, raw: true, spanStart: i2 };
+        i2 += 4;
+      } else {
+        active = { kind: "raw_quote", quote: q2, spanStart: i2 };
+        i2 += 2;
+      }
+      continue;
+    }
+    if (opts.tripleQuotes && (ch === '"' || ch === "'") && chars[i2 + 1] === ch && chars[i2 + 2] === ch) {
+      let quoteCount = 3;
+      const isRaw = ch === '"' && Boolean(opts.rawTripleQuotes);
+      if (isRaw && opts.variableRawTripleQuotes) {
+        while (chars[i2 + quoteCount] === '"') quoteCount += 1;
+      }
+      active = { kind: "triple", quote: ch, quoteCount, raw: isRaw, spanStart: i2 };
+      i2 += quoteCount;
+      continue;
+    }
+    if (ch === "'" && opts.rustLifetimes) {
+      const charEnd = findRustCharLiteralEnd(chars, i2);
+      if (charEnd !== -1) {
+        stringSpans.push({ start: i2, end: charEnd });
+        i2 = charEnd + 1;
+        continue;
+      }
+      i2 += 1;
+      continue;
+    }
+    if (ch === "`") {
+      active = opts.rawBackticks ? { kind: "raw_backtick", spanStart: i2 } : { kind: "quote", quote: "`", spanStart: i2 };
+      i2 += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      active = { kind: "quote", quote: ch, spanStart: i2 };
+      i2 += 1;
+      continue;
+    }
+    if (jsxMode === "open_tag") {
+      if (ch === "{") {
+        codeFrames.push({ kind: "jsx_attr_expr", braceDepth: 0, baseJsxDepth: jsxDepth });
+        jsxMode = "none";
+        lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+      if (ch === "/" && chars[i2 + 1] === ">") {
+        jsxDepth = Math.max(0, jsxDepth - 1);
+        if (jsxDepth > currentBaseJsxDepth()) {
+          jsxMode = "children";
+          jsxTextStart = i2 + 1;
+        } else {
+          jsxMode = "none";
+          jsxTextStart = -1;
+          lastToken = "expr_end";
+        }
+        i2 += 2;
+        continue;
+      }
+      if (ch === ">") {
+        jsxMode = "children";
+        jsxTextStart = i2;
+        i2 += 1;
+        continue;
+      }
+      i2 += 1;
+      continue;
+    }
+    if ((opts.templateInterpolation || opts.jsx) && codeFrames.length > 0) {
+      if (ch === "{") {
+        codeFrames[codeFrames.length - 1].braceDepth += 1;
+        lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+      if (ch === "}") {
+        const top = codeFrames[codeFrames.length - 1];
+        if (top.braceDepth === 0) {
+          codeFrames.pop();
+          if (top.kind === "template") {
+            jsxMode = top.resumeJsxMode;
+            active = { kind: "quote", quote: "`", spanStart: i2 };
+          } else if (top.kind === "jsx_child_expr") {
+            jsxMode = "children";
+            jsxTextStart = i2;
+          } else {
+            jsxMode = "open_tag";
+          }
+        } else {
+          top.braceDepth -= 1;
+          lastToken = "close_brace";
+        }
+        i2 += 1;
+        continue;
+      }
+    }
+    if (opts.jsx && ch === "<" && lastToken === "expr_start" && isJsxOpeningStart(chars, i2)) {
+      if (chars[i2 + 1] === ">") {
+        jsxDepth += 1;
+        jsxMode = "children";
+        jsxTextStart = i2 + 1;
+        i2 += 2;
+        continue;
+      }
+      jsxDepth += 1;
+      jsxMode = "open_tag";
+      i2 += 1;
+      continue;
+    }
+    if (opts.regexLiterals) {
+      if (ch === "\n") {
+        if (lastToken === "close_brace") lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+      if (ch === " " || ch === "	" || ch === "\r" || ch === "\f" || ch === "\v") {
+        i2 += 1;
+        continue;
+      }
+      if (ch === "<" && chars[i2 + 1] === "/") {
+        lastToken = "expr_end";
+        i2 += 2;
+        continue;
+      }
+      if (ch === "/") {
+        if (lastToken === "expr_start") {
+          const regexEnd = findJsRegexLiteralEnd(chars, i2);
+          if (regexEnd !== -1) {
+            stringSpans.push({ start: i2, end: regexEnd });
+            i2 = regexEnd + 1;
+            while (i2 < n2 && /[A-Za-z]/.test(chars[i2])) i2 += 1;
+            lastToken = "expr_end";
+            continue;
+          }
+        }
+        lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+      if ((ch === "+" || ch === "-") && chars[i2 + 1] === ch) {
+        lastToken = "expr_end";
+        i2 += 2;
+        continue;
+      }
+      if (ch === "(") {
+        parenStack.push(lastToken === "control_kw");
+        lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+      if (ch === ")") {
+        lastToken = parenStack.pop() ?? false ? "expr_start" : "expr_end";
+        i2 += 1;
+        continue;
+      }
+      if (ch === "]") {
+        lastToken = "expr_end";
+        i2 += 1;
+        continue;
+      }
+      if (ch === "{") {
+        lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+      if (ch === "}") {
+        lastToken = "close_brace";
+        i2 += 1;
+        continue;
+      }
+      if (ch === ".") {
+        lastToken = "dot";
+        i2 += 1;
+        continue;
+      }
+      if (/[A-Za-z_$]/.test(ch)) {
+        let wordEnd = i2 + 1;
+        while (wordEnd < n2 && isIdentChar(chars[wordEnd])) wordEnd += 1;
+        const word = chars.slice(i2, wordEnd).join("");
+        if (lastToken === "dot") {
+          lastToken = "expr_end";
+        } else if (CONTROL_PAREN_KEYWORDS.has(word)) {
+          lastToken = "control_kw";
+        } else if (REGEX_PREFIX_KEYWORDS.has(word)) {
+          lastToken = "expr_start";
+        } else {
+          lastToken = "expr_end";
+        }
+        i2 = wordEnd;
+        continue;
+      }
+      if (/[0-9]/.test(ch)) {
+        lastToken = "expr_end";
+        i2 += 1;
+        continue;
+      }
+      if (",;:?=!&|^~+-*%<>[".includes(ch)) {
+        lastToken = "expr_start";
+        i2 += 1;
+        continue;
+      }
+    }
+    i2 += 1;
+  }
+  if (active !== null) {
+    stringSpans.push({ start: active.spanStart, end: n2 });
+  }
+  return { cleaned: chars.join(""), stringSpans };
+}
+function findEnclosingStringSpan(offset, spans) {
+  let lo = 0;
+  let hi = spans.length - 1;
+  while (lo <= hi) {
+    const mid = lo + hi >> 1;
+    const span = spans[mid];
+    if (offset <= span.start) {
+      hi = mid - 1;
+    } else if (offset >= span.end) {
+      lo = mid + 1;
+    } else {
+      return span;
+    }
+  }
+  return void 0;
+}
+function isInsideStringSpan(offset, spans) {
+  return findEnclosingStringSpan(offset, spans) !== void 0;
+}
+function* matchAllOutsideStrings(text, re2, stringSpans, anchorOffset = (m2) => m2.index) {
+  const flags = re2.flags.includes("g") ? re2.flags : `${re2.flags}g`;
+  const rx = new RegExp(re2.source, flags);
+  let m2;
+  while ((m2 = rx.exec(text)) !== null) {
+    const span = findEnclosingStringSpan(anchorOffset(m2), stringSpans);
+    if (span) {
+      const next = Math.max(m2.index + 1, span.end);
+      if (next >= text.length) break;
+      rx.lastIndex = next;
+      continue;
+    }
+    yield m2;
+    if (m2[0].length === 0) {
+      if (rx.lastIndex >= text.length) break;
+      rx.lastIndex += 1;
+    }
+  }
+}
+function stripCLikeComments(src) {
+  return scanCLikeSource(src).cleaned;
+}
+function scanPythonSource(src) {
+  const chars = src.split("");
+  const n2 = chars.length;
+  const stringSpans = [];
+  let i2 = 0;
+  let quote = null;
+  let quoteStart = -1;
+  while (i2 < n2) {
+    const ch = chars[i2];
+    if (quote !== null) {
+      if (ch === "\\") {
+        if (chars[i2 + 1] === "\r" && chars[i2 + 2] === "\n") {
+          i2 += 3;
+          continue;
+        }
+        i2 += 2;
+        continue;
+      }
+      if (ch === quote || ch === "\n") {
+        stringSpans.push({ start: quoteStart, end: i2 });
+        quote = null;
+        quoteStart = -1;
+      }
+      i2 += 1;
+      continue;
+    }
+    if ((ch === '"' || ch === "'") && chars[i2 + 1] === ch && chars[i2 + 2] === ch) {
+      const delim = ch;
+      chars[i2] = " ";
+      chars[i2 + 1] = " ";
+      chars[i2 + 2] = " ";
+      i2 += 3;
+      while (i2 < n2) {
+        if (chars[i2] === "\\") {
+          if (chars[i2] !== "\n") chars[i2] = " ";
+          if (i2 + 1 < n2 && chars[i2 + 1] !== "\n") chars[i2 + 1] = " ";
+          i2 += 2;
+          continue;
+        }
+        if (chars[i2] === delim && chars[i2 + 1] === delim && chars[i2 + 2] === delim) {
+          chars[i2] = " ";
+          chars[i2 + 1] = " ";
+          chars[i2 + 2] = " ";
+          i2 += 3;
+          break;
+        }
+        if (chars[i2] !== "\n") chars[i2] = " ";
+        i2 += 1;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      quoteStart = i2;
+      i2 += 1;
+      continue;
+    }
+    if (ch === "#") {
+      while (i2 < n2 && chars[i2] !== "\n") {
+        chars[i2] = " ";
+        i2 += 1;
+      }
+      continue;
+    }
+    i2 += 1;
+  }
+  if (quote !== null && quoteStart >= 0) {
+    stringSpans.push({ start: quoteStart, end: n2 });
+  }
+  return { cleaned: chars.join(""), stringSpans };
+}
+function buildLineStarts(src) {
+  const starts = [0];
+  for (let i2 = 0; i2 < src.length; i2++) {
+    if (src[i2] === "\n") starts.push(i2 + 1);
+  }
+  return starts;
+}
+function lineAtOffset(starts, offset) {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo <= hi) {
+    const mid = lo + hi >> 1;
+    if (starts[mid] <= offset) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return hi + 1;
+}
+function makeSnippet(lines, line) {
+  const raw = lines[line - 1] ?? "";
+  const trimmed = raw.trim();
+  return trimmed.length <= 140 ? trimmed : `${trimmed.slice(0, 137)}...`;
+}
+function dedupExtracted(items) {
+  const seen = /* @__PURE__ */ new Map();
+  const out2 = [];
+  for (const item of items) {
+    const scopeKey = item.rustModuleScope?.length ? `:${item.rustModuleScope.join("/")}` : "";
+    const pathKey = item.rustModPath ? `:${item.rustModPath}` : "";
+    const key = `${item.line}:${item.specifier}${scopeKey}${pathKey}`;
+    const existing = seen.get(key);
+    if (existing) {
+      if (!item.isTypeOnly) delete existing.isTypeOnly;
+      if (!item.isTestOnly) delete existing.isTestOnly;
+      if (item.isReExport) existing.isReExport = true;
+      continue;
+    }
+    const copy = { ...item };
+    seen.set(key, copy);
+    out2.push(copy);
+  }
+  return out2;
+}
+function isMemberOrPrefixedCall(cleaned, idx) {
+  if (idx > 0 && cleaned[idx - 1] === "$") return true;
+  let j2 = idx - 1;
+  while (j2 >= 0 && /\s/.test(cleaned[j2])) j2 -= 1;
+  if (j2 < 0) return false;
+  if (cleaned[j2] === "#") return true;
+  if (cleaned[j2] === ".") {
+    return !(j2 >= 2 && cleaned[j2 - 1] === "." && cleaned[j2 - 2] === ".");
+  }
+  return false;
+}
+function extractJsTsImports(content, language, jsx = false) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, {
+    templateInterpolation: true,
+    regexLiterals: true,
+    jsx
+  });
+  const starts = buildLineStarts(cleaned);
+  const rawLines = content.split("\n");
+  const out2 = [];
+  const pushMatch = (spec, offset, flags = {}) => {
+    const line = lineAtOffset(starts, offset);
+    out2.push({
+      specifier: spec,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language,
+      kindHint: spec.startsWith("./") || spec.startsWith("../") ? "relative" : "ambiguous",
+      ...flags.isTypeOnly ? { isTypeOnly: true } : {},
+      ...flags.isReExport ? { isReExport: true } : {}
+    });
+  };
+  const esFrom = /\b(?:import|export)(?:\s+type)?(?:\s*\*(?:\s*as\s+[A-Za-z_$][\w$]*\s+)?\s*from|\s*\{[^}]*\}\s*from|\s+[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^}]*\}\s*|\*\s*as\s+[A-Za-z_$][\w$]*\s+)|\s+)from)\s*(['"])([^'"]+)\1/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, esFrom, stringSpans)) {
+    const idx = m2.index;
+    const spec = m2[2];
+    const specOffset = idx + m2[0].lastIndexOf(spec);
+    const isReExport = /^export\b/.test(m2[0]);
+    let isTypeOnly = /^(?:import|export)\s+type\b/.test(m2[0]);
+    if (!isTypeOnly) {
+      const braceOnly = /^(?:import|export)\s*\{([^}]*)\}\s*from\b/.exec(m2[0]);
+      if (braceOnly) {
+        const items = braceOnly[1].split(",").map((s2) => s2.trim()).filter(Boolean);
+        if (items.length > 0 && items.every((item) => /^type\s+[A-Za-z_$]/.test(item))) {
+          isTypeOnly = true;
+        }
+      }
+    }
+    pushMatch(spec, specOffset, { isTypeOnly, isReExport });
+  }
+  const sideEffect = /\bimport\s*(['"])([^'"]+)\1/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, sideEffect, stringSpans)) {
+    const idx = m2.index;
+    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const spec = m2[2];
+    const specOffset = idx + m2[0].lastIndexOf(spec);
+    pushMatch(spec, specOffset);
+  }
+  const req = /\brequire(?:\s*\.\s*resolve)?\s*\(\s*(?:(['"])([^'"\r\n]+)\1|`((?:[^`\\$\r\n]|\\[^\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, req, stringSpans)) {
+    const idx = m2.index;
+    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const spec = m2[2] ?? m2[3];
+    if (!spec) continue;
+    const specOffset = idx + m2[0].lastIndexOf(spec);
+    pushMatch(spec, specOffset);
+  }
+  const dyn = /\bimport\s*\(\s*(?:(['"])([^'"\r\n]+)\1|`((?:[^`\\$\r\n]|\\[^\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, dyn, stringSpans)) {
+    const idx = m2.index;
+    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const spec = m2[2] ?? m2[3];
+    if (!spec) continue;
+    const specOffset = idx + m2[0].lastIndexOf(spec);
+    pushMatch(spec, specOffset);
+  }
+  return dedupExtracted(out2);
+}
+function parsePythonImportNames(cleaned, clauseStart, clauseEnd, starts, allowDots = false) {
+  const names = [];
+  let segStart = clauseStart;
+  const specPattern = allowDots ? /^([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?$/ : /^([A-Za-z_][A-Za-z0-9_]*)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?$/;
+  const pushSegment = (rawStart, rawEnd) => {
+    const raw = cleaned.slice(rawStart, rawEnd).replace(/\\\r?\n/g, (seq) => " ".repeat(seq.length));
+    const leadWs = raw.length - raw.trimStart().length;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === "*") return;
+    const m2 = specPattern.exec(trimmed);
+    if (!m2?.[1]) return;
+    const identOffset = rawStart + leadWs;
+    const normalizedName = allowDots ? m2[1].replace(/\s+/g, "") : m2[1];
+    names.push({ name: normalizedName, line: lineAtOffset(starts, identOffset) });
+  };
+  for (let i2 = clauseStart; i2 < clauseEnd; i2++) {
+    if (cleaned[i2] === ",") {
+      pushSegment(segStart, i2);
+      segStart = i2 + 1;
+    }
+  }
+  pushSegment(segStart, clauseEnd);
+  return names;
+}
+function findPythonImportClauseBounds(cleaned, afterImportOffset, allowParens = true) {
+  const n2 = cleaned.length;
+  let pos = afterImportOffset;
+  while (pos < n2) {
+    if (cleaned[pos] === " " || cleaned[pos] === "	") {
+      pos += 1;
+    } else if (cleaned[pos] === "\\" && cleaned[pos + 1] === "\n") {
+      pos += 2;
+    } else if (cleaned[pos] === "\\" && cleaned[pos + 1] === "\r" && cleaned[pos + 2] === "\n") {
+      pos += 3;
+    } else {
+      break;
+    }
+  }
+  if (allowParens && cleaned[pos] === "(") {
+    const close = cleaned.indexOf(")", pos + 1);
+    return { start: pos + 1, end: close === -1 ? n2 : close };
+  }
+  let end = pos;
+  while (end < n2) {
+    const ch = cleaned[end];
+    if (ch === ";" || ch === "\n") break;
+    if (ch === "\\") {
+      if (cleaned[end + 1] === "\n") {
+        end += 2;
+        continue;
+      }
+      if (cleaned[end + 1] === "\r" && cleaned[end + 2] === "\n") {
+        end += 3;
+        continue;
+      }
+    }
+    end += 1;
+  }
+  return { start: pos, end };
+}
+function measurePythonIndent(line) {
+  let width = 0;
+  for (let i2 = 0; i2 < line.length; i2++) {
+    const ch = line[i2];
+    if (ch === " ") width += 1;
+    else if (ch === "	") width += 4;
+    else break;
+  }
+  return width;
+}
+function findPythonTypeCheckingSpans(cleaned) {
+  const spans = [];
+  const headerRe = /^[ \t]*if\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?TYPE_CHECKING\s*:(.*)$/;
+  let blockIndent = null;
+  let blockStart = 0;
+  let blockEnd = 0;
+  let hasBody = false;
+  let pos = 0;
+  while (pos <= cleaned.length) {
+    const nlIdx = cleaned.indexOf("\n", pos);
+    const lineEnd = nlIdx === -1 ? cleaned.length : nlIdx;
+    const line = cleaned.slice(pos, lineEnd);
+    if (blockIndent !== null) {
+      if (line.trim().length === 0) {
+        blockEnd = lineEnd;
+        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
+        continue;
+      }
+      if (measurePythonIndent(line) > blockIndent) {
+        blockEnd = lineEnd;
+        hasBody = true;
+        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
+        continue;
+      }
+      if (hasBody) spans.push({ start: blockStart, end: blockEnd });
+      blockIndent = null;
+    }
+    const m2 = headerRe.exec(line);
+    if (m2) {
+      const trailing = m2[1].trim();
+      if (trailing.length > 0) {
+        spans.push({ start: pos + line.indexOf(":") + 1, end: lineEnd });
+      } else if (nlIdx !== -1) {
+        blockIndent = measurePythonIndent(line);
+        blockStart = nlIdx + 1;
+        blockEnd = nlIdx + 1;
+        hasBody = false;
+      }
+    }
+    if (nlIdx === -1) break;
+    pos = nlIdx + 1;
+  }
+  if (blockIndent !== null && hasBody) {
+    spans.push({ start: blockStart, end: blockEnd });
+  }
+  return spans;
+}
+function extractPythonImports(content) {
+  const { cleaned, stringSpans } = scanPythonSource(content);
+  const typeCheckingSpans = findPythonTypeCheckingSpans(cleaned);
+  const starts = buildLineStarts(cleaned);
+  const rawLines = content.split("\n");
+  const out2 = [];
+  const fromSpans = [];
+  const fromRe = /(?:^[ \t]*|[;:][ \t]*)from(?:[ \t]|\\\r?\n)+(\.{1,}[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)(?:[ \t]|\\\r?\n)+import\b/gm;
+  for (const m2 of matchAllOutsideStrings(
+    cleaned,
+    fromRe,
+    stringSpans,
+    (hit) => hit.index + hit[0].indexOf("from")
+  )) {
+    const matchIdx = m2.index;
+    const fromKwRel = m2[0].indexOf("from");
+    const fromKwOffset = matchIdx + fromKwRel;
+    const isTypeOnly = isInsideStringSpan(fromKwOffset, typeCheckingSpans);
+    const spec = m2[1];
+    const specOffset = matchIdx + m2[0].indexOf(spec, fromKwRel + 4);
+    const baseLine = lineAtOffset(starts, specOffset);
+    const clause = findPythonImportClauseBounds(cleaned, matchIdx + m2[0].length, true);
+    fromSpans.push({ start: fromKwOffset, end: clause.end });
+    const importedNames = parsePythonImportNames(cleaned, clause.start, clause.end, starts, false);
+    if (/^\.+$/.test(spec) && importedNames.length > 0) {
+      for (const item of importedNames) {
+        const subSpec = `${spec}${item.name}`;
+        out2.push({
+          specifier: subSpec,
+          line: item.line,
+          snippet: makeSnippet(rawLines, item.line),
+          language: "python",
+          kindHint: "relative",
+          ...isTypeOnly ? { isTypeOnly: true } : {}
+        });
+      }
+      continue;
+    }
+    out2.push({
+      specifier: spec,
+      line: baseLine,
+      snippet: makeSnippet(rawLines, baseLine),
+      language: "python",
+      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
+      ...isTypeOnly ? { isTypeOnly: true } : {},
+      ...importedNames.length > 0 ? { importedNames } : {}
+    });
+  }
+  const importRe = /(?:^[ \t]*|[;:][ \t]*)import(?=[ \t]|\\\r?\n)/gm;
+  for (const m2 of matchAllOutsideStrings(
+    cleaned,
+    importRe,
+    stringSpans,
+    (hit) => hit.index + hit[0].indexOf("import")
+  )) {
+    const matchIdx = m2.index;
+    const importKwOffset = matchIdx + m2[0].indexOf("import");
+    if (isInsideStringSpan(importKwOffset, fromSpans)) {
+      continue;
+    }
+    const isTypeOnly = isInsideStringSpan(importKwOffset, typeCheckingSpans);
+    const clause = findPythonImportClauseBounds(cleaned, importKwOffset + "import".length, false);
+    const importedModules = parsePythonImportNames(cleaned, clause.start, clause.end, starts, true);
+    for (const item of importedModules) {
+      out2.push({
+        specifier: item.name,
+        line: item.line,
+        snippet: makeSnippet(rawLines, item.line),
+        language: "python",
+        kindHint: "ambiguous",
+        ...isTypeOnly ? { isTypeOnly: true } : {}
+      });
+    }
+  }
+  const importlibRe = /\bimportlib\s*\.\s*import_module\s*\(\s*(['"])([A-Za-z0-9_.]+)\1(?:\s*,\s*(['"])([A-Za-z0-9_.]+)\3)?\s*\)/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, importlibRe, stringSpans)) {
+    const idx = m2.index;
+    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
+    const rawMod = m2[2];
+    const pkgAnchor = m2[4];
+    let spec = rawMod;
+    if (rawMod.startsWith(".") && pkgAnchor) {
+      const dotsMatch = rawMod.match(/^(\.+)(.*)$/);
+      const dots = dotsMatch?.[1]?.length ?? 1;
+      const tail = dotsMatch?.[2] ?? "";
+      const baseParts = pkgAnchor.split(".").filter(Boolean);
+      const climb = Math.max(0, dots - 1);
+      const kept = climb > 0 ? baseParts.slice(0, Math.max(0, baseParts.length - climb)) : baseParts;
+      spec = tail ? [...kept, tail].filter(Boolean).join(".") : kept.join(".");
+    }
+    if (!spec) continue;
+    const specOffset = idx + m2[0].indexOf(rawMod);
+    const line = lineAtOffset(starts, specOffset);
+    out2.push({
+      specifier: spec,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language: "python",
+      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
+      ...isTypeOnly ? { isTypeOnly: true } : {}
+    });
+  }
+  const dunderImportRe = /\b__import__\s*\(\s*(['"])([A-Za-z0-9_.]+)\1(?:\s*,[^)]*)?\)/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, dunderImportRe, stringSpans)) {
+    const idx = m2.index;
+    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
+    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
+    const spec = m2[2];
+    const specOffset = idx + m2[0].indexOf(spec);
+    const line = lineAtOffset(starts, specOffset);
+    out2.push({
+      specifier: spec,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language: "python",
+      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
+      ...isTypeOnly ? { isTypeOnly: true } : {}
+    });
+  }
+  return dedupExtracted(out2);
+}
+function extractGoImports(content) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, { rawBackticks: true });
+  const starts = buildLineStarts(cleaned);
+  const rawLines = content.split("\n");
+  const out2 = [];
+  const addSpec = (spec, offset) => {
+    const line = lineAtOffset(starts, offset);
+    out2.push({
+      specifier: spec,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language: "go",
+      kindHint: spec.startsWith("./") || spec.startsWith("../") ? "relative" : "ambiguous"
+    });
+  };
+  const blockRe = /\bimport\s*\(([^)]*)\)/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, blockRe, stringSpans)) {
+    const mIdx = m2.index;
+    const block = m2[1];
+    const blockStart = mIdx + m2[0].indexOf(block);
+    const itemRe = /^[ \t]*(?:[A-Za-z_]\w*|\.)?[ \t]*(?:"([^"]+)"|`([^`]+)`)/gm;
+    for (const im of block.matchAll(itemRe)) {
+      const spec = im[1] ?? im[2];
+      const offset = blockStart + (im.index ?? 0) + im[0].indexOf(spec);
+      addSpec(spec, offset);
+    }
+  }
+  const singleRe = /^[ \t]*import[ \t]+(?:(?:[A-Za-z_]\w*|\.)[ \t]+)?(?:"([^"]+)"|`([^`]+)`)/gm;
+  for (const m2 of matchAllOutsideStrings(cleaned, singleRe, stringSpans)) {
+    const mIdx = m2.index;
+    const spec = m2[1] ?? m2[2];
+    const offset = mIdx + m2[0].indexOf(spec);
+    addSpec(spec, offset);
+  }
+  return dedupExtracted(out2);
+}
+function extractDartImports(content) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, {
+    tripleQuotes: true,
+    dartRawStrings: true,
+    nestedBlockComments: true
+  });
+  const starts = buildLineStarts(cleaned);
+  const rawLines = content.split("\n");
+  const out2 = [];
+  const n2 = cleaned.length;
+  const addUri = (spec, offset) => {
+    const line = lineAtOffset(starts, offset);
+    out2.push({
+      specifier: spec,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language: "dart",
+      kindHint: spec.startsWith("dart:") ? "package" : spec.startsWith("package:") ? "ambiguous" : "relative"
+    });
+  };
+  const re2 = /^[ \t]*(import|export|part)\s+(?:r)?(['"])([^'"]+)\2/gm;
+  for (const m2 of matchAllOutsideStrings(cleaned, re2, stringSpans)) {
+    const idx = m2.index;
+    const directive = m2[1];
+    const spec = m2[3];
+    const offset = idx + m2[0].lastIndexOf(spec);
+    addUri(spec, offset);
+    if (directive !== "import" && directive !== "export") continue;
+    let pos = idx + m2[0].length;
+    while (pos < n2) {
+      while (pos < n2 && /\s/.test(cleaned[pos])) pos += 1;
+      const ifMatch = /^if\s*\(/.exec(cleaned.slice(pos));
+      if (!ifMatch) break;
+      pos += ifMatch[0].length;
+      let parenDepth = 1;
+      while (pos < n2 && parenDepth > 0) {
+        if (isInsideStringSpan(pos, stringSpans)) {
+          pos += 1;
+          continue;
+        }
+        const ch = cleaned[pos];
+        if (ch === ";") break;
+        if (ch === "(") parenDepth += 1;
+        else if (ch === ")") parenDepth -= 1;
+        pos += 1;
+      }
+      if (parenDepth !== 0) break;
+      while (pos < n2 && /\s/.test(cleaned[pos])) pos += 1;
+      const uriMatch = /^(?:r)?(['"])([^'"]+)\1/.exec(cleaned.slice(pos));
+      if (!uriMatch) break;
+      const condSpec = uriMatch[2];
+      const uriOffset = pos + (uriMatch[0].startsWith("r") ? 2 : 1);
+      addUri(condSpec, uriOffset);
+      pos += uriMatch[0].length;
+    }
+  }
+  return dedupExtracted(out2);
+}
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i2 = 0; i2 < text.length; i2++) {
+    const ch = text[i2];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) {
+      parts.push({ part: text.slice(start, i2), offset: start });
+      start = i2 + 1;
+    }
+  }
+  parts.push({ part: text.slice(start), offset: start });
+  return parts;
+}
+function normalizeRustUsePath(raw) {
+  return raw.replace(/\s*::\s*/g, "::").trim();
+}
+function expandRustUseTree(tree, baseOffset, prefix = "") {
+  const trimmed = tree.trim();
+  if (!trimmed) return [];
+  const leadingSpaces = tree.length - tree.trimStart().length;
+  const trimmedOffset = baseOffset + leadingSpaces;
+  const braceStart = trimmed.indexOf("{");
+  if (braceStart === -1) {
+    let clean = normalizeRustUsePath(trimmed.replace(/\s+as\s+(?:r#)?[A-Za-z_]\w*$/, ""));
+    if (clean === "self" || clean === "*") {
+      return prefix ? [{ path: prefix, offset: trimmedOffset }] : [];
+    }
+    clean = clean.replace(/::\*$/, "");
+    const full = prefix ? clean ? `${prefix}::${clean}` : prefix : clean;
+    return full ? [{ path: full, offset: trimmedOffset }] : [];
+  }
+  const braceEnd = trimmed.lastIndexOf("}");
+  if (braceEnd <= braceStart) return [];
+  const headRaw = normalizeRustUsePath(trimmed.slice(0, braceStart)).replace(/::$/, "");
+  const nextPrefix = headRaw ? prefix ? `${prefix}::${headRaw}` : headRaw : prefix;
+  const inner = trimmed.slice(braceStart + 1, braceEnd);
+  const innerOffset = trimmedOffset + braceStart + 1;
+  const leaves = [];
+  for (const chunk2 of splitTopLevelCommas(inner)) {
+    leaves.push(...expandRustUseTree(chunk2.part, innerOffset + chunk2.offset, nextPrefix));
+  }
+  return leaves;
+}
+function parseRustStringLiteral(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/\\(.)/g, "$1");
+  }
+  const rawMatch = /^r(#*)"([\s\S]*)"\1$/.exec(trimmed);
+  return rawMatch ? rawMatch[2] : void 0;
+}
+function extractRustAttributesBefore(cleaned, stringSpans, declStart) {
+  const attrs = [];
+  let pos = declStart;
+  while (pos > 0) {
+    while (pos > 0 && /\s/.test(cleaned[pos - 1])) pos -= 1;
+    if (pos === 0 || cleaned[pos - 1] !== "]") break;
+    let depth = 1;
+    let cur = pos - 1;
+    while (cur > 0 && depth > 0) {
+      cur -= 1;
+      const sp = findEnclosingStringSpan(cur, stringSpans);
+      if (sp) {
+        cur = sp.start;
+        continue;
+      }
+      const ch = cleaned[cur];
+      if (ch === "]") depth += 1;
+      else if (ch === "[") depth -= 1;
+    }
+    if (depth !== 0) break;
+    let hashPos = cur - 1;
+    while (hashPos >= 0 && /\s/.test(cleaned[hashPos])) hashPos -= 1;
+    if (hashPos < 0 || cleaned[hashPos] !== "#") break;
+    attrs.push(cleaned.slice(cur + 1, pos - 1));
+    pos = hashPos;
+  }
+  attrs.reverse();
+  return attrs;
+}
+function splitTopLevelCfgArgs(inner) {
+  const out2 = [];
+  let depth = 0;
+  let inQuote = null;
+  let start = 0;
+  for (let i2 = 0; i2 < inner.length; i2++) {
+    const ch = inner[i2];
+    if (inQuote) {
+      if (ch === "\\") {
+        i2 += 1;
+        continue;
+      }
+      if (ch === inQuote) inQuote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inQuote = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")" && depth > 0) {
+      depth -= 1;
+    } else if (ch === "," && depth === 0) {
+      out2.push(inner.slice(start, i2).trim());
+      start = i2 + 1;
+    }
+  }
+  const tail = inner.slice(start).trim();
+  if (tail) out2.push(tail);
+  return out2;
+}
+function hasCfgTestPredicate(expr) {
+  const trimmed = expr.trim();
+  if (trimmed === "test") return true;
+  const allMatch = /^all\s*\(([\s\S]+)\)$/.exec(trimmed);
+  if (allMatch) {
+    return splitTopLevelCfgArgs(allMatch[1]).some(hasCfgTestPredicate);
+  }
+  return false;
+}
+function isRustCfgTestAttr(attrBody) {
+  const cfgMatch = /^\s*cfg\s*\(([\s\S]+)\)\s*$/.exec(attrBody);
+  if (!cfgMatch) return false;
+  return hasCfgTestPredicate(cfgMatch[1]);
+}
+function extractRustPathAttributeBefore(cleaned, stringSpans, declStart) {
+  const attrs = extractRustAttributesBefore(cleaned, stringSpans, declStart);
+  for (let i2 = attrs.length - 1; i2 >= 0; i2--) {
+    const pathMatch = /^\s*path\s*=\s*([\s\S]+)$/.exec(attrs[i2]);
+    if (pathMatch) {
+      const val = parseRustStringLiteral(pathMatch[1]);
+      if (val !== void 0) return val;
+    }
+  }
+  return void 0;
+}
+function extractRustInlineModuleSpans(cleaned, stringSpans) {
+  const headerBraces = /* @__PURE__ */ new Map();
+  const inlineModRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*\{/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, inlineModRe, stringSpans)) {
+    const idx = m2.index;
+    const pubPrefix = /^pub(?:\s*\([^)]*\))?\s+/.exec(m2[0]);
+    const modKwOffset = idx + (pubPrefix ? pubPrefix[0].length : 0);
+    if (modKwOffset > 0) {
+      const prev = cleaned[modKwOffset - 1];
+      const prev2 = modKwOffset >= 2 ? cleaned.slice(modKwOffset - 2, modKwOffset) : "";
+      if (prev === "." || prev2 === "r#" || prev2 === "::") continue;
+    }
+    const braceIdx = idx + m2[0].length - 1;
+    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
+    const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
+    const isCfgTest = attrs.some(isRustCfgTestAttr);
+    headerBraces.set(braceIdx, {
+      name: m2[1],
+      ...pathAttr ? { pathAttr } : {},
+      ...isCfgTest ? { isCfgTest: true } : {}
+    });
+  }
+  if (headerBraces.size === 0) return [];
+  const spans = [];
+  const stack = [];
+  let spanIdx = 0;
+  for (let i2 = 0; i2 < cleaned.length; i2++) {
+    while (spanIdx < stringSpans.length && i2 >= stringSpans[spanIdx].end) {
+      spanIdx += 1;
+    }
+    const curSpan = stringSpans[spanIdx];
+    if (curSpan && i2 > curSpan.start && i2 < curSpan.end) {
+      i2 = curSpan.end - 1;
+      continue;
+    }
+    const ch = cleaned[i2];
+    if (ch === "{") {
+      const header = headerBraces.get(i2);
+      stack.push({
+        name: header ? header.name : null,
+        ...header?.pathAttr ? { pathAttr: header.pathAttr } : {},
+        ...header?.isCfgTest ? { isCfgTest: true } : {},
+        start: i2
+      });
+    } else if (ch === "}" && stack.length > 0) {
+      const frame = stack.pop();
+      if (frame.name !== null) {
+        spans.push({
+          name: frame.name,
+          start: frame.start,
+          end: i2,
+          ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {},
+          ...frame.isCfgTest ? { isCfgTest: true } : {}
+        });
+      }
+    }
+  }
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (frame.name !== null) {
+      spans.push({
+        name: frame.name,
+        start: frame.start,
+        end: cleaned.length,
+        ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {},
+        ...frame.isCfgTest ? { isCfgTest: true } : {}
+      });
+    }
+  }
+  spans.sort((a2, b2) => a2.start - b2.start);
+  return spans;
+}
+function rustInlineScopeInfoAt(offset, spans) {
+  const names = [];
+  const rawPaths = [];
+  let hasAnyPath = false;
+  let inCfgTest = false;
+  for (const span of spans) {
+    if (span.start > offset) break;
+    if (offset < span.end) {
+      names.push(span.name);
+      rawPaths.push(span.pathAttr);
+      if (span.pathAttr) hasAnyPath = true;
+      if (span.isCfgTest) inCfgTest = true;
+    }
+  }
+  return {
+    names,
+    ...hasAnyPath ? { paths: rawPaths } : {},
+    inCfgTest
+  };
+}
+function extractRustImports(content) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, {
+    rustLifetimes: true,
+    rustRawStrings: true,
+    nestedBlockComments: true
+  });
+  const starts = buildLineStarts(cleaned);
+  const rawLines = content.split("\n");
+  const out2 = [];
+  const inlineModSpans = extractRustInlineModuleSpans(cleaned, stringSpans);
+  const classifyRustSpec = (spec) => {
+    if (spec === "self" || spec === "super" || spec.startsWith("crate::") || spec.startsWith("super::") || spec.startsWith("self::")) {
+      return "relative";
+    }
+    return "package";
+  };
+  const useRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]+);/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, useRe, stringSpans)) {
+    const idx = m2.index;
+    const expr = m2[1];
+    const exprOffset = idx + m2[0].indexOf(expr);
+    const isReExport = /^pub\b/.test(m2[0]);
+    const itemTestAttr = extractRustAttributesBefore(cleaned, stringSpans, idx).some(
+      isRustCfgTestAttr
+    );
+    for (const leaf of expandRustUseTree(expr, exprOffset)) {
+      const normalizedPath = leaf.path.replace(/^::\s*/, "");
+      if (!normalizedPath) continue;
+      const line = lineAtOffset(starts, leaf.offset);
+      const scopeInfo = rustInlineScopeInfoAt(leaf.offset, inlineModSpans);
+      const isTestOnly = itemTestAttr || scopeInfo.inCfgTest;
+      out2.push({
+        specifier: normalizedPath,
+        line,
+        snippet: makeSnippet(rawLines, line),
+        language: "rust",
+        kindHint: classifyRustSpec(normalizedPath),
+        ...isReExport ? { isReExport: true } : {},
+        ...isTestOnly ? { isTestOnly: true } : {},
+        ...scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {}
+      });
+    }
+  }
+  const externRe = /\bextern\s+crate\s+([A-Za-z_]\w*)(?:\s+as\s+[A-Za-z_]\w*)?\s*;/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, externRe, stringSpans)) {
+    const idx = m2.index;
+    const name = m2[1];
+    const offset = idx + m2[0].indexOf(name);
+    const line = lineAtOffset(starts, offset);
+    const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
+    const isTestOnly = scopeInfo.inCfgTest || extractRustAttributesBefore(cleaned, stringSpans, idx).some(isRustCfgTestAttr);
+    out2.push({
+      specifier: name,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language: "rust",
+      kindHint: "package",
+      ...isTestOnly ? { isTestOnly: true } : {}
+    });
+  }
+  const modRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*;/g;
+  for (const m2 of matchAllOutsideStrings(cleaned, modRe, stringSpans)) {
+    const idx = m2.index;
+    const name = m2[1];
+    const offset = idx + m2[0].lastIndexOf(name);
+    const line = lineAtOffset(starts, offset);
+    const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
+    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
+    const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
+    const isTestOnly = scopeInfo.inCfgTest || attrs.some(isRustCfgTestAttr);
+    out2.push({
+      specifier: `mod:${name}`,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language: "rust",
+      kindHint: "relative",
+      ...isTestOnly ? { isTestOnly: true } : {},
+      ...pathAttr ? { rustModPath: pathAttr } : {},
+      ...scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {},
+      ...scopeInfo.paths ? { rustInlineModPaths: scopeInfo.paths } : {}
+    });
+  }
+  return dedupExtracted(out2);
+}
+var jvmTreeIndexCache = /* @__PURE__ */ new WeakMap();
+function getJvmTreeIndex(files) {
+  const cached2 = jvmTreeIndexCache.get(files);
+  if (cached2) return cached2;
+  const prod = [];
+  const test = [];
+  for (const raw of files) {
+    const norm = normalizePath(raw);
+    if (!norm || !/\.(?:java|kt|kts)$/i.test(norm)) continue;
+    if (isTestFile(norm)) test.push(norm);
+    else prod.push(norm);
+  }
+  prod.sort();
+  test.sort();
+  const byBaseName = /* @__PURE__ */ new Map();
+  const byLastDirSeg = /* @__PURE__ */ new Map();
+  const seenDirs = /* @__PURE__ */ new Set();
+  for (const f2 of [...prod, ...test]) {
+    const base = import_node_path2.posix.basename(f2);
+    let baseList = byBaseName.get(base);
+    if (!baseList) {
+      baseList = [];
+      byBaseName.set(base, baseList);
+    }
+    baseList.push(f2);
+    let dir = import_node_path2.posix.dirname(f2);
+    while (dir && dir !== "." && !seenDirs.has(dir)) {
+      seenDirs.add(dir);
+      const lastSeg = import_node_path2.posix.basename(dir);
+      let dirList = byLastDirSeg.get(lastSeg);
+      if (!dirList) {
+        dirList = [];
+        byLastDirSeg.set(lastSeg, dirList);
+      }
+      dirList.push(dir);
+      const parent = import_node_path2.posix.dirname(dir);
+      dir = parent === dir ? "" : parent;
+    }
+  }
+  const index = { byBaseName, byLastDirSeg };
+  jvmTreeIndexCache.set(files, index);
+  return index;
+}
+function findJvmFileAcrossRoots(specPath, exts, ctx) {
+  const sets = [ctx.extraFiles, ctx.knownFiles].filter(
+    (s2) => s2 !== void 0
+  );
+  if (sets.length > 0) {
+    for (const set2 of sets) {
+      const idx = getJvmTreeIndex(set2);
+      for (const ext of exts) {
+        const rel = `${specPath}.${ext}`;
+        const base = import_node_path2.posix.basename(rel);
+        const candidates = idx.byBaseName.get(base);
+        if (!candidates) continue;
+        for (const f2 of candidates) {
+          if (f2 === rel) return f2;
+        }
+        const suffix = `/${rel}`;
+        for (const f2 of candidates) {
+          if (f2.endsWith(suffix)) return f2;
+        }
+      }
+    }
+  } else if (ctx.workspaceDir) {
+    const fallbackRoots = [
+      "src/main/kotlin",
+      "src/main/java",
+      "src/test/kotlin",
+      "src/test/java",
+      "app/src/main/kotlin",
+      "app/src/main/java"
+    ];
+    for (const root of fallbackRoots) {
+      for (const ext of exts) {
+        const candidate = `${root}/${specPath}.${ext}`;
+        if (existsRepoFile(candidate, ctx)) return candidate;
+      }
+    }
+  }
+  return void 0;
+}
+function findJvmPackageDirsInTree(pkgPath, ctx) {
+  const normPkg = normalizePath(pkgPath);
+  if (!normPkg) return [];
+  const lastSeg = import_node_path2.posix.basename(normPkg);
+  const suffix = `/${normPkg}`;
+  const out2 = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const set2 of [ctx.extraFiles, ctx.knownFiles]) {
+    if (!set2) continue;
+    const dirs = getJvmTreeIndex(set2).byLastDirSeg.get(lastSeg);
+    if (!dirs) continue;
+    for (const d2 of dirs) {
+      if ((d2 === normPkg || d2.endsWith(suffix)) && !seen.has(d2)) {
+        seen.add(d2);
+        out2.push(d2);
+      }
+    }
+  }
+  return out2;
+}
+function findJvmPackage(cleaned, stringSpans) {
+  for (const m2 of matchAllOutsideStrings(
+    cleaned,
+    /^[ \t]*package\s+((?:[A-Za-z_]\w*|`[^`\r\n.]+`)(?:\.(?:[A-Za-z_]\w*|`[^`\r\n.]+`))*)\s*;?/gm,
+    stringSpans
+  )) {
+    return m2[1]?.replace(/`/g, "");
+  }
+  return void 0;
+}
+function findJvmSourceRoot(normSource, declaredPackage) {
+  if (!declaredPackage) return "";
+  const pkgPath = declaredPackage.replace(/\./g, "/");
+  const dir = import_node_path2.posix.dirname(normSource);
+  if (dir === pkgPath) return "";
+  if (dir.endsWith(`/${pkgPath}`)) {
+    return dir.slice(0, dir.length - pkgPath.length - 1);
+  }
+  return "";
+}
+function buildKotlinTopLevelSurface(cleaned, stringSpans) {
+  const n2 = cleaned.length;
+  const out2 = new Array(n2);
+  let braceDepth = 0;
+  let parenDepth = 0;
+  for (let i2 = 0; i2 < n2; i2++) {
+    const ch = cleaned[i2];
+    if (ch === "\n") {
+      out2[i2] = "\n";
+      continue;
+    }
+    if (isInsideStringSpan(i2, stringSpans)) {
+      out2[i2] = " ";
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      out2[i2] = " ";
+      continue;
+    }
+    if (ch === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+      out2[i2] = " ";
+      continue;
+    }
+    if (ch === "(") {
+      parenDepth += 1;
+      out2[i2] = " ";
+      continue;
+    }
+    if (ch === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      out2[i2] = " ";
+      continue;
+    }
+    out2[i2] = braceDepth > 0 || parenDepth > 0 ? " " : ch;
+  }
+  return out2.join("").replace(/^[ \t]*(?:package|import)\b[^\n]*/gm, "");
+}
+function extractKotlinDeclarations(content) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, {
+    tripleQuotes: true,
+    nestedBlockComments: true
+  });
+  const packageName = findJvmPackage(cleaned, stringSpans);
+  const topLevel = buildKotlinTopLevelSurface(cleaned, stringSpans);
+  const len = topLevel.length;
+  const symbols = /* @__PURE__ */ new Set();
+  const declRe = /\b(class|interface|object|typealias|fun|val|var)\b/g;
+  for (const m2 of topLevel.matchAll(declRe)) {
+    const kwIdx = m2.index ?? 0;
+    const prev = kwIdx > 0 ? topLevel[kwIdx - 1] : "";
+    if (prev === "." || prev === ":") continue;
+    const kw = m2[1];
+    let pos = kwIdx + m2[0].length;
+    const skipWs = () => {
+      while (pos < len && /\s/.test(topLevel[pos])) pos += 1;
+    };
+    const readIdent = () => {
+      const start = pos;
+      if (pos >= len || !/[A-Za-z_]/.test(topLevel[pos])) return "";
+      pos += 1;
+      while (pos < len && /\w/.test(topLevel[pos])) pos += 1;
+      return topLevel.slice(start, pos);
+    };
+    const skipBalancedAngles = () => {
+      if (topLevel[pos] !== "<") return false;
+      let depth = 0;
+      while (pos < len) {
+        const ch = topLevel[pos];
+        if (ch === "=" || ch === ";" || ch === "\n") return false;
+        if (ch === "<") depth += 1;
+        else if (ch === ">") {
+          depth -= 1;
+          if (depth === 0) {
+            pos += 1;
+            return true;
+          }
+        }
+        pos += 1;
+      }
+      return false;
+    };
+    skipWs();
+    if (kw === "class" || kw === "interface" || kw === "object" || kw === "typealias") {
+      const ident = readIdent();
+      if (ident) symbols.add(ident);
+      continue;
+    }
+    if (kw === "fun" && topLevel.slice(pos, pos + 9) === "interface") {
+      const after = topLevel[pos + 9];
+      if (after === void 0 || !/\w/.test(after)) continue;
+    }
+    if (pos < len && topLevel[pos] === "<") {
+      if (!skipBalancedAngles()) continue;
+      skipWs();
+    }
+    const first = readIdent();
+    if (!first) continue;
+    let recorded = first;
+    while (pos < len) {
+      skipWs();
+      if (pos < len && topLevel[pos] === "<") {
+        if (!skipBalancedAngles()) {
+          recorded = "";
+          break;
+        }
+        skipWs();
+      }
+      if (pos < len && topLevel[pos] === "?") {
+        pos += 1;
+        skipWs();
+      }
+      if (pos < len && topLevel[pos] === ".") {
+        pos += 1;
+        skipWs();
+        const nextIdent = readIdent();
+        if (!nextIdent) {
+          recorded = "";
+          break;
+        }
+        recorded = nextIdent;
+        continue;
+      }
+      break;
+    }
+    if (recorded) symbols.add(recorded);
+  }
+  return {
+    ...packageName ? { packageName } : {},
+    symbols: [...symbols]
+  };
+}
+function extractJavaKotlinImports(content, language) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, {
+    tripleQuotes: true,
+    rawTripleQuotes: language === "kotlin",
+    nestedBlockComments: language === "kotlin"
+  });
+  const starts = buildLineStarts(cleaned);
+  const rawLines = content.split("\n");
+  const out2 = [];
+  const declaredPackage = findJvmPackage(cleaned, stringSpans);
+  const importRe = /^[ \t]*import\s+(?:static\s+)?((?:[A-Za-z_]\w*|`[^`\r\n.]+`)(?:\.(?:[A-Za-z_]\w*|`[^`\r\n.]+`))*(?:\.\*)?)(?:\s+as\s+(?:[A-Za-z_]\w*|`[^`\r\n.]+`))?\s*;?/gm;
+  for (const m2 of matchAllOutsideStrings(cleaned, importRe, stringSpans)) {
+    const idx = m2.index;
+    const rawSpec = m2[1];
+    const spec = rawSpec.replace(/`/g, "");
+    const offset = idx + m2[0].indexOf(rawSpec);
+    const line = lineAtOffset(starts, offset);
+    out2.push({
+      specifier: spec,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language,
+      kindHint: "ambiguous"
+    });
+  }
+  return {
+    imports: dedupExtracted(out2),
+    meta: declaredPackage ? { declaredPackage } : {}
+  };
+}
+var CS_NAMESPACE_RE = /^[ \t]*(?:file\s+)?namespace\s+([A-Za-z_][\w.]*)/gm;
+function findCSharpNamespaceFromCleaned(cleaned, stringSpans) {
+  for (const m2 of matchAllOutsideStrings(cleaned, CS_NAMESPACE_RE, stringSpans)) {
+    return m2[1];
+  }
+  return void 0;
+}
+function extractCSharpNamespace(content) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, {
+    tripleQuotes: true,
+    csharpVerbatimStrings: true
+  });
+  return findCSharpNamespaceFromCleaned(cleaned, stringSpans);
+}
+function commonCSharpDirPrefix(a2, b2) {
+  const segsA = a2.split("/");
+  const segsB = b2.split("/");
+  const limit2 = Math.min(segsA.length, segsB.length);
+  const shared = [];
+  for (let i2 = 0; i2 < limit2; i2++) {
+    if (segsA[i2] !== segsB[i2]) break;
+    shared.push(segsA[i2]);
+  }
+  return shared.join("/");
+}
+function collapseCSharpNamespaceTargets(files) {
+  const dir = (f2) => f2.includes("/") ? f2.slice(0, f2.lastIndexOf("/")) : "";
+  if (files.length === 1) return dir(files[0]) || files[0];
+  let shared = dir(files[0]);
+  for (let i2 = 1; i2 < files.length; i2++) {
+    const d2 = dir(files[i2]);
+    shared = shared && d2 ? commonCSharpDirPrefix(shared, d2) : "";
+    if (!shared) return void 0;
+  }
+  return shared || void 0;
+}
+function buildCSharpNamespaceMap(fileNamespaces) {
+  const prodByNs = /* @__PURE__ */ new Map();
+  const testByNs = /* @__PURE__ */ new Map();
+  for (const [rawPath, ns] of fileNamespaces) {
+    const normPath = normalizePath(rawPath);
+    if (!normPath || !ns) continue;
+    const bucketMap = isTestFile(normPath) ? testByNs : prodByNs;
+    let bucket = bucketMap.get(ns);
+    if (!bucket) {
+      bucket = [];
+      bucketMap.set(ns, bucket);
+    }
+    bucket.push(normPath);
+  }
+  const index = /* @__PURE__ */ new Map();
+  for (const [ns, files] of prodByNs) {
+    const target = collapseCSharpNamespaceTargets(files);
+    if (target) index.set(ns, target);
+  }
+  for (const [ns, files] of testByNs) {
+    if (index.has(ns)) continue;
+    const target = collapseCSharpNamespaceTargets(files);
+    if (target) index.set(ns, target);
+  }
+  return index;
+}
+function extractCSharpImports(content) {
+  const { cleaned, stringSpans } = scanCLikeSource(content, {
+    tripleQuotes: true,
+    rawTripleQuotes: true,
+    variableRawTripleQuotes: true,
+    csharpVerbatimStrings: true
+  });
+  const starts = buildLineStarts(cleaned);
+  const rawLines = content.split("\n");
+  const out2 = [];
+  const declaredPackage = findCSharpNamespaceFromCleaned(cleaned, stringSpans);
+  const usingRe = /^[ \t]*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(?:global\s*::\s*)?([A-Za-z_][\w.]*)(?:\s*<[^;\r\n]+>)?\s*;/gm;
+  for (const m2 of matchAllOutsideStrings(cleaned, usingRe, stringSpans)) {
+    const idx = m2.index;
+    const spec = m2[1];
+    if (spec === "var") continue;
+    const offset = idx + m2[0].lastIndexOf(spec);
+    const line = lineAtOffset(starts, offset);
+    out2.push({
+      specifier: spec,
+      line,
+      snippet: makeSnippet(rawLines, line),
+      language: "csharp",
+      kindHint: "ambiguous"
+    });
+  }
+  return {
+    imports: dedupExtracted(out2),
+    meta: declaredPackage ? { declaredPackage } : {}
+  };
+}
+function extractImports(filePath, content) {
+  const language = detectArchLanguage(filePath);
+  if (!language) return { imports: [], meta: {} };
+  switch (language) {
+    case "typescript":
+    case "javascript":
+      return {
+        imports: extractJsTsImports(content, language, /\.(?:jsx|tsx)$/i.test(filePath)),
+        meta: {}
+      };
+    case "python":
+      return { imports: extractPythonImports(content), meta: {} };
+    case "go":
+      return { imports: extractGoImports(content), meta: {} };
+    case "dart":
+      return { imports: extractDartImports(content), meta: {} };
+    case "rust":
+      return { imports: extractRustImports(content), meta: {} };
+    case "java":
+    case "kotlin":
+      return extractJavaKotlinImports(content, language);
+    case "csharp":
+      return extractCSharpImports(content);
+  }
+}
+function stripJsonc(text) {
+  const noComments = stripCLikeComments(text);
+  const chars = noComments.split("");
+  let quote = null;
+  for (let i2 = 0; i2 < chars.length; i2++) {
+    const ch = chars[i2];
+    if (quote !== null) {
+      if (ch === "\\") {
+        i2 += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === ",") {
+      let j2 = i2 + 1;
+      while (j2 < chars.length && /\s/.test(chars[j2])) j2 += 1;
+      if (chars[j2] === "}" || chars[j2] === "]") {
+        chars[i2] = " ";
+      }
+    }
+  }
+  return chars.join("");
+}
+function rebaseFromDir(baseDir, rel) {
+  const cleaned = rel.replace(/\\/g, "/");
+  const joined = baseDir && baseDir !== "." ? import_node_path2.posix.join(baseDir, cleaned) : import_node_path2.posix.normalize(cleaned);
+  const norm = normalizePath(joined);
+  return norm === "" ? "." : norm;
+}
+function extractTsConfigExtends(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(stripJsonc(raw));
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object") return [];
+  const ext = parsed.extends;
+  const entries = typeof ext === "string" ? [ext] : Array.isArray(ext) ? ext : [];
+  return entries.filter(
+    (item) => typeof item === "string" && (item.startsWith("./") || item.startsWith("../"))
+  );
+}
+function extractTsConfigReferences(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(stripJsonc(raw));
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== "object") return [];
+  const refs = parsed.references;
+  if (!Array.isArray(refs)) return [];
+  const out2 = [];
+  for (const item of refs) {
+    if (item && typeof item === "object" && typeof item.path === "string") {
+      const p2 = item.path.trim();
+      if (p2) out2.push(p2);
+    }
+  }
+  return out2;
+}
+function readTsConfigTarget(targetRel, readRelative) {
+  if (targetRel === ".." || targetRel.startsWith("../")) return void 0;
+  const candidates = targetRel.endsWith(".json") ? [targetRel] : [
+    targetRel,
+    `${targetRel}.json`,
+    targetRel === "." ? "tsconfig.json" : `${targetRel}/tsconfig.json`
+  ];
+  for (const candidate of candidates) {
+    const clean = candidate === "./tsconfig.json" ? "tsconfig.json" : normalizePath(candidate);
+    if (!clean) continue;
+    const raw = readRelative(clean);
+    if (raw !== null) {
+      return { resolvedPath: clean, raw };
+    }
+  }
+  return void 0;
+}
+function rebaseTsConfigValue(rawVal, definedDir, rootConfigDir) {
+  if (rawVal.includes("${configDir}")) {
+    const substituted = rawVal.replace(/\$\{configDir\}/g, ".");
+    return rebaseFromDir(rootConfigDir, substituted);
+  }
+  return rebaseFromDir(definedDir, rawVal);
+}
+function parseTsConfigInternal(raw, readRelative, depth = 0, configDir = "", rootConfigDir = configDir) {
+  if (depth > 5) return void 0;
+  let parsed;
+  try {
+    parsed = JSON.parse(stripJsonc(raw));
+  } catch {
+    return void 0;
+  }
+  if (!parsed || typeof parsed !== "object") return void 0;
+  const obj = parsed;
+  let baseUrl;
+  let rawPathDefs = {};
+  let inheritedExplicitPaths = false;
+  if (readRelative) {
+    const extEntries = typeof obj.extends === "string" ? [obj.extends] : Array.isArray(obj.extends) ? obj.extends : [];
+    for (const ext of extEntries) {
+      if (typeof ext !== "string" || !ext.startsWith("./") && !ext.startsWith("../")) {
+        continue;
+      }
+      const extTarget = rebaseFromDir(configDir, ext);
+      const found = readTsConfigTarget(extTarget, readRelative);
+      if (found) {
+        const rawParentDir = import_node_path2.posix.dirname(found.resolvedPath);
+        const parentDir = rawParentDir === "." ? "" : rawParentDir;
+        const parent = parseTsConfigInternal(
+          found.raw,
+          readRelative,
+          depth + 1,
+          parentDir,
+          rootConfigDir
+        );
+        if (parent) {
+          if (parent.baseUrl !== void 0) {
+            baseUrl = parent.baseUrl;
+          }
+          if (parent.hasExplicitPaths) {
+            inheritedExplicitPaths = true;
+            rawPathDefs = { ...parent.rawPathDefs };
+          }
+        }
+      }
+    }
+  }
+  const co = obj.compilerOptions;
+  if (typeof co?.baseUrl === "string") {
+    baseUrl = rebaseTsConfigValue(co.baseUrl, configDir, rootConfigDir);
+  }
+  const hasOwnPaths = co?.paths !== void 0 && typeof co.paths === "object" && !Array.isArray(co.paths);
+  if (hasOwnPaths) {
+    rawPathDefs = {};
+    for (const [k2, v2] of Object.entries(co.paths)) {
+      if (Array.isArray(v2)) {
+        rawPathDefs[k2] = {
+          definedDir: configDir,
+          targets: v2.filter((item) => typeof item === "string")
+        };
+      }
+    }
+  }
+  let referencedExplicitPaths = false;
+  if (readRelative && Array.isArray(obj.references)) {
+    for (const refItem of obj.references) {
+      if (!refItem || typeof refItem !== "object" || typeof refItem.path !== "string") {
+        continue;
+      }
+      const refRel = refItem.path.trim();
+      if (!refRel) continue;
+      const refTarget = rebaseFromDir(configDir, refRel);
+      const found = readTsConfigTarget(refTarget, readRelative);
+      if (!found) continue;
+      const rawRefDir = import_node_path2.posix.dirname(found.resolvedPath);
+      const refDir = rawRefDir === "." ? "" : rawRefDir;
+      const refParsed = parseTsConfigInternal(found.raw, readRelative, depth + 1, refDir, refDir);
+      if (!refParsed) continue;
+      if (baseUrl === void 0 && refParsed.baseUrl !== void 0) {
+        baseUrl = refParsed.baseUrl;
+      }
+      if (refParsed.hasExplicitPaths) {
+        referencedExplicitPaths = true;
+        for (const [k2, def] of Object.entries(refParsed.rawPathDefs)) {
+          if (!Object.hasOwn(rawPathDefs, k2)) {
+            const refBase = refParsed.baseUrl ?? def.definedDir;
+            rawPathDefs[k2] = {
+              definedDir: "",
+              alreadyRebased: true,
+              targets: def.targets.map(
+                (item) => def.alreadyRebased ? item : rebaseTsConfigValue(item, refBase, refParsed.rootConfigDir)
+              )
+            };
+          }
+        }
+      }
+    }
+  }
+  const hasExplicitPaths = hasOwnPaths || inheritedExplicitPaths || referencedExplicitPaths;
+  if (baseUrl === void 0 && !hasExplicitPaths) {
+    return void 0;
+  }
+  return {
+    ...baseUrl !== void 0 ? { baseUrl } : {},
+    rawPathDefs,
+    rootConfigDir,
+    hasExplicitPaths
+  };
+}
+function parseTsConfigContent(raw, readRelative, depth = 0, configDir = "") {
+  const res = parseTsConfigInternal(raw, readRelative, depth, configDir, configDir);
+  if (!res) return void 0;
+  const paths = {};
+  for (const [k2, def] of Object.entries(res.rawPathDefs)) {
+    const defaultBase = res.baseUrl ?? def.definedDir;
+    paths[k2] = def.targets.map(
+      (item) => def.alreadyRebased ? item : rebaseTsConfigValue(item, defaultBase, res.rootConfigDir)
+    );
+  }
+  if (res.baseUrl === void 0 && Object.keys(paths).length === 0) {
+    return void 0;
+  }
+  return {
+    ...res.baseUrl !== void 0 ? { baseUrl: res.baseUrl } : {},
+    paths
+  };
+}
+function tokenizeGoModLine(line) {
+  const tokens = [];
+  let i2 = 0;
+  while (i2 < line.length) {
+    const ch = line[i2];
+    if (ch === " " || ch === "	" || ch === "\r") {
+      i2 += 1;
+      continue;
+    }
+    if (ch === "/" && line[i2 + 1] === "/") {
+      break;
+    }
+    if (ch === "(" || ch === ")") {
+      tokens.push(ch);
+      i2 += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "`") {
+      const quote = ch;
+      i2 += 1;
+      let buf = "";
+      while (i2 < line.length) {
+        const c2 = line[i2];
+        if (quote === '"' && c2 === "\\" && i2 + 1 < line.length) {
+          buf += line[i2 + 1];
+          i2 += 2;
+          continue;
+        }
+        if (c2 === quote) {
+          i2 += 1;
+          break;
+        }
+        buf += c2;
+        i2 += 1;
+      }
+      tokens.push(buf);
+      continue;
+    }
+    if (line.startsWith("=>", i2)) {
+      tokens.push("=>");
+      i2 += 2;
+      continue;
+    }
+    let end = i2;
+    while (end < line.length) {
+      const c2 = line[end];
+      if (c2 === " " || c2 === "	" || c2 === "\r" || c2 === "(" || c2 === ")" || c2 === '"' || c2 === "`" || c2 === "/" && line[end + 1] === "/" || line.startsWith("=>", end)) {
+        break;
+      }
+      end += 1;
+    }
+    tokens.push(line.slice(i2, end));
+    i2 = end;
+  }
+  return tokens;
+}
+function rebaseRepoRelativeDir(baseDir, rawDir) {
+  const normBase = normalizePath(baseDir);
+  const base = normBase === "." ? "" : normBase;
+  const slashNorm = rawDir.trim().replace(/\\/g, "/");
+  if (!slashNorm || slashNorm.startsWith("/") || /^[A-Za-z]:/.test(slashNorm)) {
+    return null;
+  }
+  const joined = import_node_path2.posix.normalize(base ? `${base}/${slashNorm}` : slashNorm);
+  if (joined === ".." || joined.startsWith("../")) {
+    return null;
+  }
+  if (joined === ".") return "";
+  return joined.replace(/\/+$/, "");
+}
+function isLocalGoReplaceTarget(rawTarget) {
+  const slashNorm = rawTarget.trim().replace(/\\/g, "/");
+  return slashNorm === "." || slashNorm === ".." || slashNorm.startsWith("./") || slashNorm.startsWith("../");
+}
+function parseLocalGoReplaceTokens(args, baseDir) {
+  const arrowIdx = args.indexOf("=>");
+  if (arrowIdx !== 1 && arrowIdx !== 2 || args.length !== arrowIdx + 2) {
+    return null;
+  }
+  const modulePath = args[0].trim();
+  const rawTarget = args[arrowIdx + 1];
+  if (!modulePath || modulePath.startsWith("./") || modulePath.startsWith("../") || modulePath.startsWith("/") || /[\s()]/.test(modulePath)) {
+    return null;
+  }
+  if (!isLocalGoReplaceTarget(rawTarget)) {
+    return null;
+  }
+  const dir = rebaseRepoRelativeDir(baseDir, rawTarget);
+  if (dir === null) return null;
+  return { modulePath, dir };
+}
+function parseGoDirectives(raw, baseDir = "") {
+  let modulePath;
+  const useDirs = [];
+  const seenUseDirs = /* @__PURE__ */ new Set();
+  const replaces = [];
+  let activeBlock = null;
+  const consumeDirective = (kind2, args) => {
+    if (args.length === 0) return;
+    if (kind2 === "module") {
+      const candidate = args[0].trim();
+      if (modulePath === void 0 && candidate.length > 0 && !candidate.startsWith("/") && !/\s/.test(candidate)) {
+        modulePath = candidate;
+      }
+      return;
+    }
+    if (kind2 === "use") {
+      for (const rawDir of args) {
+        const dir = rebaseRepoRelativeDir(baseDir, rawDir);
+        if (dir !== null && !seenUseDirs.has(dir)) {
+          seenUseDirs.add(dir);
+          useDirs.push(dir);
+        }
+      }
+      return;
+    }
+    if (kind2 === "replace") {
+      const entry = parseLocalGoReplaceTokens(args, baseDir);
+      if (entry) replaces.push(entry);
+    }
+  };
+  for (const line of raw.split("\n")) {
+    const tokens = tokenizeGoModLine(line);
+    if (tokens.length === 0) continue;
+    let i2 = 0;
+    while (i2 < tokens.length) {
+      if (activeBlock !== null) {
+        const closeIdx = tokens.indexOf(")", i2);
+        const args = closeIdx === -1 ? tokens.slice(i2) : tokens.slice(i2, closeIdx);
+        consumeDirective(activeBlock, args);
+        if (closeIdx !== -1) {
+          activeBlock = null;
+          i2 = closeIdx + 1;
+          continue;
+        }
+        break;
+      }
+      const kw = tokens[i2++];
+      const kind2 = kw === "module" || kw === "use" || kw === "replace" ? kw : "other";
+      if (i2 < tokens.length && tokens[i2] === "(") {
+        i2 += 1;
+        const closeIdx = tokens.indexOf(")", i2);
+        if (closeIdx !== -1) {
+          consumeDirective(kind2, tokens.slice(i2, closeIdx));
+          i2 = closeIdx + 1;
+          continue;
+        }
+        consumeDirective(kind2, tokens.slice(i2));
+        activeBlock = kind2 === "module" ? "other" : kind2;
+        break;
+      }
+      consumeDirective(kind2, tokens.slice(i2));
+      break;
+    }
+  }
+  return {
+    ...modulePath !== void 0 ? { modulePath } : {},
+    useDirs,
+    replaces
+  };
+}
+function parseGoModModule(raw) {
+  return parseGoDirectives(raw).modulePath;
+}
+function parseGoModReplaces(raw, goModDir = "") {
+  return parseGoDirectives(raw, goModDir).replaces;
+}
+function parseGoWork(raw, goWorkDir = "") {
+  const { useDirs, replaces } = parseGoDirectives(raw, goWorkDir);
+  return { useDirs, replaces };
+}
+function parsePubspecName(raw) {
+  const m2 = raw.match(/^[ \t]*name:[ \t]*['"]?([A-Za-z0-9_-]+)['"]?/m);
+  return m2?.[1]?.trim();
+}
+function readOptionalFile(workspaceDir, relPath) {
+  try {
+    return (0, import_node_fs.readFileSync)((0, import_node_path2.resolve)(workspaceDir, relPath), "utf-8");
+  } catch {
+    return null;
+  }
+}
+var workspaceTsConfigCache = /* @__PURE__ */ new WeakMap();
+function listAncestorDirs(filePath) {
+  const norm = normalizePath(filePath);
+  if (!norm || norm === ".") return [""];
+  const dirs = [];
+  let dir = import_node_path2.posix.dirname(norm);
+  while (dir && dir !== ".") {
+    dirs.push(dir);
+    const parent = import_node_path2.posix.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  dirs.push("");
+  return dirs;
+}
+function resolveTsConfigForFile(sourceFilePath, ctx) {
+  let diskCache = ctx.workspaceDir ? workspaceTsConfigCache.get(ctx) : void 0;
+  const readDiskRel = (relPath) => ctx.workspaceDir ? readOptionalFile(ctx.workspaceDir, relPath) : null;
+  for (const dir of listAncestorDirs(sourceFilePath)) {
+    if (ctx.tsconfigsByDir?.has(dir)) {
+      const entry = ctx.tsconfigsByDir.get(dir);
+      if (entry === null) continue;
+      if (entry) return entry;
+    }
+    if (dir === "" && ctx.tsconfig) {
+      return ctx.tsconfig;
+    }
+    if (!ctx.workspaceDir) continue;
+    if (!diskCache) {
+      diskCache = /* @__PURE__ */ new Map();
+      workspaceTsConfigCache.set(ctx, diskCache);
+    }
+    if (diskCache.has(dir)) {
+      const cached2 = diskCache.get(dir);
+      if (cached2 === null) continue;
+      if (cached2) return cached2;
+    }
+    const configRelPath = dir ? `${dir}/tsconfig.json` : "tsconfig.json";
+    const jsConfigRelPath = dir ? `${dir}/jsconfig.json` : "jsconfig.json";
+    const raw = readOptionalFile(ctx.workspaceDir, configRelPath) ?? readOptionalFile(ctx.workspaceDir, jsConfigRelPath);
+    if (raw === null) {
+      diskCache.set(dir, null);
+      continue;
+    }
+    const parsed = parseTsConfigContent(raw, readDiskRel, 0, dir) ?? { paths: {} };
+    diskCache.set(dir, parsed);
+    return parsed;
+  }
+  return void 0;
+}
+var workspaceGoModuleCache = /* @__PURE__ */ new WeakMap();
+var workspaceGoModReplacesCache = /* @__PURE__ */ new WeakMap();
+var workspaceGoWorkCache = /* @__PURE__ */ new WeakMap();
+var workspaceDartPackageCache = /* @__PURE__ */ new WeakMap();
+function resolveNearestManifestValue(sourceFilePath, ctx, manifestName, byDir, rootFallback, diskCacheMap, parse4) {
+  let diskCache = ctx.workspaceDir ? diskCacheMap.get(ctx) : void 0;
+  for (const dir of listAncestorDirs(sourceFilePath)) {
+    if (byDir?.has(dir)) {
+      const entry = byDir.get(dir);
+      if (entry === null) continue;
+      if (entry === "") return void 0;
+      if (entry) return { dir, value: entry };
+    }
+    if (dir === "" && rootFallback) {
+      return { dir: "", value: rootFallback };
+    }
+    if (!ctx.workspaceDir) continue;
+    if (!diskCache) {
+      diskCache = /* @__PURE__ */ new Map();
+      diskCacheMap.set(ctx, diskCache);
+    }
+    if (diskCache.has(dir)) {
+      const cached2 = diskCache.get(dir);
+      if (cached2 === null) continue;
+      if (cached2 === "") return void 0;
+      if (cached2) return { dir, value: cached2 };
+    }
+    const relPath = dir ? `${dir}/${manifestName}` : manifestName;
+    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    if (raw === null) {
+      diskCache.set(dir, null);
+      continue;
+    }
+    const value = parse4(raw) ?? "";
+    diskCache.set(dir, value);
+    return value ? { dir, value } : void 0;
+  }
+  return void 0;
+}
+function resolveGoModuleForFile(sourceFilePath, ctx) {
+  const res = resolveNearestManifestValue(
+    sourceFilePath,
+    ctx,
+    "go.mod",
+    ctx.goModulesByDir,
+    ctx.goModule,
+    workspaceGoModuleCache,
+    parseGoModModule
+  );
+  return res ? { dir: res.dir, modulePath: res.value } : void 0;
+}
+function resolveGoWorkForFile(sourceFilePath, ctx) {
+  let diskCache = ctx.workspaceDir ? workspaceGoWorkCache.get(ctx) : void 0;
+  for (const dir of listAncestorDirs(sourceFilePath)) {
+    if (ctx.goWorksByDir?.has(dir)) {
+      const entry = ctx.goWorksByDir.get(dir);
+      if (entry === null) continue;
+      if (entry) return { dir, work: entry };
+    }
+    if (!ctx.workspaceDir) continue;
+    if (!diskCache) {
+      diskCache = /* @__PURE__ */ new Map();
+      workspaceGoWorkCache.set(ctx, diskCache);
+    }
+    if (diskCache.has(dir)) {
+      const cached2 = diskCache.get(dir);
+      if (cached2 === null) continue;
+      if (cached2) return { dir, work: cached2 };
+    }
+    const relPath = dir ? `${dir}/go.work` : "go.work";
+    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    if (raw === null) {
+      diskCache.set(dir, null);
+      continue;
+    }
+    const work = parseGoWork(raw, dir);
+    diskCache.set(dir, work);
+    return { dir, work };
+  }
+  return void 0;
+}
+function resolveGoModuleAtDir(dir, ctx) {
+  if (ctx.goModulesByDir?.has(dir)) {
+    const entry = ctx.goModulesByDir.get(dir);
+    return entry ? entry : void 0;
+  }
+  if (dir === "" && ctx.goModule) {
+    return ctx.goModule;
+  }
+  if (!ctx.workspaceDir) return void 0;
+  let diskCache = workspaceGoModuleCache.get(ctx);
+  if (!diskCache) {
+    diskCache = /* @__PURE__ */ new Map();
+    workspaceGoModuleCache.set(ctx, diskCache);
+  }
+  if (diskCache.has(dir)) {
+    const cached2 = diskCache.get(dir);
+    return cached2 ? cached2 : void 0;
+  }
+  const relPath = dir ? `${dir}/go.mod` : "go.mod";
+  const raw = readOptionalFile(ctx.workspaceDir, relPath);
+  if (raw === null) {
+    diskCache.set(dir, null);
+    return void 0;
+  }
+  const value = parseGoModModule(raw) ?? "";
+  diskCache.set(dir, value);
+  return value || void 0;
+}
+function resolveGoModReplacesAtDir(dir, ctx) {
+  if (ctx.goModReplacesByDir?.has(dir)) {
+    return ctx.goModReplacesByDir.get(dir) ?? [];
+  }
+  if (ctx.goModulesByDir?.has(dir) && ctx.goModulesByDir.get(dir) === null) {
+    return [];
+  }
+  if (!ctx.workspaceDir) return [];
+  let diskCache = workspaceGoModReplacesCache.get(ctx);
+  if (!diskCache) {
+    diskCache = /* @__PURE__ */ new Map();
+    workspaceGoModReplacesCache.set(ctx, diskCache);
+  }
+  if (diskCache.has(dir)) {
+    return diskCache.get(dir) ?? [];
+  }
+  const relPath = dir ? `${dir}/go.mod` : "go.mod";
+  const raw = readOptionalFile(ctx.workspaceDir, relPath);
+  const replaces = raw === null ? [] : parseGoModReplaces(raw, dir);
+  diskCache.set(dir, replaces);
+  return replaces;
+}
+function resolveGoImport(specifier, normSource, ctx) {
+  const candidates = [];
+  const goWork = resolveGoWorkForFile(normSource, ctx);
+  if (goWork) {
+    for (const rep of goWork.work.replaces) {
+      candidates.push({ modulePath: rep.modulePath, dir: rep.dir, priority: 4 });
+    }
+    for (const useDir of goWork.work.useDirs) {
+      const modPath = resolveGoModuleAtDir(useDir, ctx);
+      if (modPath) {
+        candidates.push({ modulePath: modPath, dir: useDir, priority: 2 });
+      }
+    }
+  }
+  const goMod = resolveGoModuleForFile(normSource, ctx);
+  if (goMod) {
+    for (const rep of resolveGoModReplacesAtDir(goMod.dir, ctx)) {
+      candidates.push({ modulePath: rep.modulePath, dir: rep.dir, priority: 3 });
+    }
+    candidates.push({ modulePath: goMod.modulePath, dir: goMod.dir, priority: 1 });
+  }
+  let best;
+  for (const c2 of candidates) {
+    if (specifier !== c2.modulePath && !specifier.startsWith(`${c2.modulePath}/`)) {
+      continue;
+    }
+    if (best === void 0 || c2.modulePath.length > best.modulePath.length || c2.modulePath.length === best.modulePath.length && c2.priority > best.priority) {
+      best = c2;
+    }
+  }
+  if (!best) return void 0;
+  if (specifier === best.modulePath) {
+    return best.dir || ".";
+  }
+  const subpath = specifier.slice(best.modulePath.length + 1);
+  return normalizePath(best.dir ? import_node_path2.posix.join(best.dir, subpath) : subpath);
+}
+function resolveDartPackageForFile(sourceFilePath, ctx) {
+  const res = resolveNearestManifestValue(
+    sourceFilePath,
+    ctx,
+    "pubspec.yaml",
+    ctx.dartPackagesByDir,
+    ctx.dartPackage,
+    workspaceDartPackageCache,
+    parsePubspecName
+  );
+  return res ? { dir: res.dir, packageName: res.value } : void 0;
+}
+var TOML_TARGET_SECTIONS = /* @__PURE__ */ new Set(["bin", "example", "test", "bench"]);
+function stripTomlCommentOutsideStrings(line, state) {
+  const out2 = [];
+  let inBasic = false;
+  let inLiteral = false;
+  let i2 = 0;
+  while (i2 < line.length) {
+    if (state.inMultiline !== null) {
+      if (state.inMultiline === '"""' && line[i2] === "\\" && i2 + 1 < line.length) {
+        i2 += 2;
+        continue;
+      }
+      if (line.startsWith(state.inMultiline, i2)) {
+        state.inMultiline = null;
+        i2 += 3;
+        continue;
+      }
+      i2 += 1;
+      continue;
+    }
+    const ch = line[i2];
+    if (inBasic) {
+      out2.push(ch);
+      if (ch === "\\" && i2 + 1 < line.length) {
+        out2.push(line[i2 + 1]);
+        i2 += 2;
+        continue;
+      }
+      if (ch === '"') inBasic = false;
+      i2 += 1;
+      continue;
+    }
+    if (inLiteral) {
+      out2.push(ch);
+      if (ch === "'") inLiteral = false;
+      i2 += 1;
+      continue;
+    }
+    if (ch === "#") break;
+    if (line.startsWith('"""', i2)) {
+      state.inMultiline = '"""';
+      i2 += 3;
+      continue;
+    }
+    if (line.startsWith("'''", i2)) {
+      state.inMultiline = "'''";
+      i2 += 3;
+      continue;
+    }
+    if (ch === '"') {
+      inBasic = true;
+      out2.push(ch);
+      i2 += 1;
+      continue;
+    }
+    if (ch === "'") {
+      inLiteral = true;
+      out2.push(ch);
+      i2 += 1;
+      continue;
+    }
+    out2.push(ch);
+    i2 += 1;
+  }
+  return out2.join("");
+}
+function parseTomlStringValue(rawVal) {
+  const trimmed = rawVal.trim();
+  if (trimmed.length < 2) return void 0;
+  const quote = trimmed[0];
+  if (quote === '"') {
+    let out2 = "";
+    for (let i2 = 1; i2 < trimmed.length; i2++) {
+      const ch = trimmed[i2];
+      if (ch === "\\" && i2 + 1 < trimmed.length) {
+        const next = trimmed[i2 + 1];
+        if (next === "n") out2 += "\n";
+        else if (next === "t") out2 += "	";
+        else if (next === "r") out2 += "\r";
+        else out2 += next;
+        i2 += 1;
+        continue;
+      }
+      if (ch === '"') {
+        return trimmed.slice(i2 + 1).trim() === "" ? out2 : void 0;
+      }
+      out2 += ch;
+    }
+    return void 0;
+  }
+  if (quote === "'") {
+    const closeIdx = trimmed.indexOf("'", 1);
+    if (closeIdx === -1) return void 0;
+    return trimmed.slice(closeIdx + 1).trim() === "" ? trimmed.slice(1, closeIdx) : void 0;
+  }
+  return void 0;
+}
+function parseTomlBooleanValue(rawVal) {
+  const trimmed = rawVal.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  return void 0;
+}
+function parseCargoManifest(raw, manifestDir = "") {
+  const info2 = {
+    isPackage: false,
+    hasLibTable: false,
+    autolib: true,
+    explicitTargets: [],
+    namedTargets: [],
+    hasExplicitLibPath: false,
+    autobins: true,
+    autoexamples: true,
+    autotests: true,
+    autobenches: true
+  };
+  let section = "none";
+  let currentTarget = null;
+  let currentDep = null;
+  const normManifestDir = manifestDir ? normalizePath(manifestDir) : "";
+  const workspaceMembers = [];
+  const workspaceExclude = [];
+  const pathDeps = [];
+  const flushTarget = () => {
+    if (currentDep) {
+      const dep = currentDep;
+      currentDep = null;
+      if (dep.path !== void 0) {
+        const rebased = rebaseRepoRelativePath(normManifestDir, dep.path);
+        const crateName = dep.alias.trim().replace(/-/g, "_");
+        if (rebased !== void 0 && crateName) {
+          pathDeps.push({ crateName, depDir: rebased });
+        }
+      }
+    }
+    if (!currentTarget) return;
+    const t2 = currentTarget;
+    currentTarget = null;
+    if (t2.kind === "lib") {
+      info2.hasLibTable = true;
+      if (t2.name) info2.libName = t2.name;
+    }
+    if (t2.path !== void 0) {
+      const cleanPath = t2.path.replace(/\\/g, "/").trim();
+      if (!cleanPath || cleanPath.startsWith("/")) return;
+      const joined = normManifestDir ? import_node_path2.posix.join(normManifestDir, cleanPath) : import_node_path2.posix.normalize(cleanPath);
+      const norm = normalizePath(joined);
+      if (!norm || norm === ".." || norm.startsWith("../")) return;
+      const rawDir = import_node_path2.posix.dirname(norm);
+      const dir = rawDir === "." ? "" : rawDir;
+      info2.explicitTargets.push({ kind: t2.kind, rootFile: norm, dir });
+      if (t2.kind === "lib") {
+        info2.hasExplicitLibPath = true;
+      }
+      return;
+    }
+    if (t2.kind !== "lib" && t2.name) {
+      info2.namedTargets.push({ kind: t2.kind, name: t2.name });
+    }
+  };
+  const tomlState = { inMultiline: null };
+  const rawLines = raw.split(/\r?\n/);
+  for (let i2 = 0; i2 < rawLines.length; i2 += 1) {
+    const startedInMultiline = tomlState.inMultiline !== null;
+    const firstVisible = stripTomlCommentOutsideStrings(rawLines[i2], tomlState).trim();
+    if (startedInMultiline || !firstVisible) continue;
+    let visible = firstVisible;
+    if (visible.includes("=")) {
+      let balance = (visible.match(/\[/g)?.length ?? 0) - (visible.match(/\]/g)?.length ?? 0) + (visible.match(/\{/g)?.length ?? 0) - (visible.match(/\}/g)?.length ?? 0);
+      while (balance > 0 && i2 + 1 < rawLines.length) {
+        i2 += 1;
+        const contStartMultiline = tomlState.inMultiline !== null;
+        const nextVisible = stripTomlCommentOutsideStrings(rawLines[i2], tomlState).trim();
+        if (contStartMultiline || !nextVisible) continue;
+        visible += ` ${nextVisible}`;
+        balance += (nextVisible.match(/\[/g)?.length ?? 0) - (nextVisible.match(/\]/g)?.length ?? 0) + (nextVisible.match(/\{/g)?.length ?? 0) - (nextVisible.match(/\}/g)?.length ?? 0);
+      }
+    }
+    if (visible.startsWith("[[") && visible.endsWith("]]")) {
+      flushTarget();
+      const header = visible.slice(2, -2).trim();
+      if (TOML_TARGET_SECTIONS.has(header)) {
+        info2.isPackage = true;
+        section = "target";
+        currentTarget = { kind: header };
+      } else {
+        section = "other";
+      }
+      continue;
+    }
+    if (visible.startsWith("[") && visible.endsWith("]")) {
+      flushTarget();
+      const header = visible.slice(1, -1).trim();
+      if (header === "package") {
+        info2.isPackage = true;
+        section = "package";
+      } else if (header === "lib") {
+        info2.isPackage = true;
+        section = "target";
+        currentTarget = { kind: "lib" };
+      } else if (header === "workspace") {
+        section = "workspace";
+      } else if (header === "dependencies" || header === "dev-dependencies" || header === "build-dependencies" || /^target\.[^.]+\.(?:dependencies|dev-dependencies|build-dependencies)$/.test(header)) {
+        section = "deps";
+      } else {
+        const depTableMatch = header.match(
+          /^(?:dependencies|dev-dependencies|build-dependencies)\.([A-Za-z0-9_-]+)$/
+        );
+        if (depTableMatch?.[1]) {
+          section = "dep_table";
+          currentDep = { alias: depTableMatch[1] };
+        } else {
+          section = "other";
+        }
+      }
+      continue;
+    }
+    const eqIdx = visible.indexOf("=");
+    if (eqIdx === -1) continue;
+    const key = visible.slice(0, eqIdx).trim();
+    const rawVal = visible.slice(eqIdx + 1).trim();
+    if (section === "package") {
+      if (key === "name") {
+        const s2 = parseTomlStringValue(rawVal);
+        if (s2) info2.packageName = s2;
+      } else if (key === "autolib") {
+        const b2 = parseTomlBooleanValue(rawVal);
+        if (b2 !== void 0) info2.autolib = b2;
+      } else if (key === "autobins") {
+        const b2 = parseTomlBooleanValue(rawVal);
+        if (b2 !== void 0) info2.autobins = b2;
+      } else if (key === "autoexamples") {
+        const b2 = parseTomlBooleanValue(rawVal);
+        if (b2 !== void 0) info2.autoexamples = b2;
+      } else if (key === "autotests") {
+        const b2 = parseTomlBooleanValue(rawVal);
+        if (b2 !== void 0) info2.autotests = b2;
+      } else if (key === "autobenches") {
+        const b2 = parseTomlBooleanValue(rawVal);
+        if (b2 !== void 0) info2.autobenches = b2;
+      }
+    } else if (section === "target" && currentTarget) {
+      if (key === "path") {
+        const s2 = parseTomlStringValue(rawVal);
+        if (s2 !== void 0) currentTarget.path = s2;
+      } else if (key === "name") {
+        const s2 = parseTomlStringValue(rawVal);
+        if (s2 !== void 0) currentTarget.name = s2;
+      }
+    } else if (section === "workspace" && (key === "members" || key === "exclude")) {
+      const targetArr = key === "members" ? workspaceMembers : workspaceExclude;
+      for (const m2 of rawVal.matchAll(/(['"])([^'"]+)\1/g)) {
+        const pat = m2[2]?.replace(/\\/g, "/").trim().replace(/\/+$/, "");
+        if (!pat) continue;
+        const rebased = normManifestDir ? import_node_path2.posix.join(normManifestDir, pat) : pat;
+        const clean = normalizePath(rebased);
+        if (clean && !clean.startsWith("..")) {
+          targetArr.push(clean);
+        }
+      }
+    } else if (section === "deps" && rawVal.startsWith("{")) {
+      const pathMatch = rawVal.match(/\bpath\s*=\s*(['"])([^'"]+)\1/);
+      if (pathMatch?.[2]) {
+        const crateName = key.replace(/['"]/g, "").trim().replace(/-/g, "_");
+        const rebased = rebaseRepoRelativePath(normManifestDir, pathMatch[2]);
+        if (rebased !== void 0 && crateName) {
+          pathDeps.push({ crateName, depDir: rebased });
+        }
+      }
+    } else if (section === "dep_table" && currentDep) {
+      if (key === "path") {
+        const s2 = parseTomlStringValue(rawVal);
+        if (s2 !== void 0) currentDep.path = s2;
+      }
+    }
+  }
+  flushTarget();
+  if (workspaceMembers.length > 0) info2.workspaceMembers = workspaceMembers;
+  if (workspaceExclude.length > 0) info2.workspaceExclude = workspaceExclude;
+  if (pathDeps.length > 0) info2.pathDeps = pathDeps;
+  return info2;
+}
+var workspaceCargoManifestCache = /* @__PURE__ */ new WeakMap();
+function resolveCargoManifestForFile(sourceFilePath, ctx) {
+  let diskCache = ctx.workspaceDir ? workspaceCargoManifestCache.get(ctx) : void 0;
+  for (const dir of listAncestorDirs(sourceFilePath)) {
+    if (dir === ".." || dir.startsWith("../")) continue;
+    if (ctx.cargoManifestsByDir?.has(dir)) {
+      const entry = ctx.cargoManifestsByDir.get(dir);
+      if (entry === null) continue;
+      if (entry?.isPackage) return { dir, manifest: entry };
+      continue;
+    }
+    if (!ctx.workspaceDir) continue;
+    if (!diskCache) {
+      diskCache = /* @__PURE__ */ new Map();
+      workspaceCargoManifestCache.set(ctx, diskCache);
+    }
+    if (diskCache.has(dir)) {
+      const cached2 = diskCache.get(dir);
+      if (cached2?.isPackage) return { dir, manifest: cached2 };
+      continue;
+    }
+    const relPath = dir ? `${dir}/Cargo.toml` : "Cargo.toml";
+    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    if (raw === null) {
+      diskCache.set(dir, null);
+      continue;
+    }
+    const parsed = parseCargoManifest(raw, dir);
+    diskCache.set(dir, parsed);
+    if (parsed.isPackage) {
+      return { dir, manifest: parsed };
+    }
+  }
+  return void 0;
+}
+var WORKSPACE_SCAN_SKIP_DIRS = /* @__PURE__ */ new Set([
+  ".git",
+  "node_modules",
+  "target",
+  ".dart_tool",
+  "dist",
+  "build",
+  "__pycache__",
+  ".venv",
+  "venv"
+]);
+function matchesWorkspaceDirGlobs(dir, patterns) {
+  const positives = patterns.filter((p2) => !p2.startsWith("!")).map((p2) => p2.replace(/\/+$/, ""));
+  if (positives.length === 0 || !positives.some((p2) => matchesGlob(dir, p2))) {
+    return false;
+  }
+  const negatives = patterns.filter((p2) => p2.startsWith("!")).map((p2) => p2.slice(1).replace(/\/+$/, "")).filter(Boolean);
+  return !negatives.some((p2) => matchesGlob(dir, p2));
+}
+function discoverDirsMatchingPatterns(workspaceDir, patterns, manifestName) {
+  const found = [];
+  const visit2 = (absDir, relDir, depth) => {
+    if (depth > 5 || found.length >= 64) return;
+    if (relDir && matchesWorkspaceDirGlobs(relDir, patterns)) {
+      if ((0, import_node_fs.existsSync)((0, import_node_path2.resolve)(absDir, manifestName))) {
+        found.push(relDir);
+      }
+    }
+    let entries;
+    try {
+      entries = (0, import_node_fs.readdirSync)(absDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink() || WORKSPACE_SCAN_SKIP_DIRS.has(entry.name)) {
+        continue;
+      }
+      const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      visit2((0, import_node_path2.resolve)(absDir, entry.name), nextRel, depth + 1);
+    }
+  };
+  visit2(workspaceDir, "", 0);
+  return found.sort();
+}
+function resolveRustLibTargetFromManifest(manifest, pkgDir, existsFn) {
+  const rawName = manifest.libName ?? manifest.packageName;
+  if (!rawName) return void 0;
+  const crateName = rawName.trim().replace(/-/g, "_");
+  if (!crateName) return void 0;
+  const explicitLib = manifest.explicitTargets.find((t2) => t2.kind === "lib");
+  if (explicitLib) {
+    return { crateName, dir: explicitLib.dir, rootFile: explicitLib.rootFile };
+  }
+  if (!manifest.autolib && !manifest.hasLibTable) return void 0;
+  const defaultLibFile = pkgDir ? `${pkgDir}/src/lib.rs` : "src/lib.rs";
+  const defaultLibDir = pkgDir ? `${pkgDir}/src` : "src";
+  if (manifest.hasLibTable || existsFn(defaultLibFile)) {
+    return { crateName, dir: defaultLibDir, rootFile: defaultLibFile };
+  }
+  return void 0;
+}
+var workspacePkgImportsCache = /* @__PURE__ */ new WeakMap();
+function resolvePackageImportsForFile(sourceFilePath, ctx) {
+  let diskCache = ctx.workspaceDir ? workspacePkgImportsCache.get(ctx) : void 0;
+  for (const dir of listAncestorDirs(sourceFilePath)) {
+    if (ctx.packageImportsByDir?.has(dir)) {
+      const entry = ctx.packageImportsByDir.get(dir);
+      if (entry === null) continue;
+      if (entry) return entry;
+    }
+    if (!ctx.workspaceDir) continue;
+    diskCache ??= (() => {
+      const m2 = /* @__PURE__ */ new Map();
+      workspacePkgImportsCache.set(ctx, m2);
+      return m2;
+    })();
+    if (diskCache.has(dir)) {
+      const cached2 = diskCache.get(dir);
+      if (cached2 === null) continue;
+      if (cached2) return cached2;
+    }
+    const relPath = dir ? `${dir}/package.json` : "package.json";
+    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    if (raw === null) {
+      diskCache.set(dir, null);
+      continue;
+    }
+    const parsed = parsePackageJsonInfo(raw);
+    const val = { dir, imports: parsed?.imports ?? {} };
+    diskCache.set(dir, val);
+    return val;
+  }
+  return void 0;
+}
+var workspaceDartPubspecInfoCache = /* @__PURE__ */ new WeakMap();
+function resolveDartPubspecForFile(sourceFilePath, ctx) {
+  let diskCache = ctx.workspaceDir ? workspaceDartPubspecInfoCache.get(ctx) : void 0;
+  for (const dir of listAncestorDirs(sourceFilePath)) {
+    if (ctx.dartPubspecsByDir?.has(dir)) {
+      const entry = ctx.dartPubspecsByDir.get(dir);
+      if (entry === null) continue;
+      if (entry) return { dir, info: entry };
+    }
+    if (!ctx.workspaceDir) continue;
+    diskCache ??= (() => {
+      const m2 = /* @__PURE__ */ new Map();
+      workspaceDartPubspecInfoCache.set(ctx, m2);
+      return m2;
+    })();
+    if (diskCache.has(dir)) {
+      const cached2 = diskCache.get(dir);
+      if (cached2 === null) continue;
+      if (cached2) return { dir, info: cached2 };
+    }
+    const relPath = dir ? `${dir}/pubspec.yaml` : "pubspec.yaml";
+    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    if (raw === null) {
+      diskCache.set(dir, null);
+      continue;
+    }
+    const parsed = parsePubspecInfo(raw, dir);
+    diskCache.set(dir, parsed);
+    return { dir, info: parsed };
+  }
+  return void 0;
+}
+var PYTHON_MONOREPO_CONTAINERS = /* @__PURE__ */ new Set(["services", "apps", "packages", "libs"]);
+function collectPythonRootsFromKnownFiles(files) {
+  const roots = /* @__PURE__ */ new Set();
+  for (const rawFile of files) {
+    if (!rawFile.endsWith(".py")) continue;
+    const norm = normalizePath(rawFile);
+    const segs = norm.split("/").filter(Boolean);
+    for (let i2 = 0; i2 < segs.length - 1; i2 += 1) {
+      if (segs[i2] === "src") {
+        const prefix = segs.slice(0, i2 + 1).join("/");
+        if (prefix !== "src" && !files.has(`${prefix}/__init__.py`)) {
+          roots.add(prefix);
+        }
+      }
+    }
+    if (segs[0] === "backend" && segs.length >= 2 && !files.has("backend/__init__.py")) {
+      roots.add("backend");
+    }
+    if (segs[0] && PYTHON_MONOREPO_CONTAINERS.has(segs[0]) && segs.length >= 4 && segs.at(-1) === "__init__.py" && segs[2] !== "src") {
+      const serviceRoot = `${segs[0]}/${segs[1]}`;
+      if (!files.has(`${serviceRoot}/__init__.py`)) {
+        roots.add(serviceRoot);
+      }
+    }
+  }
+  return [...roots].sort();
+}
+var knownFilesPythonRootsCache = /* @__PURE__ */ new WeakMap();
+function getPythonRootsFromKnownFiles(files) {
+  let cached2 = knownFilesPythonRootsCache.get(files);
+  if (!cached2) {
+    cached2 = collectPythonRootsFromKnownFiles(files);
+    knownFilesPythonRootsCache.set(files, cached2);
+  }
+  return cached2;
+}
+function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
+  const ctx = {
+    ...workspaceDir !== void 0 ? { workspaceDir } : {},
+    ...opts.knownFiles !== void 0 ? { knownFiles: opts.knownFiles } : {}
+  };
+  if (!workspaceDir) return ctx;
+  const tsRaw = readOptionalFile(workspaceDir, "tsconfig.json") ?? readOptionalFile(workspaceDir, "jsconfig.json");
+  if (tsRaw) {
+    const tsconfig = parseTsConfigContent(tsRaw, (rel) => readOptionalFile(workspaceDir, rel));
+    if (tsconfig) ctx.tsconfig = tsconfig;
+  }
+  const goRaw = readOptionalFile(workspaceDir, "go.mod");
+  if (goRaw) {
+    const goModule = parseGoModModule(goRaw);
+    if (goModule) ctx.goModule = goModule;
+  }
+  const rootPkgRaw = readOptionalFile(workspaceDir, "package.json");
+  const rootPkgInfo = rootPkgRaw ? parsePackageJsonInfo(rootPkgRaw) : void 0;
+  const declaredNpm = new Set(rootPkgInfo?.declaredDependencies ?? []);
+  const pnpmRaw = readOptionalFile(workspaceDir, "pnpm-workspace.yaml");
+  const pnpmPatterns = pnpmRaw ? parsePnpmWorkspacePatterns(pnpmRaw) : [];
+  const wsPatterns = [...rootPkgInfo?.workspaces ?? [], ...pnpmPatterns];
+  if (wsPatterns.length > 0 || opts.knownFiles && [...opts.knownFiles].some((f2) => f2.endsWith("/package.json"))) {
+    const memberDirs = /* @__PURE__ */ new Set();
+    if (opts.knownFiles) {
+      for (const f2 of opts.knownFiles) {
+        if (f2 === "package.json" || !f2.endsWith("/package.json")) continue;
+        const dir = import_node_path2.posix.dirname(f2);
+        if (wsPatterns.length === 0 || matchesWorkspaceDirGlobs(dir, wsPatterns)) {
+          memberDirs.add(dir);
+        }
+      }
+    } else if (wsPatterns.length > 0) {
+      for (const dir of discoverDirsMatchingPatterns(workspaceDir, wsPatterns, "package.json")) {
+        memberDirs.add(dir);
+      }
+    }
+    const pkgMap = /* @__PURE__ */ new Map();
+    for (const dir of [...memberDirs].slice(0, 64)) {
+      const memberRaw = readOptionalFile(workspaceDir, `${dir}/package.json`);
+      const parsed = memberRaw ? parsePackageJsonInfo(memberRaw) : void 0;
+      if (parsed?.declaredDependencies) {
+        for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
+      }
+      if (parsed?.name && !pkgMap.has(parsed.name)) {
+        pkgMap.set(parsed.name, {
+          name: parsed.name,
+          dir,
+          ...parsed.main ? { main: parsed.main } : {},
+          ...parsed.exports ? { exports: parsed.exports } : {}
+        });
+      }
+    }
+    if (pkgMap.size > 0) ctx.nodeWorkspacePackages = pkgMap;
+  }
+  if (declaredNpm.size > 0) {
+    ctx.declaredNpmPackages = declaredNpm;
+  }
+  const cargoMap = /* @__PURE__ */ new Map();
+  const existsLocal = (p2) => existsRepoFile(p2, ctx);
+  const cargoDirs = /* @__PURE__ */ new Set();
+  const rootCargoRaw = readOptionalFile(workspaceDir, "Cargo.toml");
+  const rootCargo = rootCargoRaw ? parseCargoManifest(rootCargoRaw, "") : void 0;
+  if (rootCargo) {
+    const own2 = resolveRustLibTargetFromManifest(rootCargo, "", existsLocal);
+    if (own2) cargoMap.set(own2.crateName, { dir: own2.dir, rootFile: own2.rootFile });
+    for (const dep of rootCargo.pathDeps ?? []) {
+      cargoDirs.add(dep.depDir);
+    }
+    if (rootCargo.workspaceMembers && rootCargo.workspaceMembers.length > 0) {
+      const excludes = rootCargo.workspaceExclude ?? [];
+      if (opts.knownFiles) {
+        for (const f2 of opts.knownFiles) {
+          if (!f2.endsWith("/Cargo.toml")) continue;
+          const dir = import_node_path2.posix.dirname(f2);
+          if (rootCargo.workspaceMembers.some((p2) => matchesGlob(dir, p2)) && !excludes.some((ex) => matchesGlob(dir, ex))) {
+            cargoDirs.add(dir);
+          }
+        }
+      } else {
+        for (const dir of discoverDirsMatchingPatterns(
+          workspaceDir,
+          [...rootCargo.workspaceMembers, ...excludes.map((e2) => `!${e2}`)],
+          "Cargo.toml"
+        )) {
+          cargoDirs.add(dir);
+        }
+      }
+    }
+  }
+  if (opts.knownFiles && cargoDirs.size === 0) {
+    for (const f2 of opts.knownFiles) {
+      if (f2.endsWith("/Cargo.toml")) {
+        cargoDirs.add(import_node_path2.posix.dirname(f2));
+      }
+    }
+  }
+  for (const dir of [...cargoDirs].slice(0, 64)) {
+    const cRaw = readOptionalFile(workspaceDir, dir ? `${dir}/Cargo.toml` : "Cargo.toml");
+    if (!cRaw) continue;
+    const cInfo = parseCargoManifest(cRaw, dir);
+    const lib = resolveRustLibTargetFromManifest(cInfo, dir, existsLocal);
+    if (lib && !cargoMap.has(lib.crateName)) {
+      cargoMap.set(lib.crateName, { dir: lib.dir, rootFile: lib.rootFile });
+    }
+  }
+  if (cargoMap.size > 0) ctx.cargoWorkspaceCrates = cargoMap;
+  const dartPkgDirs = /* @__PURE__ */ new Set();
+  const dartWorkspaceMap = /* @__PURE__ */ new Map();
+  const pubRaw = readOptionalFile(workspaceDir, "pubspec.yaml");
+  if (pubRaw) {
+    const rootPub = parsePubspecInfo(pubRaw, "");
+    if (rootPub.name) {
+      ctx.dartPackage = rootPub.name;
+      if (rootPub.workspaceDirs.length > 0 || rootPub.pathDeps.length > 0) {
+        dartWorkspaceMap.set(rootPub.name, "");
+      }
+    }
+    for (const d2 of rootPub.workspaceDirs) dartPkgDirs.add(d2);
+    for (const dep of rootPub.pathDeps) {
+      if (!dartWorkspaceMap.has(dep.name)) dartWorkspaceMap.set(dep.name, dep.dir);
+      dartPkgDirs.add(dep.dir);
+    }
+  }
+  for (const dir of [...dartPkgDirs].slice(0, 64)) {
+    const rel = dir ? `${dir}/pubspec.yaml` : "pubspec.yaml";
+    const dRaw = readOptionalFile(workspaceDir, rel);
+    if (!dRaw) continue;
+    const info2 = parsePubspecInfo(dRaw, dir);
+    if (info2.name && !dartWorkspaceMap.has(info2.name)) {
+      dartWorkspaceMap.set(info2.name, dir);
+    }
+  }
+  if (dartWorkspaceMap.size > 0) ctx.dartWorkspacePackages = dartWorkspaceMap;
+  const pyRoots = /* @__PURE__ */ new Set();
+  const rootPyproject = readOptionalFile(workspaceDir, "pyproject.toml");
+  if (rootPyproject) {
+    for (const r2 of parsePyprojectRoots(rootPyproject, "")) pyRoots.add(r2);
+  }
+  if (opts.knownFiles) {
+    let seenPyprojects = 0;
+    for (const f2 of opts.knownFiles) {
+      if (f2.endsWith("/pyproject.toml") && seenPyprojects < 32) {
+        seenPyprojects += 1;
+        const dir = import_node_path2.posix.dirname(f2);
+        const raw = readOptionalFile(workspaceDir, f2);
+        if (raw) {
+          for (const r2 of parsePyprojectRoots(raw, dir)) pyRoots.add(r2);
+        }
+      }
+    }
+    for (const r2 of getPythonRootsFromKnownFiles(opts.knownFiles)) {
+      pyRoots.add(r2);
+    }
+  }
+  if (pyRoots.size > 0) ctx.pythonRoots = [...pyRoots];
+  return ctx;
+}
+function existsRepoFile(path28, ctx) {
+  const norm = normalizePath(path28);
+  if (!norm) return false;
+  if (ctx.extraFiles?.has(norm)) return true;
+  if (ctx.knownFiles) {
+    return ctx.knownFiles.has(norm);
+  }
+  if (!ctx.workspaceDir) return false;
+  try {
+    return (0, import_node_fs.statSync)((0, import_node_path2.resolve)(ctx.workspaceDir, norm)).isFile();
+  } catch {
+    return false;
+  }
+}
+var repoPrefixCache = /* @__PURE__ */ new WeakMap();
+function getRepoPrefixSet(files) {
+  const cached2 = repoPrefixCache.get(files);
+  if (cached2) return cached2;
+  const prefixes = /* @__PURE__ */ new Set();
+  for (const file2 of files) {
+    let idx = file2.lastIndexOf("/");
+    while (idx > 0) {
+      const dir = file2.slice(0, idx);
+      if (prefixes.has(dir)) break;
+      prefixes.add(dir);
+      idx = dir.lastIndexOf("/");
+    }
+  }
+  repoPrefixCache.set(files, prefixes);
+  return prefixes;
+}
+function existsRepoPrefix(prefixDir, ctx) {
+  const norm = normalizePath(prefixDir);
+  if (!norm) return false;
+  if (ctx.extraFiles && getRepoPrefixSet(ctx.extraFiles).has(norm)) {
+    return true;
+  }
+  if (ctx.knownFiles) {
+    return getRepoPrefixSet(ctx.knownFiles).has(norm);
+  }
+  if (!ctx.workspaceDir) return false;
+  try {
+    return (0, import_node_fs.existsSync)((0, import_node_path2.resolve)(ctx.workspaceDir, norm));
+  } catch {
+    return false;
+  }
+}
+function expandTsJsCandidatePaths(basePath) {
+  const norm = normalizePath(basePath);
+  if (!norm) return [];
+  if (norm.endsWith(".js")) {
+    const stem = norm.slice(0, -3);
+    return [norm, `${stem}.ts`, `${stem}.tsx`, `${stem}.d.ts`];
+  }
+  if (norm.endsWith(".jsx")) {
+    const stem = norm.slice(0, -4);
+    return [norm, `${stem}.tsx`, `${stem}.ts`, `${stem}.d.ts`];
+  }
+  if (norm.endsWith(".mjs")) {
+    const stem = norm.slice(0, -4);
+    return [norm, `${stem}.mts`, `${stem}.d.mts`];
+  }
+  if (norm.endsWith(".cjs")) {
+    const stem = norm.slice(0, -4);
+    return [norm, `${stem}.cts`, `${stem}.d.cts`];
+  }
+  const suffixCandidates = [
+    `${norm}.ts`,
+    `${norm}.tsx`,
+    `${norm}.mts`,
+    `${norm}.cts`,
+    `${norm}.d.ts`,
+    `${norm}.js`,
+    `${norm}.jsx`,
+    `${norm}.mjs`,
+    `${norm}.cjs`,
+    `${norm}/index.ts`,
+    `${norm}/index.tsx`,
+    `${norm}/index.d.ts`,
+    `${norm}/index.js`,
+    `${norm}/index.jsx`
+  ];
+  return /\.[^/]+$/.test(norm) ? [norm, ...suffixCandidates] : [...suffixCandidates, norm];
+}
+function resolveTsJsCandidate(basePath, ctx) {
+  const norm = normalizePath(basePath);
+  const candidates = expandTsJsCandidatePaths(norm);
+  for (const c2 of candidates) {
+    if (existsRepoFile(c2, ctx)) return c2;
+  }
+  return norm;
+}
+function findMatchingTsConfigPaths(specifier, tsconfig) {
+  const matches = [];
+  for (const [pattern, targets] of Object.entries(tsconfig.paths)) {
+    if (targets.length === 0) continue;
+    const starIdx = pattern.indexOf("*");
+    if (starIdx === -1) {
+      if (specifier === pattern) {
+        matches.push({
+          exact: true,
+          prefixLen: pattern.length,
+          suffixLen: 0,
+          wildcard: "",
+          targets
+        });
+      }
+      continue;
+    }
+    if (pattern.indexOf("*", starIdx + 1) !== -1) continue;
+    const prefix = pattern.slice(0, starIdx);
+    const suffix = pattern.slice(starIdx + 1);
+    if (specifier.length >= prefix.length + suffix.length && specifier.startsWith(prefix) && specifier.endsWith(suffix)) {
+      matches.push({
+        exact: false,
+        prefixLen: prefix.length,
+        suffixLen: suffix.length,
+        wildcard: specifier.slice(prefix.length, specifier.length - suffix.length),
+        targets
+      });
+    }
+  }
+  matches.sort((a2, b2) => {
+    if (a2.exact !== b2.exact) return a2.exact ? -1 : 1;
+    if (b2.prefixLen !== a2.prefixLen) return b2.prefixLen - a2.prefixLen;
+    return b2.suffixLen - a2.suffixLen;
+  });
+  return matches;
+}
+function hasExplicitTsConfigPathMatch(specifier, tsconfig) {
+  return findMatchingTsConfigPaths(specifier, tsconfig).length > 0;
+}
+function listTsConfigAliasCandidates(specifier, tsconfig) {
+  const seen = /* @__PURE__ */ new Set();
+  const out2 = [];
+  const pushAll = (basePath) => {
+    for (const candidate of expandTsJsCandidatePaths(basePath)) {
+      if (!seen.has(candidate)) {
+        seen.add(candidate);
+        out2.push(candidate);
+      }
+    }
+  };
+  for (const match of findMatchingTsConfigPaths(specifier, tsconfig)) {
+    for (const target of match.targets) {
+      const substituted = match.exact ? target : target.replace("*", match.wildcard);
+      pushAll(substituted);
+    }
+  }
+  if (tsconfig.baseUrl) {
+    const basePrefix = tsconfig.baseUrl !== "." ? `${tsconfig.baseUrl}/` : "";
+    pushAll(import_node_path2.posix.join(basePrefix, specifier));
+  }
+  return out2;
+}
+function matchTsConfigAlias(specifier, tsconfig, ctx) {
+  const matches = findMatchingTsConfigPaths(specifier, tsconfig);
+  if (matches.length > 0) {
+    const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
+    for (const match of matches) {
+      for (const target of match.targets) {
+        const substituted = match.exact ? target : target.replace("*", match.wildcard);
+        const joined = normalizePath(substituted);
+        const resolved = resolveTsJsCandidate(joined, ctx);
+        if (existsRepoFile(resolved, ctx)) {
+          return resolved;
+        }
+      }
+    }
+    const top = matches[0];
+    const firstTarget = top.targets[0];
+    const isCatchAllWildcard = !top.exact && top.prefixLen === 0 && top.suffixLen === 0;
+    if (!hasRepoTree && !isCatchAllWildcard && firstTarget !== void 0) {
+      const substituted = top.exact ? firstTarget : firstTarget.replace("*", top.wildcard);
+      return normalizePath(substituted);
+    }
+  }
+  if (tsconfig.baseUrl) {
+    const basePrefix = tsconfig.baseUrl !== "." ? `${tsconfig.baseUrl}/` : "";
+    const joined = normalizePath(import_node_path2.posix.join(basePrefix, specifier));
+    const resolved = resolveTsJsCandidate(joined, ctx);
+    if (existsRepoFile(resolved, ctx)) return resolved;
+  }
+  return void 0;
+}
+function extractNpmPackageName(specifier) {
+  if (specifier.startsWith("node:")) return specifier;
+  if (specifier.startsWith("@")) {
+    const parts = specifier.split("/");
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : specifier;
+  }
+  return specifier.split("/")[0] ?? specifier;
+}
+function joinRelativePosix(sourceFilePath, relSpec) {
+  const dir = import_node_path2.posix.dirname(normalizePath(sourceFilePath));
+  const raw = dir === "." ? relSpec : import_node_path2.posix.join(dir, relSpec);
+  return normalizePath(import_node_path2.posix.normalize(raw));
+}
+var KNOWN_EXTERNAL_JVM_PREFIXES = [
+  "java.",
+  "javax.",
+  "jakarta.",
+  "kotlin.",
+  "kotlinx.",
+  "scala.",
+  "org.springframework.",
+  "org.hibernate.",
+  "io.ktor.",
+  "org.junit.",
+  "org.slf4j.",
+  "com.fasterxml."
+];
+function resolveRelativePythonSpec(specifier, normSource, ctx) {
+  const dotMatch = specifier.match(/^(\.+)(.*)$/);
+  const dots = dotMatch?.[1]?.length ?? 1;
+  const remainder = (dotMatch?.[2] ?? "").replace(/^\./, "").replace(/\./g, "/");
+  let dir = import_node_path2.posix.dirname(normSource);
+  for (let i2 = 1; i2 < dots; i2++) {
+    dir = import_node_path2.posix.dirname(dir);
+  }
+  const joined = normalizePath(
+    dir === "." ? remainder : remainder ? import_node_path2.posix.join(dir, remainder) : dir
+  );
+  const pyFile = `${joined}.py`;
+  const pyInit = `${joined}/__init__.py`;
+  if (existsRepoFile(pyFile, ctx)) return { resolvedPath: pyFile, matchedRepo: true };
+  if (existsRepoFile(pyInit, ctx)) return { resolvedPath: pyInit, matchedRepo: true };
+  if (existsRepoPrefix(joined, ctx)) return { resolvedPath: joined, matchedRepo: true };
+  return { resolvedPath: joined, matchedRepo: false };
+}
+function resolveAbsolutePythonSpec(specifier, normSource, ctx) {
+  const modPath = specifier.replace(/\./g, "/");
+  const candidateRoots = [];
+  const addCandidateRoot = (r2) => {
+    const clean = normalizePath(r2);
+    const val = clean === "." ? "" : clean;
+    if (!candidateRoots.includes(val)) candidateRoots.push(val);
+  };
+  addCandidateRoot("");
+  addCandidateRoot("src");
+  for (const r2 of ctx.pythonRoots ?? []) addCandidateRoot(r2);
+  if (ctx.knownFiles) {
+    for (const r2 of getPythonRootsFromKnownFiles(ctx.knownFiles)) addCandidateRoot(r2);
+  }
+  for (const dir of listAncestorDirs(normSource)) {
+    if (dir && (dir === "src" || dir.endsWith("/src") || dir === "backend")) {
+      addCandidateRoot(dir);
+    }
+  }
+  const enclosingRoots = candidateRoots.filter((r2) => r2 !== "" && normSource.startsWith(`${r2}/`)).sort((a2, b2) => b2.length - a2.length);
+  const searchRoots = [...enclosingRoots];
+  for (const r2 of ["", "src", ...candidateRoots]) {
+    if (!searchRoots.includes(r2)) searchRoots.push(r2);
+  }
+  for (const root of searchRoots) {
+    const base = root ? `${root}/${modPath}` : modPath;
+    for (const c2 of [`${base}.py`, `${base}/__init__.py`]) {
+      if (existsRepoFile(c2, ctx)) return { resolvedPath: c2, matchedRepo: true };
+    }
+  }
+  for (const root of searchRoots) {
+    const base = root ? `${root}/${modPath}` : modPath;
+    if (existsRepoPrefix(base, ctx)) {
+      return { resolvedPath: base, matchedRepo: true };
+    }
+  }
+  const sourceSegs = normSource.split("/").filter(Boolean);
+  const firstImportSeg = modPath.split("/")[0];
+  if (firstImportSeg) {
+    if (sourceSegs[0] === firstImportSeg) {
+      return { resolvedPath: modPath, matchedRepo: false };
+    }
+    if (sourceSegs[0] === "src" && sourceSegs[1] === firstImportSeg) {
+      return { resolvedPath: `src/${modPath}`, matchedRepo: false };
+    }
+    for (const root of searchRoots) {
+      if (!root) continue;
+      if (normSource.startsWith(`${root}/${firstImportSeg}/`)) {
+        return { resolvedPath: `${root}/${modPath}`, matchedRepo: false };
+      }
+    }
+  }
+  return { packageName: firstImportSeg ?? specifier, matchedRepo: false };
+}
+function resolveSinglePythonSpec(specifier, normSource, line, snippet, ctx, isTypeOnly) {
+  if (specifier.startsWith(".")) {
+    const rel = resolveRelativePythonSpec(specifier, normSource, ctx);
+    return {
+      specifier,
+      line,
+      snippet,
+      language: "python",
+      resolvedPath: rel.resolvedPath,
+      ...isTypeOnly ? { isTypeOnly: true } : {}
+    };
+  }
+  const abs = resolveAbsolutePythonSpec(specifier, normSource, ctx);
+  return {
+    specifier,
+    line,
+    snippet,
+    language: "python",
+    ...abs.resolvedPath !== void 0 ? { resolvedPath: abs.resolvedPath } : {},
+    ...abs.packageName !== void 0 ? { packageName: abs.packageName } : {},
+    ...isTypeOnly ? { isTypeOnly: true } : {}
+  };
+}
+function resolvePythonSubmodules(imp, normSource, ctx) {
+  const typeOnlySpread = imp.isTypeOnly ? { isTypeOnly: true } : {};
+  if (!imp.importedNames || imp.importedNames.length === 0) {
+    return [
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly
+      )
+    ];
+  }
+  const hasRepoTree = Boolean(ctx.workspaceDir || ctx.knownFiles);
+  const sourceSegs = normSource.split("/").filter(Boolean);
+  const matchedSubs = [];
+  let hasNonSubmodule = false;
+  for (const item of imp.importedNames) {
+    const subSpec = imp.specifier.endsWith(".") ? `${imp.specifier}${item.name}` : `${imp.specifier}.${item.name}`;
+    if (subSpec.startsWith(".")) {
+      const rel = resolveRelativePythonSpec(subSpec, normSource, ctx);
+      if (rel.matchedRepo) {
+        matchedSubs.push({
+          specifier: subSpec,
+          line: item.line,
+          snippet: imp.snippet,
+          language: "python",
+          resolvedPath: rel.resolvedPath,
+          ...typeOnlySpread
+        });
+        continue;
+      }
+      hasNonSubmodule = true;
+      continue;
+    }
+    const abs = resolveAbsolutePythonSpec(subSpec, normSource, ctx);
+    if (abs.matchedRepo && abs.resolvedPath) {
+      matchedSubs.push({
+        specifier: subSpec,
+        line: item.line,
+        snippet: imp.snippet,
+        language: "python",
+        resolvedPath: abs.resolvedPath,
+        ...typeOnlySpread
+      });
+      continue;
+    }
+    if (!hasRepoTree && !imp.specifier.includes(".") && /^[a-z][a-z0-9_]*$/.test(item.name) && abs.resolvedPath) {
+      const matchesOwnRoot = sourceSegs[0] === imp.specifier || sourceSegs[0] === "src" && sourceSegs[1] === imp.specifier;
+      if (matchesOwnRoot) {
+        matchedSubs.push({
+          specifier: subSpec,
+          line: item.line,
+          snippet: imp.snippet,
+          language: "python",
+          resolvedPath: abs.resolvedPath,
+          ...typeOnlySpread
+        });
+        continue;
+      }
+    }
+    hasNonSubmodule = true;
+  }
+  if (matchedSubs.length === 0) {
+    return [
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly
+      )
+    ];
+  }
+  if (hasNonSubmodule) {
+    return [
+      ...matchedSubs,
+      resolveSinglePythonSpec(
+        imp.specifier,
+        normSource,
+        imp.line,
+        imp.snippet,
+        ctx,
+        imp.isTypeOnly
+      )
+    ];
+  }
+  return matchedSubs;
+}
+function resolveImports(imports, sourceFilePath, ctx, fileMeta = {}) {
+  const normSource = normalizePath(sourceFilePath);
+  const out2 = [];
+  for (const imp of imports) {
+    if (imp.language === "python") {
+      out2.push(...resolvePythonSubmodules(imp, normSource, ctx));
+    } else {
+      out2.push(resolveImport(imp, sourceFilePath, ctx, fileMeta));
+    }
+  }
+  return out2;
+}
+var RUST_TARGET_SUBDIRS = {
+  bin: "src/bin",
+  example: "examples",
+  test: "tests",
+  bench: "benches"
+};
+var RUST_TARGET_KIND_PRIORITY = {
+  lib: 0,
+  bin: 1,
+  example: 2,
+  test: 3,
+  bench: 4
+};
+var DEFAULT_CARGO_MANIFEST = {
+  isPackage: false,
+  hasLibTable: false,
+  autolib: true,
+  explicitTargets: [],
+  namedTargets: [],
+  hasExplicitLibPath: false,
+  autobins: true,
+  autoexamples: true,
+  autotests: true,
+  autobenches: true
+};
+function joinCargoPkgPath(pkgDir, rel) {
+  return pkgDir ? `${pkgDir}/${rel}` : rel;
+}
+function targetContainsSource(dir, rootFile, normSource) {
+  if (rootFile && rootFile === normSource) return true;
+  if (dir === "") return true;
+  return normSource === dir || normSource.startsWith(`${dir}/`);
+}
+var rustSingleFileTargetsCache = /* @__PURE__ */ new WeakMap();
+function getRustSingleFileTargetMap(files) {
+  const cached2 = rustSingleFileTargetsCache.get(files);
+  if (cached2) return cached2;
+  const map2 = /* @__PURE__ */ new Map();
+  for (const f2 of files) {
+    if (!f2.endsWith(".rs")) continue;
+    const slash = f2.lastIndexOf("/");
+    const base = slash === -1 ? f2 : f2.slice(slash + 1);
+    if (base === "mod.rs") continue;
+    const dir = slash === -1 ? "" : f2.slice(0, slash);
+    let bucket = map2.get(dir);
+    if (!bucket) {
+      bucket = [];
+      map2.set(dir, bucket);
+    }
+    bucket.push(f2);
+  }
+  for (const bucket of map2.values()) bucket.sort();
+  rustSingleFileTargetsCache.set(files, map2);
+  return map2;
+}
+function findSingleFileRustTargetsInDir(containerDir, ctx) {
+  const normDir = containerDir ? normalizePath(containerDir) : "";
+  const found = /* @__PURE__ */ new Set();
+  if (ctx.extraFiles) {
+    for (const f2 of getRustSingleFileTargetMap(ctx.extraFiles).get(normDir) ?? []) {
+      found.add(f2);
+    }
+  }
+  if (ctx.knownFiles) {
+    for (const f2 of getRustSingleFileTargetMap(ctx.knownFiles).get(normDir) ?? []) {
+      found.add(f2);
+    }
+    return [...found].sort();
+  }
+  if (ctx.workspaceDir && normDir !== ".." && !normDir.startsWith("../")) {
+    try {
+      const absDir = normDir ? (0, import_node_path2.resolve)(ctx.workspaceDir, normDir) : (0, import_node_path2.resolve)(ctx.workspaceDir);
+      for (const entry of (0, import_node_fs.readdirSync)(absDir, { withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        if (entry.name.endsWith(".rs") && entry.name !== "mod.rs") {
+          found.add(normDir ? `${normDir}/${entry.name}` : entry.name);
+        }
+      }
+    } catch {
+    }
+  }
+  return [...found].sort();
+}
+function escapeRegExpLiteral(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function findRustCrateTarget(normSource, ctx) {
+  const manifestHit = resolveCargoManifestForFile(normSource, ctx);
+  let pkgDir;
+  let manifest;
+  if (manifestHit) {
+    pkgDir = manifestHit.dir;
+    manifest = manifestHit.manifest;
+  } else {
+    const srcIdx = normSource.lastIndexOf("/src/");
+    if (srcIdx !== -1) {
+      pkgDir = normSource.slice(0, srcIdx);
+    } else if (normSource.startsWith("src/")) {
+      pkgDir = "";
+    } else {
+      const dirMatch = normSource.match(/^(?:(.*)\/)?(examples|tests|benches)\/(.+)$/);
+      if (!dirMatch) {
+        return { dir: "" };
+      }
+      pkgDir = dirMatch[1] ?? "";
+    }
+    manifest = DEFAULT_CARGO_MANIFEST;
+  }
+  const relToPkg = pkgDir ? normSource.startsWith(`${pkgDir}/`) ? normSource.slice(pkgDir.length + 1) : normSource : normSource;
+  if (manifest.isPackage && relToPkg === "build.rs") {
+    return { dir: pkgDir, rootFile: normSource };
+  }
+  const candidates = [];
+  for (const target of manifest.explicitTargets) {
+    if (targetContainsSource(target.dir, target.rootFile, normSource)) {
+      candidates.push({
+        dir: target.dir,
+        rootFile: target.rootFile,
+        kind: target.kind,
+        explicit: true
+      });
+    }
+  }
+  for (const named of manifest.namedTargets) {
+    const sub = RUST_TARGET_SUBDIRS[named.kind];
+    const multiDir = joinCargoPkgPath(pkgDir, `${sub}/${named.name}`);
+    const multiMain = `${multiDir}/main.rs`;
+    const singleFile = joinCargoPkgPath(pkgDir, `${sub}/${named.name}.rs`);
+    const singleDir = joinCargoPkgPath(pkgDir, sub);
+    if (normSource === multiMain || existsRepoFile(multiMain, ctx)) {
+      if (targetContainsSource(multiDir, multiMain, normSource)) {
+        candidates.push({ dir: multiDir, rootFile: multiMain, kind: named.kind, explicit: false });
+      }
+    } else if (normSource === singleFile || existsRepoFile(singleFile, ctx)) {
+      if (targetContainsSource(singleDir, singleFile, normSource)) {
+        candidates.push({
+          dir: singleDir,
+          rootFile: singleFile,
+          kind: named.kind,
+          explicit: false
+        });
+      }
+    } else if (named.kind === "bin" && manifest.packageName && named.name === manifest.packageName) {
+      const srcDir = joinCargoPkgPath(pkgDir, "src");
+      const srcMain = `${srcDir}/main.rs`;
+      if ((normSource === srcMain || existsRepoFile(srcMain, ctx)) && targetContainsSource(srcDir, srcMain, normSource)) {
+        candidates.push({ dir: srcDir, rootFile: srcMain, kind: "bin", explicit: false });
+      }
+    }
+  }
+  const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
+  const autoFamilies = [
+    ["bin", "src/bin", manifest.autobins],
+    ["example", "examples", manifest.autoexamples],
+    ["test", "tests", manifest.autotests],
+    ["bench", "benches", manifest.autobenches]
+  ];
+  for (const [kind2, prefix, enabled] of autoFamilies) {
+    if (!enabled) continue;
+    const escapedPrefix = escapeRegExpLiteral(prefix);
+    const singleMatch = relToPkg.match(new RegExp(`^${escapedPrefix}/([^/]+\\.rs)$`));
+    if (singleMatch && singleMatch[1] !== "mod.rs") {
+      candidates.push({
+        dir: joinCargoPkgPath(pkgDir, prefix),
+        rootFile: normSource,
+        kind: kind2,
+        explicit: false
+      });
+      continue;
+    }
+    const nestedMatch = relToPkg.match(new RegExp(`^${escapedPrefix}/([^/]+)/(.+)$`));
+    if (!nestedMatch) continue;
+    const targetName = nestedMatch[1];
+    const rest = nestedMatch[2];
+    const targetDir = joinCargoPkgPath(pkgDir, `${prefix}/${targetName}`);
+    const targetMain = `${targetDir}/main.rs`;
+    if (normSource === targetMain || existsRepoFile(targetMain, ctx)) {
+      candidates.push({ dir: targetDir, rootFile: targetMain, kind: kind2, explicit: false });
+    } else if (hasRepoTree) {
+      const containerDir = joinCargoPkgPath(pkgDir, prefix);
+      const singleFiles = findSingleFileRustTargetsInDir(containerDir, ctx);
+      if (singleFiles.length === 1) {
+        candidates.push({
+          dir: containerDir,
+          rootFile: singleFiles[0],
+          kind: kind2,
+          explicit: false
+        });
+      } else if (singleFiles.length > 1) {
+        candidates.push({ dir: containerDir, kind: kind2, explicit: false });
+      }
+    } else if (kind2 === "bin" || rest.includes("/")) {
+      candidates.push({ dir: targetDir, rootFile: targetMain, kind: kind2, explicit: false });
+    } else {
+      candidates.push({
+        dir: joinCargoPkgPath(pkgDir, prefix),
+        kind: kind2,
+        explicit: false
+      });
+    }
+  }
+  if (relToPkg.startsWith("src/")) {
+    const srcDir = joinCargoPkgPath(pkgDir, "src");
+    const srcLib = `${srcDir}/lib.rs`;
+    const srcMain = `${srcDir}/main.rs`;
+    let addedSrcTarget = false;
+    if (!manifest.hasExplicitLibPath && (manifest.autolib || manifest.hasLibTable) && (normSource === srcLib || existsRepoFile(srcLib, ctx))) {
+      candidates.push({ dir: srcDir, rootFile: srcLib, kind: "lib", explicit: false });
+      addedSrcTarget = true;
+    }
+    if (manifest.autobins && (normSource === srcMain || existsRepoFile(srcMain, ctx))) {
+      candidates.push({ dir: srcDir, rootFile: srcMain, kind: "bin", explicit: false });
+      addedSrcTarget = true;
+    }
+    if (!addedSrcTarget) {
+      candidates.push({ dir: srcDir, kind: "lib", explicit: false });
+    }
+  }
+  const exactMatch = candidates.find((c2) => c2.rootFile === normSource);
+  if (exactMatch) {
+    return { dir: exactMatch.dir, rootFile: exactMatch.rootFile };
+  }
+  if (candidates.length === 0) {
+    return relToPkg.startsWith("src/") ? { dir: joinCargoPkgPath(pkgDir, "src") } : { dir: pkgDir };
+  }
+  const depthOf = (dir) => dir ? dir.split("/").length : 0;
+  let maxDepth = -1;
+  for (const c2 of candidates) {
+    const d2 = depthOf(c2.dir);
+    if (d2 > maxDepth) maxDepth = d2;
+  }
+  let remaining = candidates.filter((c2) => depthOf(c2.dir) === maxDepth);
+  let bestKindPriority = Number.POSITIVE_INFINITY;
+  for (const c2 of remaining) {
+    const p2 = RUST_TARGET_KIND_PRIORITY[c2.kind];
+    if (p2 < bestKindPriority) bestKindPriority = p2;
+  }
+  remaining = remaining.filter((c2) => RUST_TARGET_KIND_PRIORITY[c2.kind] === bestKindPriority);
+  if (remaining.some((c2) => c2.explicit)) {
+    remaining = remaining.filter((c2) => c2.explicit);
+  }
+  const distinctRoots = /* @__PURE__ */ new Set();
+  for (const c2 of remaining) {
+    if (c2.rootFile) distinctRoots.add(c2.rootFile);
+  }
+  const chosenDir = remaining[0].dir;
+  if (distinctRoots.size === 1) {
+    const [onlyRoot] = distinctRoots;
+    return { dir: chosenDir, rootFile: onlyRoot };
+  }
+  return { dir: chosenDir };
+}
+function findOwnRustLibTarget(normSource, ctx) {
+  const manifestHit = resolveCargoManifestForFile(normSource, ctx);
+  if (!manifestHit) return void 0;
+  const { dir: pkgDir, manifest } = manifestHit;
+  const rawName = manifest.libName ?? manifest.packageName;
+  if (!rawName) return void 0;
+  const crateName = rawName.trim().replace(/-/g, "_");
+  if (!crateName) return void 0;
+  const explicitLib = manifest.explicitTargets.find((t2) => t2.kind === "lib");
+  if (explicitLib) {
+    return {
+      crateName,
+      target: { dir: explicitLib.dir, rootFile: explicitLib.rootFile }
+    };
+  }
+  if (!manifest.autolib && !manifest.hasLibTable) {
+    return void 0;
+  }
+  const defaultLibFile = joinCargoPkgPath(pkgDir, "src/lib.rs");
+  const defaultLibDir = joinCargoPkgPath(pkgDir, "src");
+  if (manifest.hasLibTable || existsRepoFile(defaultLibFile, ctx)) {
+    return {
+      crateName,
+      target: { dir: defaultLibDir, rootFile: defaultLibFile }
+    };
+  }
+  return void 0;
+}
+function resolveRustModulePath(joined, crateTarget, ctx) {
+  const normJoined = normalizePath(joined);
+  const normRoot = crateTarget.dir ? normalizePath(crateTarget.dir) : "";
+  const normRootFile = crateTarget.rootFile ? normalizePath(crateTarget.rootFile) : void 0;
+  const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
+  let candidate = normJoined;
+  while (true) {
+    if (normRoot && candidate !== normRoot && !candidate.startsWith(`${normRoot}/`)) {
+      break;
+    }
+    if (candidate === normRoot) {
+      if (hasRepoTree || normJoined === normRoot) {
+        if (normRootFile && existsRepoFile(normRootFile, ctx)) return normRootFile;
+        const libRs = normRoot ? `${normRoot}/lib.rs` : "lib.rs";
+        if (existsRepoFile(libRs, ctx)) return libRs;
+        const mainRs = normRoot ? `${normRoot}/main.rs` : "main.rs";
+        if (existsRepoFile(mainRs, ctx)) return mainRs;
+      }
+      break;
+    }
+    if (candidate && candidate !== ".") {
+      const rsFile = `${candidate}.rs`;
+      if (existsRepoFile(rsFile, ctx)) return rsFile;
+      const rsMod = `${candidate}/mod.rs`;
+      if (existsRepoFile(rsMod, ctx)) return rsMod;
+    }
+    const slash = candidate.lastIndexOf("/");
+    if (slash === -1) {
+      if (normRoot === "" && candidate !== "") {
+        candidate = "";
+        continue;
+      }
+      break;
+    }
+    candidate = candidate.slice(0, slash);
+  }
+  return normJoined;
+}
+function rustLogicalModuleDir(normSource, crateTarget) {
+  if (crateTarget?.rootFile !== void 0 && normSource === crateTarget.rootFile) {
+    return import_node_path2.posix.dirname(normSource);
+  }
+  const baseName = import_node_path2.posix.basename(normSource);
+  const isDirModule = baseName === "mod.rs" || baseName === "lib.rs" || baseName === "main.rs";
+  return isDirModule ? import_node_path2.posix.dirname(normSource) : normSource.replace(/\.rs$/, "");
+}
+function existsCSharpTarget(candidate, ctx) {
+  if (existsRepoFile(`${candidate}.cs`, ctx)) return `${candidate}.cs`;
+  if (existsRepoPrefix(candidate, ctx)) return candidate;
+  return void 0;
+}
+function alignCSharpSpecCandidates(specSegs, dirSegs, pkgSegs) {
+  const candidates = [];
+  let fallbackPath;
+  for (let dirIdx = dirSegs.length - 1; dirIdx >= 0; dirIdx--) {
+    const seg = dirSegs[dirIdx];
+    if (!seg.includes(".")) continue;
+    const maxSegs = Math.min(pkgSegs.length, seg.split(".").length);
+    for (let m2 = maxSegs; m2 >= 2; m2--) {
+      if (pkgSegs.slice(0, m2).join(".") !== seg) continue;
+      if (pkgSegs[0] && specSegs[0] === pkgSegs[0]) {
+        const dirPrefix = dirSegs.slice(0, dirIdx);
+        const startCount = Math.min(m2, specSegs.length);
+        for (let sc = startCount; sc >= 2; sc--) {
+          const mapped = [
+            ...dirPrefix,
+            specSegs.slice(0, sc).join("."),
+            ...specSegs.slice(sc)
+          ].join("/");
+          candidates.push(mapped);
+          fallbackPath ??= mapped;
+        }
+      }
+      return { candidates, fallbackPath };
+    }
+  }
+  const maxOverlap = Math.min(pkgSegs.length, dirSegs.length);
+  for (let k2 = maxOverlap; k2 >= 1; k2--) {
+    let matched = true;
+    for (let i2 = 0; i2 < k2; i2++) {
+      if (pkgSegs[pkgSegs.length - k2 + i2] !== dirSegs[dirSegs.length - k2 + i2]) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    const nsPrefix = pkgSegs.slice(0, pkgSegs.length - k2);
+    const dirPrefix = dirSegs.slice(0, dirSegs.length - k2);
+    if (nsPrefix.length > 0 && specSegs.length > nsPrefix.length && nsPrefix.every((seg, idx) => specSegs[idx] === seg)) {
+      const mapped = [...dirPrefix, ...specSegs.slice(nsPrefix.length)].join("/");
+      candidates.push(mapped);
+      if (dirPrefix.length > 0) {
+        fallbackPath = mapped;
+      }
+    }
+    break;
+  }
+  return { candidates, fallbackPath };
+}
+function resolveCSharpImport(specifier, normSource, declaredPackage, ctx) {
+  if (ctx.csharpNamespaces) {
+    const exact = ctx.csharpNamespaces.get(specifier);
+    if (exact) return { resolvedPath: exact };
+  }
+  const nsPath = specifier.replace(/\./g, "/");
+  const directHit = existsCSharpTarget(nsPath, ctx);
+  if (directHit) return { resolvedPath: directHit };
+  let alignedFallback;
+  let sameRoot = false;
+  if (declaredPackage) {
+    const pkgSegs = declaredPackage.split(".");
+    const specSegs = specifier.split(".");
+    const rootNs = pkgSegs[0];
+    sameRoot = Boolean(
+      rootNs && specSegs[0] === rootNs && rootNs !== "System" && rootNs !== "Microsoft"
+    );
+    const sourceDir = import_node_path2.posix.dirname(normSource);
+    const dirSegs = sourceDir === "." ? [] : sourceDir.split("/");
+    const aligned = alignCSharpSpecCandidates(specSegs, dirSegs, pkgSegs);
+    for (const candidate of aligned.candidates) {
+      const hit = existsCSharpTarget(candidate, ctx);
+      if (hit) return { resolvedPath: hit };
+    }
+    if (sameRoot) {
+      alignedFallback = aligned.fallbackPath;
+    }
+  }
+  if (ctx.csharpNamespaces) {
+    let prefix = specifier;
+    while (prefix.includes(".")) {
+      prefix = prefix.slice(0, prefix.lastIndexOf("."));
+      const parentMatch = ctx.csharpNamespaces.get(prefix);
+      if (parentMatch) return { resolvedPath: parentMatch };
+    }
+  }
+  if (sameRoot) {
+    return { resolvedPath: alignedFallback ?? nsPath };
+  }
+  return { packageName: specifier };
+}
+function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
+  const base = {
+    specifier: imp.specifier,
+    line: imp.line,
+    snippet: imp.snippet,
+    language: imp.language,
+    ...imp.isTypeOnly ? { isTypeOnly: true } : {},
+    ...imp.isReExport ? { isReExport: true } : {},
+    ...imp.isTestOnly ? { isTestOnly: true } : {}
+  };
+  const normSource = normalizePath(sourceFilePath);
+  switch (imp.language) {
+    case "typescript":
+    case "javascript": {
+      if (imp.specifier.startsWith("./") || imp.specifier.startsWith("../")) {
+        const joined = joinRelativePosix(normSource, imp.specifier);
+        return { ...base, resolvedPath: resolveTsJsCandidate(joined, ctx) };
+      }
+      if (imp.specifier.startsWith("#")) {
+        const pkgImports = resolvePackageImportsForFile(normSource, ctx);
+        if (pkgImports) {
+          const hit = resolvePackageHashImport(
+            imp.specifier,
+            pkgImports,
+            (p2) => existsRepoFile(p2, ctx),
+            (b2) => resolveTsJsCandidate(b2, ctx)
+          );
+          if (hit?.kind === "file") return { ...base, resolvedPath: hit.path };
+          if (hit?.kind === "package") {
+            if (ctx.nodeWorkspacePackages && ctx.nodeWorkspacePackages.size > 0) {
+              const wsHit = resolveNodeWorkspaceSpecifier(
+                hit.specifier,
+                ctx.nodeWorkspacePackages,
+                (p2) => existsRepoFile(p2, ctx),
+                (b2) => resolveTsJsCandidate(b2, ctx)
+              );
+              if (wsHit) return { ...base, resolvedPath: wsHit };
+            }
+            return { ...base, packageName: extractNpmPackageName(hit.specifier) };
+          }
+        }
+      }
+      const tsconfig = resolveTsConfigForFile(normSource, ctx);
+      if (tsconfig) {
+        const aliased = matchTsConfigAlias(imp.specifier, tsconfig, ctx);
+        if (aliased) return { ...base, resolvedPath: aliased };
+      }
+      if (ctx.nodeWorkspacePackages && ctx.nodeWorkspacePackages.size > 0) {
+        const wsHit = resolveNodeWorkspaceSpecifier(
+          imp.specifier,
+          ctx.nodeWorkspacePackages,
+          (p2) => existsRepoFile(p2, ctx),
+          (b2) => resolveTsJsCandidate(b2, ctx)
+        );
+        if (wsHit) return { ...base, resolvedPath: wsHit };
+      }
+      return { ...base, packageName: extractNpmPackageName(imp.specifier) };
+    }
+    case "go": {
+      const resolvedPath = resolveGoImport(imp.specifier, normSource, ctx);
+      if (resolvedPath !== void 0) {
+        return { ...base, resolvedPath };
+      }
+      return { ...base, packageName: imp.specifier };
+    }
+    case "dart": {
+      if (imp.specifier.startsWith("dart:")) {
+        return { ...base, packageName: imp.specifier };
+      }
+      if (imp.specifier.startsWith("package:")) {
+        const rest = imp.specifier.slice("package:".length);
+        const slash = rest.indexOf("/");
+        const pkg = slash === -1 ? rest : rest.slice(0, slash);
+        const subpath = slash === -1 ? "" : rest.slice(slash + 1);
+        const relLib = subpath ? `lib/${subpath}` : "lib";
+        const dartPubspec = resolveDartPubspecForFile(normSource, ctx);
+        if (dartPubspec) {
+          if (dartPubspec.info.name === pkg) {
+            return {
+              ...base,
+              resolvedPath: normalizePath(
+                dartPubspec.dir ? import_node_path2.posix.join(dartPubspec.dir, relLib) : relLib
+              )
+            };
+          }
+          const pathDep = dartPubspec.info.pathDeps.find((d2) => d2.name === pkg);
+          if (pathDep) {
+            return {
+              ...base,
+              resolvedPath: normalizePath(pathDep.dir ? import_node_path2.posix.join(pathDep.dir, relLib) : relLib)
+            };
+          }
+        } else {
+          const dartPkg = resolveDartPackageForFile(normSource, ctx);
+          if (dartPkg && pkg === dartPkg.packageName) {
+            return {
+              ...base,
+              resolvedPath: normalizePath(dartPkg.dir ? import_node_path2.posix.join(dartPkg.dir, relLib) : relLib)
+            };
+          }
+        }
+        const wsPkgDir = ctx.dartWorkspacePackages?.get(pkg);
+        if (wsPkgDir !== void 0) {
+          return {
+            ...base,
+            resolvedPath: normalizePath(wsPkgDir ? import_node_path2.posix.join(wsPkgDir, relLib) : relLib)
+          };
+        }
+        return { ...base, packageName: pkg };
+      }
+      return { ...base, resolvedPath: joinRelativePosix(normSource, imp.specifier) };
+    }
+    case "python": {
+      return resolvePythonSubmodules(imp, normSource, ctx)[0];
+    }
+    case "rust": {
+      const crateTarget = findRustCrateTarget(normSource, ctx);
+      const spec = imp.specifier.replace(/\s*::\s*/g, "::").replace(/^::/, "").trim();
+      const fileModDir = rustLogicalModuleDir(normSource, crateTarget);
+      const scopedModDir = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? fileModDir === "." ? imp.rustModuleScope.join("/") : import_node_path2.posix.join(fileModDir, ...imp.rustModuleScope) : fileModDir;
+      if (spec.startsWith("mod:")) {
+        const modName = spec.slice(4);
+        let modFsDir = fileModDir;
+        if (imp.rustModuleScope && imp.rustModuleScope.length > 0) {
+          for (let i2 = 0; i2 < imp.rustModuleScope.length; i2++) {
+            const seg = imp.rustModuleScope[i2];
+            const inlinePath = imp.rustInlineModPaths?.[i2]?.replace(/\\/g, "/").trim();
+            if (inlinePath) {
+              const attrBase = i2 === 0 ? import_node_path2.posix.dirname(normSource) : modFsDir;
+              const rebased = normalizePath(
+                attrBase === "." ? inlinePath : import_node_path2.posix.join(attrBase, inlinePath)
+              );
+              modFsDir = rebased || ".";
+            } else {
+              modFsDir = modFsDir === "." ? seg : import_node_path2.posix.join(modFsDir, seg);
+            }
+          }
+        }
+        const explicitAttr = imp.rustModPath?.replace(/\\/g, "/").trim();
+        if (explicitAttr) {
+          const attrBase = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? modFsDir : import_node_path2.posix.dirname(normSource);
+          const resolvedExplicit = normalizePath(
+            attrBase === "." ? explicitAttr : import_node_path2.posix.join(attrBase, explicitAttr)
+          );
+          return { ...base, resolvedPath: resolvedExplicit };
+        }
+        const direct = normalizePath(
+          modFsDir === "." ? `${modName}.rs` : `${modFsDir}/${modName}.rs`
+        );
+        const nested = normalizePath(
+          modFsDir === "." ? `${modName}/mod.rs` : `${modFsDir}/${modName}/mod.rs`
+        );
+        if (existsRepoFile(nested, ctx)) return { ...base, resolvedPath: nested };
+        return { ...base, resolvedPath: direct };
+      }
+      if (spec.startsWith("crate::")) {
+        const rel = spec.slice("crate::".length).replace(/::/g, "/");
+        const joined = normalizePath(crateTarget.dir ? `${crateTarget.dir}/${rel}` : rel);
+        return {
+          ...base,
+          resolvedPath: resolveRustModulePath(joined, crateTarget, ctx)
+        };
+      }
+      if (spec === "self" || spec === "super" || spec.startsWith("super::") || spec.startsWith("self::")) {
+        let modDir = scopedModDir;
+        let rest = spec;
+        if (rest === "self") {
+          rest = "";
+        } else if (rest.startsWith("self::")) {
+          rest = rest.slice("self::".length);
+        }
+        while (rest === "super" || rest.startsWith("super::")) {
+          rest = rest === "super" ? "" : rest.slice("super::".length);
+          modDir = import_node_path2.posix.dirname(modDir);
+        }
+        const rel = rest ? rest.replace(/::/g, "/") : "";
+        const joined = normalizePath(
+          rel ? modDir === "." ? rel : import_node_path2.posix.join(modDir, rel) : modDir
+        );
+        return {
+          ...base,
+          resolvedPath: resolveRustModulePath(joined, crateTarget, ctx)
+        };
+      }
+      const segments = spec.split("::");
+      const crateName = (segments[0] ?? spec).trim();
+      if (crateName) {
+        const ownLib = findOwnRustLibTarget(normSource, ctx);
+        const normalizedCrate = crateName.replace(/^r#/, "");
+        if (ownLib && normalizedCrate === ownLib.crateName) {
+          const rest = segments.slice(1).join("/");
+          const joined = normalizePath(
+            rest ? ownLib.target.dir ? `${ownLib.target.dir}/${rest}` : rest : ownLib.target.dir
+          );
+          return {
+            ...base,
+            resolvedPath: resolveRustModulePath(joined, ownLib.target, ctx)
+          };
+        }
+        const ownManifest = resolveCargoManifestForFile(normSource, ctx);
+        const pathDep = ownManifest?.manifest.pathDeps?.find(
+          (d2) => d2.crateName === normalizedCrate
+        );
+        if (pathDep) {
+          let depManifest = ctx.cargoManifestsByDir?.get(pathDep.depDir) ?? void 0;
+          if (depManifest === void 0 && ctx.workspaceDir) {
+            const depRaw = readOptionalFile(
+              ctx.workspaceDir,
+              pathDep.depDir ? `${pathDep.depDir}/Cargo.toml` : "Cargo.toml"
+            );
+            if (depRaw !== null) {
+              depManifest = parseCargoManifest(depRaw, pathDep.depDir);
+            }
+          }
+          const depLib = depManifest ? resolveRustLibTargetFromManifest(
+            depManifest,
+            pathDep.depDir,
+            (p2) => existsRepoFile(p2, ctx)
+          ) : void 0;
+          const target = depLib ? { dir: depLib.dir, rootFile: depLib.rootFile } : {
+            dir: pathDep.depDir ? `${pathDep.depDir}/src` : "src",
+            rootFile: pathDep.depDir ? `${pathDep.depDir}/src/lib.rs` : "src/lib.rs"
+          };
+          const rest = segments.slice(1).join("/");
+          const joined = normalizePath(
+            rest ? target.dir ? `${target.dir}/${rest}` : rest : target.dir
+          );
+          return {
+            ...base,
+            resolvedPath: resolveRustModulePath(joined, target, ctx)
+          };
+        }
+        const wsCrate = ctx.cargoWorkspaceCrates?.get(normalizedCrate);
+        if (wsCrate) {
+          const rest = segments.slice(1).join("/");
+          const joined = normalizePath(
+            rest ? wsCrate.dir ? `${wsCrate.dir}/${rest}` : rest : wsCrate.dir
+          );
+          return {
+            ...base,
+            resolvedPath: resolveRustModulePath(joined, wsCrate, ctx)
+          };
+        }
+        return { ...base, packageName: crateName };
+      }
+      return base;
+    }
+    case "java":
+    case "kotlin": {
+      const isWildcard = imp.specifier.endsWith(".*");
+      const cleanSpec = imp.specifier.replace(/\.\*$/, "");
+      const specPath = cleanSpec.replace(/\./g, "/");
+      const sourceRoot = findJvmSourceRoot(normSource, fileMeta.declaredPackage);
+      const prefix = sourceRoot ? `${sourceRoot}/` : "";
+      if (!isWildcard && ctx.kotlinSymbols) {
+        const exact = ctx.kotlinSymbols.get(cleanSpec);
+        if (exact) return { ...base, resolvedPath: exact };
+      }
+      const exts = imp.language === "java" ? ["java", "kt", "kts"] : ["kt", "kts", "java"];
+      for (const ext of exts) {
+        const candidate = `${prefix}${specPath}.${ext}`;
+        if (existsRepoFile(candidate, ctx)) return { ...base, resolvedPath: candidate };
+      }
+      if (!isWildcard) {
+        const crossRootFile = findJvmFileAcrossRoots(specPath, exts, ctx);
+        if (crossRootFile) return { ...base, resolvedPath: crossRootFile };
+      }
+      if (!isWildcard && ctx.kotlinSymbols) {
+        let symbolPrefix = cleanSpec;
+        while (symbolPrefix.includes(".")) {
+          symbolPrefix = symbolPrefix.slice(0, symbolPrefix.lastIndexOf("."));
+          const parentHit = ctx.kotlinSymbols.get(symbolPrefix);
+          if (parentHit) return { ...base, resolvedPath: parentHit };
+        }
+      }
+      if (!isWildcard && specPath.includes("/")) {
+        let parentPath = specPath;
+        while (parentPath.includes("/")) {
+          parentPath = parentPath.slice(0, parentPath.lastIndexOf("/"));
+          for (const ext of exts) {
+            const candidate = `${prefix}${parentPath}.${ext}`;
+            if (existsRepoFile(candidate, ctx)) return { ...base, resolvedPath: candidate };
+          }
+          const crossParent = findJvmFileAcrossRoots(parentPath, exts, ctx);
+          if (crossParent) return { ...base, resolvedPath: crossParent };
+        }
+      }
+      if (existsRepoPrefix(`${prefix}${specPath}`, ctx)) {
+        return { ...base, resolvedPath: `${prefix}${specPath}` };
+      }
+      const crossPkgDirs = findJvmPackageDirsInTree(specPath, ctx);
+      if (crossPkgDirs.length > 0) {
+        return { ...base, resolvedPath: crossPkgDirs[0] };
+      }
+      if (!isWildcard && specPath.includes("/")) {
+        const lastSlash = specPath.lastIndexOf("/");
+        const pkgPath = specPath.slice(0, lastSlash);
+        const symName = specPath.slice(lastSlash + 1);
+        const enclosingDirs = findJvmPackageDirsInTree(pkgPath, ctx);
+        if (enclosingDirs.length > 0) {
+          return { ...base, resolvedPath: `${enclosingDirs[0]}/${symName}` };
+        }
+      }
+      if (fileMeta.declaredPackage && !KNOWN_EXTERNAL_JVM_PREFIXES.some((p2) => cleanSpec.startsWith(p2))) {
+        const pkgSegs = fileMeta.declaredPackage.split(".");
+        const specSegs = cleanSpec.split(".");
+        const sameRoot = pkgSegs.length >= 2 && specSegs.length >= 2 && pkgSegs[0] === specSegs[0] && pkgSegs[1] === specSegs[1];
+        if (sameRoot) {
+          return { ...base, resolvedPath: `${prefix}${specPath}` };
+        }
+      }
+      return { ...base, packageName: imp.specifier };
+    }
+    case "csharp": {
+      const resolved = resolveCSharpImport(
+        imp.specifier,
+        normSource,
+        fileMeta.declaredPackage,
+        ctx
+      );
+      return { ...base, ...resolved };
+    }
+  }
+}
+
+// src/architecture/evaluator.ts
+function isDirectoryTarget(normPath) {
+  return detectArchLanguage(normPath) === null && !/\.(?:json|ya?ml|md|txt|toml|xml|csproj|fsproj|sln|lock|mod|sum)$/i.test(normPath);
+}
+function matchesTargetGlob(filePath, pattern, forceDir = false) {
+  const norm = normalizePath(filePath);
+  if (!norm) return false;
+  const isDir = forceDir || isDirectoryTarget(norm);
+  return matchesGlob(norm, pattern) || isDir && matchesGlob(`${norm}/index`, pattern);
+}
+function matchesTargetPatterns(filePath, patterns, forceDir = false) {
+  const norm = normalizePath(filePath);
+  if (!norm || patterns.length === 0) return false;
+  const isDir = forceDir || isDirectoryTarget(norm);
+  let matchedPositive = false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesTargetGlob(norm, pattern, isDir);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
+}
+function matchesLayerPath(filePath, patterns) {
+  const norm = normalizePath(filePath);
+  if (!norm) return -1;
+  const isDir = isDirectoryTarget(norm);
+  let best = -1;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesGlob(norm, pattern) || isDir && matchesGlob(`${norm}/index`, pattern);
+    if (negated) {
+      if (hit) return -1;
+      continue;
+    }
+    if (hit) {
+      const score = globSpecificity(pattern);
+      if (score > best) best = score;
+    }
+  }
+  return best;
+}
+function classifyLayer(filePath, spec) {
+  let best = null;
+  let bestScore = -1;
+  for (const [name, def] of Object.entries(spec.layers)) {
+    const score = matchesLayerPath(filePath, def.paths);
+    if (score >= 0 && score > bestScore) {
+      bestScore = score;
+      best = { name, def };
+    }
+  }
+  return best;
+}
+function matchesPackagePattern(packageName, rawSpecifier, pattern) {
+  const p2 = pattern.trim();
+  if (!p2) return false;
+  if (p2.endsWith("*")) {
+    const prefix = p2.slice(0, -1);
+    return packageName.startsWith(prefix) || rawSpecifier.startsWith(prefix);
+  }
+  return packageName === p2 || rawSpecifier === p2 || rawSpecifier.startsWith(`${p2}/`);
+}
+function fingerprintOf(rule_id, file_path, specifier, occurrence) {
+  return (0, import_node_crypto.createHash)("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
+}
+function isSharedContextRoot(contextRoot, spec) {
+  return spec.contexts?.shared !== void 0 && matchesTargetPatterns(contextRoot, spec.contexts.shared, true);
+}
+var DEFAULT_PUBLIC_API_PATTERNS = [
+  "index.*",
+  "__init__.py",
+  "mod.rs",
+  "lib.rs",
+  "public/**",
+  "contracts/**",
+  "api/**"
+];
+function matchesAnyTarget(target, resolvedPath, targetLayer) {
+  if (targetLayer && target === targetLayer.name) return true;
+  if (!resolvedPath) return false;
+  return matchesTargetGlob(resolvedPath, target);
+}
+var ROOT_ENTRYPOINT_PROBES = ["index", "index.ts", "__init__.py", "mod.rs", "lib.rs"];
+function hasNegatedGlobMatch(filePath, patterns) {
+  const norm = normalizePath(filePath);
+  if (!norm) return false;
+  for (const raw of patterns) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!negated || !pattern) continue;
+    if (matchesTargetGlob(norm, pattern, true)) return true;
+  }
+  return false;
+}
+function allowsRootEntrypoint(publicGlobs) {
+  if (hasNegatedGlobMatch("index", publicGlobs)) return false;
+  return ROOT_ENTRYPOINT_PROBES.some((probe) => matchesTargetPatterns(probe, publicGlobs));
+}
+function matchesRuleTargetList(targets, resolvedPath, targetLayer) {
+  let matchedPositive = false;
+  for (const raw of targets) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = matchesAnyTarget(pattern, resolvedPath, targetLayer);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
+}
+function matchesRuleFromList(fromList, normFile, sourceLayer) {
+  let matchedPositive = false;
+  for (const raw of fromList) {
+    const { negated, pattern } = parseNegatedGlob(raw);
+    if (!pattern) continue;
+    const hit = sourceLayer !== null && pattern === sourceLayer.name || matchesGlob(normFile, pattern);
+    if (negated) {
+      if (hit) return false;
+    } else if (hit) {
+      matchedPositive = true;
+    }
+  }
+  return matchedPositive;
+}
+function isPermittedContextFacade(sourceCtx, targetPath, spec) {
+  if (!spec.contexts) return null;
+  const targetCtx = extractContext(targetPath, spec.contexts.pattern);
+  if (!targetCtx || targetCtx.contextRoot === sourceCtx.contextRoot) return null;
+  if (isSharedContextRoot(targetCtx.contextRoot, spec)) return null;
+  const allowDeps = spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? spec.contexts.allow_dependencies?.[sourceCtx.context];
+  if (allowDeps !== void 0 && !allowDeps.includes(targetCtx.contextRoot) && !allowDeps.includes(targetCtx.context)) {
+    return null;
+  }
+  const publicGlobs = spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
+  const allowPublicApi = spec.contexts.allow_public_api_imports !== false;
+  if (!allowPublicApi) return null;
+  const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
+  const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
+  return isPublicTarget ? targetCtx : null;
+}
+function evaluateResolvedImportRules(params) {
+  const {
+    normFile,
+    sourceLayer,
+    sourceCtx,
+    resolved,
+    spec,
+    viaChain,
+    skipContextBoundary,
+    emitViolation
+  } = params;
+  const viaNote = viaChain ? ` (via re-export chain \`${viaChain}\`)` : "";
+  const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, spec) : null;
+  const allowLayerType = resolved.isTypeOnly === true && sourceLayer?.def.allow_type_imports === true;
+  if (!allowLayerType && sourceLayer && targetLayer && sourceLayer.name !== targetLayer.name) {
+    const forbiddenExplicit = sourceLayer.def.cannot_import?.includes(targetLayer.name) ?? false;
+    const disallowedByAllowlist = sourceLayer.def.can_import !== void 0 && !sourceLayer.def.can_import.includes(targetLayer.name);
+    if (forbiddenExplicit || disallowedByAllowlist) {
+      const rule_id = `arch:layer:${sourceLayer.name}-to-${targetLayer.name}`;
+      const allowedText = sourceLayer.def.can_import === void 0 ? "" : sourceLayer.def.can_import.length > 0 ? ` Allowed layer dependencies for \`${sourceLayer.name}\`: ${sourceLayer.def.can_import.map((l2) => `\`${l2}\``).join(", ")}.` : ` Layer \`${sourceLayer.name}\` cannot import any other layer (\`can_import: []\`).`;
+      emitViolation({
+        rule_id,
+        file_path: normFile,
+        line: resolved.line,
+        severity: sourceLayer.def.severity ?? spec.severity,
+        title: `Layer '${sourceLayer.name}' cannot import '${targetLayer.name}'`,
+        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports \`${resolved.specifier}\` ` + (resolved.resolvedPath ? `(resolved to \`${resolved.resolvedPath}\`${viaNote}, layer \`${targetLayer.name}\`), which violates ` : `(layer \`${targetLayer.name}\`), which violates `) + `the configured \`${spec.preset}\` architecture boundaries.${allowedText}`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        source_layer: sourceLayer.name,
+        target_layer: targetLayer.name
+      });
+    }
+  }
+  let matchedForbiddenPackage = false;
+  if (!allowLayerType && !resolved.resolvedPath && resolved.packageName && sourceLayer?.def.forbid_packages?.length) {
+    const matchedPattern = sourceLayer.def.forbid_packages.find(
+      (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
+    );
+    if (matchedPattern) {
+      matchedForbiddenPackage = true;
+      emitViolation({
+        rule_id: `arch:forbidden-package:${sourceLayer.name}`,
+        file_path: normFile,
+        line: resolved.line,
+        severity: sourceLayer.def.severity ?? spec.severity,
+        title: `Forbidden package '${resolved.packageName}' in '${sourceLayer.name}' layer`,
+        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports package \`${resolved.packageName}\` (matched rule \`${matchedPattern}\`). Pure \`${sourceLayer.name}\` code must remain independent of framework, transport, and persistence libraries; depend on a port/interface instead.`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        source_layer: sourceLayer.name
+      });
+    }
+  }
+  if (!allowLayerType && !matchedForbiddenPackage && !resolved.resolvedPath && resolved.packageName && sourceLayer?.def.allow_packages !== void 0) {
+    const allowed = sourceLayer.def.allow_packages.some(
+      (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
+    );
+    if (!allowed) {
+      const allowListText = sourceLayer.def.allow_packages.length > 0 ? ` Allowed packages: ${sourceLayer.def.allow_packages.map((p2) => `\`${p2}\``).join(", ")}.` : " No external packages are permitted in this layer.";
+      emitViolation({
+        rule_id: `arch:disallowed-package:${sourceLayer.name}`,
+        file_path: normFile,
+        line: resolved.line,
+        severity: sourceLayer.def.severity ?? spec.severity,
+        title: `Package '${resolved.packageName}' is not allowlisted for '${sourceLayer.name}'`,
+        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports external package \`${resolved.packageName}\`, which is outside the layer's \`allow_packages\` policy.${allowListText}`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        source_layer: sourceLayer.name
+      });
+    }
+  }
+  const allowContextType = resolved.isTypeOnly === true && spec.contexts?.allow_type_imports === true;
+  if (!skipContextBoundary && !allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
+    const targetCtx = extractContext(resolved.resolvedPath, spec.contexts.pattern);
+    if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
+      const isShared = isSharedContextRoot(targetCtx.contextRoot, spec);
+      if (!isShared) {
+        const ctxSeverity = spec.contexts.severity ?? spec.severity;
+        const allowDeps = spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? spec.contexts.allow_dependencies?.[sourceCtx.context];
+        const sameLeafName = targetCtx.context === sourceCtx.context;
+        const sourceLabel = sameLeafName ? sourceCtx.contextRoot : sourceCtx.context;
+        const targetLabel = sameLeafName ? targetCtx.contextRoot : targetCtx.context;
+        const targetAllowed = allowDeps !== void 0 && (allowDeps.includes(targetCtx.contextRoot) || allowDeps.includes(targetCtx.context));
+        if (allowDeps !== void 0 && !targetAllowed) {
+          const permitted = allowDeps.length > 0 ? ` Allowed context dependencies: ${allowDeps.map((c2) => `\`${c2}\``).join(", ")}.` : " This context has no allowed cross-context dependencies.";
+          emitViolation({
+            rule_id: "arch:context-boundary",
+            file_path: normFile,
+            line: resolved.line,
+            severity: ctxSeverity,
+            title: `Context '${sourceLabel}' cannot depend on context '${targetLabel}'`,
+            description: `\`${normFile}\` (context \`${sourceLabel}\`) imports \`${resolved.resolvedPath}\`${viaNote} (context \`${targetLabel}\`).${permitted}`,
+            specifier: resolved.specifier,
+            snippet: resolved.snippet,
+            source_context: sourceCtx.context,
+            target_context: targetCtx.context
+          });
+        } else {
+          const publicGlobs = spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
+          const allowPublicApi = spec.contexts.allow_public_api_imports !== false;
+          const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
+          const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
+          if (!allowPublicApi || !isPublicTarget) {
+            emitViolation({
+              rule_id: "arch:context-boundary",
+              file_path: normFile,
+              line: resolved.line,
+              severity: ctxSeverity,
+              title: `Cross-context import bypasses '${targetLabel}' public API`,
+              description: `\`${normFile}\` (context \`${sourceLabel}\`) imports internal path \`${resolved.resolvedPath}\`${viaNote} from context \`${targetLabel}\`. ` + (allowPublicApi ? `Import through \`${targetLabel}\`'s public API (${publicGlobs.map((g2) => `\`${g2}\``).join(", ")}) or shared kernel instead.` : `Direct cross-context imports are disabled; communicate via events or shared contracts.`),
+              specifier: resolved.specifier,
+              snippet: resolved.snippet,
+              source_context: sourceCtx.context,
+              target_context: targetCtx.context
+            });
+          }
+        }
+      }
+    }
+  }
+  for (const rule of spec.rules) {
+    if (resolved.isTypeOnly === true && rule.allow_type_imports === true) continue;
+    const fromList = Array.isArray(rule.from) ? rule.from : [rule.from];
+    if (!matchesRuleFromList(fromList, normFile, sourceLayer)) continue;
+    let violated = false;
+    if (rule.forbid_imports?.length && resolved.resolvedPath) {
+      violated = matchesRuleTargetList(rule.forbid_imports, resolved.resolvedPath, targetLayer);
+    }
+    if (!violated && rule.forbid_packages?.length && !resolved.resolvedPath && resolved.packageName) {
+      violated = rule.forbid_packages.some(
+        (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
+      );
+    }
+    if (violated) {
+      emitViolation({
+        rule_id: `arch:rule:${rule.id}`,
+        file_path: normFile,
+        line: resolved.line,
+        severity: rule.severity ?? spec.severity,
+        title: `Architecture rule '${rule.id}' violated`,
+        description: `${rule.reason} (offending import: \`${resolved.specifier}\`${viaNote}).`,
+        specifier: resolved.specifier,
+        snippet: resolved.snippet,
+        ...sourceLayer ? { source_layer: sourceLayer.name } : {},
+        ...targetLayer ? { target_layer: targetLayer.name } : {}
+      });
+    }
+  }
+}
+function evaluateFileArchitectureDetailed(input2) {
+  const normFile = normalizePath(input2.filePath);
+  if (!normFile) {
+    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
+  }
+  if (input2.spec.ignore_tests && isTestFile(normFile)) {
+    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
+  }
+  if (matchesAnyGlob(normFile, input2.spec.exclude)) {
+    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
+  }
+  const sourceLayer = classifyLayer(normFile, input2.spec);
+  const sourceCtx = input2.spec.contexts ? extractContext(normFile, input2.spec.contexts.pattern) : null;
+  const { imports, meta: meta3 } = extractImports(normFile, input2.content);
+  if (imports.length === 0) {
+    return { violations: [], resolvedImports: [], sourceLayer, sourceContext: sourceCtx };
+  }
+  const allResolved = resolveImports(imports, normFile, input2.resolveCtx, meta3);
+  const activeResolved = input2.spec.ignore_tests ? allResolved.filter((r2) => !r2.isTestOnly) : allResolved;
+  if (activeResolved.length === 0) {
+    return { violations: [], resolvedImports: [], sourceLayer, sourceContext: sourceCtx };
+  }
+  if (input2.onlyLines && !activeResolved.some((r2) => input2.onlyLines.has(r2.line))) {
+    return {
+      violations: [],
+      resolvedImports: activeResolved,
+      sourceLayer,
+      sourceContext: sourceCtx
+    };
+  }
+  const violations = [];
+  const occCounts = /* @__PURE__ */ new Map();
+  const pushViolation = (v2) => {
+    const key = `${v2.rule_id}:${v2.specifier}`;
+    const occ = occCounts.get(key) ?? 0;
+    occCounts.set(key, occ + 1);
+    if (input2.onlyLines && !input2.onlyLines.has(v2.line)) {
+      return;
+    }
+    violations.push({
+      ...v2,
+      fingerprint: fingerprintOf(v2.rule_id, normFile, v2.specifier, occ)
+    });
+  };
+  for (const resolved of activeResolved) {
+    evaluateResolvedImportRules({
+      normFile,
+      sourceLayer,
+      sourceCtx,
+      resolved,
+      spec: input2.spec,
+      emitViolation: pushViolation
+    });
+  }
+  return {
+    violations,
+    resolvedImports: activeResolved,
+    sourceLayer,
+    sourceContext: sourceCtx
+  };
+}
+function evaluateFileArchitecture(input2) {
+  return evaluateFileArchitectureDetailed(input2).violations;
+}
+
+// src/architecture/presets.ts
 var import_yaml2 = __toESM(require_dist(), 1);
+var DEFAULT_DB_FORBIDDEN_PACKAGES = [
+  // TypeScript / JavaScript
+  "prisma",
+  "@prisma/client",
+  "typeorm",
+  "drizzle-orm",
+  "kysely",
+  "@mikro-orm/*",
+  "sequelize",
+  "mongoose",
+  "knex",
+  "pg",
+  "mysql2",
+  "ioredis",
+  "redis",
+  // Python
+  "sqlalchemy",
+  "psycopg",
+  "psycopg2",
+  "asyncpg",
+  "sqlite3",
+  "pymongo",
+  // Go
+  "database/sql",
+  "gorm.io/gorm",
+  "github.com/jackc/pgx*",
+  // Dart / Flutter
+  "sqflite",
+  "drift",
+  "cloud_firestore",
+  // Rust
+  "sqlx",
+  "diesel",
+  "sea_orm",
+  // Java / Kotlin
+  "jakarta.persistence.*",
+  "javax.persistence.*",
+  "org.hibernate.*",
+  "java.sql.*",
+  // C# / .NET
+  "Microsoft.EntityFrameworkCore*",
+  "System.Data.SqlClient*",
+  "Microsoft.Data.SqlClient*",
+  "Npgsql*",
+  "Dapper",
+  "Dapper.*"
+];
+var DEFAULT_DOMAIN_FORBIDDEN_PACKAGES = [
+  ...DEFAULT_DB_FORBIDDEN_PACKAGES,
+  // TypeScript / JavaScript
+  "express",
+  "fastify",
+  "koa",
+  "hono",
+  "@nestjs/*",
+  "axios",
+  "node-fetch",
+  "undici",
+  "node:fs",
+  "node:http",
+  "node:https",
+  "node:net",
+  "node:child_process",
+  "aws-sdk",
+  "@aws-sdk/*",
+  // Python
+  "fastapi",
+  "flask",
+  "django",
+  "starlette",
+  "requests",
+  "httpx",
+  "aiohttp",
+  "boto3",
+  // Go
+  "net/http",
+  "github.com/gin-gonic/gin",
+  "github.com/labstack/echo*",
+  "github.com/gofiber/fiber*",
+  "github.com/go-chi/chi*",
+  "google.golang.org/grpc*",
+  // Dart / Flutter
+  "http",
+  "dio",
+  "firebase_*",
+  // Rust
+  "axum",
+  "actix_web",
+  "rocket",
+  "reqwest",
+  "tokio",
+  "hyper",
+  "tonic",
+  // Java / Kotlin
+  "org.springframework.*",
+  "io.ktor.*",
+  // C# / .NET
+  "Microsoft.AspNetCore*"
+];
+function scopeGlobsToRoot(globs, root) {
+  if (!root) return [...globs];
+  const cleanRoot = normalizePath(root);
+  if (!cleanRoot) return [...globs];
+  const scoped = [];
+  for (const g2 of globs) {
+    const norm = normalizePath(g2);
+    if (norm.startsWith("**/")) {
+      const rest = norm.slice(3);
+      scoped.push(`${cleanRoot}/${rest}`, `${cleanRoot}/**/${rest}`);
+    } else if (norm === cleanRoot || norm.startsWith(`${cleanRoot}/`)) {
+      scoped.push(norm);
+    } else {
+      scoped.push(`${cleanRoot}/${norm}`);
+    }
+  }
+  return scoped;
+}
+function buildPreset(id, root) {
+  const cleanRoot = root ? normalizePath(root) : void 0;
+  switch (id) {
+    case "hexagonal":
+      return {
+        id: "hexagonal",
+        name: "Hexagonal Architecture (Ports & Adapters)",
+        summary: "Isolates pure domain and application core behind explicit ports; inbound and outbound adapters depend inward on ports/domain and never on each other.",
+        layers: {
+          domain: {
+            description: "Pure business entities, value objects, domain services, and invariants.",
+            paths: scopeGlobsToRoot(["**/domain/**"], cleanRoot),
+            can_import: ["domain", "ports"],
+            cannot_import: ["application", "adapters_in", "adapters_out", "adapters"],
+            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
+          },
+          ports: {
+            description: "Inbound and outbound interfaces owned by the core.",
+            paths: scopeGlobsToRoot(["**/ports/**", "**/application/ports/**"], cleanRoot),
+            can_import: ["ports", "domain"],
+            cannot_import: ["adapters_in", "adapters_out", "adapters"],
+            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
+          },
+          application: {
+            description: "Use-case orchestrators coordinating domain objects through ports.",
+            paths: scopeGlobsToRoot(
+              ["**/application/**", "**/use-cases/**", "**/use_cases/**", "**/usecases/**"],
+              cleanRoot
+            ),
+            can_import: ["application", "domain", "ports"],
+            cannot_import: ["adapters_in", "adapters_out", "adapters"]
+          },
+          adapters_in: {
+            description: "Driving/inbound adapters (HTTP handlers, CLI commands, message consumers).",
+            paths: scopeGlobsToRoot(
+              [
+                "**/adapters/in/**",
+                "**/adapters/inbound/**",
+                "**/adapters/driving/**",
+                "**/adapters/primary/**",
+                "**/driving/**",
+                "**/inbound/**"
+              ],
+              cleanRoot
+            ),
+            can_import: ["adapters_in", "ports", "application", "domain"],
+            cannot_import: ["adapters_out"]
+          },
+          adapters_out: {
+            description: "Driven/outbound adapters (DB repositories, HTTP clients, queues).",
+            paths: scopeGlobsToRoot(
+              [
+                "**/adapters/out/**",
+                "**/adapters/outbound/**",
+                "**/adapters/driven/**",
+                "**/adapters/secondary/**",
+                "**/driven/**",
+                "**/outbound/**",
+                "**/infrastructure/**",
+                "**/infra/**"
+              ],
+              cleanRoot
+            ),
+            can_import: ["adapters_out", "ports", "domain"],
+            cannot_import: ["adapters_in", "application"]
+          },
+          adapters: {
+            description: "General adapter implementations when not split into inbound/outbound.",
+            paths: scopeGlobsToRoot(["**/adapters/**"], cleanRoot),
+            can_import: ["adapters", "ports", "application", "domain"]
+          }
+        },
+        principles: [
+          "Keep business rules and domain state transitions inside `domain` and `application`, never in `adapters_in` controllers or `adapters_out` repositories.",
+          "Ports belong to the core and must express signatures using domain entities, value objects, and domain errors \u2014 never framework/ORM/HTTP types.",
+          "Inbound adapters should only parse/validate transport inputs, invoke an application use case or inbound port, and map the response.",
+          "Outbound adapters must implement core port interfaces and translate persistence/network models at the boundary without leaking DB entities upward.",
+          "Concrete adapter wiring and dependency injection belong only in the composition root (`main`, bootstrap, DI container)."
+        ]
+      };
+    case "ddd":
+      return {
+        id: "ddd",
+        name: "Domain-Driven Design (DDD)",
+        summary: "Separates tactical layers (domain, application, infrastructure, interfaces) and enforces bounded-context encapsulation through explicit public APIs.",
+        layers: {
+          domain: {
+            description: "Aggregates, entities, value objects, domain events, and repository interfaces.",
+            paths: scopeGlobsToRoot(["**/domain/**"], cleanRoot),
+            can_import: ["domain", "shared"],
+            cannot_import: ["application", "infrastructure", "interfaces"],
+            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
+          },
+          application: {
+            description: "Application services, command/query handlers, transaction boundaries.",
+            paths: scopeGlobsToRoot(
+              ["**/application/**", "**/use-cases/**", "**/use_cases/**", "**/usecases/**"],
+              cleanRoot
+            ),
+            can_import: ["application", "domain", "shared"],
+            cannot_import: ["infrastructure", "interfaces"]
+          },
+          infrastructure: {
+            description: "Persistence implementations, event buses, external integrations.",
+            paths: scopeGlobsToRoot(
+              ["**/infrastructure/**", "**/infra/**", "**/persistence/**"],
+              cleanRoot
+            ),
+            can_import: ["infrastructure", "domain", "application", "shared"],
+            cannot_import: ["interfaces"]
+          },
+          interfaces: {
+            description: "Delivery mechanisms (HTTP/GraphQL/gRPC/CLI/UI entry points).",
+            paths: scopeGlobsToRoot(
+              [
+                "**/interfaces/**",
+                "**/presentation/**",
+                "**/controllers/**",
+                "**/http/**",
+                "**/ui/**"
+              ],
+              cleanRoot
+            ),
+            can_import: ["interfaces", "application", "domain", "shared"],
+            cannot_import: ["infrastructure"]
+          },
+          shared: {
+            description: "Shared kernel primitives and cross-context value types.",
+            paths: scopeGlobsToRoot(
+              ["**/shared/**", "**/shared-kernel/**", "**/kernel/**"],
+              cleanRoot
+            ),
+            can_import: ["shared"],
+            cannot_import: ["domain", "application", "infrastructure", "interfaces"]
+          }
+        },
+        contexts: {
+          pattern: cleanRoot ? `${cleanRoot}/contexts/*` : "**/contexts/*",
+          public_api: [
+            "index.*",
+            "__init__.py",
+            "mod.rs",
+            "lib.rs",
+            "public/**",
+            "contracts/**",
+            "api/**"
+          ],
+          shared: scopeGlobsToRoot(
+            ["**/shared/**", "**/shared-kernel/**", "**/kernel/**"],
+            cleanRoot
+          ),
+          allow_public_api_imports: true
+        },
+        principles: [
+          "Enforce aggregate root invariants inside aggregate methods rather than allowing external services to mutate internal entities directly (avoid anemic domain models).",
+          "Model domain concepts as immutable, self-validating Value Objects instead of primitive obsession where domain constraints apply.",
+          "Bounded contexts must communicate only via explicit public APIs/contracts or domain events; use Anti-Corruption Layers when translating foreign models.",
+          "Repositories should load and persist whole aggregates using domain language rather than exposing raw ORM query builders to callers.",
+          "Maintain ubiquitous language consistently across types, methods, events, and modules within each bounded context."
+        ]
+      };
+    case "clean":
+      return {
+        id: "clean",
+        name: "Clean Architecture",
+        summary: "Enforces the concentric Dependency Rule: source dependencies may point only inward from frameworks -> interface adapters -> use cases -> entities.",
+        layers: {
+          entities: {
+            description: "Enterprise-wide business rules and core entities.",
+            paths: scopeGlobsToRoot(["**/entities/**", "**/domain/**"], cleanRoot),
+            can_import: ["entities"],
+            cannot_import: ["use_cases", "interface_adapters", "frameworks"],
+            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
+          },
+          use_cases: {
+            description: "Application-specific business rules and interactors.",
+            paths: scopeGlobsToRoot(
+              [
+                "**/use-cases/**",
+                "**/use_cases/**",
+                "**/usecases/**",
+                "**/application/**",
+                "**/interactors/**"
+              ],
+              cleanRoot
+            ),
+            can_import: ["use_cases", "entities"],
+            cannot_import: ["interface_adapters", "frameworks"],
+            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
+          },
+          interface_adapters: {
+            description: "Controllers, presenters, gateways, and view models.",
+            paths: scopeGlobsToRoot(
+              [
+                "**/interface-adapters/**",
+                "**/interface_adapters/**",
+                "**/adapters/**",
+                "**/controllers/**",
+                "**/presenters/**",
+                "**/gateways/**"
+              ],
+              cleanRoot
+            ),
+            can_import: ["interface_adapters", "use_cases", "entities"],
+            cannot_import: ["frameworks"]
+          },
+          frameworks: {
+            description: "Web frameworks, database drivers, external devices.",
+            paths: scopeGlobsToRoot(
+              ["**/frameworks/**", "**/drivers/**", "**/infrastructure/**", "**/infra/**"],
+              cleanRoot
+            ),
+            can_import: ["frameworks", "interface_adapters", "use_cases", "entities"]
+          }
+        },
+        principles: [
+          "Follow the Dependency Rule strictly: inner circles (`entities`, `use_cases`) must have zero knowledge of outer circles (`interface_adapters`, `frameworks`).",
+          "Keep enterprise rules in `entities` separate from application orchestration in `use_cases`.",
+          "Boundary input/output DTOs must be defined and owned by the inner layer (`use_cases`), not by web frameworks or ORM models."
+        ]
+      };
+    case "layered":
+      return {
+        id: "layered",
+        name: "Classic Layered (N-Tier) Architecture",
+        summary: "Separates presentation -> service -> data -> model layers so requests flow downward without presentation bypassing services to touch persistence.",
+        layers: {
+          presentation: {
+            description: "HTTP routes, controllers, views, and UI components.",
+            paths: scopeGlobsToRoot(
+              [
+                "**/presentation/**",
+                "**/controllers/**",
+                "**/routes/**",
+                "**/views/**",
+                "**/api/**",
+                "**/ui/**"
+              ],
+              cleanRoot
+            ),
+            can_import: ["presentation", "service", "model", "shared"],
+            cannot_import: ["data"],
+            forbid_packages: [...DEFAULT_DB_FORBIDDEN_PACKAGES]
+          },
+          service: {
+            description: "Business services and domain logic.",
+            paths: scopeGlobsToRoot(
+              ["**/services/**", "**/service/**", "**/business/**", "**/domain/**"],
+              cleanRoot
+            ),
+            can_import: ["service", "data", "model", "shared"],
+            cannot_import: ["presentation"]
+          },
+          data: {
+            description: "Repositories, DAOs, and persistence queries.",
+            paths: scopeGlobsToRoot(
+              [
+                "**/data/**",
+                "**/repositories/**",
+                "**/repository/**",
+                "**/dal/**",
+                "**/persistence/**",
+                "**/db/**"
+              ],
+              cleanRoot
+            ),
+            can_import: ["data", "model", "shared"],
+            cannot_import: ["presentation", "service"]
+          },
+          model: {
+            description: "Shared domain models, DTOs, and schemas.",
+            paths: scopeGlobsToRoot(
+              ["**/models/**", "**/model/**", "**/types/**", "**/schemas/**"],
+              cleanRoot
+            ),
+            can_import: ["model", "shared"],
+            cannot_import: ["presentation", "service", "data"]
+          },
+          shared: {
+            description: "Cross-cutting utilities.",
+            paths: scopeGlobsToRoot(
+              ["**/shared/**", "**/common/**", "**/utils/**", "**/util/**"],
+              cleanRoot
+            ),
+            can_import: ["shared", "model"],
+            cannot_import: ["presentation", "service", "data"]
+          }
+        },
+        principles: [
+          "Keep `presentation` handlers thin: no direct SQL/ORM queries or multi-step business logic inside controllers or route handlers.",
+          "Keep `data` repositories focused on persistence mechanics without embedding authorization or pricing/business rules.",
+          "Never introduce upward dependencies from lower layers (`data`, `service`) back into `presentation`."
+        ]
+      };
+    case "modular-monolith":
+      return {
+        id: "modular-monolith",
+        name: "Modular Monolith",
+        summary: "Enforces strong module boundaries where feature modules interact exclusively through declared public entrypoints or a lean shared kernel.",
+        layers: {
+          modules: {
+            description: "Feature modules that may depend on other modules (via public APIs) and the shared kernel.",
+            paths: scopeGlobsToRoot(["**/modules/**"], cleanRoot),
+            can_import: ["modules", "shared"]
+          },
+          shared: {
+            description: "Shared kernel primitives with zero upward dependencies on feature modules.",
+            paths: scopeGlobsToRoot(["**/shared/**", "**/common/**", "**/kernel/**"], cleanRoot),
+            can_import: ["shared"],
+            cannot_import: ["modules"]
+          }
+        },
+        contexts: {
+          pattern: cleanRoot ? `${cleanRoot}/modules/*` : "**/modules/*",
+          public_api: [
+            "index.*",
+            "__init__.py",
+            "mod.rs",
+            "lib.rs",
+            "public/**",
+            "api/**",
+            "contracts/**"
+          ],
+          shared: scopeGlobsToRoot(["**/shared/**", "**/common/**", "**/kernel/**"], cleanRoot),
+          allow_public_api_imports: true
+        },
+        cycles: {
+          contexts: true
+        },
+        principles: [
+          "Feature modules must expose a clean public facade (`index`, `public/`, or `contracts/`) and never leak internal repositories, tables, or private helpers.",
+          "Keep the `shared` kernel minimal \u2014 avoid turning `shared` into a dumping ground that hides cross-module coupling.",
+          "Avoid circular module dependencies; prefer event-driven decoupling or an explicit orchestration module when cycles emerge."
+        ]
+      };
+    case "custom":
+      return {
+        id: "custom",
+        name: "Custom Architecture",
+        summary: "User-defined layers, bounded contexts, import rules, and semantic principles.",
+        layers: {},
+        principles: []
+      };
+  }
+}
+function mergeLayerOverride(base, override) {
+  const paths = override.paths ?? base?.paths;
+  if (!paths || paths.length === 0) {
+    return null;
+  }
+  return {
+    paths: [...paths],
+    ...override.description !== void 0 ? { description: override.description } : base?.description !== void 0 ? { description: base.description } : {},
+    ...override.can_import !== void 0 ? { can_import: [...override.can_import] } : base?.can_import !== void 0 ? { can_import: [...base.can_import] } : {},
+    ...override.cannot_import !== void 0 ? { cannot_import: [...override.cannot_import] } : base?.cannot_import !== void 0 ? { cannot_import: [...base.cannot_import] } : {},
+    ...override.forbid_packages !== void 0 ? { forbid_packages: [...override.forbid_packages] } : base?.forbid_packages !== void 0 ? { forbid_packages: [...base.forbid_packages] } : {},
+    ...override.allow_packages !== void 0 ? { allow_packages: [...override.allow_packages] } : base?.allow_packages !== void 0 ? { allow_packages: [...base.allow_packages] } : {},
+    ...override.allow_type_imports !== void 0 ? { allow_type_imports: override.allow_type_imports } : base?.allow_type_imports !== void 0 ? { allow_type_imports: base.allow_type_imports } : {},
+    ...override.max_fan_out !== void 0 ? { max_fan_out: override.max_fan_out } : base?.max_fan_out !== void 0 ? { max_fan_out: base.max_fan_out } : {},
+    ...override.max_fan_in !== void 0 ? { max_fan_in: override.max_fan_in } : base?.max_fan_in !== void 0 ? { max_fan_in: base.max_fan_in } : {},
+    ...override.severity !== void 0 ? { severity: override.severity } : base?.severity !== void 0 ? { severity: base.severity } : {}
+  };
+}
+function deriveModuleLayerGlobFromContextPattern(pattern) {
+  const norm = normalizePath(pattern);
+  if (!norm) return null;
+  if (norm === "*") return "**";
+  if (norm.endsWith("/**")) return norm;
+  if (norm.endsWith("/*")) return `${norm.slice(0, -2)}/**`;
+  return `${norm}/**`;
+}
+function resolveArchitectureSpec(config2) {
+  const hasCustomStructure = config2.layers !== void 0 && Object.keys(config2.layers).length > 0 || config2.contexts !== void 0 || config2.rules !== void 0 && config2.rules.length > 0;
+  const presetId = config2.preset ?? (hasCustomStructure ? "custom" : "hexagonal");
+  const preset = buildPreset(presetId, config2.root);
+  const layers = {};
+  for (const [name, def] of Object.entries(preset.layers)) {
+    const override = config2.layers?.[name];
+    const merged = override ? mergeLayerOverride(def, override) : { ...def, paths: [...def.paths] };
+    if (merged) layers[name] = merged;
+  }
+  if (config2.layers) {
+    for (const [name, override] of Object.entries(config2.layers)) {
+      if (layers[name]) continue;
+      const added = mergeLayerOverride(void 0, override);
+      if (added) {
+        layers[name] = added;
+      } else {
+        void logger.warn(
+          `Architecture layer '${name}' has no paths and does not match a preset layer; ignoring.`
+        );
+      }
+    }
+  }
+  const contexts = config2.contexts ?? preset.contexts;
+  const cycles = preset.cycles || config2.cycles ? { ...preset.cycles ?? {}, ...config2.cycles ?? {} } : void 0;
+  if (presetId === "modular-monolith" && config2.contexts?.pattern && config2.layers?.modules?.paths === void 0 && layers.modules) {
+    const derivedGlob = deriveModuleLayerGlobFromContextPattern(config2.contexts.pattern);
+    if (derivedGlob) {
+      layers.modules = { ...layers.modules, paths: [derivedGlob] };
+    }
+  }
+  const includePresetPrinciples = config2.include_preset_principles !== false;
+  const principles = [
+    ...includePresetPrinciples ? preset.principles : [],
+    ...config2.principles ?? []
+  ];
+  const rules = (config2.rules ?? []).filter(
+    (r2) => r2.forbid_imports !== void 0 && r2.forbid_imports.length > 0 || r2.forbid_packages !== void 0 && r2.forbid_packages.length > 0
+  );
+  return {
+    enabled: config2.enabled,
+    preset: presetId,
+    ...config2.root !== void 0 ? { root: normalizePath(config2.root) } : {},
+    severity: config2.severity,
+    layers,
+    ...contexts !== void 0 ? { contexts } : {},
+    ...cycles !== void 0 ? { cycles } : {},
+    ...config2.barrel_depth !== void 0 ? { barrel_depth: config2.barrel_depth } : {},
+    ...config2.strict_layers !== void 0 ? { strict_layers: config2.strict_layers } : {},
+    ...config2.unmapped_policy !== void 0 ? { unmapped_policy: config2.unmapped_policy } : {},
+    rules,
+    principles,
+    llm_enforcement: config2.llm_enforcement,
+    deterministic_enforcement: config2.deterministic_enforcement,
+    exclude: [...config2.exclude ?? []],
+    ignore_tests: config2.ignore_tests,
+    ...config2.baseline_file !== void 0 ? { baseline_file: config2.baseline_file } : {}
+  };
+}
+function listPresets() {
+  const ids = [
+    "hexagonal",
+    "ddd",
+    "clean",
+    "layered",
+    "modular-monolith",
+    "custom"
+  ];
+  return ids.map((id) => buildPreset(id));
+}
+function generateStarterYaml(presetId, opts = {}) {
+  const preset = buildPreset(presetId, opts.root);
+  const layerSample = {};
+  for (const [name, def] of Object.entries(preset.layers)) {
+    layerSample[name] = { paths: [...def.paths] };
+  }
+  const effectiveLayers = presetId === "custom" ? opts.customLayers ?? {
+    domain: {
+      paths: ["src/domain/**"],
+      can_import: ["domain"],
+      forbid_packages: ["express", "prisma"]
+    },
+    infrastructure: {
+      paths: ["src/infrastructure/**"],
+      can_import: ["infrastructure", "domain"]
+    }
+  } : layerSample;
+  const exclude = opts.exclude?.filter((g2) => g2.trim().length > 0);
+  const doc = {
+    enabled: true,
+    preset: presetId,
+    ...opts.root ? { root: normalizePath(opts.root) } : {},
+    severity: "important",
+    llm_enforcement: true,
+    deterministic_enforcement: true,
+    ignore_tests: true,
+    ...exclude && exclude.length > 0 ? { exclude } : {},
+    ...Object.keys(effectiveLayers).length > 0 ? { layers: effectiveLayers } : {},
+    ...preset.contexts ? { contexts: preset.contexts } : {},
+    principles: preset.principles.length > 0 ? preset.principles.slice(0, 3) : ["Keep domain logic decoupled from framework and persistence dependencies."]
+  };
+  const headerLines = [`# Vor architecture standards configuration (${preset.name})`];
+  if (opts.detectedComment) {
+    headerLines.push(`# ${opts.detectedComment}`);
+  } else {
+    headerLines.push(`# Generated by \`vor arch init --preset ${presetId}\``);
+  }
+  return `${headerLines.join("\n")}
+${(0, import_yaml2.stringify)(doc)}`;
+}
+
+// src/architecture/repo-scan.ts
+var import_node_child_process = require("node:child_process");
+var import_node_fs3 = require("node:fs");
+var import_node_path4 = require("node:path");
+
+// src/scanners/ignore-list.ts
+var import_yaml3 = __toESM(require_dist(), 1);
+var import_semver = __toESM(require_semver2(), 1);
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -75914,174 +81915,17 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// src/config/defaults.ts
-var DEFAULT_CONFIG = {
-  model: "claude-sonnet-4-6",
-  max_turns: 40,
-  exclude: {
-    paths: [
-      "**/*.lock",
-      "**/package-lock.json",
-      "**/yarn.lock",
-      "**/pnpm-lock.yaml",
-      "**/go.sum",
-      "**/poetry.lock",
-      "**/Cargo.lock",
-      "**/Gemfile.lock",
-      "**/composer.lock",
-      "dist/**",
-      "build/**",
-      "vendor/**",
-      "node_modules/**",
-      "**/__generated__/**",
-      "**/*.min.js",
-      "**/*.min.css",
-      "**/*.map"
-    ],
-    max_diff_lines_per_file: 1500
-  },
-  focus: {
-    security: true,
-    performance: true,
-    correctness: true,
-    style: false,
-    tests: true,
-    docs: false
-  },
-  severity: {
-    floor: "minor",
-    max_comments_per_file: 5,
-    max_comments_total: 30
-  },
-  context: {
-    include: ["AGENTS.md", "CLAUDE.md"],
-    max_context_bytes: 5e4,
-    // Deterministic cross-file impact pre-pass. Zero LLM cost (a few `git grep`
-    // calls over the checkout), so on by default; opt out per-repo via
-    // `context.blast_radius.enabled: false`.
-    blast_radius: {
-      enabled: true,
-      max_symbols: 30,
-      max_refs_per_symbol: 8
-    }
-  },
-  prompt: {
-    additions: ""
-  },
-  review: {
-    event: "COMMENT",
-    sticky: true,
-    post_summary: true
-  },
-  budget: {
-    max_input_tokens: 5e5,
-    max_output_tokens: 5e4
-  },
-  security: {
-    enabled: true,
-    ignore_file: ".vor/security-ignore.yml",
-    scanners: {
-      dependency_cve: { enabled: true },
-      secrets: { enabled: true, include_generic_entropy: false },
-      // v0.4.0 enables sast by default — runs the repo's own ESLint on
-      // changed TS/JS files. Zero LLM token cost; catches type errors,
-      // unused vars, common pitfalls before they reach Sonnet. Opt out
-      // by setting `security.scanners.sast.enabled: false`.
-      //
-      // v0.4.1 adds an opt-in custom Semgrep ruleset alongside the
-      // existing `--config=auto`. The default path points at the bundled
-      // rule pack under `.vor/semgrep-rules/` (N+1, sync-in-async,
-      // raw SQL, missing auth). When the directory is absent, semgrep is
-      // configured exactly as before — no behavior change for old configs.
-      //
-      // tsc subflag (default on) runs `tsc --noEmit` against the project
-      // when tsconfig.json + node_modules/.bin/tsc are both present. Opt
-      // out per-repo via `security.scanners.sast.tsc.enabled: false` (the
-      // top-level `sast.enabled: false` flag still disables it along with
-      // every other linter).
-      sast: {
-        enabled: true,
-        semgrep: { custom_rules_path: ".vor/semgrep-rules" },
-        tsc: { enabled: true }
-      },
-      container_cve: { enabled: false },
-      // coverage-delta runs the project's existing coverage tool (vitest /
-      // jest / pytest-cov) and emits a finding on every PR-added line that
-      // isn't exercised by the test suite. Opt-in by default — full coverage
-      // runs can be slow and require the project's test deps to be installed
-      // in the workspace. Enable via
-      // `security.scanners.coverage_delta.enabled: true`.
-      coverage_delta: { enabled: false },
-      // debris, migration-safety, and dependency-hygiene are custom,
-      // zero-dependency scanners that only inspect PR-added lines (and, for
-      // dependency-hygiene, the manifest at HEAD). They make no network
-      // calls and spawn no external binaries, so they're on by default —
-      // opt out per-repo via `security.scanners.<name>.enabled: false`.
-      debris: { enabled: true },
-      migration_safety: { enabled: true },
-      dependency_hygiene: { enabled: true },
-      // image-ocr OCRs committed image files and runs the secret patterns over
-      // the extracted text (credentials leaked inside screenshots). Off by
-      // default — it needs the vendored OCR assets and adds OCR latency. Enable
-      // via `security.scanners.image_ocr.enabled: true`.
-      image_ocr: { enabled: false }
-    },
-    cache: { enabled: true },
-    persistence: { enabled: false }
-  },
-  providers: {
-    openai: {}
-  },
-  // Visual understanding of images via a cheap vision model. Off by default —
-  // each call spends image-input tokens. Enable via
-  // `image_understanding.enabled: true`; the model defaults per provider.
-  image_understanding: {
-    enabled: false
-  },
-  // Software architecture standards enforcement. Off by default; opt in via
-  // `architecture.enabled: true` and a preset (`hexagonal`, `ddd`, `clean`,
-  // `layered`, `modular-monolith`, `custom`) or external `.vor/architecture.yml`.
-  architecture: {
-    enabled: false,
-    severity: "important",
-    llm_enforcement: true,
-    deterministic_enforcement: true,
-    ignore_tests: true
-  },
-  // Reference documentation & engineering standards reading + two-layer cache.
-  // Off by default; opt in via `references.enabled: true` and `references.sources`.
-  references: {
-    enabled: false,
-    sources: [],
-    max_inline_bytes: 8e4,
-    max_doc_bytes: 1e5,
-    max_docs: 100,
-    cache: {
-      enabled: true,
-      ttl_seconds: 86400,
-      stale_on_error: true,
-      max_bytes: 50 * 1024 * 1024
-    },
-    prompt_cache: {
-      enabled: true,
-      anthropic_ttl: "5m",
-      auto_openai_cache_key: true,
-      openai_retention: "in_memory"
-    }
-  },
-  experimental: {
-    worker_delegation: {
-      enabled: false,
-      worker_model: "claude-haiku-4-5"
-    },
-    // Default off — sequential ordering trades wall-clock for the chance
-    // at a cost cut; needs A/B data per repo before flipping on.
-    scanner_findings_in_user_prompt: false
+// src/scanners/canonicalize.ts
+function canonicalizePackageName(name, ecosystem) {
+  switch (ecosystem) {
+    case "npm":
+      return name.toLowerCase();
+    case "PyPI":
+      return name.toLowerCase().replace(/[-_.]+/g, "-");
+    default:
+      return name;
   }
-};
-
-// src/config/loader.ts
-var import_yaml = __toESM(require_dist(), 1);
+}
 
 // src/util/errors.ts
 var CodeReviewError = class extends Error {
@@ -76106,1471 +81950,6 @@ var AgentError = class extends CodeReviewError {
 };
 var BudgetError = class extends CodeReviewError {
 };
-
-// src/config/schema.ts
-var severitySchema = external_exports.enum(["critical", "important", "minor", "nit"]);
-var eventSchema = external_exports.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
-var providerSchema = external_exports.enum(["anthropic", "openai"]);
-var openaiReasoningEffortSchema = external_exports.enum([
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max"
-]);
-var unsafeOpenAIReasoningEffortOverrideSchema = external_exports.string().regex(
-  /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
-  "must be a 1-64 character provider value containing only letters, numbers, dot, underscore, or hyphen"
-).refine((value) => value !== "pro" && value !== "standard", {
-  message: "cannot use an OpenAI reasoning mode as a reasoning effort"
-});
-var scannerCommon = external_exports.object({
-  enabled: external_exports.boolean(),
-  min_severity: severitySchema.optional()
-});
-var semgrepSchema = external_exports.object({
-  // Path is a free-form string (relative to workspaceDir OR absolute) that
-  // we existence-check at run time; treating it as a path-segment regex
-  // here would reject perfectly valid absolute paths on Windows.
-  //
-  // The empty string is allowed and acts as an explicit opt-out: it
-  // bypasses the default `.vor/semgrep-rules` directory without
-  // forcing the operator to also disable the entire sast scanner. The
-  // resolver in semgrep.ts treats unset, empty, and missing-on-disk
-  // identically — all three forward only `--config=auto`.
-  custom_rules_path: external_exports.string().optional()
-});
-var sastSchema = scannerCommon.extend({
-  semgrep: semgrepSchema.optional(),
-  // tsc gets an explicit per-linter opt-out (the rest of the SAST linters
-  // quietly no-op when their binary isn't installed; tsc's binary is
-  // present in most npm-install'd workspaces, so operators may legitimately
-  // want it OFF without disabling all of sast).
-  tsc: external_exports.object({ enabled: external_exports.boolean().optional() }).optional()
-});
-var securitySchema = external_exports.object({
-  enabled: external_exports.boolean(),
-  ignore_file: external_exports.string(),
-  scanners: external_exports.object({
-    dependency_cve: scannerCommon.extend({ osv_endpoint: external_exports.string().url().optional() }),
-    secrets: scannerCommon.extend({ include_generic_entropy: external_exports.boolean() }),
-    sast: sastSchema,
-    container_cve: scannerCommon,
-    coverage_delta: scannerCommon,
-    debris: scannerCommon,
-    migration_safety: scannerCommon,
-    dependency_hygiene: scannerCommon,
-    image_ocr: scannerCommon.extend({
-      max_image_bytes: external_exports.number().int().positive().optional(),
-      languages: external_exports.array(external_exports.string().min(1)).optional()
-    })
-  }),
-  cache: external_exports.object({ enabled: external_exports.boolean() }),
-  persistence: external_exports.object({ enabled: external_exports.boolean() })
-});
-var imageUnderstandingSchema = external_exports.object({
-  enabled: external_exports.boolean(),
-  model: external_exports.string().min(1).optional(),
-  max_images: external_exports.number().int().positive().optional()
-});
-var experimentalSchema = external_exports.object({
-  worker_delegation: external_exports.object({
-    enabled: external_exports.boolean(),
-    worker_model: external_exports.string().min(1)
-  }),
-  scanner_findings_in_user_prompt: external_exports.boolean()
-});
-var openaiProviderConfigSchema = external_exports.object({
-  service_tier: external_exports.enum(["auto", "default", "flex"]).optional(),
-  prompt_cache_key: external_exports.string().min(1).max(256).optional(),
-  prompt_cache_retention: external_exports.enum(["in_memory", "24h"]).optional(),
-  reasoning_effort: openaiReasoningEffortSchema.optional(),
-  unsafe_reasoning_effort_override: unsafeOpenAIReasoningEffortOverrideSchema.optional(),
-  text_verbosity: external_exports.enum(["low", "medium", "high"]).optional()
-}).strict().superRefine((config2, ctx) => {
-  if (config2.reasoning_effort !== void 0 && config2.unsafe_reasoning_effort_override !== void 0) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["unsafe_reasoning_effort_override"],
-      message: "cannot be combined with reasoning_effort"
-    });
-  }
-});
-var providerConfigSchema = external_exports.object({
-  openai: openaiProviderConfigSchema
-}).strict();
-var architecturePresetSchema = external_exports.enum([
-  "hexagonal",
-  "ddd",
-  "clean",
-  "layered",
-  "modular-monolith",
-  "custom"
-]);
-var globPatternSchema = external_exports.string().min(1).refine((s2) => {
-  const trimmed = s2.trim();
-  return trimmed.length > 0 && (!trimmed.startsWith("!") || trimmed.slice(1).trim().length > 0);
-}, 'Glob pattern cannot be empty or a bare "!" negation');
-var architectureLayerOverrideSchema = external_exports.object({
-  paths: external_exports.array(globPatternSchema).optional(),
-  description: external_exports.string().optional(),
-  can_import: external_exports.array(external_exports.string().min(1)).optional(),
-  cannot_import: external_exports.array(external_exports.string().min(1)).optional(),
-  forbid_packages: external_exports.array(external_exports.string().min(1)).optional(),
-  allow_packages: external_exports.array(external_exports.string().min(1)).optional(),
-  allow_type_imports: external_exports.boolean().optional(),
-  max_fan_out: external_exports.number().int().min(0).optional(),
-  max_fan_in: external_exports.number().int().min(0).optional(),
-  severity: severitySchema.optional()
-}).strict();
-var architectureCyclesSchema = external_exports.object({
-  contexts: external_exports.boolean().optional(),
-  layers: external_exports.boolean().optional(),
-  files: external_exports.boolean().optional(),
-  ignore_type_imports: external_exports.boolean().optional(),
-  severity: severitySchema.optional()
-}).strict();
-var architectureUnmappedPolicySchema = external_exports.enum(["ignore", "warn", "forbid"]);
-var architectureContextsSchema = external_exports.object({
-  pattern: external_exports.string().min(1),
-  public_api: external_exports.array(globPatternSchema).optional(),
-  shared: external_exports.array(globPatternSchema).optional(),
-  allow_public_api_imports: external_exports.boolean().optional(),
-  allow_dependencies: external_exports.record(external_exports.string().min(1), external_exports.array(external_exports.string().min(1))).optional(),
-  allow_type_imports: external_exports.boolean().optional(),
-  max_fan_out: external_exports.number().int().min(0).optional(),
-  max_fan_in: external_exports.number().int().min(0).optional(),
-  severity: severitySchema.optional()
-}).strict();
-var architectureCustomRuleSchema = external_exports.object({
-  id: external_exports.string().min(1),
-  from: external_exports.union([globPatternSchema, external_exports.array(globPatternSchema).min(1)]),
-  forbid_imports: external_exports.array(globPatternSchema).optional(),
-  forbid_packages: external_exports.array(external_exports.string().min(1)).optional(),
-  allow_type_imports: external_exports.boolean().optional(),
-  severity: severitySchema.optional(),
-  reason: external_exports.string().min(1)
-}).strict();
-var architectureSchema = external_exports.object({
-  enabled: external_exports.boolean(),
-  file: external_exports.string().min(1).optional(),
-  preset: architecturePresetSchema.optional(),
-  root: external_exports.string().min(1).optional(),
-  severity: severitySchema,
-  layers: external_exports.record(external_exports.string().min(1), architectureLayerOverrideSchema).optional(),
-  contexts: architectureContextsSchema.optional(),
-  cycles: architectureCyclesSchema.optional(),
-  barrel_depth: external_exports.number().int().min(0).max(2).optional(),
-  strict_layers: external_exports.boolean().optional(),
-  unmapped_policy: architectureUnmappedPolicySchema.optional(),
-  rules: external_exports.array(architectureCustomRuleSchema).optional(),
-  principles: external_exports.array(external_exports.string().min(1)).optional(),
-  include_preset_principles: external_exports.boolean().optional(),
-  llm_enforcement: external_exports.boolean(),
-  deterministic_enforcement: external_exports.boolean(),
-  exclude: external_exports.array(external_exports.string().min(1)).optional(),
-  ignore_tests: external_exports.boolean(),
-  baseline_file: external_exports.string().min(1).optional()
-}).strict();
-var architectureExternalFileSchema = architectureSchema.omit({ file: true }).partial().strict();
-var referenceModeSchema = external_exports.enum(["auto", "inline", "on_demand"]);
-var referenceSourceObjectSchema = external_exports.object({
-  id: external_exports.string().min(1).optional(),
-  title: external_exports.string().min(1).optional(),
-  path: external_exports.string().min(1).optional(),
-  glob: external_exports.string().min(1).optional(),
-  url: external_exports.string().url().optional(),
-  github: external_exports.string().min(1).optional(),
-  mode: referenceModeSchema.optional(),
-  ttl_seconds: external_exports.number().int().nonnegative().optional(),
-  applies_to: external_exports.union([external_exports.string().min(1), external_exports.array(external_exports.string().min(1)).min(1)]).optional()
-}).strict();
-var referenceSourceSchema = external_exports.union([external_exports.string().min(1), referenceSourceObjectSchema]);
-var referencesSchema = external_exports.object({
-  enabled: external_exports.boolean(),
-  sources: external_exports.array(referenceSourceSchema),
-  max_inline_bytes: external_exports.number().int().positive().max(2e6),
-  max_doc_bytes: external_exports.number().int().positive().max(1e6),
-  max_docs: external_exports.number().int().positive().max(500),
-  cache: external_exports.object({
-    enabled: external_exports.boolean(),
-    dir: external_exports.string().min(1).optional(),
-    ttl_seconds: external_exports.number().int().nonnegative(),
-    stale_on_error: external_exports.boolean(),
-    max_bytes: external_exports.number().int().min(1024).max(1e9)
-  }).strict(),
-  prompt_cache: external_exports.object({
-    enabled: external_exports.boolean(),
-    anthropic_ttl: external_exports.enum(["5m", "1h"]),
-    auto_openai_cache_key: external_exports.boolean(),
-    openai_retention: external_exports.enum(["in_memory", "24h"])
-  }).strict()
-}).strict();
-var configSchema = external_exports.object({
-  model: external_exports.string().min(1),
-  provider: providerSchema.optional(),
-  max_turns: external_exports.number().int().positive().max(200),
-  exclude: external_exports.object({
-    paths: external_exports.array(external_exports.string()),
-    max_diff_lines_per_file: external_exports.number().int().positive()
-  }),
-  focus: external_exports.object({
-    security: external_exports.boolean(),
-    performance: external_exports.boolean(),
-    correctness: external_exports.boolean(),
-    style: external_exports.boolean(),
-    tests: external_exports.boolean(),
-    docs: external_exports.boolean()
-  }),
-  severity: external_exports.object({
-    floor: severitySchema,
-    max_comments_per_file: external_exports.number().int().positive().max(50),
-    max_comments_total: external_exports.number().int().positive().max(200)
-  }),
-  context: external_exports.object({
-    include: external_exports.array(external_exports.string()),
-    max_context_bytes: external_exports.number().int().positive().max(5e5),
-    blast_radius: external_exports.object({
-      enabled: external_exports.boolean(),
-      max_symbols: external_exports.number().int().positive().max(200),
-      max_refs_per_symbol: external_exports.number().int().positive().max(50)
-    })
-  }),
-  prompt: external_exports.object({
-    additions: external_exports.string()
-  }),
-  review: external_exports.object({
-    event: eventSchema,
-    sticky: external_exports.boolean(),
-    post_summary: external_exports.boolean()
-  }),
-  budget: external_exports.object({
-    max_input_tokens: external_exports.number().int().positive(),
-    max_output_tokens: external_exports.number().int().positive()
-  }),
-  security: securitySchema,
-  providers: providerConfigSchema,
-  image_understanding: imageUnderstandingSchema,
-  architecture: architectureSchema,
-  references: referencesSchema,
-  experimental: experimentalSchema
-}).strict();
-function deepPartial2(schema) {
-  if (schema instanceof external_exports.ZodOptional) return deepPartial2(schema.unwrap());
-  if (!(schema instanceof external_exports.ZodObject)) return schema;
-  const shape = {};
-  for (const [key, field] of Object.entries(schema.shape)) {
-    shape[key] = deepPartial2(field).optional();
-  }
-  const isStrict = schema.def.catchall instanceof external_exports.ZodNever;
-  const rebuilt = isStrict ? external_exports.strictObject(shape) : external_exports.object(shape);
-  const checks = schema.def.checks ?? [];
-  return checks.length > 0 ? rebuilt.check(...checks) : rebuilt;
-}
-var partialConfigSchema = deepPartial2(configSchema);
-
-// src/config/loader.ts
-function deepMerge(base, override) {
-  if (override === void 0 || override === null) return base;
-  if (Array.isArray(base) || Array.isArray(override)) return override;
-  if (typeof base !== "object" || typeof override !== "object") return override;
-  const result = { ...base };
-  for (const [key, value] of Object.entries(override)) {
-    result[key] = deepMerge(base[key], value);
-  }
-  return result;
-}
-function loadConfigWithRawFromString(yaml) {
-  if (!yaml || yaml.trim().length === 0) {
-    return { config: DEFAULT_CONFIG, raw: {} };
-  }
-  let parsed;
-  try {
-    parsed = (0, import_yaml.parse)(yaml);
-  } catch (err) {
-    void logger.warn(`Failed to parse .vor.yml: ${err.message}. Using defaults.`);
-    return { config: DEFAULT_CONFIG, raw: {} };
-  }
-  if (parsed == null || typeof parsed !== "object") {
-    return { config: DEFAULT_CONFIG, raw: {} };
-  }
-  const result = partialConfigSchema.safeParse(parsed);
-  if (!result.success) {
-    const errMsg = result.error.issues.map((i2) => `${i2.path.join(".")}: ${i2.message}`).join("; ");
-    void logger.warn(`.vor.yml validation failed: ${errMsg}. Using defaults.`);
-    return { config: DEFAULT_CONFIG, raw: {} };
-  }
-  return {
-    config: deepMerge(DEFAULT_CONFIG, result.data),
-    raw: result.data
-  };
-}
-function loadConfigStrictWithRaw(yaml) {
-  let parsed;
-  try {
-    parsed = (0, import_yaml.parse)(yaml);
-  } catch (err) {
-    throw new ConfigError(`YAML parse error: ${err.message}`, { cause: err });
-  }
-  const result = partialConfigSchema.safeParse(parsed);
-  if (!result.success) {
-    throw new ConfigError(`Config validation failed: ${result.error.message}`);
-  }
-  return {
-    config: deepMerge(DEFAULT_CONFIG, result.data),
-    raw: result.data
-  };
-}
-function loadConfigStrict(yaml) {
-  return loadConfigStrictWithRaw(yaml).config;
-}
-
-// src/architecture/loader.ts
-var DEFAULT_ARCH_FILE = ".vor/architecture.yml";
-var DEFAULT_BASELINE_FILE = ".vor/arch-baseline.json";
-var baselineFileSchema = external_exports.object({
-  version: external_exports.literal(1),
-  fingerprints: external_exports.array(external_exports.string().min(1))
-});
-function isSafeRelativePath(workspaceDir, relPath) {
-  if (!relPath || relPath.trim().length === 0 || (0, import_node_path.isAbsolute)(relPath)) return false;
-  const root = (0, import_node_path.resolve)(workspaceDir);
-  const target = (0, import_node_path.resolve)(root, relPath);
-  const rel = (0, import_node_path.relative)(root, target);
-  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path.isAbsolute)(rel);
-}
-function validateArchitectureRules(rules) {
-  const issues = [];
-  for (const rule of rules) {
-    const hasImports = rule.forbid_imports !== void 0 && rule.forbid_imports.length > 0;
-    const hasPackages = rule.forbid_packages !== void 0 && rule.forbid_packages.length > 0;
-    if (!hasImports && !hasPackages) {
-      issues.push(
-        `rule '${rule.id}' must specify at least one of forbid_imports or forbid_packages`
-      );
-    }
-  }
-  return issues;
-}
-function parseExternalArchitectureYamlStrict(yaml) {
-  let parsed;
-  try {
-    parsed = (0, import_yaml2.parse)(yaml);
-  } catch (err) {
-    throw new ConfigError(`Architecture YAML parse error: ${err.message}`, {
-      cause: err
-    });
-  }
-  if (parsed == null) return {};
-  if (typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new ConfigError("Architecture file must parse to a YAML mapping/object.");
-  }
-  const result = architectureExternalFileSchema.safeParse(parsed);
-  if (!result.success) {
-    const detail = result.error.issues.map((i2) => `${i2.path.join(".")}: ${i2.message}`).join("; ");
-    throw new ConfigError(`Architecture config validation failed: ${detail}`);
-  }
-  const data = result.data;
-  if (data.rules) {
-    const ruleIssues = validateArchitectureRules(data.rules);
-    if (ruleIssues.length > 0) {
-      throw new ConfigError(`Architecture config validation failed: ${ruleIssues.join("; ")}`);
-    }
-  }
-  return data;
-}
-function parseExternalArchitectureYamlSafe(yaml, sourceLabel) {
-  try {
-    return parseExternalArchitectureYamlStrict(yaml);
-  } catch (err) {
-    void logger.warn(
-      `Failed to load ${sourceLabel}: ${err.message}. Ignoring external architecture file.`
-    );
-    return null;
-  }
-}
-function mergeArchitectureConfig(inline, external, rawInline) {
-  const def = DEFAULT_CONFIG.architecture;
-  const pickScalar = (key) => {
-    if (rawInline && key in rawInline && rawInline[key] !== void 0) {
-      return inline[key];
-    }
-    if (external[key] !== void 0 && inline[key] === def[key]) {
-      return external[key];
-    }
-    return inline[key];
-  };
-  let mergedLayers;
-  if (external.layers || inline.layers) {
-    mergedLayers = {};
-    const names = /* @__PURE__ */ new Set([
-      ...Object.keys(external.layers ?? {}),
-      ...Object.keys(inline.layers ?? {})
-    ]);
-    for (const name of names) {
-      mergedLayers[name] = {
-        ...external.layers?.[name] ?? {},
-        ...inline.layers?.[name] ?? {}
-      };
-    }
-  }
-  const enabled = external.enabled === false ? false : inline.enabled;
-  const mergedCycles = inline.cycles || external.cycles ? { ...external.cycles ?? {}, ...inline.cycles ?? {} } : void 0;
-  return {
-    enabled,
-    ...inline.file !== void 0 ? { file: inline.file } : {},
-    ...inline.preset !== void 0 ? { preset: inline.preset } : external.preset !== void 0 ? { preset: external.preset } : {},
-    ...inline.root !== void 0 ? { root: inline.root } : external.root !== void 0 ? { root: external.root } : {},
-    severity: pickScalar("severity"),
-    ...mergedLayers !== void 0 ? { layers: mergedLayers } : {},
-    ...inline.contexts !== void 0 ? { contexts: inline.contexts } : external.contexts !== void 0 ? { contexts: external.contexts } : {},
-    ...mergedCycles !== void 0 ? { cycles: mergedCycles } : {},
-    ...inline.barrel_depth !== void 0 ? { barrel_depth: inline.barrel_depth } : external.barrel_depth !== void 0 ? { barrel_depth: external.barrel_depth } : {},
-    ...inline.strict_layers !== void 0 ? { strict_layers: inline.strict_layers } : external.strict_layers !== void 0 ? { strict_layers: external.strict_layers } : {},
-    ...inline.unmapped_policy !== void 0 ? { unmapped_policy: inline.unmapped_policy } : external.unmapped_policy !== void 0 ? { unmapped_policy: external.unmapped_policy } : {},
-    ...inline.rules !== void 0 ? { rules: inline.rules } : external.rules !== void 0 ? { rules: external.rules } : {},
-    ...inline.principles !== void 0 ? { principles: inline.principles } : external.principles !== void 0 ? { principles: external.principles } : {},
-    ...inline.include_preset_principles !== void 0 ? { include_preset_principles: inline.include_preset_principles } : external.include_preset_principles !== void 0 ? { include_preset_principles: external.include_preset_principles } : {},
-    llm_enforcement: pickScalar("llm_enforcement"),
-    deterministic_enforcement: pickScalar("deterministic_enforcement"),
-    ...inline.exclude !== void 0 ? { exclude: inline.exclude } : external.exclude !== void 0 ? { exclude: external.exclude } : {},
-    ignore_tests: pickScalar("ignore_tests"),
-    ...inline.baseline_file !== void 0 ? { baseline_file: inline.baseline_file } : external.baseline_file !== void 0 ? { baseline_file: external.baseline_file } : {}
-  };
-}
-async function resolveEffectiveArchitectureConfig(config2, opts = {}) {
-  if (!config2.enabled || !config2.file) {
-    return config2;
-  }
-  const baseDir = opts.workspaceDir ?? process.cwd();
-  if (!isSafeRelativePath(baseDir, config2.file)) {
-    void logger.warn(
-      `Architecture file path '${config2.file}' escapes workspace root. Using inline config.`
-    );
-    return config2;
-  }
-  let raw = null;
-  if (opts.fileReader && opts.owner && opts.repo && opts.ref) {
-    try {
-      raw = await opts.fileReader.read({
-        owner: opts.owner,
-        repo: opts.repo,
-        path: config2.file,
-        ref: opts.ref
-      });
-    } catch (err) {
-      const status2 = err instanceof GitHubApiError && err.status != null ? ` (status ${err.status})` : "";
-      void logger.debug(
-        `Could not read ${config2.file}@${opts.ref}${status2}: ${err.message}`
-      );
-    }
-  }
-  if (raw == null && opts.workspaceDir) {
-    let safePath = null;
-    try {
-      safePath = resolveSafeWorkspaceReadPath(opts.workspaceDir, config2.file);
-    } catch (err) {
-      if (err instanceof ConfigError) {
-        void logger.warn(
-          `Architecture file path '${config2.file}' escapes workspace root (${err.message}). Using inline config.`
-        );
-        return config2;
-      }
-      throw err;
-    }
-    if (safePath) {
-      try {
-        raw = (0, import_node_fs.readFileSync)(safePath, "utf-8");
-      } catch {
-      }
-    }
-  }
-  if (raw == null || raw.trim().length === 0) {
-    void logger.warn(
-      `Configured architecture file '${config2.file}' was not found or is empty. Using inline config.`
-    );
-    return config2;
-  }
-  const parsed = parseExternalArchitectureYamlSafe(raw, config2.file);
-  if (!parsed) return config2;
-  return mergeArchitectureConfig(config2, parsed, opts.rawInline);
-}
-function resolveSafeWorkspaceWritePath(workspaceDir, relPath) {
-  if (!isSafeRelativePath(workspaceDir, relPath)) {
-    throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
-  }
-  const lexicalRoot = (0, import_node_path.resolve)(workspaceDir);
-  const lexicalTarget = (0, import_node_path.resolve)(lexicalRoot, relPath);
-  let realRoot;
-  try {
-    realRoot = (0, import_node_fs.realpathSync)(lexicalRoot);
-  } catch (err) {
-    throw new ConfigError(
-      `Workspace root '${workspaceDir}' is not accessible: ${err.message}`,
-      { cause: err }
-    );
-  }
-  const parts = (0, import_node_path.relative)(lexicalRoot, lexicalTarget).split(import_node_path.sep).filter(Boolean);
-  if (parts.length === 0) {
-    throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
-  }
-  let current = lexicalRoot;
-  let lastSafeReal = realRoot;
-  for (let i2 = 0; i2 < parts.length; i2++) {
-    const isFinal = i2 === parts.length - 1;
-    current = (0, import_node_path.join)(current, parts[i2]);
-    let st2;
-    try {
-      st2 = (0, import_node_fs.lstatSync)(current);
-    } catch (err) {
-      if (err.code === "ENOENT") {
-        return (0, import_node_path.resolve)(lastSafeReal, ...parts.slice(i2));
-      }
-      throw new ConfigError(`Cannot inspect path '${relPath}': ${err.message}`, {
-        cause: err
-      });
-    }
-    let realCurrent;
-    try {
-      realCurrent = (0, import_node_fs.realpathSync)(current);
-    } catch (err) {
-      throw new ConfigError(
-        `Path '${relPath}' contains an unresolvable symlink: ${err.message}`,
-        { cause: err }
-      );
-    }
-    const rel = (0, import_node_path.relative)(realRoot, realCurrent);
-    if (rel.startsWith("..") || (0, import_node_path.isAbsolute)(rel) || isFinal && (rel === "" || st2.isDirectory())) {
-      throw new ConfigError(`Path '${relPath}' resolves outside the workspace root.`);
-    }
-    lastSafeReal = realCurrent;
-  }
-  return lastSafeReal;
-}
-function resolveSafeWorkspaceReadPath(workspaceDir, relPath) {
-  if (!isSafeRelativePath(workspaceDir, relPath)) {
-    throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
-  }
-  try {
-    (0, import_node_fs.realpathSync)((0, import_node_path.resolve)(workspaceDir));
-  } catch (err) {
-    if (err.code === "ENOENT") {
-      return null;
-    }
-    throw new ConfigError(
-      `Workspace root '${workspaceDir}' is not accessible: ${err.message}`,
-      { cause: err }
-    );
-  }
-  return resolveSafeWorkspaceWritePath(workspaceDir, relPath);
-}
-function parseArchBaselineContent(raw, baselinePath) {
-  try {
-    const parsed = JSON.parse(raw);
-    const result = baselineFileSchema.safeParse(parsed);
-    if (!result.success) {
-      void logger.warn(`Baseline file '${baselinePath}' has invalid schema. Ignoring baseline.`);
-      return /* @__PURE__ */ new Set();
-    }
-    return new Set(result.data.fingerprints);
-  } catch (err) {
-    void logger.warn(
-      `Failed to parse baseline file '${baselinePath}': ${err.message}. Ignoring baseline.`
-    );
-    return /* @__PURE__ */ new Set();
-  }
-}
-function loadArchBaseline(workspaceDir, baselinePath) {
-  let fullPath;
-  try {
-    fullPath = resolveSafeWorkspaceReadPath(workspaceDir, baselinePath);
-  } catch (err) {
-    void logger.warn(`${err.message} Ignoring baseline.`);
-    return /* @__PURE__ */ new Set();
-  }
-  if (!fullPath) return /* @__PURE__ */ new Set();
-  let raw;
-  try {
-    raw = (0, import_node_fs.readFileSync)(fullPath, "utf-8");
-  } catch {
-    return /* @__PURE__ */ new Set();
-  }
-  return parseArchBaselineContent(raw, baselinePath);
-}
-function saveArchBaseline(workspaceDir, baselinePath, fingerprints) {
-  const fullPath = resolveSafeWorkspaceWritePath(workspaceDir, baselinePath);
-  (0, import_node_fs.mkdirSync)((0, import_node_path.dirname)(fullPath), { recursive: true });
-  const uniqueSorted = [...new Set(fingerprints)].sort();
-  const payload = { version: 1, fingerprints: uniqueSorted };
-  (0, import_node_fs.writeFileSync)(fullPath, JSON.stringify(payload, null, 2) + "\n", "utf-8");
-  return fullPath;
-}
-function resolveWorkspaceArchitectureConfig(opts) {
-  const configRel = opts.configPath ?? ".vor.yml";
-  const safeVorPath = resolveSafeWorkspaceReadPath(opts.workspaceDir, configRel);
-  let rawVorYml = null;
-  if (safeVorPath) {
-    try {
-      rawVorYml = (0, import_node_fs.readFileSync)(safeVorPath, "utf-8");
-    } catch {
-      rawVorYml = null;
-    }
-  }
-  const loaded = rawVorYml === null ? { config: DEFAULT_CONFIG, raw: {} } : opts.strict ? loadConfigStrictWithRaw(rawVorYml) : loadConfigWithRawFromString(rawVorYml);
-  const reviewConfig = loaded.config;
-  const rawInline = loaded.raw.architecture;
-  if (opts.strict && reviewConfig.architecture.rules) {
-    const issues = validateArchitectureRules(reviewConfig.architecture.rules);
-    if (issues.length > 0) {
-      throw new ConfigError(`Architecture config validation failed: ${issues.join("; ")}`);
-    }
-  }
-  let arch2 = reviewConfig.architecture;
-  const explicitFile = opts.archConfigPath ?? arch2.file;
-  if (explicitFile) {
-    const safeExtPath = resolveSafeWorkspaceReadPath(opts.workspaceDir, explicitFile);
-    let extRaw = null;
-    if (safeExtPath) {
-      try {
-        extRaw = (0, import_node_fs.readFileSync)(safeExtPath, "utf-8");
-      } catch (err) {
-        if (opts.strict) {
-          throw new ConfigError(
-            `Architecture config file '${explicitFile}' could not be read: ${err.message}`,
-            { cause: err }
-          );
-        }
-        void logger.warn(
-          `Architecture config file '${explicitFile}' could not be read: ${err.message}. Using inline config.`
-        );
-      }
-    }
-    if (extRaw !== null) {
-      const extParsed = opts.strict ? parseExternalArchitectureYamlStrict(extRaw) : parseExternalArchitectureYamlSafe(extRaw, explicitFile);
-      if (extParsed) {
-        const baseArch = opts.archConfigPath ? { ...arch2, enabled: extParsed.enabled !== false } : arch2;
-        arch2 = mergeArchitectureConfig(baseArch, extParsed, rawInline);
-      }
-    }
-  } else if (!arch2.enabled && isSafeRelativePath(opts.workspaceDir, DEFAULT_ARCH_FILE)) {
-    let defaultRaw = null;
-    try {
-      const safeDefaultPath = resolveSafeWorkspaceReadPath(opts.workspaceDir, DEFAULT_ARCH_FILE);
-      if (safeDefaultPath) {
-        defaultRaw = (0, import_node_fs.readFileSync)(safeDefaultPath, "utf-8");
-      }
-    } catch (err) {
-      if (err instanceof ConfigError) {
-        if (opts.strict) throw err;
-        void logger.warn(`${err.message} Ignoring default '${DEFAULT_ARCH_FILE}'.`);
-      }
-      defaultRaw = null;
-    }
-    if (defaultRaw !== null && defaultRaw.trim().length > 0) {
-      const extParsed = opts.strict ? parseExternalArchitectureYamlStrict(defaultRaw) : parseExternalArchitectureYamlSafe(defaultRaw, DEFAULT_ARCH_FILE);
-      if (extParsed) {
-        arch2 = mergeArchitectureConfig(
-          { ...arch2, enabled: extParsed.enabled !== false },
-          extParsed,
-          rawInline
-        );
-      }
-    }
-  }
-  if (opts.preset !== void 0 || opts.root !== void 0) {
-    arch2 = {
-      ...arch2,
-      ...opts.preset !== void 0 ? { preset: opts.preset, enabled: true } : {},
-      ...opts.root !== void 0 ? { root: opts.root } : {}
-    };
-  }
-  return { reviewConfig, architecture: arch2 };
-}
-
-// src/architecture/presets.ts
-var import_yaml3 = __toESM(require_dist(), 1);
-
-// src/architecture/glob.ts
-var MAX_REGEX_CACHE = 512;
-var MAX_CONTEXT_REGEX_CACHE = 128;
-var regexCache = /* @__PURE__ */ new Map();
-function setBounded(cache, key, value, limit2 = MAX_REGEX_CACHE) {
-  if (!cache.has(key) && cache.size >= limit2) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== void 0) cache.delete(oldest);
-  }
-  cache.set(key, value);
-}
-function normalizePath(filePath) {
-  return filePath.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^(?:\.\/)+/, "").replace(/^\/+/, "").replace(/\/+$/, "");
-}
-function escapeRegexChar(ch) {
-  return /[\\^$+?.()|{}[\]]/.test(ch) ? `\\${ch}` : ch;
-}
-function compileGlobBody(pattern) {
-  let out2 = "";
-  for (let i2 = 0; i2 < pattern.length; i2++) {
-    const ch = pattern[i2];
-    if (ch === "{") {
-      const close = pattern.indexOf("}", i2 + 1);
-      if (close !== -1) {
-        const inner = pattern.slice(i2 + 1, close);
-        const parts = inner.split(",").map((p2) => compileGlobBody(p2));
-        out2 += `(?:${parts.join("|")})`;
-        i2 = close;
-        continue;
-      }
-    }
-    if (ch === "*") {
-      const next = pattern[i2 + 1];
-      if (next === "*") {
-        const atSegStart = i2 === 0 || pattern[i2 - 1] === "/";
-        const after = pattern[i2 + 2];
-        if (atSegStart && after === "/") {
-          out2 += "(?:.*/)?";
-          i2 += 2;
-        } else if (atSegStart && after === void 0) {
-          out2 += ".*";
-          i2 += 1;
-        } else {
-          out2 += "[^/]*";
-          i2 += 1;
-        }
-      } else {
-        out2 += "[^/]*";
-      }
-      continue;
-    }
-    if (ch === "?") {
-      out2 += "[^/]";
-      continue;
-    }
-    out2 += escapeRegexChar(ch);
-  }
-  return out2;
-}
-function globToRegExp(pattern) {
-  const norm = normalizePath(pattern);
-  const cached2 = regexCache.get(norm);
-  if (cached2) return cached2;
-  const re2 = new RegExp(`^${compileGlobBody(norm)}$`);
-  setBounded(regexCache, norm, re2);
-  return re2;
-}
-function matchesGlob(filePath, pattern) {
-  const norm = normalizePath(filePath);
-  if (!norm) return false;
-  return globToRegExp(pattern).test(norm);
-}
-function parseNegatedGlob(raw) {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("!")) {
-    return { negated: true, pattern: trimmed.slice(1).trim() };
-  }
-  return { negated: false, pattern: trimmed };
-}
-function matchesAnyGlob(filePath, patterns) {
-  if (patterns.length === 0) return false;
-  const norm = normalizePath(filePath);
-  if (!norm) return false;
-  let matchedPositive = false;
-  for (const raw of patterns) {
-    const { negated, pattern } = parseNegatedGlob(raw);
-    if (!pattern) continue;
-    const hit = globToRegExp(pattern).test(norm);
-    if (negated) {
-      if (hit) return false;
-    } else if (hit) {
-      matchedPositive = true;
-    }
-  }
-  return matchedPositive;
-}
-function globSpecificity(pattern) {
-  const norm = normalizePath(pattern);
-  const segments = norm.split("/").filter(Boolean);
-  let literalSegments = 0;
-  let wildcardSegments = 0;
-  for (const seg of segments) {
-    if (seg === "**") continue;
-    if (seg.includes("*") || seg.includes("?") || seg.includes("{")) {
-      wildcardSegments += 1;
-    } else {
-      literalSegments += 1;
-    }
-  }
-  return literalSegments * 100 + wildcardSegments * 10;
-}
-var contextRegexCache = /* @__PURE__ */ new Map();
-function buildContextRegex(pattern) {
-  let norm = normalizePath(pattern);
-  if (norm.endsWith("/**")) {
-    const stripped = norm.slice(0, -3);
-    norm = stripped.split("/").includes("*") ? stripped : `${stripped}/*`;
-  }
-  const cached2 = contextRegexCache.get(norm);
-  if (cached2 !== void 0) return cached2;
-  const segments = norm.split("/").filter(Boolean);
-  const starIdx = segments.indexOf("*");
-  if (starIdx === -1) {
-    setBounded(contextRegexCache, norm, null, MAX_CONTEXT_REGEX_CACHE);
-    return null;
-  }
-  const prefixSegments = segments.slice(0, starIdx);
-  const suffixSegments = segments.slice(starIdx + 1);
-  const compileSegmentPrefix = (segs) => {
-    if (segs.length === 0) return "";
-    const parts = segs.map((s2) => s2 === "**" ? "(?:.*?/)?" : `${compileGlobBody(s2)}/`);
-    return parts.join("");
-  };
-  const prefixBody = compileSegmentPrefix(prefixSegments);
-  const suffixBody = suffixSegments.length > 0 ? `/${suffixSegments.map((s2) => compileGlobBody(s2)).join("/")}` : "";
-  const re2 = new RegExp(`^(${prefixBody}([^/]+)${suffixBody})(?:/(.*))?$`);
-  setBounded(contextRegexCache, norm, re2, MAX_CONTEXT_REGEX_CACHE);
-  return re2;
-}
-function extractContext(filePath, pattern) {
-  const norm = normalizePath(filePath);
-  if (!norm) return null;
-  const re2 = buildContextRegex(pattern);
-  if (!re2) return null;
-  const m2 = norm.match(re2);
-  if (!m2 || !m2[1] || !m2[2]) return null;
-  return {
-    contextRoot: m2[1],
-    context: m2[2],
-    relativePath: m2[3] ?? ""
-  };
-}
-var TEST_FILE_PATTERNS = [
-  /(?:^|\/)(?:__tests__|tests?|spec|specs)\//i,
-  /\.(?:test|spec)\.[^/]+$/i,
-  /_test\.(?:go|py|rs|dart)$/i,
-  /(?:^|\/)test_[^/]+\.py$/i,
-  /(?:Test|Tests|Spec)\.(?:java|kt|kts|cs)$/
-];
-function isTestFile(filePath) {
-  const norm = normalizePath(filePath);
-  return TEST_FILE_PATTERNS.some((re2) => re2.test(norm));
-}
-
-// src/architecture/presets.ts
-var DEFAULT_DB_FORBIDDEN_PACKAGES = [
-  // TypeScript / JavaScript
-  "prisma",
-  "@prisma/client",
-  "typeorm",
-  "drizzle-orm",
-  "kysely",
-  "@mikro-orm/*",
-  "sequelize",
-  "mongoose",
-  "knex",
-  "pg",
-  "mysql2",
-  "ioredis",
-  "redis",
-  // Python
-  "sqlalchemy",
-  "psycopg",
-  "psycopg2",
-  "asyncpg",
-  "sqlite3",
-  "pymongo",
-  // Go
-  "database/sql",
-  "gorm.io/gorm",
-  "github.com/jackc/pgx*",
-  // Dart / Flutter
-  "sqflite",
-  "drift",
-  "cloud_firestore",
-  // Rust
-  "sqlx",
-  "diesel",
-  "sea_orm",
-  // Java / Kotlin
-  "jakarta.persistence.*",
-  "javax.persistence.*",
-  "org.hibernate.*",
-  "java.sql.*",
-  // C# / .NET
-  "Microsoft.EntityFrameworkCore*",
-  "System.Data.SqlClient*",
-  "Microsoft.Data.SqlClient*",
-  "Npgsql*",
-  "Dapper",
-  "Dapper.*"
-];
-var DEFAULT_DOMAIN_FORBIDDEN_PACKAGES = [
-  ...DEFAULT_DB_FORBIDDEN_PACKAGES,
-  // TypeScript / JavaScript
-  "express",
-  "fastify",
-  "koa",
-  "hono",
-  "@nestjs/*",
-  "axios",
-  "node-fetch",
-  "undici",
-  "node:fs",
-  "node:http",
-  "node:https",
-  "node:net",
-  "node:child_process",
-  "aws-sdk",
-  "@aws-sdk/*",
-  // Python
-  "fastapi",
-  "flask",
-  "django",
-  "starlette",
-  "requests",
-  "httpx",
-  "aiohttp",
-  "boto3",
-  // Go
-  "net/http",
-  "github.com/gin-gonic/gin",
-  "github.com/labstack/echo*",
-  "github.com/gofiber/fiber*",
-  "github.com/go-chi/chi*",
-  "google.golang.org/grpc*",
-  // Dart / Flutter
-  "http",
-  "dio",
-  "firebase_*",
-  // Rust
-  "axum",
-  "actix_web",
-  "rocket",
-  "reqwest",
-  "tokio",
-  "hyper",
-  "tonic",
-  // Java / Kotlin
-  "org.springframework.*",
-  "io.ktor.*",
-  // C# / .NET
-  "Microsoft.AspNetCore*"
-];
-function scopeGlobsToRoot(globs, root) {
-  if (!root) return [...globs];
-  const cleanRoot = normalizePath(root);
-  if (!cleanRoot) return [...globs];
-  const scoped = [];
-  for (const g2 of globs) {
-    const norm = normalizePath(g2);
-    if (norm.startsWith("**/")) {
-      const rest = norm.slice(3);
-      scoped.push(`${cleanRoot}/${rest}`, `${cleanRoot}/**/${rest}`);
-    } else if (norm === cleanRoot || norm.startsWith(`${cleanRoot}/`)) {
-      scoped.push(norm);
-    } else {
-      scoped.push(`${cleanRoot}/${norm}`);
-    }
-  }
-  return scoped;
-}
-function buildPreset(id, root) {
-  const cleanRoot = root ? normalizePath(root) : void 0;
-  switch (id) {
-    case "hexagonal":
-      return {
-        id: "hexagonal",
-        name: "Hexagonal Architecture (Ports & Adapters)",
-        summary: "Isolates pure domain and application core behind explicit ports; inbound and outbound adapters depend inward on ports/domain and never on each other.",
-        layers: {
-          domain: {
-            description: "Pure business entities, value objects, domain services, and invariants.",
-            paths: scopeGlobsToRoot(["**/domain/**"], cleanRoot),
-            can_import: ["domain", "ports"],
-            cannot_import: ["application", "adapters_in", "adapters_out", "adapters"],
-            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
-          },
-          ports: {
-            description: "Inbound and outbound interfaces owned by the core.",
-            paths: scopeGlobsToRoot(["**/ports/**", "**/application/ports/**"], cleanRoot),
-            can_import: ["ports", "domain"],
-            cannot_import: ["adapters_in", "adapters_out", "adapters"],
-            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
-          },
-          application: {
-            description: "Use-case orchestrators coordinating domain objects through ports.",
-            paths: scopeGlobsToRoot(
-              ["**/application/**", "**/use-cases/**", "**/use_cases/**", "**/usecases/**"],
-              cleanRoot
-            ),
-            can_import: ["application", "domain", "ports"],
-            cannot_import: ["adapters_in", "adapters_out", "adapters"]
-          },
-          adapters_in: {
-            description: "Driving/inbound adapters (HTTP handlers, CLI commands, message consumers).",
-            paths: scopeGlobsToRoot(
-              [
-                "**/adapters/in/**",
-                "**/adapters/inbound/**",
-                "**/adapters/driving/**",
-                "**/adapters/primary/**",
-                "**/driving/**",
-                "**/inbound/**"
-              ],
-              cleanRoot
-            ),
-            can_import: ["adapters_in", "ports", "application", "domain"],
-            cannot_import: ["adapters_out"]
-          },
-          adapters_out: {
-            description: "Driven/outbound adapters (DB repositories, HTTP clients, queues).",
-            paths: scopeGlobsToRoot(
-              [
-                "**/adapters/out/**",
-                "**/adapters/outbound/**",
-                "**/adapters/driven/**",
-                "**/adapters/secondary/**",
-                "**/driven/**",
-                "**/outbound/**",
-                "**/infrastructure/**",
-                "**/infra/**"
-              ],
-              cleanRoot
-            ),
-            can_import: ["adapters_out", "ports", "domain"],
-            cannot_import: ["adapters_in", "application"]
-          },
-          adapters: {
-            description: "General adapter implementations when not split into inbound/outbound.",
-            paths: scopeGlobsToRoot(["**/adapters/**"], cleanRoot),
-            can_import: ["adapters", "ports", "application", "domain"]
-          }
-        },
-        principles: [
-          "Keep business rules and domain state transitions inside `domain` and `application`, never in `adapters_in` controllers or `adapters_out` repositories.",
-          "Ports belong to the core and must express signatures using domain entities, value objects, and domain errors \u2014 never framework/ORM/HTTP types.",
-          "Inbound adapters should only parse/validate transport inputs, invoke an application use case or inbound port, and map the response.",
-          "Outbound adapters must implement core port interfaces and translate persistence/network models at the boundary without leaking DB entities upward.",
-          "Concrete adapter wiring and dependency injection belong only in the composition root (`main`, bootstrap, DI container)."
-        ]
-      };
-    case "ddd":
-      return {
-        id: "ddd",
-        name: "Domain-Driven Design (DDD)",
-        summary: "Separates tactical layers (domain, application, infrastructure, interfaces) and enforces bounded-context encapsulation through explicit public APIs.",
-        layers: {
-          domain: {
-            description: "Aggregates, entities, value objects, domain events, and repository interfaces.",
-            paths: scopeGlobsToRoot(["**/domain/**"], cleanRoot),
-            can_import: ["domain", "shared"],
-            cannot_import: ["application", "infrastructure", "interfaces"],
-            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
-          },
-          application: {
-            description: "Application services, command/query handlers, transaction boundaries.",
-            paths: scopeGlobsToRoot(
-              ["**/application/**", "**/use-cases/**", "**/use_cases/**", "**/usecases/**"],
-              cleanRoot
-            ),
-            can_import: ["application", "domain", "shared"],
-            cannot_import: ["infrastructure", "interfaces"]
-          },
-          infrastructure: {
-            description: "Persistence implementations, event buses, external integrations.",
-            paths: scopeGlobsToRoot(
-              ["**/infrastructure/**", "**/infra/**", "**/persistence/**"],
-              cleanRoot
-            ),
-            can_import: ["infrastructure", "domain", "application", "shared"],
-            cannot_import: ["interfaces"]
-          },
-          interfaces: {
-            description: "Delivery mechanisms (HTTP/GraphQL/gRPC/CLI/UI entry points).",
-            paths: scopeGlobsToRoot(
-              [
-                "**/interfaces/**",
-                "**/presentation/**",
-                "**/controllers/**",
-                "**/http/**",
-                "**/ui/**"
-              ],
-              cleanRoot
-            ),
-            can_import: ["interfaces", "application", "domain", "shared"],
-            cannot_import: ["infrastructure"]
-          },
-          shared: {
-            description: "Shared kernel primitives and cross-context value types.",
-            paths: scopeGlobsToRoot(
-              ["**/shared/**", "**/shared-kernel/**", "**/kernel/**"],
-              cleanRoot
-            ),
-            can_import: ["shared"],
-            cannot_import: ["domain", "application", "infrastructure", "interfaces"]
-          }
-        },
-        contexts: {
-          pattern: cleanRoot ? `${cleanRoot}/contexts/*` : "**/contexts/*",
-          public_api: [
-            "index.*",
-            "__init__.py",
-            "mod.rs",
-            "lib.rs",
-            "public/**",
-            "contracts/**",
-            "api/**"
-          ],
-          shared: scopeGlobsToRoot(
-            ["**/shared/**", "**/shared-kernel/**", "**/kernel/**"],
-            cleanRoot
-          ),
-          allow_public_api_imports: true
-        },
-        principles: [
-          "Enforce aggregate root invariants inside aggregate methods rather than allowing external services to mutate internal entities directly (avoid anemic domain models).",
-          "Model domain concepts as immutable, self-validating Value Objects instead of primitive obsession where domain constraints apply.",
-          "Bounded contexts must communicate only via explicit public APIs/contracts or domain events; use Anti-Corruption Layers when translating foreign models.",
-          "Repositories should load and persist whole aggregates using domain language rather than exposing raw ORM query builders to callers.",
-          "Maintain ubiquitous language consistently across types, methods, events, and modules within each bounded context."
-        ]
-      };
-    case "clean":
-      return {
-        id: "clean",
-        name: "Clean Architecture",
-        summary: "Enforces the concentric Dependency Rule: source dependencies may point only inward from frameworks -> interface adapters -> use cases -> entities.",
-        layers: {
-          entities: {
-            description: "Enterprise-wide business rules and core entities.",
-            paths: scopeGlobsToRoot(["**/entities/**", "**/domain/**"], cleanRoot),
-            can_import: ["entities"],
-            cannot_import: ["use_cases", "interface_adapters", "frameworks"],
-            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
-          },
-          use_cases: {
-            description: "Application-specific business rules and interactors.",
-            paths: scopeGlobsToRoot(
-              [
-                "**/use-cases/**",
-                "**/use_cases/**",
-                "**/usecases/**",
-                "**/application/**",
-                "**/interactors/**"
-              ],
-              cleanRoot
-            ),
-            can_import: ["use_cases", "entities"],
-            cannot_import: ["interface_adapters", "frameworks"],
-            forbid_packages: [...DEFAULT_DOMAIN_FORBIDDEN_PACKAGES]
-          },
-          interface_adapters: {
-            description: "Controllers, presenters, gateways, and view models.",
-            paths: scopeGlobsToRoot(
-              [
-                "**/interface-adapters/**",
-                "**/interface_adapters/**",
-                "**/adapters/**",
-                "**/controllers/**",
-                "**/presenters/**",
-                "**/gateways/**"
-              ],
-              cleanRoot
-            ),
-            can_import: ["interface_adapters", "use_cases", "entities"],
-            cannot_import: ["frameworks"]
-          },
-          frameworks: {
-            description: "Web frameworks, database drivers, external devices.",
-            paths: scopeGlobsToRoot(
-              ["**/frameworks/**", "**/drivers/**", "**/infrastructure/**", "**/infra/**"],
-              cleanRoot
-            ),
-            can_import: ["frameworks", "interface_adapters", "use_cases", "entities"]
-          }
-        },
-        principles: [
-          "Follow the Dependency Rule strictly: inner circles (`entities`, `use_cases`) must have zero knowledge of outer circles (`interface_adapters`, `frameworks`).",
-          "Keep enterprise rules in `entities` separate from application orchestration in `use_cases`.",
-          "Boundary input/output DTOs must be defined and owned by the inner layer (`use_cases`), not by web frameworks or ORM models."
-        ]
-      };
-    case "layered":
-      return {
-        id: "layered",
-        name: "Classic Layered (N-Tier) Architecture",
-        summary: "Separates presentation -> service -> data -> model layers so requests flow downward without presentation bypassing services to touch persistence.",
-        layers: {
-          presentation: {
-            description: "HTTP routes, controllers, views, and UI components.",
-            paths: scopeGlobsToRoot(
-              [
-                "**/presentation/**",
-                "**/controllers/**",
-                "**/routes/**",
-                "**/views/**",
-                "**/api/**",
-                "**/ui/**"
-              ],
-              cleanRoot
-            ),
-            can_import: ["presentation", "service", "model", "shared"],
-            cannot_import: ["data"],
-            forbid_packages: [...DEFAULT_DB_FORBIDDEN_PACKAGES]
-          },
-          service: {
-            description: "Business services and domain logic.",
-            paths: scopeGlobsToRoot(
-              ["**/services/**", "**/service/**", "**/business/**", "**/domain/**"],
-              cleanRoot
-            ),
-            can_import: ["service", "data", "model", "shared"],
-            cannot_import: ["presentation"]
-          },
-          data: {
-            description: "Repositories, DAOs, and persistence queries.",
-            paths: scopeGlobsToRoot(
-              [
-                "**/data/**",
-                "**/repositories/**",
-                "**/repository/**",
-                "**/dal/**",
-                "**/persistence/**",
-                "**/db/**"
-              ],
-              cleanRoot
-            ),
-            can_import: ["data", "model", "shared"],
-            cannot_import: ["presentation", "service"]
-          },
-          model: {
-            description: "Shared domain models, DTOs, and schemas.",
-            paths: scopeGlobsToRoot(
-              ["**/models/**", "**/model/**", "**/types/**", "**/schemas/**"],
-              cleanRoot
-            ),
-            can_import: ["model", "shared"],
-            cannot_import: ["presentation", "service", "data"]
-          },
-          shared: {
-            description: "Cross-cutting utilities.",
-            paths: scopeGlobsToRoot(
-              ["**/shared/**", "**/common/**", "**/utils/**", "**/util/**"],
-              cleanRoot
-            ),
-            can_import: ["shared", "model"],
-            cannot_import: ["presentation", "service", "data"]
-          }
-        },
-        principles: [
-          "Keep `presentation` handlers thin: no direct SQL/ORM queries or multi-step business logic inside controllers or route handlers.",
-          "Keep `data` repositories focused on persistence mechanics without embedding authorization or pricing/business rules.",
-          "Never introduce upward dependencies from lower layers (`data`, `service`) back into `presentation`."
-        ]
-      };
-    case "modular-monolith":
-      return {
-        id: "modular-monolith",
-        name: "Modular Monolith",
-        summary: "Enforces strong module boundaries where feature modules interact exclusively through declared public entrypoints or a lean shared kernel.",
-        layers: {
-          modules: {
-            description: "Feature modules that may depend on other modules (via public APIs) and the shared kernel.",
-            paths: scopeGlobsToRoot(["**/modules/**"], cleanRoot),
-            can_import: ["modules", "shared"]
-          },
-          shared: {
-            description: "Shared kernel primitives with zero upward dependencies on feature modules.",
-            paths: scopeGlobsToRoot(["**/shared/**", "**/common/**", "**/kernel/**"], cleanRoot),
-            can_import: ["shared"],
-            cannot_import: ["modules"]
-          }
-        },
-        contexts: {
-          pattern: cleanRoot ? `${cleanRoot}/modules/*` : "**/modules/*",
-          public_api: [
-            "index.*",
-            "__init__.py",
-            "mod.rs",
-            "lib.rs",
-            "public/**",
-            "api/**",
-            "contracts/**"
-          ],
-          shared: scopeGlobsToRoot(["**/shared/**", "**/common/**", "**/kernel/**"], cleanRoot),
-          allow_public_api_imports: true
-        },
-        cycles: {
-          contexts: true
-        },
-        principles: [
-          "Feature modules must expose a clean public facade (`index`, `public/`, or `contracts/`) and never leak internal repositories, tables, or private helpers.",
-          "Keep the `shared` kernel minimal \u2014 avoid turning `shared` into a dumping ground that hides cross-module coupling.",
-          "Avoid circular module dependencies; prefer event-driven decoupling or an explicit orchestration module when cycles emerge."
-        ]
-      };
-    case "custom":
-      return {
-        id: "custom",
-        name: "Custom Architecture",
-        summary: "User-defined layers, bounded contexts, import rules, and semantic principles.",
-        layers: {},
-        principles: []
-      };
-  }
-}
-function mergeLayerOverride(base, override) {
-  const paths = override.paths ?? base?.paths;
-  if (!paths || paths.length === 0) {
-    return null;
-  }
-  return {
-    paths: [...paths],
-    ...override.description !== void 0 ? { description: override.description } : base?.description !== void 0 ? { description: base.description } : {},
-    ...override.can_import !== void 0 ? { can_import: [...override.can_import] } : base?.can_import !== void 0 ? { can_import: [...base.can_import] } : {},
-    ...override.cannot_import !== void 0 ? { cannot_import: [...override.cannot_import] } : base?.cannot_import !== void 0 ? { cannot_import: [...base.cannot_import] } : {},
-    ...override.forbid_packages !== void 0 ? { forbid_packages: [...override.forbid_packages] } : base?.forbid_packages !== void 0 ? { forbid_packages: [...base.forbid_packages] } : {},
-    ...override.allow_packages !== void 0 ? { allow_packages: [...override.allow_packages] } : base?.allow_packages !== void 0 ? { allow_packages: [...base.allow_packages] } : {},
-    ...override.allow_type_imports !== void 0 ? { allow_type_imports: override.allow_type_imports } : base?.allow_type_imports !== void 0 ? { allow_type_imports: base.allow_type_imports } : {},
-    ...override.max_fan_out !== void 0 ? { max_fan_out: override.max_fan_out } : base?.max_fan_out !== void 0 ? { max_fan_out: base.max_fan_out } : {},
-    ...override.max_fan_in !== void 0 ? { max_fan_in: override.max_fan_in } : base?.max_fan_in !== void 0 ? { max_fan_in: base.max_fan_in } : {},
-    ...override.severity !== void 0 ? { severity: override.severity } : base?.severity !== void 0 ? { severity: base.severity } : {}
-  };
-}
-function deriveModuleLayerGlobFromContextPattern(pattern) {
-  const norm = normalizePath(pattern);
-  if (!norm) return null;
-  if (norm === "*") return "**";
-  if (norm.endsWith("/**")) return norm;
-  if (norm.endsWith("/*")) return `${norm.slice(0, -2)}/**`;
-  return `${norm}/**`;
-}
-function resolveArchitectureSpec(config2) {
-  const hasCustomStructure = config2.layers !== void 0 && Object.keys(config2.layers).length > 0 || config2.contexts !== void 0 || config2.rules !== void 0 && config2.rules.length > 0;
-  const presetId = config2.preset ?? (hasCustomStructure ? "custom" : "hexagonal");
-  const preset = buildPreset(presetId, config2.root);
-  const layers = {};
-  for (const [name, def] of Object.entries(preset.layers)) {
-    const override = config2.layers?.[name];
-    const merged = override ? mergeLayerOverride(def, override) : { ...def, paths: [...def.paths] };
-    if (merged) layers[name] = merged;
-  }
-  if (config2.layers) {
-    for (const [name, override] of Object.entries(config2.layers)) {
-      if (layers[name]) continue;
-      const added = mergeLayerOverride(void 0, override);
-      if (added) {
-        layers[name] = added;
-      } else {
-        void logger.warn(
-          `Architecture layer '${name}' has no paths and does not match a preset layer; ignoring.`
-        );
-      }
-    }
-  }
-  const contexts = config2.contexts ?? preset.contexts;
-  const cycles = preset.cycles || config2.cycles ? { ...preset.cycles ?? {}, ...config2.cycles ?? {} } : void 0;
-  if (presetId === "modular-monolith" && config2.contexts?.pattern && config2.layers?.modules?.paths === void 0 && layers.modules) {
-    const derivedGlob = deriveModuleLayerGlobFromContextPattern(config2.contexts.pattern);
-    if (derivedGlob) {
-      layers.modules = { ...layers.modules, paths: [derivedGlob] };
-    }
-  }
-  const includePresetPrinciples = config2.include_preset_principles !== false;
-  const principles = [
-    ...includePresetPrinciples ? preset.principles : [],
-    ...config2.principles ?? []
-  ];
-  const rules = (config2.rules ?? []).filter(
-    (r2) => r2.forbid_imports !== void 0 && r2.forbid_imports.length > 0 || r2.forbid_packages !== void 0 && r2.forbid_packages.length > 0
-  );
-  return {
-    enabled: config2.enabled,
-    preset: presetId,
-    ...config2.root !== void 0 ? { root: normalizePath(config2.root) } : {},
-    severity: config2.severity,
-    layers,
-    ...contexts !== void 0 ? { contexts } : {},
-    ...cycles !== void 0 ? { cycles } : {},
-    ...config2.barrel_depth !== void 0 ? { barrel_depth: config2.barrel_depth } : {},
-    ...config2.strict_layers !== void 0 ? { strict_layers: config2.strict_layers } : {},
-    ...config2.unmapped_policy !== void 0 ? { unmapped_policy: config2.unmapped_policy } : {},
-    rules,
-    principles,
-    llm_enforcement: config2.llm_enforcement,
-    deterministic_enforcement: config2.deterministic_enforcement,
-    exclude: [...config2.exclude ?? []],
-    ignore_tests: config2.ignore_tests,
-    ...config2.baseline_file !== void 0 ? { baseline_file: config2.baseline_file } : {}
-  };
-}
-function listPresets() {
-  const ids = [
-    "hexagonal",
-    "ddd",
-    "clean",
-    "layered",
-    "modular-monolith",
-    "custom"
-  ];
-  return ids.map((id) => buildPreset(id));
-}
-function generateStarterYaml(presetId, opts = {}) {
-  const preset = buildPreset(presetId, opts.root);
-  const layerSample = {};
-  for (const [name, def] of Object.entries(preset.layers)) {
-    layerSample[name] = { paths: [...def.paths] };
-  }
-  const doc = {
-    enabled: true,
-    preset: presetId,
-    ...opts.root ? { root: normalizePath(opts.root) } : {},
-    severity: "important",
-    llm_enforcement: true,
-    deterministic_enforcement: true,
-    ignore_tests: true,
-    ...Object.keys(layerSample).length > 0 ? { layers: layerSample } : {},
-    ...preset.contexts ? { contexts: preset.contexts } : {},
-    ...presetId === "custom" ? {
-      layers: {
-        domain: {
-          paths: ["src/domain/**"],
-          can_import: ["domain"],
-          forbid_packages: ["express", "prisma"]
-        },
-        infrastructure: {
-          paths: ["src/infrastructure/**"],
-          can_import: ["infrastructure", "domain"]
-        }
-      }
-    } : {},
-    principles: preset.principles.length > 0 ? preset.principles.slice(0, 3) : ["Keep domain logic decoupled from framework and persistence dependencies."]
-  };
-  return `# Vor architecture standards configuration (${preset.name})
-# Generated by \`vor arch init --preset ${presetId}\`
-` + (0, import_yaml3.stringify)(doc);
-}
-
-// src/architecture/repo-scan.ts
-var import_node_child_process = require("node:child_process");
-var import_node_fs3 = require("node:fs");
-var import_node_path4 = require("node:path");
-
-// src/scanners/ignore-list.ts
-var import_yaml4 = __toESM(require_dist(), 1);
-var import_semver = __toESM(require_semver2(), 1);
-
-// src/scanners/canonicalize.ts
-function canonicalizePackageName(name, ecosystem) {
-  switch (ecosystem) {
-    case "npm":
-      return name.toLowerCase();
-    case "PyPI":
-      return name.toLowerCase().replace(/[-_.]+/g, "-");
-    default:
-      return name;
-  }
-}
 
 // src/scanners/ignore-list.ts
 var isoDateSchema = external_exports.union([
@@ -77653,7 +82032,7 @@ var IgnoreList = class _IgnoreList {
     }
     let parsed;
     try {
-      parsed = (0, import_yaml4.parse)(raw);
+      parsed = (0, import_yaml3.parse)(raw);
     } catch (err) {
       void logger.warn(
         `Failed to parse ${sourceLabel}: ${err.message}. Treating as empty.`
@@ -77782,5072 +82161,6 @@ var CATEGORIES = [
   "yagni",
   "duplication"
 ];
-
-// src/architecture/evaluator.ts
-var import_node_crypto = require("node:crypto");
-
-// src/architecture/imports.ts
-var import_node_fs2 = require("node:fs");
-var import_node_path3 = require("node:path");
-
-// src/architecture/workspaces.ts
-var import_node_path2 = require("node:path");
-var import_yaml5 = __toESM(require_dist(), 1);
-var CONDITION_PRIORITY = [
-  "source",
-  "types",
-  "import",
-  "module",
-  "default",
-  "require",
-  "node",
-  "browser"
-];
-function cleanRelSubpath(raw) {
-  const normalized = raw.replace(/\\/g, "/").trim().replace(/^\.\//, "");
-  if (!normalized || normalized.startsWith("/") || normalized === ".." || normalized.startsWith("../")) {
-    return void 0;
-  }
-  return normalized;
-}
-function cleanHashImportTarget(raw) {
-  const normalized = raw.replace(/\\/g, "/").trim();
-  if (!normalized || normalized.startsWith("/")) return void 0;
-  return normalized;
-}
-function rebaseRepoRelativePath(baseDir, relTarget) {
-  const clean = relTarget.replace(/\\/g, "/").trim();
-  if (!clean || clean.startsWith("/")) return void 0;
-  const joined = baseDir ? import_node_path2.posix.join(baseDir, clean) : import_node_path2.posix.normalize(clean);
-  const norm = normalizePath(joined);
-  if (!norm || norm === ".") return "";
-  if (norm === ".." || norm.startsWith("../")) return void 0;
-  return norm;
-}
-function collectExportConditionTargets(val, out2, seen, requirePrefix) {
-  if (typeof val === "string") {
-    const clean = requirePrefix === "#" ? cleanHashImportTarget(val) : cleanRelSubpath(val);
-    if (clean && !seen.has(clean)) {
-      seen.add(clean);
-      out2.push(clean);
-    }
-    return;
-  }
-  if (Array.isArray(val)) {
-    for (const item of val) {
-      collectExportConditionTargets(item, out2, seen, requirePrefix);
-    }
-    return;
-  }
-  if (val && typeof val === "object") {
-    const rec = val;
-    const visited = /* @__PURE__ */ new Set();
-    for (const key of CONDITION_PRIORITY) {
-      if (Object.hasOwn(rec, key)) {
-        visited.add(key);
-        collectExportConditionTargets(rec[key], out2, seen, requirePrefix);
-      }
-    }
-    for (const [k2, v2] of Object.entries(rec)) {
-      if (!visited.has(k2)) {
-        collectExportConditionTargets(v2, out2, seen, requirePrefix);
-      }
-    }
-  }
-}
-function normalizeConditionTargetMap(rawMap, requirePrefix) {
-  if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return void 0;
-  const rec = rawMap;
-  const keys = Object.keys(rec);
-  if (keys.length === 0) return void 0;
-  const isSubpathKeys = keys.some(
-    (k2) => k2 === "." || k2.startsWith(`${requirePrefix === "." ? "./" : "#"}`)
-  );
-  const result = {};
-  if (!isSubpathKeys && requirePrefix === ".") {
-    const targets = [];
-    collectExportConditionTargets(rec, targets, /* @__PURE__ */ new Set(), requirePrefix);
-    if (targets.length > 0) {
-      result["."] = targets;
-    }
-    return Object.keys(result).length > 0 ? result : void 0;
-  }
-  for (const [key, val] of Object.entries(rec)) {
-    if (requirePrefix === "." && key !== "." && !key.startsWith("./")) continue;
-    if (requirePrefix === "#" && !key.startsWith("#")) continue;
-    const targets = [];
-    collectExportConditionTargets(val, targets, /* @__PURE__ */ new Set(), requirePrefix);
-    if (targets.length > 0) {
-      result[key] = targets;
-    }
-  }
-  return Object.keys(result).length > 0 ? result : void 0;
-}
-function parsePackageJsonInfo(raw) {
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return void 0;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return void 0;
-  const obj = parsed;
-  const name = typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : void 0;
-  const workspaces = [];
-  if (Array.isArray(obj.workspaces)) {
-    for (const w2 of obj.workspaces) {
-      if (typeof w2 === "string" && w2.trim()) workspaces.push(w2.trim());
-    }
-  } else if (obj.workspaces && typeof obj.workspaces === "object" && Array.isArray(obj.workspaces.packages)) {
-    for (const w2 of obj.workspaces.packages) {
-      if (typeof w2 === "string" && w2.trim()) workspaces.push(w2.trim());
-    }
-  }
-  let main2;
-  for (const field of ["source", "module", "main"]) {
-    if (typeof obj[field] === "string") {
-      const clean = cleanRelSubpath(obj[field]);
-      if (clean) {
-        main2 = clean;
-        break;
-      }
-    }
-  }
-  let exportsMap;
-  if (typeof obj.exports === "string") {
-    const clean = cleanRelSubpath(obj.exports);
-    if (clean) exportsMap = { ".": [clean] };
-  } else {
-    exportsMap = normalizeConditionTargetMap(obj.exports, ".");
-  }
-  const importsMap = normalizeConditionTargetMap(obj.imports, "#");
-  const declaredDeps = /* @__PURE__ */ new Set();
-  for (const field of [
-    "dependencies",
-    "devDependencies",
-    "peerDependencies",
-    "optionalDependencies"
-  ]) {
-    const depObj = obj[field];
-    if (depObj && typeof depObj === "object" && !Array.isArray(depObj)) {
-      for (const depName of Object.keys(depObj)) {
-        if (depName.trim()) declaredDeps.add(depName.trim());
-      }
-    }
-  }
-  return {
-    ...name !== void 0 ? { name } : {},
-    workspaces,
-    ...main2 !== void 0 ? { main: main2 } : {},
-    ...exportsMap !== void 0 ? { exports: exportsMap } : {},
-    ...importsMap !== void 0 ? { imports: importsMap } : {},
-    ...declaredDeps.size > 0 ? { declaredDependencies: declaredDeps } : {}
-  };
-}
-function parsePnpmWorkspacePatterns(raw) {
-  try {
-    const parsed = (0, import_yaml5.parse)(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
-    const pkgs = parsed.packages;
-    if (!Array.isArray(pkgs)) return [];
-    return pkgs.filter((item) => typeof item === "string").map((item) => item.trim()).filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-function matchPackageSubpathPattern(subpathKey, patternMap) {
-  const exact = patternMap[subpathKey];
-  const out2 = [];
-  const seen = /* @__PURE__ */ new Set();
-  const push = (t2) => {
-    if (!seen.has(t2)) {
-      seen.add(t2);
-      out2.push(t2);
-    }
-  };
-  if (exact) {
-    for (const t2 of exact) push(t2);
-  }
-  const wildcardMatches = [];
-  for (const [pattern, targets] of Object.entries(patternMap)) {
-    const starIdx = pattern.indexOf("*");
-    if (starIdx === -1 || pattern.indexOf("*", starIdx + 1) !== -1) continue;
-    const prefix = pattern.slice(0, starIdx);
-    const suffix = pattern.slice(starIdx + 1);
-    if (subpathKey.length >= prefix.length + suffix.length && subpathKey.startsWith(prefix) && subpathKey.endsWith(suffix)) {
-      wildcardMatches.push({
-        prefixLen: prefix.length,
-        suffixLen: suffix.length,
-        wildcard: subpathKey.slice(prefix.length, subpathKey.length - suffix.length),
-        targets
-      });
-    }
-  }
-  wildcardMatches.sort((a2, b2) => b2.prefixLen - a2.prefixLen || b2.suffixLen - a2.suffixLen);
-  for (const m2 of wildcardMatches) {
-    for (const target of m2.targets) {
-      push(target.replace(/\*/g, m2.wildcard));
-    }
-  }
-  return out2;
-}
-function splitNodePackageSpecifier(specifier) {
-  if (specifier.startsWith("@")) {
-    const parts = specifier.split("/");
-    if (parts.length < 2) return { packageName: specifier, subpathKey: "." };
-    const packageName2 = `${parts[0]}/${parts[1]}`;
-    const rest2 = parts.slice(2).join("/");
-    return { packageName: packageName2, subpathKey: rest2 ? `./${rest2}` : "." };
-  }
-  const slash = specifier.indexOf("/");
-  if (slash === -1) return { packageName: specifier, subpathKey: "." };
-  const packageName = specifier.slice(0, slash);
-  const rest = specifier.slice(slash + 1);
-  return { packageName, subpathKey: rest ? `./${rest}` : "." };
-}
-function mirrorBuildToSourceCandidates(relPath) {
-  const candidates = [relPath];
-  const noLeading = relPath.replace(/^\.\//, "");
-  const distReplaced = noLeading.replace(/^(dist|build|out|lib)\//, "src/");
-  const strippedBuilt = noLeading.replace(/^(dist|build|out)\//, "");
-  for (const variant of [distReplaced, strippedBuilt]) {
-    if (variant !== noLeading) candidates.push(variant);
-  }
-  return candidates;
-}
-function resolveNodeWorkspaceSpecifier(specifier, packages, existsFile, resolveCandidate) {
-  const { packageName, subpathKey } = splitNodePackageSpecifier(specifier);
-  const pkg = packages.get(packageName);
-  if (!pkg) return void 0;
-  const relTargets = [];
-  if (pkg.exports) {
-    relTargets.push(...matchPackageSubpathPattern(subpathKey, pkg.exports));
-  }
-  if (subpathKey === "." && pkg.main) {
-    relTargets.push(pkg.main);
-  }
-  if (subpathKey === ".") {
-    relTargets.push("src/index", "index");
-  } else {
-    const relSub = subpathKey.slice(2);
-    relTargets.push(relSub, `src/${relSub}`);
-  }
-  const expandedTargets = [];
-  for (const target of relTargets) {
-    for (const variant of mirrorBuildToSourceCandidates(target)) {
-      const joined = normalizePath(pkg.dir ? import_node_path2.posix.join(pkg.dir, variant) : variant);
-      if (joined && joined !== ".." && !joined.startsWith("../")) {
-        expandedTargets.push(joined);
-      }
-    }
-  }
-  for (const joined of expandedTargets) {
-    const resolved = resolveCandidate(joined);
-    if (existsFile(resolved)) return resolved;
-  }
-  return expandedTargets[0];
-}
-function resolvePackageHashImport(specifier, pkgImports, existsFile, resolveCandidate) {
-  const targets = matchPackageSubpathPattern(specifier, pkgImports.imports);
-  if (targets.length === 0) return void 0;
-  let fallback;
-  for (const target of targets) {
-    if (target.startsWith("#")) continue;
-    if (target.startsWith("./") || target.startsWith("../")) {
-      const joined = normalizePath(pkgImports.dir ? import_node_path2.posix.join(pkgImports.dir, target) : target);
-      if (!joined || joined === ".." || joined.startsWith("../")) continue;
-      const resolved = resolveCandidate(joined);
-      if (existsFile(resolved)) {
-        return { kind: "file", path: resolved };
-      }
-      fallback ??= { kind: "file", path: resolved };
-      continue;
-    }
-    return { kind: "package", specifier: target };
-  }
-  return fallback;
-}
-function parsePubspecInfo(raw, pubspecDir = "") {
-  const fallbackNameMatch = raw.match(/^[ \t]*name:[ \t]*['"]?([A-Za-z0-9_-]+)['"]?/m);
-  try {
-    const parsed = (0, import_yaml5.parse)(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return {
-        ...fallbackNameMatch?.[1] ? { name: fallbackNameMatch[1].trim() } : {},
-        workspaceDirs: [],
-        pathDeps: []
-      };
-    }
-    const rec = parsed;
-    const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : fallbackNameMatch?.[1]?.trim();
-    const workspaceDirs = [];
-    if (Array.isArray(rec.workspace)) {
-      for (const entry of rec.workspace) {
-        if (typeof entry !== "string") continue;
-        const rebased = rebaseRepoRelativePath(pubspecDir, entry);
-        if (rebased !== void 0 && !workspaceDirs.includes(rebased)) {
-          workspaceDirs.push(rebased);
-        }
-      }
-    }
-    const pathDeps = [];
-    const seenDeps = /* @__PURE__ */ new Set();
-    for (const section of ["dependencies", "dev_dependencies", "dependency_overrides"]) {
-      const map2 = rec[section];
-      if (!map2 || typeof map2 !== "object" || Array.isArray(map2)) continue;
-      for (const [depName, depSpec] of Object.entries(map2)) {
-        if (!depSpec || typeof depSpec !== "object" || Array.isArray(depSpec)) continue;
-        const rawPath = depSpec.path;
-        if (typeof rawPath !== "string") continue;
-        const rebased = rebaseRepoRelativePath(pubspecDir, rawPath);
-        if (rebased !== void 0 && !seenDeps.has(depName)) {
-          seenDeps.add(depName);
-          pathDeps.push({ name: depName, dir: rebased });
-        }
-      }
-    }
-    return {
-      ...name ? { name } : {},
-      workspaceDirs,
-      pathDeps
-    };
-  } catch {
-    return {
-      // Malformed YAML pubspec falls back cleanly to regex-based name lookup.
-      ...fallbackNameMatch?.[1] ? { name: fallbackNameMatch[1].trim() } : {},
-      workspaceDirs: [],
-      pathDeps: []
-    };
-  }
-}
-function unquoteTomlString(raw) {
-  const t2 = raw.trim();
-  if (t2.startsWith('"') && t2.endsWith('"') || t2.startsWith("'") && t2.endsWith("'")) {
-    return t2.slice(1, -1).trim();
-  }
-  return void 0;
-}
-function parseTomlStringList(rawVal) {
-  const t2 = rawVal.trim();
-  if (!t2.startsWith("[") || !t2.endsWith("]")) return [];
-  const inner = t2.slice(1, -1);
-  const out2 = [];
-  for (const m2 of inner.matchAll(/(['"])([^'"]+)\1/g)) {
-    const val = m2[2]?.trim();
-    if (val) out2.push(val);
-  }
-  return out2;
-}
-function parsePyprojectRoots(raw, manifestDir = "") {
-  const roots = [];
-  const pushRoot = (rel) => {
-    const rebased = rebaseRepoRelativePath(manifestDir, rel);
-    if (rebased !== void 0 && !roots.includes(rebased)) {
-      roots.push(rebased);
-    }
-  };
-  let section = "";
-  const lines = raw.split(/\r?\n/);
-  for (let i2 = 0; i2 < lines.length; i2 += 1) {
-    const noComment = lines[i2].replace(/#.*$/, "").trim();
-    if (!noComment) continue;
-    if (noComment.startsWith("[") && !noComment.startsWith("[[")) {
-      section = noComment.replace(/^\[+|\]+$/g, "").trim();
-      continue;
-    }
-    let stmt = noComment;
-    if (stmt.includes("=")) {
-      const openBrackets = (stmt.match(/\[/g)?.length ?? 0) - (stmt.match(/\]/g)?.length ?? 0);
-      const openBraces = (stmt.match(/\{/g)?.length ?? 0) - (stmt.match(/\}/g)?.length ?? 0);
-      let balance = openBrackets + openBraces;
-      while (balance > 0 && i2 + 1 < lines.length) {
-        i2 += 1;
-        const nextLine = lines[i2].replace(/#.*$/, "").trim();
-        stmt += ` ${nextLine}`;
-        balance += (nextLine.match(/\[/g)?.length ?? 0) - (nextLine.match(/\]/g)?.length ?? 0) + (nextLine.match(/\{/g)?.length ?? 0) - (nextLine.match(/\}/g)?.length ?? 0);
-      }
-    }
-    const eqIdx = stmt.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = stmt.slice(0, eqIdx).trim();
-    const rawVal = stmt.slice(eqIdx + 1).trim();
-    if (section === "tool.setuptools.packages.find" && key === "where") {
-      for (const dir of parseTomlStringList(rawVal)) {
-        pushRoot(dir);
-      }
-    } else if (section === "tool.setuptools.package-dir" && (key === '""' || key === "''")) {
-      const val = unquoteTomlString(rawVal);
-      if (val !== void 0) pushRoot(val);
-    } else if (section === "tool.setuptools" && key === "package-dir") {
-      const m2 = rawVal.match(/["']{2}\s*=\s*(['"])([^'"]+)\1/);
-      if (m2?.[2]) pushRoot(m2[2]);
-    } else if (section === "tool.hatch.build.targets.wheel" && key === "packages") {
-      for (const pkgPath of parseTomlStringList(rawVal)) {
-        const clean = pkgPath.replace(/\\/g, "/").replace(/\/+$/, "");
-        const slash = clean.lastIndexOf("/");
-        if (slash !== -1) {
-          pushRoot(clean.slice(0, slash));
-        } else if (manifestDir) {
-          pushRoot(".");
-        }
-      }
-    } else if (section === "tool.poetry" && key === "packages") {
-      for (const m2 of rawVal.matchAll(/\bfrom\s*=\s*(['"])([^'"]+)\1/g)) {
-        if (m2[2]) pushRoot(m2[2]);
-      }
-    }
-  }
-  return roots;
-}
-
-// src/architecture/imports.ts
-var EXT_TO_LANG = {
-  ts: "typescript",
-  tsx: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  js: "javascript",
-  jsx: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  py: "python",
-  go: "go",
-  dart: "dart",
-  rs: "rust",
-  java: "java",
-  kt: "kotlin",
-  kts: "kotlin",
-  cs: "csharp"
-};
-function detectArchLanguage(filePath) {
-  const norm = normalizePath(filePath);
-  const name = norm.split("/").pop() ?? "";
-  const dot = name.lastIndexOf(".");
-  if (dot === -1) return null;
-  const ext = name.slice(dot + 1).toLowerCase();
-  return EXT_TO_LANG[ext] ?? null;
-}
-function isIdentChar(ch) {
-  return ch !== void 0 && /[A-Za-z0-9_$]/.test(ch);
-}
-function findRustCharLiteralEnd(chars, openQuote) {
-  const n2 = chars.length;
-  const next = chars[openQuote + 1];
-  if (next === void 0 || next === "\n" || next === "\r" || next === "'") return -1;
-  if (next !== "\\") {
-    return chars[openQuote + 2] === "'" ? openQuote + 2 : -1;
-  }
-  let j2 = openQuote + 1;
-  const limit2 = Math.min(n2, openQuote + 15);
-  while (j2 < limit2) {
-    const ch = chars[j2];
-    if (ch === "\n" || ch === "\r") return -1;
-    if (ch === "\\") {
-      j2 += 2;
-      continue;
-    }
-    if (ch === "'") return j2;
-    if (/\s/.test(ch)) return -1;
-    j2 += 1;
-  }
-  return -1;
-}
-var REGEX_PREFIX_KEYWORDS = /* @__PURE__ */ new Set([
-  "return",
-  "throw",
-  "case",
-  "delete",
-  "void",
-  "typeof",
-  "yield",
-  "await",
-  "in",
-  "instanceof",
-  "of",
-  "new",
-  "else",
-  "do",
-  "export",
-  "default"
-]);
-var CONTROL_PAREN_KEYWORDS = /* @__PURE__ */ new Set(["if", "while", "for", "with"]);
-function findJsRegexLiteralEnd(chars, start) {
-  const n2 = chars.length;
-  let inCharClass = false;
-  let j2 = start + 1;
-  while (j2 < n2) {
-    const ch = chars[j2];
-    if (ch === "\n" || ch === "\r") return -1;
-    if (ch === "\\") {
-      if (j2 + 1 >= n2 || chars[j2 + 1] === "\n" || chars[j2 + 1] === "\r") return -1;
-      j2 += 2;
-      continue;
-    }
-    if (ch === "[") {
-      inCharClass = true;
-      j2 += 1;
-      continue;
-    }
-    if (ch === "]" && inCharClass) {
-      inCharClass = false;
-      j2 += 1;
-      continue;
-    }
-    if (ch === "/" && !inCharClass) {
-      return j2;
-    }
-    j2 += 1;
-  }
-  return -1;
-}
-function isJsxOpeningStart(chars, start) {
-  const n2 = chars.length;
-  if (chars[start + 1] === ">") return true;
-  const first = chars[start + 1];
-  if (first === void 0 || !/[A-Za-z_$]/.test(first)) return false;
-  let j2 = start + 2;
-  while (j2 < n2 && /[A-Za-z0-9_$.:-]/.test(chars[j2])) j2 += 1;
-  const tagName = chars.slice(start + 1, j2).join("");
-  if (chars[j2] === "<") {
-    let angle = 1;
-    j2 += 1;
-    while (j2 < n2 && angle > 0) {
-      const c2 = chars[j2];
-      if (c2 === "\n" || c2 === "\r" || c2 === ";") return false;
-      if (c2 === "<") angle += 1;
-      else if (c2 === ">") angle -= 1;
-      j2 += 1;
-    }
-    if (angle !== 0) return false;
-  }
-  const next = chars[j2];
-  if (next === ">" || next === "/" && chars[j2 + 1] === ">") return true;
-  if (next === void 0 || !/[ \t\n\r]/.test(next)) return false;
-  let k2 = j2 + 1;
-  while (k2 < n2 && /[ \t\n\r]/.test(chars[k2])) k2 += 1;
-  const ch = chars[k2];
-  if (ch === ">" || ch === "/" && chars[k2 + 1] === ">" || ch === "{") return true;
-  if (tagName === "const" || ch === "," || ch === "=") return false;
-  if (ch !== void 0 && /[A-Za-z_$]/.test(ch)) {
-    let wordEnd = k2 + 1;
-    while (wordEnd < n2 && isIdentChar(chars[wordEnd])) wordEnd += 1;
-    const nextWord = chars.slice(k2, wordEnd).join("");
-    if (nextWord === "extends") return false;
-    return true;
-  }
-  return false;
-}
-function scanCLikeSource(src, opts = {}) {
-  const chars = src.split("");
-  const n2 = chars.length;
-  const stringSpans = [];
-  const codeFrames = [];
-  let jsxMode = "none";
-  let jsxDepth = 0;
-  let jsxTextStart = -1;
-  const currentBaseJsxDepth = () => codeFrames.length > 0 ? codeFrames[codeFrames.length - 1].baseJsxDepth : 0;
-  let active = null;
-  let lastToken = "expr_start";
-  const parenStack = [];
-  let i2 = 0;
-  while (i2 < n2) {
-    const ch = chars[i2];
-    if (active !== null) {
-      if (active.kind === "raw_backtick") {
-        if (ch === "`") {
-          stringSpans.push({ start: active.spanStart, end: i2 });
-          active = null;
-          lastToken = "expr_end";
-        }
-        i2 += 1;
-        continue;
-      }
-      if (active.kind === "rust_raw") {
-        if (ch === '"') {
-          let matchedHashes = 0;
-          while (matchedHashes < active.hashes && chars[i2 + 1 + matchedHashes] === "#") {
-            matchedHashes += 1;
-          }
-          if (matchedHashes === active.hashes) {
-            const end = i2 + active.hashes;
-            stringSpans.push({ start: active.spanStart, end });
-            active = null;
-            lastToken = "expr_end";
-            i2 = end + 1;
-            continue;
-          }
-        }
-        i2 += 1;
-        continue;
-      }
-      if (active.kind === "csharp_verbatim") {
-        if (ch === '"') {
-          if (chars[i2 + 1] === '"') {
-            i2 += 2;
-            continue;
-          }
-          stringSpans.push({ start: active.spanStart, end: i2 });
-          active = null;
-          lastToken = "expr_end";
-        }
-        i2 += 1;
-        continue;
-      }
-      if (active.kind === "raw_quote") {
-        if (ch === active.quote || ch === "\n") {
-          stringSpans.push({ start: active.spanStart, end: i2 });
-          active = null;
-          lastToken = "expr_end";
-        }
-        i2 += 1;
-        continue;
-      }
-      if (active.kind === "triple") {
-        if (!active.raw && ch === "\\") {
-          i2 += chars[i2 + 1] === "\r" && chars[i2 + 2] === "\n" ? 3 : 2;
-          continue;
-        }
-        if (ch === active.quote) {
-          let run = 1;
-          while (chars[i2 + run] === active.quote) run += 1;
-          if (run >= active.quoteCount) {
-            const end = i2 + run - 1;
-            stringSpans.push({ start: active.spanStart, end });
-            active = null;
-            lastToken = "expr_end";
-            i2 = end + 1;
-            continue;
-          }
-          i2 += run;
-          continue;
-        }
-        i2 += 1;
-        continue;
-      }
-      if (ch === "\\") {
-        i2 += chars[i2 + 1] === "\r" && chars[i2 + 2] === "\n" ? 3 : 2;
-        continue;
-      }
-      if (opts.templateInterpolation && active.quote === "`" && ch === "$" && chars[i2 + 1] === "{") {
-        stringSpans.push({ start: active.spanStart, end: i2 + 1 });
-        codeFrames.push({
-          kind: "template",
-          braceDepth: 0,
-          baseJsxDepth: jsxDepth,
-          resumeJsxMode: jsxMode === "open_tag" ? "open_tag" : "none"
-        });
-        jsxMode = "none";
-        active = null;
-        lastToken = "expr_start";
-        i2 += 2;
-        continue;
-      }
-      if (ch === active.quote) {
-        stringSpans.push({ start: active.spanStart, end: i2 });
-        active = null;
-        lastToken = "expr_end";
-        i2 += 1;
-        continue;
-      }
-      if (active.quote !== "`" && ch === "\n") {
-        stringSpans.push({ start: active.spanStart, end: i2 });
-        active = null;
-        lastToken = "expr_end";
-        i2 += 1;
-        continue;
-      }
-      i2 += 1;
-      continue;
-    }
-    if (jsxMode === "children") {
-      if (ch === "{") {
-        if (jsxTextStart >= 0 && i2 > jsxTextStart + 1) {
-          stringSpans.push({ start: jsxTextStart, end: i2 });
-        }
-        codeFrames.push({ kind: "jsx_child_expr", braceDepth: 0, baseJsxDepth: jsxDepth });
-        jsxMode = "none";
-        jsxTextStart = -1;
-        lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-      if (ch === "<" && chars[i2 + 1] === "/") {
-        if (jsxTextStart >= 0 && i2 > jsxTextStart + 1) {
-          stringSpans.push({ start: jsxTextStart, end: i2 });
-        }
-        const closeGt = chars.indexOf(">", i2 + 2);
-        if (closeGt === -1) {
-          jsxTextStart = -1;
-          jsxMode = "none";
-          break;
-        }
-        jsxDepth = Math.max(0, jsxDepth - 1);
-        if (jsxDepth > currentBaseJsxDepth()) {
-          jsxMode = "children";
-          jsxTextStart = closeGt;
-        } else {
-          jsxMode = "none";
-          jsxTextStart = -1;
-          lastToken = "expr_end";
-        }
-        i2 = closeGt + 1;
-        continue;
-      }
-      if (ch === "<" && isJsxOpeningStart(chars, i2)) {
-        if (jsxTextStart >= 0 && i2 > jsxTextStart + 1) {
-          stringSpans.push({ start: jsxTextStart, end: i2 });
-        }
-        if (chars[i2 + 1] === ">") {
-          jsxDepth += 1;
-          jsxTextStart = i2 + 1;
-          i2 += 2;
-          continue;
-        }
-        jsxDepth += 1;
-        jsxMode = "open_tag";
-        jsxTextStart = -1;
-        i2 += 1;
-        continue;
-      }
-      i2 += 1;
-      continue;
-    }
-    if (ch === "/" && chars[i2 + 1] === "/") {
-      chars[i2] = " ";
-      chars[i2 + 1] = " ";
-      i2 += 2;
-      while (i2 < n2 && chars[i2] !== "\n") {
-        chars[i2] = " ";
-        i2 += 1;
-      }
-      continue;
-    }
-    if (ch === "/" && chars[i2 + 1] === "*") {
-      chars[i2] = " ";
-      chars[i2 + 1] = " ";
-      i2 += 2;
-      let commentDepth = 1;
-      while (i2 < n2 && commentDepth > 0) {
-        if (opts.nestedBlockComments && chars[i2] === "/" && chars[i2 + 1] === "*") {
-          chars[i2] = " ";
-          chars[i2 + 1] = " ";
-          commentDepth += 1;
-          i2 += 2;
-          continue;
-        }
-        if (chars[i2] === "*" && chars[i2 + 1] === "/") {
-          chars[i2] = " ";
-          chars[i2 + 1] = " ";
-          commentDepth -= 1;
-          i2 += 2;
-          continue;
-        }
-        if (chars[i2] === "\n") {
-          if (lastToken === "close_brace") lastToken = "expr_start";
-        } else {
-          chars[i2] = " ";
-        }
-        i2 += 1;
-      }
-      continue;
-    }
-    if (opts.rustRawStrings && ch === "r" && (!isIdentChar(chars[i2 - 1]) || (chars[i2 - 1] === "b" || chars[i2 - 1] === "c") && !isIdentChar(chars[i2 - 2]))) {
-      let hashes = 0;
-      while (chars[i2 + 1 + hashes] === "#") hashes += 1;
-      if (chars[i2 + 1 + hashes] === '"') {
-        const quotePos = i2 + 1 + hashes;
-        active = { kind: "rust_raw", hashes, spanStart: quotePos };
-        i2 = quotePos + 1;
-        continue;
-      }
-    }
-    if (opts.csharpVerbatimStrings && ch === "@") {
-      if (chars[i2 + 1] === '"') {
-        active = { kind: "csharp_verbatim", spanStart: i2 + 1 };
-        i2 += 2;
-        continue;
-      }
-      if (chars[i2 + 1] === "$" && chars[i2 + 2] === '"') {
-        active = { kind: "csharp_verbatim", spanStart: i2 + 2 };
-        i2 += 3;
-        continue;
-      }
-    }
-    if (opts.dartRawStrings && ch === "r" && !isIdentChar(chars[i2 - 1]) && (chars[i2 + 1] === '"' || chars[i2 + 1] === "'")) {
-      const q2 = chars[i2 + 1];
-      if (chars[i2 + 2] === q2 && chars[i2 + 3] === q2) {
-        active = { kind: "triple", quote: q2, quoteCount: 3, raw: true, spanStart: i2 };
-        i2 += 4;
-      } else {
-        active = { kind: "raw_quote", quote: q2, spanStart: i2 };
-        i2 += 2;
-      }
-      continue;
-    }
-    if (opts.tripleQuotes && (ch === '"' || ch === "'") && chars[i2 + 1] === ch && chars[i2 + 2] === ch) {
-      let quoteCount = 3;
-      const isRaw = ch === '"' && Boolean(opts.rawTripleQuotes);
-      if (isRaw && opts.variableRawTripleQuotes) {
-        while (chars[i2 + quoteCount] === '"') quoteCount += 1;
-      }
-      active = { kind: "triple", quote: ch, quoteCount, raw: isRaw, spanStart: i2 };
-      i2 += quoteCount;
-      continue;
-    }
-    if (ch === "'" && opts.rustLifetimes) {
-      const charEnd = findRustCharLiteralEnd(chars, i2);
-      if (charEnd !== -1) {
-        stringSpans.push({ start: i2, end: charEnd });
-        i2 = charEnd + 1;
-        continue;
-      }
-      i2 += 1;
-      continue;
-    }
-    if (ch === "`") {
-      active = opts.rawBackticks ? { kind: "raw_backtick", spanStart: i2 } : { kind: "quote", quote: "`", spanStart: i2 };
-      i2 += 1;
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      active = { kind: "quote", quote: ch, spanStart: i2 };
-      i2 += 1;
-      continue;
-    }
-    if (jsxMode === "open_tag") {
-      if (ch === "{") {
-        codeFrames.push({ kind: "jsx_attr_expr", braceDepth: 0, baseJsxDepth: jsxDepth });
-        jsxMode = "none";
-        lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-      if (ch === "/" && chars[i2 + 1] === ">") {
-        jsxDepth = Math.max(0, jsxDepth - 1);
-        if (jsxDepth > currentBaseJsxDepth()) {
-          jsxMode = "children";
-          jsxTextStart = i2 + 1;
-        } else {
-          jsxMode = "none";
-          jsxTextStart = -1;
-          lastToken = "expr_end";
-        }
-        i2 += 2;
-        continue;
-      }
-      if (ch === ">") {
-        jsxMode = "children";
-        jsxTextStart = i2;
-        i2 += 1;
-        continue;
-      }
-      i2 += 1;
-      continue;
-    }
-    if ((opts.templateInterpolation || opts.jsx) && codeFrames.length > 0) {
-      if (ch === "{") {
-        codeFrames[codeFrames.length - 1].braceDepth += 1;
-        lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-      if (ch === "}") {
-        const top = codeFrames[codeFrames.length - 1];
-        if (top.braceDepth === 0) {
-          codeFrames.pop();
-          if (top.kind === "template") {
-            jsxMode = top.resumeJsxMode;
-            active = { kind: "quote", quote: "`", spanStart: i2 };
-          } else if (top.kind === "jsx_child_expr") {
-            jsxMode = "children";
-            jsxTextStart = i2;
-          } else {
-            jsxMode = "open_tag";
-          }
-        } else {
-          top.braceDepth -= 1;
-          lastToken = "close_brace";
-        }
-        i2 += 1;
-        continue;
-      }
-    }
-    if (opts.jsx && ch === "<" && lastToken === "expr_start" && isJsxOpeningStart(chars, i2)) {
-      if (chars[i2 + 1] === ">") {
-        jsxDepth += 1;
-        jsxMode = "children";
-        jsxTextStart = i2 + 1;
-        i2 += 2;
-        continue;
-      }
-      jsxDepth += 1;
-      jsxMode = "open_tag";
-      i2 += 1;
-      continue;
-    }
-    if (opts.regexLiterals) {
-      if (ch === "\n") {
-        if (lastToken === "close_brace") lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-      if (ch === " " || ch === "	" || ch === "\r" || ch === "\f" || ch === "\v") {
-        i2 += 1;
-        continue;
-      }
-      if (ch === "<" && chars[i2 + 1] === "/") {
-        lastToken = "expr_end";
-        i2 += 2;
-        continue;
-      }
-      if (ch === "/") {
-        if (lastToken === "expr_start") {
-          const regexEnd = findJsRegexLiteralEnd(chars, i2);
-          if (regexEnd !== -1) {
-            stringSpans.push({ start: i2, end: regexEnd });
-            i2 = regexEnd + 1;
-            while (i2 < n2 && /[A-Za-z]/.test(chars[i2])) i2 += 1;
-            lastToken = "expr_end";
-            continue;
-          }
-        }
-        lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-      if ((ch === "+" || ch === "-") && chars[i2 + 1] === ch) {
-        lastToken = "expr_end";
-        i2 += 2;
-        continue;
-      }
-      if (ch === "(") {
-        parenStack.push(lastToken === "control_kw");
-        lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-      if (ch === ")") {
-        lastToken = parenStack.pop() ?? false ? "expr_start" : "expr_end";
-        i2 += 1;
-        continue;
-      }
-      if (ch === "]") {
-        lastToken = "expr_end";
-        i2 += 1;
-        continue;
-      }
-      if (ch === "{") {
-        lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-      if (ch === "}") {
-        lastToken = "close_brace";
-        i2 += 1;
-        continue;
-      }
-      if (ch === ".") {
-        lastToken = "dot";
-        i2 += 1;
-        continue;
-      }
-      if (/[A-Za-z_$]/.test(ch)) {
-        let wordEnd = i2 + 1;
-        while (wordEnd < n2 && isIdentChar(chars[wordEnd])) wordEnd += 1;
-        const word = chars.slice(i2, wordEnd).join("");
-        if (lastToken === "dot") {
-          lastToken = "expr_end";
-        } else if (CONTROL_PAREN_KEYWORDS.has(word)) {
-          lastToken = "control_kw";
-        } else if (REGEX_PREFIX_KEYWORDS.has(word)) {
-          lastToken = "expr_start";
-        } else {
-          lastToken = "expr_end";
-        }
-        i2 = wordEnd;
-        continue;
-      }
-      if (/[0-9]/.test(ch)) {
-        lastToken = "expr_end";
-        i2 += 1;
-        continue;
-      }
-      if (",;:?=!&|^~+-*%<>[".includes(ch)) {
-        lastToken = "expr_start";
-        i2 += 1;
-        continue;
-      }
-    }
-    i2 += 1;
-  }
-  if (active !== null) {
-    stringSpans.push({ start: active.spanStart, end: n2 });
-  }
-  return { cleaned: chars.join(""), stringSpans };
-}
-function findEnclosingStringSpan(offset, spans) {
-  let lo = 0;
-  let hi = spans.length - 1;
-  while (lo <= hi) {
-    const mid = lo + hi >> 1;
-    const span = spans[mid];
-    if (offset <= span.start) {
-      hi = mid - 1;
-    } else if (offset >= span.end) {
-      lo = mid + 1;
-    } else {
-      return span;
-    }
-  }
-  return void 0;
-}
-function isInsideStringSpan(offset, spans) {
-  return findEnclosingStringSpan(offset, spans) !== void 0;
-}
-function* matchAllOutsideStrings(text, re2, stringSpans, anchorOffset = (m2) => m2.index) {
-  const flags = re2.flags.includes("g") ? re2.flags : `${re2.flags}g`;
-  const rx = new RegExp(re2.source, flags);
-  let m2;
-  while ((m2 = rx.exec(text)) !== null) {
-    const span = findEnclosingStringSpan(anchorOffset(m2), stringSpans);
-    if (span) {
-      const next = Math.max(m2.index + 1, span.end);
-      if (next >= text.length) break;
-      rx.lastIndex = next;
-      continue;
-    }
-    yield m2;
-    if (m2[0].length === 0) {
-      if (rx.lastIndex >= text.length) break;
-      rx.lastIndex += 1;
-    }
-  }
-}
-function stripCLikeComments(src) {
-  return scanCLikeSource(src).cleaned;
-}
-function scanPythonSource(src) {
-  const chars = src.split("");
-  const n2 = chars.length;
-  const stringSpans = [];
-  let i2 = 0;
-  let quote = null;
-  let quoteStart = -1;
-  while (i2 < n2) {
-    const ch = chars[i2];
-    if (quote !== null) {
-      if (ch === "\\") {
-        if (chars[i2 + 1] === "\r" && chars[i2 + 2] === "\n") {
-          i2 += 3;
-          continue;
-        }
-        i2 += 2;
-        continue;
-      }
-      if (ch === quote || ch === "\n") {
-        stringSpans.push({ start: quoteStart, end: i2 });
-        quote = null;
-        quoteStart = -1;
-      }
-      i2 += 1;
-      continue;
-    }
-    if ((ch === '"' || ch === "'") && chars[i2 + 1] === ch && chars[i2 + 2] === ch) {
-      const delim = ch;
-      chars[i2] = " ";
-      chars[i2 + 1] = " ";
-      chars[i2 + 2] = " ";
-      i2 += 3;
-      while (i2 < n2) {
-        if (chars[i2] === "\\") {
-          if (chars[i2] !== "\n") chars[i2] = " ";
-          if (i2 + 1 < n2 && chars[i2 + 1] !== "\n") chars[i2 + 1] = " ";
-          i2 += 2;
-          continue;
-        }
-        if (chars[i2] === delim && chars[i2 + 1] === delim && chars[i2 + 2] === delim) {
-          chars[i2] = " ";
-          chars[i2 + 1] = " ";
-          chars[i2 + 2] = " ";
-          i2 += 3;
-          break;
-        }
-        if (chars[i2] !== "\n") chars[i2] = " ";
-        i2 += 1;
-      }
-      continue;
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch;
-      quoteStart = i2;
-      i2 += 1;
-      continue;
-    }
-    if (ch === "#") {
-      while (i2 < n2 && chars[i2] !== "\n") {
-        chars[i2] = " ";
-        i2 += 1;
-      }
-      continue;
-    }
-    i2 += 1;
-  }
-  if (quote !== null && quoteStart >= 0) {
-    stringSpans.push({ start: quoteStart, end: n2 });
-  }
-  return { cleaned: chars.join(""), stringSpans };
-}
-function buildLineStarts(src) {
-  const starts = [0];
-  for (let i2 = 0; i2 < src.length; i2++) {
-    if (src[i2] === "\n") starts.push(i2 + 1);
-  }
-  return starts;
-}
-function lineAtOffset(starts, offset) {
-  let lo = 0;
-  let hi = starts.length - 1;
-  while (lo <= hi) {
-    const mid = lo + hi >> 1;
-    if (starts[mid] <= offset) lo = mid + 1;
-    else hi = mid - 1;
-  }
-  return hi + 1;
-}
-function makeSnippet(lines, line) {
-  const raw = lines[line - 1] ?? "";
-  const trimmed = raw.trim();
-  return trimmed.length <= 140 ? trimmed : `${trimmed.slice(0, 137)}...`;
-}
-function dedupExtracted(items) {
-  const seen = /* @__PURE__ */ new Map();
-  const out2 = [];
-  for (const item of items) {
-    const scopeKey = item.rustModuleScope?.length ? `:${item.rustModuleScope.join("/")}` : "";
-    const pathKey = item.rustModPath ? `:${item.rustModPath}` : "";
-    const key = `${item.line}:${item.specifier}${scopeKey}${pathKey}`;
-    const existing = seen.get(key);
-    if (existing) {
-      if (!item.isTypeOnly) delete existing.isTypeOnly;
-      if (!item.isTestOnly) delete existing.isTestOnly;
-      if (item.isReExport) existing.isReExport = true;
-      continue;
-    }
-    const copy = { ...item };
-    seen.set(key, copy);
-    out2.push(copy);
-  }
-  return out2;
-}
-function isMemberOrPrefixedCall(cleaned, idx) {
-  if (idx > 0 && cleaned[idx - 1] === "$") return true;
-  let j2 = idx - 1;
-  while (j2 >= 0 && /\s/.test(cleaned[j2])) j2 -= 1;
-  if (j2 < 0) return false;
-  if (cleaned[j2] === "#") return true;
-  if (cleaned[j2] === ".") {
-    return !(j2 >= 2 && cleaned[j2 - 1] === "." && cleaned[j2 - 2] === ".");
-  }
-  return false;
-}
-function extractJsTsImports(content, language, jsx = false) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, {
-    templateInterpolation: true,
-    regexLiterals: true,
-    jsx
-  });
-  const starts = buildLineStarts(cleaned);
-  const rawLines = content.split("\n");
-  const out2 = [];
-  const pushMatch = (spec, offset, flags = {}) => {
-    const line = lineAtOffset(starts, offset);
-    out2.push({
-      specifier: spec,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language,
-      kindHint: spec.startsWith("./") || spec.startsWith("../") ? "relative" : "ambiguous",
-      ...flags.isTypeOnly ? { isTypeOnly: true } : {},
-      ...flags.isReExport ? { isReExport: true } : {}
-    });
-  };
-  const esFrom = /\b(?:import|export)(?:\s+type)?(?:\s*\*(?:\s*as\s+[A-Za-z_$][\w$]*\s+)?\s*from|\s*\{[^}]*\}\s*from|\s+[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^}]*\}\s*|\*\s*as\s+[A-Za-z_$][\w$]*\s+)|\s+)from)\s*(['"])([^'"]+)\1/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, esFrom, stringSpans)) {
-    const idx = m2.index;
-    const spec = m2[2];
-    const specOffset = idx + m2[0].lastIndexOf(spec);
-    const isReExport = /^export\b/.test(m2[0]);
-    let isTypeOnly = /^(?:import|export)\s+type\b/.test(m2[0]);
-    if (!isTypeOnly) {
-      const braceOnly = /^(?:import|export)\s*\{([^}]*)\}\s*from\b/.exec(m2[0]);
-      if (braceOnly) {
-        const items = braceOnly[1].split(",").map((s2) => s2.trim()).filter(Boolean);
-        if (items.length > 0 && items.every((item) => /^type\s+[A-Za-z_$]/.test(item))) {
-          isTypeOnly = true;
-        }
-      }
-    }
-    pushMatch(spec, specOffset, { isTypeOnly, isReExport });
-  }
-  const sideEffect = /\bimport\s*(['"])([^'"]+)\1/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, sideEffect, stringSpans)) {
-    const idx = m2.index;
-    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
-    const spec = m2[2];
-    const specOffset = idx + m2[0].lastIndexOf(spec);
-    pushMatch(spec, specOffset);
-  }
-  const req = /\brequire(?:\s*\.\s*resolve)?\s*\(\s*(?:(['"])([^'"\r\n]+)\1|`((?:[^`\\$\r\n]|\\[^\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, req, stringSpans)) {
-    const idx = m2.index;
-    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
-    const spec = m2[2] ?? m2[3];
-    if (!spec) continue;
-    const specOffset = idx + m2[0].lastIndexOf(spec);
-    pushMatch(spec, specOffset);
-  }
-  const dyn = /\bimport\s*\(\s*(?:(['"])([^'"\r\n]+)\1|`((?:[^`\\$\r\n]|\\[^\r\n]|\$(?!\{))+)`)\s*(?:,|\))/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, dyn, stringSpans)) {
-    const idx = m2.index;
-    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
-    const spec = m2[2] ?? m2[3];
-    if (!spec) continue;
-    const specOffset = idx + m2[0].lastIndexOf(spec);
-    pushMatch(spec, specOffset);
-  }
-  return dedupExtracted(out2);
-}
-function parsePythonImportNames(cleaned, clauseStart, clauseEnd, starts, allowDots = false) {
-  const names = [];
-  let segStart = clauseStart;
-  const specPattern = allowDots ? /^([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?$/ : /^([A-Za-z_][A-Za-z0-9_]*)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?$/;
-  const pushSegment = (rawStart, rawEnd) => {
-    const raw = cleaned.slice(rawStart, rawEnd).replace(/\\\r?\n/g, (seq) => " ".repeat(seq.length));
-    const leadWs = raw.length - raw.trimStart().length;
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed === "*") return;
-    const m2 = specPattern.exec(trimmed);
-    if (!m2?.[1]) return;
-    const identOffset = rawStart + leadWs;
-    const normalizedName = allowDots ? m2[1].replace(/\s+/g, "") : m2[1];
-    names.push({ name: normalizedName, line: lineAtOffset(starts, identOffset) });
-  };
-  for (let i2 = clauseStart; i2 < clauseEnd; i2++) {
-    if (cleaned[i2] === ",") {
-      pushSegment(segStart, i2);
-      segStart = i2 + 1;
-    }
-  }
-  pushSegment(segStart, clauseEnd);
-  return names;
-}
-function findPythonImportClauseBounds(cleaned, afterImportOffset, allowParens = true) {
-  const n2 = cleaned.length;
-  let pos = afterImportOffset;
-  while (pos < n2) {
-    if (cleaned[pos] === " " || cleaned[pos] === "	") {
-      pos += 1;
-    } else if (cleaned[pos] === "\\" && cleaned[pos + 1] === "\n") {
-      pos += 2;
-    } else if (cleaned[pos] === "\\" && cleaned[pos + 1] === "\r" && cleaned[pos + 2] === "\n") {
-      pos += 3;
-    } else {
-      break;
-    }
-  }
-  if (allowParens && cleaned[pos] === "(") {
-    const close = cleaned.indexOf(")", pos + 1);
-    return { start: pos + 1, end: close === -1 ? n2 : close };
-  }
-  let end = pos;
-  while (end < n2) {
-    const ch = cleaned[end];
-    if (ch === ";" || ch === "\n") break;
-    if (ch === "\\") {
-      if (cleaned[end + 1] === "\n") {
-        end += 2;
-        continue;
-      }
-      if (cleaned[end + 1] === "\r" && cleaned[end + 2] === "\n") {
-        end += 3;
-        continue;
-      }
-    }
-    end += 1;
-  }
-  return { start: pos, end };
-}
-function measurePythonIndent(line) {
-  let width = 0;
-  for (let i2 = 0; i2 < line.length; i2++) {
-    const ch = line[i2];
-    if (ch === " ") width += 1;
-    else if (ch === "	") width += 4;
-    else break;
-  }
-  return width;
-}
-function findPythonTypeCheckingSpans(cleaned) {
-  const spans = [];
-  const headerRe = /^[ \t]*if\s+(?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)?TYPE_CHECKING\s*:(.*)$/;
-  let blockIndent = null;
-  let blockStart = 0;
-  let blockEnd = 0;
-  let hasBody = false;
-  let pos = 0;
-  while (pos <= cleaned.length) {
-    const nlIdx = cleaned.indexOf("\n", pos);
-    const lineEnd = nlIdx === -1 ? cleaned.length : nlIdx;
-    const line = cleaned.slice(pos, lineEnd);
-    if (blockIndent !== null) {
-      if (line.trim().length === 0) {
-        blockEnd = lineEnd;
-        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
-        continue;
-      }
-      if (measurePythonIndent(line) > blockIndent) {
-        blockEnd = lineEnd;
-        hasBody = true;
-        pos = nlIdx === -1 ? cleaned.length + 1 : nlIdx + 1;
-        continue;
-      }
-      if (hasBody) spans.push({ start: blockStart, end: blockEnd });
-      blockIndent = null;
-    }
-    const m2 = headerRe.exec(line);
-    if (m2) {
-      const trailing = m2[1].trim();
-      if (trailing.length > 0) {
-        spans.push({ start: pos + line.indexOf(":") + 1, end: lineEnd });
-      } else if (nlIdx !== -1) {
-        blockIndent = measurePythonIndent(line);
-        blockStart = nlIdx + 1;
-        blockEnd = nlIdx + 1;
-        hasBody = false;
-      }
-    }
-    if (nlIdx === -1) break;
-    pos = nlIdx + 1;
-  }
-  if (blockIndent !== null && hasBody) {
-    spans.push({ start: blockStart, end: blockEnd });
-  }
-  return spans;
-}
-function extractPythonImports(content) {
-  const { cleaned, stringSpans } = scanPythonSource(content);
-  const typeCheckingSpans = findPythonTypeCheckingSpans(cleaned);
-  const starts = buildLineStarts(cleaned);
-  const rawLines = content.split("\n");
-  const out2 = [];
-  const fromSpans = [];
-  const fromRe = /(?:^[ \t]*|[;:][ \t]*)from(?:[ \t]|\\\r?\n)+(\.{1,}[A-Za-z0-9_.]*|[A-Za-z_][A-Za-z0-9_.]*)(?:[ \t]|\\\r?\n)+import\b/gm;
-  for (const m2 of matchAllOutsideStrings(
-    cleaned,
-    fromRe,
-    stringSpans,
-    (hit) => hit.index + hit[0].indexOf("from")
-  )) {
-    const matchIdx = m2.index;
-    const fromKwRel = m2[0].indexOf("from");
-    const fromKwOffset = matchIdx + fromKwRel;
-    const isTypeOnly = isInsideStringSpan(fromKwOffset, typeCheckingSpans);
-    const spec = m2[1];
-    const specOffset = matchIdx + m2[0].indexOf(spec, fromKwRel + 4);
-    const baseLine = lineAtOffset(starts, specOffset);
-    const clause = findPythonImportClauseBounds(cleaned, matchIdx + m2[0].length, true);
-    fromSpans.push({ start: fromKwOffset, end: clause.end });
-    const importedNames = parsePythonImportNames(cleaned, clause.start, clause.end, starts, false);
-    if (/^\.+$/.test(spec) && importedNames.length > 0) {
-      for (const item of importedNames) {
-        const subSpec = `${spec}${item.name}`;
-        out2.push({
-          specifier: subSpec,
-          line: item.line,
-          snippet: makeSnippet(rawLines, item.line),
-          language: "python",
-          kindHint: "relative",
-          ...isTypeOnly ? { isTypeOnly: true } : {}
-        });
-      }
-      continue;
-    }
-    out2.push({
-      specifier: spec,
-      line: baseLine,
-      snippet: makeSnippet(rawLines, baseLine),
-      language: "python",
-      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
-      ...isTypeOnly ? { isTypeOnly: true } : {},
-      ...importedNames.length > 0 ? { importedNames } : {}
-    });
-  }
-  const importRe = /(?:^[ \t]*|[;:][ \t]*)import(?=[ \t]|\\\r?\n)/gm;
-  for (const m2 of matchAllOutsideStrings(
-    cleaned,
-    importRe,
-    stringSpans,
-    (hit) => hit.index + hit[0].indexOf("import")
-  )) {
-    const matchIdx = m2.index;
-    const importKwOffset = matchIdx + m2[0].indexOf("import");
-    if (isInsideStringSpan(importKwOffset, fromSpans)) {
-      continue;
-    }
-    const isTypeOnly = isInsideStringSpan(importKwOffset, typeCheckingSpans);
-    const clause = findPythonImportClauseBounds(cleaned, importKwOffset + "import".length, false);
-    const importedModules = parsePythonImportNames(cleaned, clause.start, clause.end, starts, true);
-    for (const item of importedModules) {
-      out2.push({
-        specifier: item.name,
-        line: item.line,
-        snippet: makeSnippet(rawLines, item.line),
-        language: "python",
-        kindHint: "ambiguous",
-        ...isTypeOnly ? { isTypeOnly: true } : {}
-      });
-    }
-  }
-  const importlibRe = /\bimportlib\s*\.\s*import_module\s*\(\s*(['"])([A-Za-z0-9_.]+)\1(?:\s*,\s*(['"])([A-Za-z0-9_.]+)\3)?\s*\)/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, importlibRe, stringSpans)) {
-    const idx = m2.index;
-    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
-    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
-    const rawMod = m2[2];
-    const pkgAnchor = m2[4];
-    let spec = rawMod;
-    if (rawMod.startsWith(".") && pkgAnchor) {
-      const dotsMatch = rawMod.match(/^(\.+)(.*)$/);
-      const dots = dotsMatch?.[1]?.length ?? 1;
-      const tail = dotsMatch?.[2] ?? "";
-      const baseParts = pkgAnchor.split(".").filter(Boolean);
-      const climb = Math.max(0, dots - 1);
-      const kept = climb > 0 ? baseParts.slice(0, Math.max(0, baseParts.length - climb)) : baseParts;
-      spec = tail ? [...kept, tail].filter(Boolean).join(".") : kept.join(".");
-    }
-    if (!spec) continue;
-    const specOffset = idx + m2[0].indexOf(rawMod);
-    const line = lineAtOffset(starts, specOffset);
-    out2.push({
-      specifier: spec,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language: "python",
-      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
-      ...isTypeOnly ? { isTypeOnly: true } : {}
-    });
-  }
-  const dunderImportRe = /\b__import__\s*\(\s*(['"])([A-Za-z0-9_.]+)\1(?:\s*,[^)]*)?\)/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, dunderImportRe, stringSpans)) {
-    const idx = m2.index;
-    if (isMemberOrPrefixedCall(cleaned, idx)) continue;
-    const isTypeOnly = isInsideStringSpan(idx, typeCheckingSpans);
-    const spec = m2[2];
-    const specOffset = idx + m2[0].indexOf(spec);
-    const line = lineAtOffset(starts, specOffset);
-    out2.push({
-      specifier: spec,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language: "python",
-      kindHint: spec.startsWith(".") ? "relative" : "ambiguous",
-      ...isTypeOnly ? { isTypeOnly: true } : {}
-    });
-  }
-  return dedupExtracted(out2);
-}
-function extractGoImports(content) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, { rawBackticks: true });
-  const starts = buildLineStarts(cleaned);
-  const rawLines = content.split("\n");
-  const out2 = [];
-  const addSpec = (spec, offset) => {
-    const line = lineAtOffset(starts, offset);
-    out2.push({
-      specifier: spec,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language: "go",
-      kindHint: spec.startsWith("./") || spec.startsWith("../") ? "relative" : "ambiguous"
-    });
-  };
-  const blockRe = /\bimport\s*\(([^)]*)\)/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, blockRe, stringSpans)) {
-    const mIdx = m2.index;
-    const block = m2[1];
-    const blockStart = mIdx + m2[0].indexOf(block);
-    const itemRe = /^[ \t]*(?:[A-Za-z_]\w*|\.)?[ \t]*(?:"([^"]+)"|`([^`]+)`)/gm;
-    for (const im of block.matchAll(itemRe)) {
-      const spec = im[1] ?? im[2];
-      const offset = blockStart + (im.index ?? 0) + im[0].indexOf(spec);
-      addSpec(spec, offset);
-    }
-  }
-  const singleRe = /^[ \t]*import[ \t]+(?:(?:[A-Za-z_]\w*|\.)[ \t]+)?(?:"([^"]+)"|`([^`]+)`)/gm;
-  for (const m2 of matchAllOutsideStrings(cleaned, singleRe, stringSpans)) {
-    const mIdx = m2.index;
-    const spec = m2[1] ?? m2[2];
-    const offset = mIdx + m2[0].indexOf(spec);
-    addSpec(spec, offset);
-  }
-  return dedupExtracted(out2);
-}
-function extractDartImports(content) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, {
-    tripleQuotes: true,
-    dartRawStrings: true,
-    nestedBlockComments: true
-  });
-  const starts = buildLineStarts(cleaned);
-  const rawLines = content.split("\n");
-  const out2 = [];
-  const n2 = cleaned.length;
-  const addUri = (spec, offset) => {
-    const line = lineAtOffset(starts, offset);
-    out2.push({
-      specifier: spec,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language: "dart",
-      kindHint: spec.startsWith("dart:") ? "package" : spec.startsWith("package:") ? "ambiguous" : "relative"
-    });
-  };
-  const re2 = /^[ \t]*(import|export|part)\s+(?:r)?(['"])([^'"]+)\2/gm;
-  for (const m2 of matchAllOutsideStrings(cleaned, re2, stringSpans)) {
-    const idx = m2.index;
-    const directive = m2[1];
-    const spec = m2[3];
-    const offset = idx + m2[0].lastIndexOf(spec);
-    addUri(spec, offset);
-    if (directive !== "import" && directive !== "export") continue;
-    let pos = idx + m2[0].length;
-    while (pos < n2) {
-      while (pos < n2 && /\s/.test(cleaned[pos])) pos += 1;
-      const ifMatch = /^if\s*\(/.exec(cleaned.slice(pos));
-      if (!ifMatch) break;
-      pos += ifMatch[0].length;
-      let parenDepth = 1;
-      while (pos < n2 && parenDepth > 0) {
-        if (isInsideStringSpan(pos, stringSpans)) {
-          pos += 1;
-          continue;
-        }
-        const ch = cleaned[pos];
-        if (ch === ";") break;
-        if (ch === "(") parenDepth += 1;
-        else if (ch === ")") parenDepth -= 1;
-        pos += 1;
-      }
-      if (parenDepth !== 0) break;
-      while (pos < n2 && /\s/.test(cleaned[pos])) pos += 1;
-      const uriMatch = /^(?:r)?(['"])([^'"]+)\1/.exec(cleaned.slice(pos));
-      if (!uriMatch) break;
-      const condSpec = uriMatch[2];
-      const uriOffset = pos + (uriMatch[0].startsWith("r") ? 2 : 1);
-      addUri(condSpec, uriOffset);
-      pos += uriMatch[0].length;
-    }
-  }
-  return dedupExtracted(out2);
-}
-function splitTopLevelCommas(text) {
-  const parts = [];
-  let depth = 0;
-  let start = 0;
-  for (let i2 = 0; i2 < text.length; i2++) {
-    const ch = text[i2];
-    if (ch === "{") depth += 1;
-    else if (ch === "}") depth = Math.max(0, depth - 1);
-    else if (ch === "," && depth === 0) {
-      parts.push({ part: text.slice(start, i2), offset: start });
-      start = i2 + 1;
-    }
-  }
-  parts.push({ part: text.slice(start), offset: start });
-  return parts;
-}
-function normalizeRustUsePath(raw) {
-  return raw.replace(/\s*::\s*/g, "::").trim();
-}
-function expandRustUseTree(tree, baseOffset, prefix = "") {
-  const trimmed = tree.trim();
-  if (!trimmed) return [];
-  const leadingSpaces = tree.length - tree.trimStart().length;
-  const trimmedOffset = baseOffset + leadingSpaces;
-  const braceStart = trimmed.indexOf("{");
-  if (braceStart === -1) {
-    let clean = normalizeRustUsePath(trimmed.replace(/\s+as\s+(?:r#)?[A-Za-z_]\w*$/, ""));
-    if (clean === "self" || clean === "*") {
-      return prefix ? [{ path: prefix, offset: trimmedOffset }] : [];
-    }
-    clean = clean.replace(/::\*$/, "");
-    const full = prefix ? clean ? `${prefix}::${clean}` : prefix : clean;
-    return full ? [{ path: full, offset: trimmedOffset }] : [];
-  }
-  const braceEnd = trimmed.lastIndexOf("}");
-  if (braceEnd <= braceStart) return [];
-  const headRaw = normalizeRustUsePath(trimmed.slice(0, braceStart)).replace(/::$/, "");
-  const nextPrefix = headRaw ? prefix ? `${prefix}::${headRaw}` : headRaw : prefix;
-  const inner = trimmed.slice(braceStart + 1, braceEnd);
-  const innerOffset = trimmedOffset + braceStart + 1;
-  const leaves = [];
-  for (const chunk2 of splitTopLevelCommas(inner)) {
-    leaves.push(...expandRustUseTree(chunk2.part, innerOffset + chunk2.offset, nextPrefix));
-  }
-  return leaves;
-}
-function parseRustStringLiteral(raw) {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-    return trimmed.slice(1, -1).replace(/\\(.)/g, "$1");
-  }
-  const rawMatch = /^r(#*)"([\s\S]*)"\1$/.exec(trimmed);
-  return rawMatch ? rawMatch[2] : void 0;
-}
-function extractRustAttributesBefore(cleaned, stringSpans, declStart) {
-  const attrs = [];
-  let pos = declStart;
-  while (pos > 0) {
-    while (pos > 0 && /\s/.test(cleaned[pos - 1])) pos -= 1;
-    if (pos === 0 || cleaned[pos - 1] !== "]") break;
-    let depth = 1;
-    let cur = pos - 1;
-    while (cur > 0 && depth > 0) {
-      cur -= 1;
-      const sp = findEnclosingStringSpan(cur, stringSpans);
-      if (sp) {
-        cur = sp.start;
-        continue;
-      }
-      const ch = cleaned[cur];
-      if (ch === "]") depth += 1;
-      else if (ch === "[") depth -= 1;
-    }
-    if (depth !== 0) break;
-    let hashPos = cur - 1;
-    while (hashPos >= 0 && /\s/.test(cleaned[hashPos])) hashPos -= 1;
-    if (hashPos < 0 || cleaned[hashPos] !== "#") break;
-    attrs.push(cleaned.slice(cur + 1, pos - 1));
-    pos = hashPos;
-  }
-  attrs.reverse();
-  return attrs;
-}
-function splitTopLevelCfgArgs(inner) {
-  const out2 = [];
-  let depth = 0;
-  let inQuote = null;
-  let start = 0;
-  for (let i2 = 0; i2 < inner.length; i2++) {
-    const ch = inner[i2];
-    if (inQuote) {
-      if (ch === "\\") {
-        i2 += 1;
-        continue;
-      }
-      if (ch === inQuote) inQuote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      inQuote = ch;
-    } else if (ch === "(") {
-      depth += 1;
-    } else if (ch === ")" && depth > 0) {
-      depth -= 1;
-    } else if (ch === "," && depth === 0) {
-      out2.push(inner.slice(start, i2).trim());
-      start = i2 + 1;
-    }
-  }
-  const tail = inner.slice(start).trim();
-  if (tail) out2.push(tail);
-  return out2;
-}
-function hasCfgTestPredicate(expr) {
-  const trimmed = expr.trim();
-  if (trimmed === "test") return true;
-  const allMatch = /^all\s*\(([\s\S]+)\)$/.exec(trimmed);
-  if (allMatch) {
-    return splitTopLevelCfgArgs(allMatch[1]).some(hasCfgTestPredicate);
-  }
-  return false;
-}
-function isRustCfgTestAttr(attrBody) {
-  const cfgMatch = /^\s*cfg\s*\(([\s\S]+)\)\s*$/.exec(attrBody);
-  if (!cfgMatch) return false;
-  return hasCfgTestPredicate(cfgMatch[1]);
-}
-function extractRustPathAttributeBefore(cleaned, stringSpans, declStart) {
-  const attrs = extractRustAttributesBefore(cleaned, stringSpans, declStart);
-  for (let i2 = attrs.length - 1; i2 >= 0; i2--) {
-    const pathMatch = /^\s*path\s*=\s*([\s\S]+)$/.exec(attrs[i2]);
-    if (pathMatch) {
-      const val = parseRustStringLiteral(pathMatch[1]);
-      if (val !== void 0) return val;
-    }
-  }
-  return void 0;
-}
-function extractRustInlineModuleSpans(cleaned, stringSpans) {
-  const headerBraces = /* @__PURE__ */ new Map();
-  const inlineModRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*\{/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, inlineModRe, stringSpans)) {
-    const idx = m2.index;
-    const pubPrefix = /^pub(?:\s*\([^)]*\))?\s+/.exec(m2[0]);
-    const modKwOffset = idx + (pubPrefix ? pubPrefix[0].length : 0);
-    if (modKwOffset > 0) {
-      const prev = cleaned[modKwOffset - 1];
-      const prev2 = modKwOffset >= 2 ? cleaned.slice(modKwOffset - 2, modKwOffset) : "";
-      if (prev === "." || prev2 === "r#" || prev2 === "::") continue;
-    }
-    const braceIdx = idx + m2[0].length - 1;
-    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
-    const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
-    const isCfgTest = attrs.some(isRustCfgTestAttr);
-    headerBraces.set(braceIdx, {
-      name: m2[1],
-      ...pathAttr ? { pathAttr } : {},
-      ...isCfgTest ? { isCfgTest: true } : {}
-    });
-  }
-  if (headerBraces.size === 0) return [];
-  const spans = [];
-  const stack = [];
-  let spanIdx = 0;
-  for (let i2 = 0; i2 < cleaned.length; i2++) {
-    while (spanIdx < stringSpans.length && i2 >= stringSpans[spanIdx].end) {
-      spanIdx += 1;
-    }
-    const curSpan = stringSpans[spanIdx];
-    if (curSpan && i2 > curSpan.start && i2 < curSpan.end) {
-      i2 = curSpan.end - 1;
-      continue;
-    }
-    const ch = cleaned[i2];
-    if (ch === "{") {
-      const header = headerBraces.get(i2);
-      stack.push({
-        name: header ? header.name : null,
-        ...header?.pathAttr ? { pathAttr: header.pathAttr } : {},
-        ...header?.isCfgTest ? { isCfgTest: true } : {},
-        start: i2
-      });
-    } else if (ch === "}" && stack.length > 0) {
-      const frame = stack.pop();
-      if (frame.name !== null) {
-        spans.push({
-          name: frame.name,
-          start: frame.start,
-          end: i2,
-          ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {},
-          ...frame.isCfgTest ? { isCfgTest: true } : {}
-        });
-      }
-    }
-  }
-  while (stack.length > 0) {
-    const frame = stack.pop();
-    if (frame.name !== null) {
-      spans.push({
-        name: frame.name,
-        start: frame.start,
-        end: cleaned.length,
-        ...frame.pathAttr ? { pathAttr: frame.pathAttr } : {},
-        ...frame.isCfgTest ? { isCfgTest: true } : {}
-      });
-    }
-  }
-  spans.sort((a2, b2) => a2.start - b2.start);
-  return spans;
-}
-function rustInlineScopeInfoAt(offset, spans) {
-  const names = [];
-  const rawPaths = [];
-  let hasAnyPath = false;
-  let inCfgTest = false;
-  for (const span of spans) {
-    if (span.start > offset) break;
-    if (offset < span.end) {
-      names.push(span.name);
-      rawPaths.push(span.pathAttr);
-      if (span.pathAttr) hasAnyPath = true;
-      if (span.isCfgTest) inCfgTest = true;
-    }
-  }
-  return {
-    names,
-    ...hasAnyPath ? { paths: rawPaths } : {},
-    inCfgTest
-  };
-}
-function extractRustImports(content) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, {
-    rustLifetimes: true,
-    rustRawStrings: true,
-    nestedBlockComments: true
-  });
-  const starts = buildLineStarts(cleaned);
-  const rawLines = content.split("\n");
-  const out2 = [];
-  const inlineModSpans = extractRustInlineModuleSpans(cleaned, stringSpans);
-  const classifyRustSpec = (spec) => {
-    if (spec === "self" || spec === "super" || spec.startsWith("crate::") || spec.startsWith("super::") || spec.startsWith("self::")) {
-      return "relative";
-    }
-    return "package";
-  };
-  const useRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?use\s+([^;]+);/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, useRe, stringSpans)) {
-    const idx = m2.index;
-    const expr = m2[1];
-    const exprOffset = idx + m2[0].indexOf(expr);
-    const isReExport = /^pub\b/.test(m2[0]);
-    const itemTestAttr = extractRustAttributesBefore(cleaned, stringSpans, idx).some(
-      isRustCfgTestAttr
-    );
-    for (const leaf of expandRustUseTree(expr, exprOffset)) {
-      const normalizedPath = leaf.path.replace(/^::\s*/, "");
-      if (!normalizedPath) continue;
-      const line = lineAtOffset(starts, leaf.offset);
-      const scopeInfo = rustInlineScopeInfoAt(leaf.offset, inlineModSpans);
-      const isTestOnly = itemTestAttr || scopeInfo.inCfgTest;
-      out2.push({
-        specifier: normalizedPath,
-        line,
-        snippet: makeSnippet(rawLines, line),
-        language: "rust",
-        kindHint: classifyRustSpec(normalizedPath),
-        ...isReExport ? { isReExport: true } : {},
-        ...isTestOnly ? { isTestOnly: true } : {},
-        ...scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {}
-      });
-    }
-  }
-  const externRe = /\bextern\s+crate\s+([A-Za-z_]\w*)(?:\s+as\s+[A-Za-z_]\w*)?\s*;/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, externRe, stringSpans)) {
-    const idx = m2.index;
-    const name = m2[1];
-    const offset = idx + m2[0].indexOf(name);
-    const line = lineAtOffset(starts, offset);
-    const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
-    const isTestOnly = scopeInfo.inCfgTest || extractRustAttributesBefore(cleaned, stringSpans, idx).some(isRustCfgTestAttr);
-    out2.push({
-      specifier: name,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language: "rust",
-      kindHint: "package",
-      ...isTestOnly ? { isTestOnly: true } : {}
-    });
-  }
-  const modRe = /\b(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*;/g;
-  for (const m2 of matchAllOutsideStrings(cleaned, modRe, stringSpans)) {
-    const idx = m2.index;
-    const name = m2[1];
-    const offset = idx + m2[0].lastIndexOf(name);
-    const line = lineAtOffset(starts, offset);
-    const scopeInfo = rustInlineScopeInfoAt(offset, inlineModSpans);
-    const attrs = extractRustAttributesBefore(cleaned, stringSpans, idx);
-    const pathAttr = extractRustPathAttributeBefore(cleaned, stringSpans, idx);
-    const isTestOnly = scopeInfo.inCfgTest || attrs.some(isRustCfgTestAttr);
-    out2.push({
-      specifier: `mod:${name}`,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language: "rust",
-      kindHint: "relative",
-      ...isTestOnly ? { isTestOnly: true } : {},
-      ...pathAttr ? { rustModPath: pathAttr } : {},
-      ...scopeInfo.names.length > 0 ? { rustModuleScope: scopeInfo.names } : {},
-      ...scopeInfo.paths ? { rustInlineModPaths: scopeInfo.paths } : {}
-    });
-  }
-  return dedupExtracted(out2);
-}
-var jvmTreeIndexCache = /* @__PURE__ */ new WeakMap();
-function getJvmTreeIndex(files) {
-  const cached2 = jvmTreeIndexCache.get(files);
-  if (cached2) return cached2;
-  const prod = [];
-  const test = [];
-  for (const raw of files) {
-    const norm = normalizePath(raw);
-    if (!norm || !/\.(?:java|kt|kts)$/i.test(norm)) continue;
-    if (isTestFile(norm)) test.push(norm);
-    else prod.push(norm);
-  }
-  prod.sort();
-  test.sort();
-  const byBaseName = /* @__PURE__ */ new Map();
-  const byLastDirSeg = /* @__PURE__ */ new Map();
-  const seenDirs = /* @__PURE__ */ new Set();
-  for (const f2 of [...prod, ...test]) {
-    const base = import_node_path3.posix.basename(f2);
-    let baseList = byBaseName.get(base);
-    if (!baseList) {
-      baseList = [];
-      byBaseName.set(base, baseList);
-    }
-    baseList.push(f2);
-    let dir = import_node_path3.posix.dirname(f2);
-    while (dir && dir !== "." && !seenDirs.has(dir)) {
-      seenDirs.add(dir);
-      const lastSeg = import_node_path3.posix.basename(dir);
-      let dirList = byLastDirSeg.get(lastSeg);
-      if (!dirList) {
-        dirList = [];
-        byLastDirSeg.set(lastSeg, dirList);
-      }
-      dirList.push(dir);
-      const parent = import_node_path3.posix.dirname(dir);
-      dir = parent === dir ? "" : parent;
-    }
-  }
-  const index = { byBaseName, byLastDirSeg };
-  jvmTreeIndexCache.set(files, index);
-  return index;
-}
-function findJvmFileAcrossRoots(specPath, exts, ctx) {
-  const sets = [ctx.extraFiles, ctx.knownFiles].filter(
-    (s2) => s2 !== void 0
-  );
-  if (sets.length > 0) {
-    for (const set2 of sets) {
-      const idx = getJvmTreeIndex(set2);
-      for (const ext of exts) {
-        const rel = `${specPath}.${ext}`;
-        const base = import_node_path3.posix.basename(rel);
-        const candidates = idx.byBaseName.get(base);
-        if (!candidates) continue;
-        for (const f2 of candidates) {
-          if (f2 === rel) return f2;
-        }
-        const suffix = `/${rel}`;
-        for (const f2 of candidates) {
-          if (f2.endsWith(suffix)) return f2;
-        }
-      }
-    }
-  } else if (ctx.workspaceDir) {
-    const fallbackRoots = [
-      "src/main/kotlin",
-      "src/main/java",
-      "src/test/kotlin",
-      "src/test/java",
-      "app/src/main/kotlin",
-      "app/src/main/java"
-    ];
-    for (const root of fallbackRoots) {
-      for (const ext of exts) {
-        const candidate = `${root}/${specPath}.${ext}`;
-        if (existsRepoFile(candidate, ctx)) return candidate;
-      }
-    }
-  }
-  return void 0;
-}
-function findJvmPackageDirsInTree(pkgPath, ctx) {
-  const normPkg = normalizePath(pkgPath);
-  if (!normPkg) return [];
-  const lastSeg = import_node_path3.posix.basename(normPkg);
-  const suffix = `/${normPkg}`;
-  const out2 = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const set2 of [ctx.extraFiles, ctx.knownFiles]) {
-    if (!set2) continue;
-    const dirs = getJvmTreeIndex(set2).byLastDirSeg.get(lastSeg);
-    if (!dirs) continue;
-    for (const d2 of dirs) {
-      if ((d2 === normPkg || d2.endsWith(suffix)) && !seen.has(d2)) {
-        seen.add(d2);
-        out2.push(d2);
-      }
-    }
-  }
-  return out2;
-}
-function findJvmPackage(cleaned, stringSpans) {
-  for (const m2 of matchAllOutsideStrings(
-    cleaned,
-    /^[ \t]*package\s+((?:[A-Za-z_]\w*|`[^`\r\n.]+`)(?:\.(?:[A-Za-z_]\w*|`[^`\r\n.]+`))*)\s*;?/gm,
-    stringSpans
-  )) {
-    return m2[1]?.replace(/`/g, "");
-  }
-  return void 0;
-}
-function findJvmSourceRoot(normSource, declaredPackage) {
-  if (!declaredPackage) return "";
-  const pkgPath = declaredPackage.replace(/\./g, "/");
-  const dir = import_node_path3.posix.dirname(normSource);
-  if (dir === pkgPath) return "";
-  if (dir.endsWith(`/${pkgPath}`)) {
-    return dir.slice(0, dir.length - pkgPath.length - 1);
-  }
-  return "";
-}
-function buildKotlinTopLevelSurface(cleaned, stringSpans) {
-  const n2 = cleaned.length;
-  const out2 = new Array(n2);
-  let braceDepth = 0;
-  let parenDepth = 0;
-  for (let i2 = 0; i2 < n2; i2++) {
-    const ch = cleaned[i2];
-    if (ch === "\n") {
-      out2[i2] = "\n";
-      continue;
-    }
-    if (isInsideStringSpan(i2, stringSpans)) {
-      out2[i2] = " ";
-      continue;
-    }
-    if (ch === "{") {
-      braceDepth += 1;
-      out2[i2] = " ";
-      continue;
-    }
-    if (ch === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      out2[i2] = " ";
-      continue;
-    }
-    if (ch === "(") {
-      parenDepth += 1;
-      out2[i2] = " ";
-      continue;
-    }
-    if (ch === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      out2[i2] = " ";
-      continue;
-    }
-    out2[i2] = braceDepth > 0 || parenDepth > 0 ? " " : ch;
-  }
-  return out2.join("").replace(/^[ \t]*(?:package|import)\b[^\n]*/gm, "");
-}
-function extractKotlinDeclarations(content) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, {
-    tripleQuotes: true,
-    nestedBlockComments: true
-  });
-  const packageName = findJvmPackage(cleaned, stringSpans);
-  const topLevel = buildKotlinTopLevelSurface(cleaned, stringSpans);
-  const len = topLevel.length;
-  const symbols = /* @__PURE__ */ new Set();
-  const declRe = /\b(class|interface|object|typealias|fun|val|var)\b/g;
-  for (const m2 of topLevel.matchAll(declRe)) {
-    const kwIdx = m2.index ?? 0;
-    const prev = kwIdx > 0 ? topLevel[kwIdx - 1] : "";
-    if (prev === "." || prev === ":") continue;
-    const kw = m2[1];
-    let pos = kwIdx + m2[0].length;
-    const skipWs = () => {
-      while (pos < len && /\s/.test(topLevel[pos])) pos += 1;
-    };
-    const readIdent = () => {
-      const start = pos;
-      if (pos >= len || !/[A-Za-z_]/.test(topLevel[pos])) return "";
-      pos += 1;
-      while (pos < len && /\w/.test(topLevel[pos])) pos += 1;
-      return topLevel.slice(start, pos);
-    };
-    const skipBalancedAngles = () => {
-      if (topLevel[pos] !== "<") return false;
-      let depth = 0;
-      while (pos < len) {
-        const ch = topLevel[pos];
-        if (ch === "=" || ch === ";" || ch === "\n") return false;
-        if (ch === "<") depth += 1;
-        else if (ch === ">") {
-          depth -= 1;
-          if (depth === 0) {
-            pos += 1;
-            return true;
-          }
-        }
-        pos += 1;
-      }
-      return false;
-    };
-    skipWs();
-    if (kw === "class" || kw === "interface" || kw === "object" || kw === "typealias") {
-      const ident = readIdent();
-      if (ident) symbols.add(ident);
-      continue;
-    }
-    if (kw === "fun" && topLevel.slice(pos, pos + 9) === "interface") {
-      const after = topLevel[pos + 9];
-      if (after === void 0 || !/\w/.test(after)) continue;
-    }
-    if (pos < len && topLevel[pos] === "<") {
-      if (!skipBalancedAngles()) continue;
-      skipWs();
-    }
-    const first = readIdent();
-    if (!first) continue;
-    let recorded = first;
-    while (pos < len) {
-      skipWs();
-      if (pos < len && topLevel[pos] === "<") {
-        if (!skipBalancedAngles()) {
-          recorded = "";
-          break;
-        }
-        skipWs();
-      }
-      if (pos < len && topLevel[pos] === "?") {
-        pos += 1;
-        skipWs();
-      }
-      if (pos < len && topLevel[pos] === ".") {
-        pos += 1;
-        skipWs();
-        const nextIdent = readIdent();
-        if (!nextIdent) {
-          recorded = "";
-          break;
-        }
-        recorded = nextIdent;
-        continue;
-      }
-      break;
-    }
-    if (recorded) symbols.add(recorded);
-  }
-  return {
-    ...packageName ? { packageName } : {},
-    symbols: [...symbols]
-  };
-}
-function extractJavaKotlinImports(content, language) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, {
-    tripleQuotes: true,
-    rawTripleQuotes: language === "kotlin",
-    nestedBlockComments: language === "kotlin"
-  });
-  const starts = buildLineStarts(cleaned);
-  const rawLines = content.split("\n");
-  const out2 = [];
-  const declaredPackage = findJvmPackage(cleaned, stringSpans);
-  const importRe = /^[ \t]*import\s+(?:static\s+)?((?:[A-Za-z_]\w*|`[^`\r\n.]+`)(?:\.(?:[A-Za-z_]\w*|`[^`\r\n.]+`))*(?:\.\*)?)(?:\s+as\s+(?:[A-Za-z_]\w*|`[^`\r\n.]+`))?\s*;?/gm;
-  for (const m2 of matchAllOutsideStrings(cleaned, importRe, stringSpans)) {
-    const idx = m2.index;
-    const rawSpec = m2[1];
-    const spec = rawSpec.replace(/`/g, "");
-    const offset = idx + m2[0].indexOf(rawSpec);
-    const line = lineAtOffset(starts, offset);
-    out2.push({
-      specifier: spec,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language,
-      kindHint: "ambiguous"
-    });
-  }
-  return {
-    imports: dedupExtracted(out2),
-    meta: declaredPackage ? { declaredPackage } : {}
-  };
-}
-var CS_NAMESPACE_RE = /^[ \t]*(?:file\s+)?namespace\s+([A-Za-z_][\w.]*)/gm;
-function findCSharpNamespaceFromCleaned(cleaned, stringSpans) {
-  for (const m2 of matchAllOutsideStrings(cleaned, CS_NAMESPACE_RE, stringSpans)) {
-    return m2[1];
-  }
-  return void 0;
-}
-function extractCSharpNamespace(content) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, {
-    tripleQuotes: true,
-    csharpVerbatimStrings: true
-  });
-  return findCSharpNamespaceFromCleaned(cleaned, stringSpans);
-}
-function commonCSharpDirPrefix(a2, b2) {
-  const segsA = a2.split("/");
-  const segsB = b2.split("/");
-  const limit2 = Math.min(segsA.length, segsB.length);
-  const shared = [];
-  for (let i2 = 0; i2 < limit2; i2++) {
-    if (segsA[i2] !== segsB[i2]) break;
-    shared.push(segsA[i2]);
-  }
-  return shared.join("/");
-}
-function collapseCSharpNamespaceTargets(files) {
-  const dir = (f2) => f2.includes("/") ? f2.slice(0, f2.lastIndexOf("/")) : "";
-  if (files.length === 1) return dir(files[0]) || files[0];
-  let shared = dir(files[0]);
-  for (let i2 = 1; i2 < files.length; i2++) {
-    const d2 = dir(files[i2]);
-    shared = shared && d2 ? commonCSharpDirPrefix(shared, d2) : "";
-    if (!shared) return void 0;
-  }
-  return shared || void 0;
-}
-function buildCSharpNamespaceMap(fileNamespaces) {
-  const prodByNs = /* @__PURE__ */ new Map();
-  const testByNs = /* @__PURE__ */ new Map();
-  for (const [rawPath, ns] of fileNamespaces) {
-    const normPath = normalizePath(rawPath);
-    if (!normPath || !ns) continue;
-    const bucketMap = isTestFile(normPath) ? testByNs : prodByNs;
-    let bucket = bucketMap.get(ns);
-    if (!bucket) {
-      bucket = [];
-      bucketMap.set(ns, bucket);
-    }
-    bucket.push(normPath);
-  }
-  const index = /* @__PURE__ */ new Map();
-  for (const [ns, files] of prodByNs) {
-    const target = collapseCSharpNamespaceTargets(files);
-    if (target) index.set(ns, target);
-  }
-  for (const [ns, files] of testByNs) {
-    if (index.has(ns)) continue;
-    const target = collapseCSharpNamespaceTargets(files);
-    if (target) index.set(ns, target);
-  }
-  return index;
-}
-function extractCSharpImports(content) {
-  const { cleaned, stringSpans } = scanCLikeSource(content, {
-    tripleQuotes: true,
-    rawTripleQuotes: true,
-    variableRawTripleQuotes: true,
-    csharpVerbatimStrings: true
-  });
-  const starts = buildLineStarts(cleaned);
-  const rawLines = content.split("\n");
-  const out2 = [];
-  const declaredPackage = findCSharpNamespaceFromCleaned(cleaned, stringSpans);
-  const usingRe = /^[ \t]*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(?:global\s*::\s*)?([A-Za-z_][\w.]*)(?:\s*<[^;\r\n]+>)?\s*;/gm;
-  for (const m2 of matchAllOutsideStrings(cleaned, usingRe, stringSpans)) {
-    const idx = m2.index;
-    const spec = m2[1];
-    if (spec === "var") continue;
-    const offset = idx + m2[0].lastIndexOf(spec);
-    const line = lineAtOffset(starts, offset);
-    out2.push({
-      specifier: spec,
-      line,
-      snippet: makeSnippet(rawLines, line),
-      language: "csharp",
-      kindHint: "ambiguous"
-    });
-  }
-  return {
-    imports: dedupExtracted(out2),
-    meta: declaredPackage ? { declaredPackage } : {}
-  };
-}
-function extractImports(filePath, content) {
-  const language = detectArchLanguage(filePath);
-  if (!language) return { imports: [], meta: {} };
-  switch (language) {
-    case "typescript":
-    case "javascript":
-      return {
-        imports: extractJsTsImports(content, language, /\.(?:jsx|tsx)$/i.test(filePath)),
-        meta: {}
-      };
-    case "python":
-      return { imports: extractPythonImports(content), meta: {} };
-    case "go":
-      return { imports: extractGoImports(content), meta: {} };
-    case "dart":
-      return { imports: extractDartImports(content), meta: {} };
-    case "rust":
-      return { imports: extractRustImports(content), meta: {} };
-    case "java":
-    case "kotlin":
-      return extractJavaKotlinImports(content, language);
-    case "csharp":
-      return extractCSharpImports(content);
-  }
-}
-function stripJsonc(text) {
-  const noComments = stripCLikeComments(text);
-  const chars = noComments.split("");
-  let quote = null;
-  for (let i2 = 0; i2 < chars.length; i2++) {
-    const ch = chars[i2];
-    if (quote !== null) {
-      if (ch === "\\") {
-        i2 += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"') {
-      quote = ch;
-      continue;
-    }
-    if (ch === ",") {
-      let j2 = i2 + 1;
-      while (j2 < chars.length && /\s/.test(chars[j2])) j2 += 1;
-      if (chars[j2] === "}" || chars[j2] === "]") {
-        chars[i2] = " ";
-      }
-    }
-  }
-  return chars.join("");
-}
-function rebaseFromDir(baseDir, rel) {
-  const cleaned = rel.replace(/\\/g, "/");
-  const joined = baseDir && baseDir !== "." ? import_node_path3.posix.join(baseDir, cleaned) : import_node_path3.posix.normalize(cleaned);
-  const norm = normalizePath(joined);
-  return norm === "" ? "." : norm;
-}
-function extractTsConfigExtends(raw) {
-  let parsed;
-  try {
-    parsed = JSON.parse(stripJsonc(raw));
-  } catch {
-    return [];
-  }
-  if (!parsed || typeof parsed !== "object") return [];
-  const ext = parsed.extends;
-  const entries = typeof ext === "string" ? [ext] : Array.isArray(ext) ? ext : [];
-  return entries.filter(
-    (item) => typeof item === "string" && (item.startsWith("./") || item.startsWith("../"))
-  );
-}
-function extractTsConfigReferences(raw) {
-  let parsed;
-  try {
-    parsed = JSON.parse(stripJsonc(raw));
-  } catch {
-    return [];
-  }
-  if (!parsed || typeof parsed !== "object") return [];
-  const refs = parsed.references;
-  if (!Array.isArray(refs)) return [];
-  const out2 = [];
-  for (const item of refs) {
-    if (item && typeof item === "object" && typeof item.path === "string") {
-      const p2 = item.path.trim();
-      if (p2) out2.push(p2);
-    }
-  }
-  return out2;
-}
-function readTsConfigTarget(targetRel, readRelative) {
-  if (targetRel === ".." || targetRel.startsWith("../")) return void 0;
-  const candidates = targetRel.endsWith(".json") ? [targetRel] : [
-    targetRel,
-    `${targetRel}.json`,
-    targetRel === "." ? "tsconfig.json" : `${targetRel}/tsconfig.json`
-  ];
-  for (const candidate of candidates) {
-    const clean = candidate === "./tsconfig.json" ? "tsconfig.json" : normalizePath(candidate);
-    if (!clean) continue;
-    const raw = readRelative(clean);
-    if (raw !== null) {
-      return { resolvedPath: clean, raw };
-    }
-  }
-  return void 0;
-}
-function rebaseTsConfigValue(rawVal, definedDir, rootConfigDir) {
-  if (rawVal.includes("${configDir}")) {
-    const substituted = rawVal.replace(/\$\{configDir\}/g, ".");
-    return rebaseFromDir(rootConfigDir, substituted);
-  }
-  return rebaseFromDir(definedDir, rawVal);
-}
-function parseTsConfigInternal(raw, readRelative, depth = 0, configDir = "", rootConfigDir = configDir) {
-  if (depth > 5) return void 0;
-  let parsed;
-  try {
-    parsed = JSON.parse(stripJsonc(raw));
-  } catch {
-    return void 0;
-  }
-  if (!parsed || typeof parsed !== "object") return void 0;
-  const obj = parsed;
-  let baseUrl;
-  let rawPathDefs = {};
-  let inheritedExplicitPaths = false;
-  if (readRelative) {
-    const extEntries = typeof obj.extends === "string" ? [obj.extends] : Array.isArray(obj.extends) ? obj.extends : [];
-    for (const ext of extEntries) {
-      if (typeof ext !== "string" || !ext.startsWith("./") && !ext.startsWith("../")) {
-        continue;
-      }
-      const extTarget = rebaseFromDir(configDir, ext);
-      const found = readTsConfigTarget(extTarget, readRelative);
-      if (found) {
-        const rawParentDir = import_node_path3.posix.dirname(found.resolvedPath);
-        const parentDir = rawParentDir === "." ? "" : rawParentDir;
-        const parent = parseTsConfigInternal(
-          found.raw,
-          readRelative,
-          depth + 1,
-          parentDir,
-          rootConfigDir
-        );
-        if (parent) {
-          if (parent.baseUrl !== void 0) {
-            baseUrl = parent.baseUrl;
-          }
-          if (parent.hasExplicitPaths) {
-            inheritedExplicitPaths = true;
-            rawPathDefs = { ...parent.rawPathDefs };
-          }
-        }
-      }
-    }
-  }
-  const co = obj.compilerOptions;
-  if (typeof co?.baseUrl === "string") {
-    baseUrl = rebaseTsConfigValue(co.baseUrl, configDir, rootConfigDir);
-  }
-  const hasOwnPaths = co?.paths !== void 0 && typeof co.paths === "object" && !Array.isArray(co.paths);
-  if (hasOwnPaths) {
-    rawPathDefs = {};
-    for (const [k2, v2] of Object.entries(co.paths)) {
-      if (Array.isArray(v2)) {
-        rawPathDefs[k2] = {
-          definedDir: configDir,
-          targets: v2.filter((item) => typeof item === "string")
-        };
-      }
-    }
-  }
-  let referencedExplicitPaths = false;
-  if (readRelative && Array.isArray(obj.references)) {
-    for (const refItem of obj.references) {
-      if (!refItem || typeof refItem !== "object" || typeof refItem.path !== "string") {
-        continue;
-      }
-      const refRel = refItem.path.trim();
-      if (!refRel) continue;
-      const refTarget = rebaseFromDir(configDir, refRel);
-      const found = readTsConfigTarget(refTarget, readRelative);
-      if (!found) continue;
-      const rawRefDir = import_node_path3.posix.dirname(found.resolvedPath);
-      const refDir = rawRefDir === "." ? "" : rawRefDir;
-      const refParsed = parseTsConfigInternal(found.raw, readRelative, depth + 1, refDir, refDir);
-      if (!refParsed) continue;
-      if (baseUrl === void 0 && refParsed.baseUrl !== void 0) {
-        baseUrl = refParsed.baseUrl;
-      }
-      if (refParsed.hasExplicitPaths) {
-        referencedExplicitPaths = true;
-        for (const [k2, def] of Object.entries(refParsed.rawPathDefs)) {
-          if (!Object.hasOwn(rawPathDefs, k2)) {
-            const refBase = refParsed.baseUrl ?? def.definedDir;
-            rawPathDefs[k2] = {
-              definedDir: "",
-              alreadyRebased: true,
-              targets: def.targets.map(
-                (item) => def.alreadyRebased ? item : rebaseTsConfigValue(item, refBase, refParsed.rootConfigDir)
-              )
-            };
-          }
-        }
-      }
-    }
-  }
-  const hasExplicitPaths = hasOwnPaths || inheritedExplicitPaths || referencedExplicitPaths;
-  if (baseUrl === void 0 && !hasExplicitPaths) {
-    return void 0;
-  }
-  return {
-    ...baseUrl !== void 0 ? { baseUrl } : {},
-    rawPathDefs,
-    rootConfigDir,
-    hasExplicitPaths
-  };
-}
-function parseTsConfigContent(raw, readRelative, depth = 0, configDir = "") {
-  const res = parseTsConfigInternal(raw, readRelative, depth, configDir, configDir);
-  if (!res) return void 0;
-  const paths = {};
-  for (const [k2, def] of Object.entries(res.rawPathDefs)) {
-    const defaultBase = res.baseUrl ?? def.definedDir;
-    paths[k2] = def.targets.map(
-      (item) => def.alreadyRebased ? item : rebaseTsConfigValue(item, defaultBase, res.rootConfigDir)
-    );
-  }
-  if (res.baseUrl === void 0 && Object.keys(paths).length === 0) {
-    return void 0;
-  }
-  return {
-    ...res.baseUrl !== void 0 ? { baseUrl: res.baseUrl } : {},
-    paths
-  };
-}
-function tokenizeGoModLine(line) {
-  const tokens = [];
-  let i2 = 0;
-  while (i2 < line.length) {
-    const ch = line[i2];
-    if (ch === " " || ch === "	" || ch === "\r") {
-      i2 += 1;
-      continue;
-    }
-    if (ch === "/" && line[i2 + 1] === "/") {
-      break;
-    }
-    if (ch === "(" || ch === ")") {
-      tokens.push(ch);
-      i2 += 1;
-      continue;
-    }
-    if (ch === '"' || ch === "`") {
-      const quote = ch;
-      i2 += 1;
-      let buf = "";
-      while (i2 < line.length) {
-        const c2 = line[i2];
-        if (quote === '"' && c2 === "\\" && i2 + 1 < line.length) {
-          buf += line[i2 + 1];
-          i2 += 2;
-          continue;
-        }
-        if (c2 === quote) {
-          i2 += 1;
-          break;
-        }
-        buf += c2;
-        i2 += 1;
-      }
-      tokens.push(buf);
-      continue;
-    }
-    if (line.startsWith("=>", i2)) {
-      tokens.push("=>");
-      i2 += 2;
-      continue;
-    }
-    let end = i2;
-    while (end < line.length) {
-      const c2 = line[end];
-      if (c2 === " " || c2 === "	" || c2 === "\r" || c2 === "(" || c2 === ")" || c2 === '"' || c2 === "`" || c2 === "/" && line[end + 1] === "/" || line.startsWith("=>", end)) {
-        break;
-      }
-      end += 1;
-    }
-    tokens.push(line.slice(i2, end));
-    i2 = end;
-  }
-  return tokens;
-}
-function rebaseRepoRelativeDir(baseDir, rawDir) {
-  const normBase = normalizePath(baseDir);
-  const base = normBase === "." ? "" : normBase;
-  const slashNorm = rawDir.trim().replace(/\\/g, "/");
-  if (!slashNorm || slashNorm.startsWith("/") || /^[A-Za-z]:/.test(slashNorm)) {
-    return null;
-  }
-  const joined = import_node_path3.posix.normalize(base ? `${base}/${slashNorm}` : slashNorm);
-  if (joined === ".." || joined.startsWith("../")) {
-    return null;
-  }
-  if (joined === ".") return "";
-  return joined.replace(/\/+$/, "");
-}
-function isLocalGoReplaceTarget(rawTarget) {
-  const slashNorm = rawTarget.trim().replace(/\\/g, "/");
-  return slashNorm === "." || slashNorm === ".." || slashNorm.startsWith("./") || slashNorm.startsWith("../");
-}
-function parseLocalGoReplaceTokens(args, baseDir) {
-  const arrowIdx = args.indexOf("=>");
-  if (arrowIdx !== 1 && arrowIdx !== 2 || args.length !== arrowIdx + 2) {
-    return null;
-  }
-  const modulePath = args[0].trim();
-  const rawTarget = args[arrowIdx + 1];
-  if (!modulePath || modulePath.startsWith("./") || modulePath.startsWith("../") || modulePath.startsWith("/") || /[\s()]/.test(modulePath)) {
-    return null;
-  }
-  if (!isLocalGoReplaceTarget(rawTarget)) {
-    return null;
-  }
-  const dir = rebaseRepoRelativeDir(baseDir, rawTarget);
-  if (dir === null) return null;
-  return { modulePath, dir };
-}
-function parseGoDirectives(raw, baseDir = "") {
-  let modulePath;
-  const useDirs = [];
-  const seenUseDirs = /* @__PURE__ */ new Set();
-  const replaces = [];
-  let activeBlock = null;
-  const consumeDirective = (kind2, args) => {
-    if (args.length === 0) return;
-    if (kind2 === "module") {
-      const candidate = args[0].trim();
-      if (modulePath === void 0 && candidate.length > 0 && !candidate.startsWith("/") && !/\s/.test(candidate)) {
-        modulePath = candidate;
-      }
-      return;
-    }
-    if (kind2 === "use") {
-      for (const rawDir of args) {
-        const dir = rebaseRepoRelativeDir(baseDir, rawDir);
-        if (dir !== null && !seenUseDirs.has(dir)) {
-          seenUseDirs.add(dir);
-          useDirs.push(dir);
-        }
-      }
-      return;
-    }
-    if (kind2 === "replace") {
-      const entry = parseLocalGoReplaceTokens(args, baseDir);
-      if (entry) replaces.push(entry);
-    }
-  };
-  for (const line of raw.split("\n")) {
-    const tokens = tokenizeGoModLine(line);
-    if (tokens.length === 0) continue;
-    let i2 = 0;
-    while (i2 < tokens.length) {
-      if (activeBlock !== null) {
-        const closeIdx = tokens.indexOf(")", i2);
-        const args = closeIdx === -1 ? tokens.slice(i2) : tokens.slice(i2, closeIdx);
-        consumeDirective(activeBlock, args);
-        if (closeIdx !== -1) {
-          activeBlock = null;
-          i2 = closeIdx + 1;
-          continue;
-        }
-        break;
-      }
-      const kw = tokens[i2++];
-      const kind2 = kw === "module" || kw === "use" || kw === "replace" ? kw : "other";
-      if (i2 < tokens.length && tokens[i2] === "(") {
-        i2 += 1;
-        const closeIdx = tokens.indexOf(")", i2);
-        if (closeIdx !== -1) {
-          consumeDirective(kind2, tokens.slice(i2, closeIdx));
-          i2 = closeIdx + 1;
-          continue;
-        }
-        consumeDirective(kind2, tokens.slice(i2));
-        activeBlock = kind2 === "module" ? "other" : kind2;
-        break;
-      }
-      consumeDirective(kind2, tokens.slice(i2));
-      break;
-    }
-  }
-  return {
-    ...modulePath !== void 0 ? { modulePath } : {},
-    useDirs,
-    replaces
-  };
-}
-function parseGoModModule(raw) {
-  return parseGoDirectives(raw).modulePath;
-}
-function parseGoModReplaces(raw, goModDir = "") {
-  return parseGoDirectives(raw, goModDir).replaces;
-}
-function parseGoWork(raw, goWorkDir = "") {
-  const { useDirs, replaces } = parseGoDirectives(raw, goWorkDir);
-  return { useDirs, replaces };
-}
-function parsePubspecName(raw) {
-  const m2 = raw.match(/^[ \t]*name:[ \t]*['"]?([A-Za-z0-9_-]+)['"]?/m);
-  return m2?.[1]?.trim();
-}
-function readOptionalFile(workspaceDir, relPath) {
-  try {
-    return (0, import_node_fs2.readFileSync)((0, import_node_path3.resolve)(workspaceDir, relPath), "utf-8");
-  } catch {
-    return null;
-  }
-}
-var workspaceTsConfigCache = /* @__PURE__ */ new WeakMap();
-function listAncestorDirs(filePath) {
-  const norm = normalizePath(filePath);
-  if (!norm || norm === ".") return [""];
-  const dirs = [];
-  let dir = import_node_path3.posix.dirname(norm);
-  while (dir && dir !== ".") {
-    dirs.push(dir);
-    const parent = import_node_path3.posix.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  dirs.push("");
-  return dirs;
-}
-function resolveTsConfigForFile(sourceFilePath, ctx) {
-  let diskCache = ctx.workspaceDir ? workspaceTsConfigCache.get(ctx) : void 0;
-  const readDiskRel = (relPath) => ctx.workspaceDir ? readOptionalFile(ctx.workspaceDir, relPath) : null;
-  for (const dir of listAncestorDirs(sourceFilePath)) {
-    if (ctx.tsconfigsByDir?.has(dir)) {
-      const entry = ctx.tsconfigsByDir.get(dir);
-      if (entry === null) continue;
-      if (entry) return entry;
-    }
-    if (dir === "" && ctx.tsconfig) {
-      return ctx.tsconfig;
-    }
-    if (!ctx.workspaceDir) continue;
-    if (!diskCache) {
-      diskCache = /* @__PURE__ */ new Map();
-      workspaceTsConfigCache.set(ctx, diskCache);
-    }
-    if (diskCache.has(dir)) {
-      const cached2 = diskCache.get(dir);
-      if (cached2 === null) continue;
-      if (cached2) return cached2;
-    }
-    const configRelPath = dir ? `${dir}/tsconfig.json` : "tsconfig.json";
-    const jsConfigRelPath = dir ? `${dir}/jsconfig.json` : "jsconfig.json";
-    const raw = readOptionalFile(ctx.workspaceDir, configRelPath) ?? readOptionalFile(ctx.workspaceDir, jsConfigRelPath);
-    if (raw === null) {
-      diskCache.set(dir, null);
-      continue;
-    }
-    const parsed = parseTsConfigContent(raw, readDiskRel, 0, dir) ?? { paths: {} };
-    diskCache.set(dir, parsed);
-    return parsed;
-  }
-  return void 0;
-}
-var workspaceGoModuleCache = /* @__PURE__ */ new WeakMap();
-var workspaceGoModReplacesCache = /* @__PURE__ */ new WeakMap();
-var workspaceGoWorkCache = /* @__PURE__ */ new WeakMap();
-var workspaceDartPackageCache = /* @__PURE__ */ new WeakMap();
-function resolveNearestManifestValue(sourceFilePath, ctx, manifestName, byDir, rootFallback, diskCacheMap, parse4) {
-  let diskCache = ctx.workspaceDir ? diskCacheMap.get(ctx) : void 0;
-  for (const dir of listAncestorDirs(sourceFilePath)) {
-    if (byDir?.has(dir)) {
-      const entry = byDir.get(dir);
-      if (entry === null) continue;
-      if (entry === "") return void 0;
-      if (entry) return { dir, value: entry };
-    }
-    if (dir === "" && rootFallback) {
-      return { dir: "", value: rootFallback };
-    }
-    if (!ctx.workspaceDir) continue;
-    if (!diskCache) {
-      diskCache = /* @__PURE__ */ new Map();
-      diskCacheMap.set(ctx, diskCache);
-    }
-    if (diskCache.has(dir)) {
-      const cached2 = diskCache.get(dir);
-      if (cached2 === null) continue;
-      if (cached2 === "") return void 0;
-      if (cached2) return { dir, value: cached2 };
-    }
-    const relPath = dir ? `${dir}/${manifestName}` : manifestName;
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
-    if (raw === null) {
-      diskCache.set(dir, null);
-      continue;
-    }
-    const value = parse4(raw) ?? "";
-    diskCache.set(dir, value);
-    return value ? { dir, value } : void 0;
-  }
-  return void 0;
-}
-function resolveGoModuleForFile(sourceFilePath, ctx) {
-  const res = resolveNearestManifestValue(
-    sourceFilePath,
-    ctx,
-    "go.mod",
-    ctx.goModulesByDir,
-    ctx.goModule,
-    workspaceGoModuleCache,
-    parseGoModModule
-  );
-  return res ? { dir: res.dir, modulePath: res.value } : void 0;
-}
-function resolveGoWorkForFile(sourceFilePath, ctx) {
-  let diskCache = ctx.workspaceDir ? workspaceGoWorkCache.get(ctx) : void 0;
-  for (const dir of listAncestorDirs(sourceFilePath)) {
-    if (ctx.goWorksByDir?.has(dir)) {
-      const entry = ctx.goWorksByDir.get(dir);
-      if (entry === null) continue;
-      if (entry) return { dir, work: entry };
-    }
-    if (!ctx.workspaceDir) continue;
-    if (!diskCache) {
-      diskCache = /* @__PURE__ */ new Map();
-      workspaceGoWorkCache.set(ctx, diskCache);
-    }
-    if (diskCache.has(dir)) {
-      const cached2 = diskCache.get(dir);
-      if (cached2 === null) continue;
-      if (cached2) return { dir, work: cached2 };
-    }
-    const relPath = dir ? `${dir}/go.work` : "go.work";
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
-    if (raw === null) {
-      diskCache.set(dir, null);
-      continue;
-    }
-    const work = parseGoWork(raw, dir);
-    diskCache.set(dir, work);
-    return { dir, work };
-  }
-  return void 0;
-}
-function resolveGoModuleAtDir(dir, ctx) {
-  if (ctx.goModulesByDir?.has(dir)) {
-    const entry = ctx.goModulesByDir.get(dir);
-    return entry ? entry : void 0;
-  }
-  if (dir === "" && ctx.goModule) {
-    return ctx.goModule;
-  }
-  if (!ctx.workspaceDir) return void 0;
-  let diskCache = workspaceGoModuleCache.get(ctx);
-  if (!diskCache) {
-    diskCache = /* @__PURE__ */ new Map();
-    workspaceGoModuleCache.set(ctx, diskCache);
-  }
-  if (diskCache.has(dir)) {
-    const cached2 = diskCache.get(dir);
-    return cached2 ? cached2 : void 0;
-  }
-  const relPath = dir ? `${dir}/go.mod` : "go.mod";
-  const raw = readOptionalFile(ctx.workspaceDir, relPath);
-  if (raw === null) {
-    diskCache.set(dir, null);
-    return void 0;
-  }
-  const value = parseGoModModule(raw) ?? "";
-  diskCache.set(dir, value);
-  return value || void 0;
-}
-function resolveGoModReplacesAtDir(dir, ctx) {
-  if (ctx.goModReplacesByDir?.has(dir)) {
-    return ctx.goModReplacesByDir.get(dir) ?? [];
-  }
-  if (ctx.goModulesByDir?.has(dir) && ctx.goModulesByDir.get(dir) === null) {
-    return [];
-  }
-  if (!ctx.workspaceDir) return [];
-  let diskCache = workspaceGoModReplacesCache.get(ctx);
-  if (!diskCache) {
-    diskCache = /* @__PURE__ */ new Map();
-    workspaceGoModReplacesCache.set(ctx, diskCache);
-  }
-  if (diskCache.has(dir)) {
-    return diskCache.get(dir) ?? [];
-  }
-  const relPath = dir ? `${dir}/go.mod` : "go.mod";
-  const raw = readOptionalFile(ctx.workspaceDir, relPath);
-  const replaces = raw === null ? [] : parseGoModReplaces(raw, dir);
-  diskCache.set(dir, replaces);
-  return replaces;
-}
-function resolveGoImport(specifier, normSource, ctx) {
-  const candidates = [];
-  const goWork = resolveGoWorkForFile(normSource, ctx);
-  if (goWork) {
-    for (const rep of goWork.work.replaces) {
-      candidates.push({ modulePath: rep.modulePath, dir: rep.dir, priority: 4 });
-    }
-    for (const useDir of goWork.work.useDirs) {
-      const modPath = resolveGoModuleAtDir(useDir, ctx);
-      if (modPath) {
-        candidates.push({ modulePath: modPath, dir: useDir, priority: 2 });
-      }
-    }
-  }
-  const goMod = resolveGoModuleForFile(normSource, ctx);
-  if (goMod) {
-    for (const rep of resolveGoModReplacesAtDir(goMod.dir, ctx)) {
-      candidates.push({ modulePath: rep.modulePath, dir: rep.dir, priority: 3 });
-    }
-    candidates.push({ modulePath: goMod.modulePath, dir: goMod.dir, priority: 1 });
-  }
-  let best;
-  for (const c2 of candidates) {
-    if (specifier !== c2.modulePath && !specifier.startsWith(`${c2.modulePath}/`)) {
-      continue;
-    }
-    if (best === void 0 || c2.modulePath.length > best.modulePath.length || c2.modulePath.length === best.modulePath.length && c2.priority > best.priority) {
-      best = c2;
-    }
-  }
-  if (!best) return void 0;
-  if (specifier === best.modulePath) {
-    return best.dir || ".";
-  }
-  const subpath = specifier.slice(best.modulePath.length + 1);
-  return normalizePath(best.dir ? import_node_path3.posix.join(best.dir, subpath) : subpath);
-}
-function resolveDartPackageForFile(sourceFilePath, ctx) {
-  const res = resolveNearestManifestValue(
-    sourceFilePath,
-    ctx,
-    "pubspec.yaml",
-    ctx.dartPackagesByDir,
-    ctx.dartPackage,
-    workspaceDartPackageCache,
-    parsePubspecName
-  );
-  return res ? { dir: res.dir, packageName: res.value } : void 0;
-}
-var TOML_TARGET_SECTIONS = /* @__PURE__ */ new Set(["bin", "example", "test", "bench"]);
-function stripTomlCommentOutsideStrings(line, state) {
-  const out2 = [];
-  let inBasic = false;
-  let inLiteral = false;
-  let i2 = 0;
-  while (i2 < line.length) {
-    if (state.inMultiline !== null) {
-      if (state.inMultiline === '"""' && line[i2] === "\\" && i2 + 1 < line.length) {
-        i2 += 2;
-        continue;
-      }
-      if (line.startsWith(state.inMultiline, i2)) {
-        state.inMultiline = null;
-        i2 += 3;
-        continue;
-      }
-      i2 += 1;
-      continue;
-    }
-    const ch = line[i2];
-    if (inBasic) {
-      out2.push(ch);
-      if (ch === "\\" && i2 + 1 < line.length) {
-        out2.push(line[i2 + 1]);
-        i2 += 2;
-        continue;
-      }
-      if (ch === '"') inBasic = false;
-      i2 += 1;
-      continue;
-    }
-    if (inLiteral) {
-      out2.push(ch);
-      if (ch === "'") inLiteral = false;
-      i2 += 1;
-      continue;
-    }
-    if (ch === "#") break;
-    if (line.startsWith('"""', i2)) {
-      state.inMultiline = '"""';
-      i2 += 3;
-      continue;
-    }
-    if (line.startsWith("'''", i2)) {
-      state.inMultiline = "'''";
-      i2 += 3;
-      continue;
-    }
-    if (ch === '"') {
-      inBasic = true;
-      out2.push(ch);
-      i2 += 1;
-      continue;
-    }
-    if (ch === "'") {
-      inLiteral = true;
-      out2.push(ch);
-      i2 += 1;
-      continue;
-    }
-    out2.push(ch);
-    i2 += 1;
-  }
-  return out2.join("");
-}
-function parseTomlStringValue(rawVal) {
-  const trimmed = rawVal.trim();
-  if (trimmed.length < 2) return void 0;
-  const quote = trimmed[0];
-  if (quote === '"') {
-    let out2 = "";
-    for (let i2 = 1; i2 < trimmed.length; i2++) {
-      const ch = trimmed[i2];
-      if (ch === "\\" && i2 + 1 < trimmed.length) {
-        const next = trimmed[i2 + 1];
-        if (next === "n") out2 += "\n";
-        else if (next === "t") out2 += "	";
-        else if (next === "r") out2 += "\r";
-        else out2 += next;
-        i2 += 1;
-        continue;
-      }
-      if (ch === '"') {
-        return trimmed.slice(i2 + 1).trim() === "" ? out2 : void 0;
-      }
-      out2 += ch;
-    }
-    return void 0;
-  }
-  if (quote === "'") {
-    const closeIdx = trimmed.indexOf("'", 1);
-    if (closeIdx === -1) return void 0;
-    return trimmed.slice(closeIdx + 1).trim() === "" ? trimmed.slice(1, closeIdx) : void 0;
-  }
-  return void 0;
-}
-function parseTomlBooleanValue(rawVal) {
-  const trimmed = rawVal.trim();
-  if (trimmed === "true") return true;
-  if (trimmed === "false") return false;
-  return void 0;
-}
-function parseCargoManifest(raw, manifestDir = "") {
-  const info2 = {
-    isPackage: false,
-    hasLibTable: false,
-    autolib: true,
-    explicitTargets: [],
-    namedTargets: [],
-    hasExplicitLibPath: false,
-    autobins: true,
-    autoexamples: true,
-    autotests: true,
-    autobenches: true
-  };
-  let section = "none";
-  let currentTarget = null;
-  let currentDep = null;
-  const normManifestDir = manifestDir ? normalizePath(manifestDir) : "";
-  const workspaceMembers = [];
-  const workspaceExclude = [];
-  const pathDeps = [];
-  const flushTarget = () => {
-    if (currentDep) {
-      const dep = currentDep;
-      currentDep = null;
-      if (dep.path !== void 0) {
-        const rebased = rebaseRepoRelativePath(normManifestDir, dep.path);
-        const crateName = dep.alias.trim().replace(/-/g, "_");
-        if (rebased !== void 0 && crateName) {
-          pathDeps.push({ crateName, depDir: rebased });
-        }
-      }
-    }
-    if (!currentTarget) return;
-    const t2 = currentTarget;
-    currentTarget = null;
-    if (t2.kind === "lib") {
-      info2.hasLibTable = true;
-      if (t2.name) info2.libName = t2.name;
-    }
-    if (t2.path !== void 0) {
-      const cleanPath = t2.path.replace(/\\/g, "/").trim();
-      if (!cleanPath || cleanPath.startsWith("/")) return;
-      const joined = normManifestDir ? import_node_path3.posix.join(normManifestDir, cleanPath) : import_node_path3.posix.normalize(cleanPath);
-      const norm = normalizePath(joined);
-      if (!norm || norm === ".." || norm.startsWith("../")) return;
-      const rawDir = import_node_path3.posix.dirname(norm);
-      const dir = rawDir === "." ? "" : rawDir;
-      info2.explicitTargets.push({ kind: t2.kind, rootFile: norm, dir });
-      if (t2.kind === "lib") {
-        info2.hasExplicitLibPath = true;
-      }
-      return;
-    }
-    if (t2.kind !== "lib" && t2.name) {
-      info2.namedTargets.push({ kind: t2.kind, name: t2.name });
-    }
-  };
-  const tomlState = { inMultiline: null };
-  const rawLines = raw.split(/\r?\n/);
-  for (let i2 = 0; i2 < rawLines.length; i2 += 1) {
-    const startedInMultiline = tomlState.inMultiline !== null;
-    const firstVisible = stripTomlCommentOutsideStrings(rawLines[i2], tomlState).trim();
-    if (startedInMultiline || !firstVisible) continue;
-    let visible = firstVisible;
-    if (visible.includes("=")) {
-      let balance = (visible.match(/\[/g)?.length ?? 0) - (visible.match(/\]/g)?.length ?? 0) + (visible.match(/\{/g)?.length ?? 0) - (visible.match(/\}/g)?.length ?? 0);
-      while (balance > 0 && i2 + 1 < rawLines.length) {
-        i2 += 1;
-        const contStartMultiline = tomlState.inMultiline !== null;
-        const nextVisible = stripTomlCommentOutsideStrings(rawLines[i2], tomlState).trim();
-        if (contStartMultiline || !nextVisible) continue;
-        visible += ` ${nextVisible}`;
-        balance += (nextVisible.match(/\[/g)?.length ?? 0) - (nextVisible.match(/\]/g)?.length ?? 0) + (nextVisible.match(/\{/g)?.length ?? 0) - (nextVisible.match(/\}/g)?.length ?? 0);
-      }
-    }
-    if (visible.startsWith("[[") && visible.endsWith("]]")) {
-      flushTarget();
-      const header = visible.slice(2, -2).trim();
-      if (TOML_TARGET_SECTIONS.has(header)) {
-        info2.isPackage = true;
-        section = "target";
-        currentTarget = { kind: header };
-      } else {
-        section = "other";
-      }
-      continue;
-    }
-    if (visible.startsWith("[") && visible.endsWith("]")) {
-      flushTarget();
-      const header = visible.slice(1, -1).trim();
-      if (header === "package") {
-        info2.isPackage = true;
-        section = "package";
-      } else if (header === "lib") {
-        info2.isPackage = true;
-        section = "target";
-        currentTarget = { kind: "lib" };
-      } else if (header === "workspace") {
-        section = "workspace";
-      } else if (header === "dependencies" || header === "dev-dependencies" || header === "build-dependencies" || /^target\.[^.]+\.(?:dependencies|dev-dependencies|build-dependencies)$/.test(header)) {
-        section = "deps";
-      } else {
-        const depTableMatch = header.match(
-          /^(?:dependencies|dev-dependencies|build-dependencies)\.([A-Za-z0-9_-]+)$/
-        );
-        if (depTableMatch?.[1]) {
-          section = "dep_table";
-          currentDep = { alias: depTableMatch[1] };
-        } else {
-          section = "other";
-        }
-      }
-      continue;
-    }
-    const eqIdx = visible.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = visible.slice(0, eqIdx).trim();
-    const rawVal = visible.slice(eqIdx + 1).trim();
-    if (section === "package") {
-      if (key === "name") {
-        const s2 = parseTomlStringValue(rawVal);
-        if (s2) info2.packageName = s2;
-      } else if (key === "autolib") {
-        const b2 = parseTomlBooleanValue(rawVal);
-        if (b2 !== void 0) info2.autolib = b2;
-      } else if (key === "autobins") {
-        const b2 = parseTomlBooleanValue(rawVal);
-        if (b2 !== void 0) info2.autobins = b2;
-      } else if (key === "autoexamples") {
-        const b2 = parseTomlBooleanValue(rawVal);
-        if (b2 !== void 0) info2.autoexamples = b2;
-      } else if (key === "autotests") {
-        const b2 = parseTomlBooleanValue(rawVal);
-        if (b2 !== void 0) info2.autotests = b2;
-      } else if (key === "autobenches") {
-        const b2 = parseTomlBooleanValue(rawVal);
-        if (b2 !== void 0) info2.autobenches = b2;
-      }
-    } else if (section === "target" && currentTarget) {
-      if (key === "path") {
-        const s2 = parseTomlStringValue(rawVal);
-        if (s2 !== void 0) currentTarget.path = s2;
-      } else if (key === "name") {
-        const s2 = parseTomlStringValue(rawVal);
-        if (s2 !== void 0) currentTarget.name = s2;
-      }
-    } else if (section === "workspace" && (key === "members" || key === "exclude")) {
-      const targetArr = key === "members" ? workspaceMembers : workspaceExclude;
-      for (const m2 of rawVal.matchAll(/(['"])([^'"]+)\1/g)) {
-        const pat = m2[2]?.replace(/\\/g, "/").trim().replace(/\/+$/, "");
-        if (!pat) continue;
-        const rebased = normManifestDir ? import_node_path3.posix.join(normManifestDir, pat) : pat;
-        const clean = normalizePath(rebased);
-        if (clean && !clean.startsWith("..")) {
-          targetArr.push(clean);
-        }
-      }
-    } else if (section === "deps" && rawVal.startsWith("{")) {
-      const pathMatch = rawVal.match(/\bpath\s*=\s*(['"])([^'"]+)\1/);
-      if (pathMatch?.[2]) {
-        const crateName = key.replace(/['"]/g, "").trim().replace(/-/g, "_");
-        const rebased = rebaseRepoRelativePath(normManifestDir, pathMatch[2]);
-        if (rebased !== void 0 && crateName) {
-          pathDeps.push({ crateName, depDir: rebased });
-        }
-      }
-    } else if (section === "dep_table" && currentDep) {
-      if (key === "path") {
-        const s2 = parseTomlStringValue(rawVal);
-        if (s2 !== void 0) currentDep.path = s2;
-      }
-    }
-  }
-  flushTarget();
-  if (workspaceMembers.length > 0) info2.workspaceMembers = workspaceMembers;
-  if (workspaceExclude.length > 0) info2.workspaceExclude = workspaceExclude;
-  if (pathDeps.length > 0) info2.pathDeps = pathDeps;
-  return info2;
-}
-var workspaceCargoManifestCache = /* @__PURE__ */ new WeakMap();
-function resolveCargoManifestForFile(sourceFilePath, ctx) {
-  let diskCache = ctx.workspaceDir ? workspaceCargoManifestCache.get(ctx) : void 0;
-  for (const dir of listAncestorDirs(sourceFilePath)) {
-    if (dir === ".." || dir.startsWith("../")) continue;
-    if (ctx.cargoManifestsByDir?.has(dir)) {
-      const entry = ctx.cargoManifestsByDir.get(dir);
-      if (entry === null) continue;
-      if (entry?.isPackage) return { dir, manifest: entry };
-      continue;
-    }
-    if (!ctx.workspaceDir) continue;
-    if (!diskCache) {
-      diskCache = /* @__PURE__ */ new Map();
-      workspaceCargoManifestCache.set(ctx, diskCache);
-    }
-    if (diskCache.has(dir)) {
-      const cached2 = diskCache.get(dir);
-      if (cached2?.isPackage) return { dir, manifest: cached2 };
-      continue;
-    }
-    const relPath = dir ? `${dir}/Cargo.toml` : "Cargo.toml";
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
-    if (raw === null) {
-      diskCache.set(dir, null);
-      continue;
-    }
-    const parsed = parseCargoManifest(raw, dir);
-    diskCache.set(dir, parsed);
-    if (parsed.isPackage) {
-      return { dir, manifest: parsed };
-    }
-  }
-  return void 0;
-}
-var WORKSPACE_SCAN_SKIP_DIRS = /* @__PURE__ */ new Set([
-  ".git",
-  "node_modules",
-  "target",
-  ".dart_tool",
-  "dist",
-  "build",
-  "__pycache__",
-  ".venv",
-  "venv"
-]);
-function matchesWorkspaceDirGlobs(dir, patterns) {
-  const positives = patterns.filter((p2) => !p2.startsWith("!")).map((p2) => p2.replace(/\/+$/, ""));
-  if (positives.length === 0 || !positives.some((p2) => matchesGlob(dir, p2))) {
-    return false;
-  }
-  const negatives = patterns.filter((p2) => p2.startsWith("!")).map((p2) => p2.slice(1).replace(/\/+$/, "")).filter(Boolean);
-  return !negatives.some((p2) => matchesGlob(dir, p2));
-}
-function discoverDirsMatchingPatterns(workspaceDir, patterns, manifestName) {
-  const found = [];
-  const visit2 = (absDir, relDir, depth) => {
-    if (depth > 5 || found.length >= 64) return;
-    if (relDir && matchesWorkspaceDirGlobs(relDir, patterns)) {
-      if ((0, import_node_fs2.existsSync)((0, import_node_path3.resolve)(absDir, manifestName))) {
-        found.push(relDir);
-      }
-    }
-    let entries;
-    try {
-      entries = (0, import_node_fs2.readdirSync)(absDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.isSymbolicLink() || WORKSPACE_SCAN_SKIP_DIRS.has(entry.name)) {
-        continue;
-      }
-      const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
-      visit2((0, import_node_path3.resolve)(absDir, entry.name), nextRel, depth + 1);
-    }
-  };
-  visit2(workspaceDir, "", 0);
-  return found.sort();
-}
-function resolveRustLibTargetFromManifest(manifest, pkgDir, existsFn) {
-  const rawName = manifest.libName ?? manifest.packageName;
-  if (!rawName) return void 0;
-  const crateName = rawName.trim().replace(/-/g, "_");
-  if (!crateName) return void 0;
-  const explicitLib = manifest.explicitTargets.find((t2) => t2.kind === "lib");
-  if (explicitLib) {
-    return { crateName, dir: explicitLib.dir, rootFile: explicitLib.rootFile };
-  }
-  if (!manifest.autolib && !manifest.hasLibTable) return void 0;
-  const defaultLibFile = pkgDir ? `${pkgDir}/src/lib.rs` : "src/lib.rs";
-  const defaultLibDir = pkgDir ? `${pkgDir}/src` : "src";
-  if (manifest.hasLibTable || existsFn(defaultLibFile)) {
-    return { crateName, dir: defaultLibDir, rootFile: defaultLibFile };
-  }
-  return void 0;
-}
-var workspacePkgImportsCache = /* @__PURE__ */ new WeakMap();
-function resolvePackageImportsForFile(sourceFilePath, ctx) {
-  let diskCache = ctx.workspaceDir ? workspacePkgImportsCache.get(ctx) : void 0;
-  for (const dir of listAncestorDirs(sourceFilePath)) {
-    if (ctx.packageImportsByDir?.has(dir)) {
-      const entry = ctx.packageImportsByDir.get(dir);
-      if (entry === null) continue;
-      if (entry) return entry;
-    }
-    if (!ctx.workspaceDir) continue;
-    diskCache ??= (() => {
-      const m2 = /* @__PURE__ */ new Map();
-      workspacePkgImportsCache.set(ctx, m2);
-      return m2;
-    })();
-    if (diskCache.has(dir)) {
-      const cached2 = diskCache.get(dir);
-      if (cached2 === null) continue;
-      if (cached2) return cached2;
-    }
-    const relPath = dir ? `${dir}/package.json` : "package.json";
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
-    if (raw === null) {
-      diskCache.set(dir, null);
-      continue;
-    }
-    const parsed = parsePackageJsonInfo(raw);
-    const val = { dir, imports: parsed?.imports ?? {} };
-    diskCache.set(dir, val);
-    return val;
-  }
-  return void 0;
-}
-var workspaceDartPubspecInfoCache = /* @__PURE__ */ new WeakMap();
-function resolveDartPubspecForFile(sourceFilePath, ctx) {
-  let diskCache = ctx.workspaceDir ? workspaceDartPubspecInfoCache.get(ctx) : void 0;
-  for (const dir of listAncestorDirs(sourceFilePath)) {
-    if (ctx.dartPubspecsByDir?.has(dir)) {
-      const entry = ctx.dartPubspecsByDir.get(dir);
-      if (entry === null) continue;
-      if (entry) return { dir, info: entry };
-    }
-    if (!ctx.workspaceDir) continue;
-    diskCache ??= (() => {
-      const m2 = /* @__PURE__ */ new Map();
-      workspaceDartPubspecInfoCache.set(ctx, m2);
-      return m2;
-    })();
-    if (diskCache.has(dir)) {
-      const cached2 = diskCache.get(dir);
-      if (cached2 === null) continue;
-      if (cached2) return { dir, info: cached2 };
-    }
-    const relPath = dir ? `${dir}/pubspec.yaml` : "pubspec.yaml";
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
-    if (raw === null) {
-      diskCache.set(dir, null);
-      continue;
-    }
-    const parsed = parsePubspecInfo(raw, dir);
-    diskCache.set(dir, parsed);
-    return { dir, info: parsed };
-  }
-  return void 0;
-}
-var PYTHON_MONOREPO_CONTAINERS = /* @__PURE__ */ new Set(["services", "apps", "packages", "libs"]);
-function collectPythonRootsFromKnownFiles(files) {
-  const roots = /* @__PURE__ */ new Set();
-  for (const rawFile of files) {
-    if (!rawFile.endsWith(".py")) continue;
-    const norm = normalizePath(rawFile);
-    const segs = norm.split("/").filter(Boolean);
-    for (let i2 = 0; i2 < segs.length - 1; i2 += 1) {
-      if (segs[i2] === "src") {
-        const prefix = segs.slice(0, i2 + 1).join("/");
-        if (prefix !== "src" && !files.has(`${prefix}/__init__.py`)) {
-          roots.add(prefix);
-        }
-      }
-    }
-    if (segs[0] === "backend" && segs.length >= 2 && !files.has("backend/__init__.py")) {
-      roots.add("backend");
-    }
-    if (segs[0] && PYTHON_MONOREPO_CONTAINERS.has(segs[0]) && segs.length >= 4 && segs.at(-1) === "__init__.py" && segs[2] !== "src") {
-      const serviceRoot = `${segs[0]}/${segs[1]}`;
-      if (!files.has(`${serviceRoot}/__init__.py`)) {
-        roots.add(serviceRoot);
-      }
-    }
-  }
-  return [...roots].sort();
-}
-var knownFilesPythonRootsCache = /* @__PURE__ */ new WeakMap();
-function getPythonRootsFromKnownFiles(files) {
-  let cached2 = knownFilesPythonRootsCache.get(files);
-  if (!cached2) {
-    cached2 = collectPythonRootsFromKnownFiles(files);
-    knownFilesPythonRootsCache.set(files, cached2);
-  }
-  return cached2;
-}
-function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
-  const ctx = {
-    ...workspaceDir !== void 0 ? { workspaceDir } : {},
-    ...opts.knownFiles !== void 0 ? { knownFiles: opts.knownFiles } : {}
-  };
-  if (!workspaceDir) return ctx;
-  const tsRaw = readOptionalFile(workspaceDir, "tsconfig.json") ?? readOptionalFile(workspaceDir, "jsconfig.json");
-  if (tsRaw) {
-    const tsconfig = parseTsConfigContent(tsRaw, (rel) => readOptionalFile(workspaceDir, rel));
-    if (tsconfig) ctx.tsconfig = tsconfig;
-  }
-  const goRaw = readOptionalFile(workspaceDir, "go.mod");
-  if (goRaw) {
-    const goModule = parseGoModModule(goRaw);
-    if (goModule) ctx.goModule = goModule;
-  }
-  const rootPkgRaw = readOptionalFile(workspaceDir, "package.json");
-  const rootPkgInfo = rootPkgRaw ? parsePackageJsonInfo(rootPkgRaw) : void 0;
-  const declaredNpm = new Set(rootPkgInfo?.declaredDependencies ?? []);
-  const pnpmRaw = readOptionalFile(workspaceDir, "pnpm-workspace.yaml");
-  const pnpmPatterns = pnpmRaw ? parsePnpmWorkspacePatterns(pnpmRaw) : [];
-  const wsPatterns = [...rootPkgInfo?.workspaces ?? [], ...pnpmPatterns];
-  if (wsPatterns.length > 0 || opts.knownFiles && [...opts.knownFiles].some((f2) => f2.endsWith("/package.json"))) {
-    const memberDirs = /* @__PURE__ */ new Set();
-    if (opts.knownFiles) {
-      for (const f2 of opts.knownFiles) {
-        if (f2 === "package.json" || !f2.endsWith("/package.json")) continue;
-        const dir = import_node_path3.posix.dirname(f2);
-        if (wsPatterns.length === 0 || matchesWorkspaceDirGlobs(dir, wsPatterns)) {
-          memberDirs.add(dir);
-        }
-      }
-    } else if (wsPatterns.length > 0) {
-      for (const dir of discoverDirsMatchingPatterns(workspaceDir, wsPatterns, "package.json")) {
-        memberDirs.add(dir);
-      }
-    }
-    const pkgMap = /* @__PURE__ */ new Map();
-    for (const dir of [...memberDirs].slice(0, 64)) {
-      const memberRaw = readOptionalFile(workspaceDir, `${dir}/package.json`);
-      const parsed = memberRaw ? parsePackageJsonInfo(memberRaw) : void 0;
-      if (parsed?.declaredDependencies) {
-        for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
-      }
-      if (parsed?.name && !pkgMap.has(parsed.name)) {
-        pkgMap.set(parsed.name, {
-          name: parsed.name,
-          dir,
-          ...parsed.main ? { main: parsed.main } : {},
-          ...parsed.exports ? { exports: parsed.exports } : {}
-        });
-      }
-    }
-    if (pkgMap.size > 0) ctx.nodeWorkspacePackages = pkgMap;
-  }
-  if (declaredNpm.size > 0) {
-    ctx.declaredNpmPackages = declaredNpm;
-  }
-  const cargoMap = /* @__PURE__ */ new Map();
-  const existsLocal = (p2) => existsRepoFile(p2, ctx);
-  const cargoDirs = /* @__PURE__ */ new Set();
-  const rootCargoRaw = readOptionalFile(workspaceDir, "Cargo.toml");
-  const rootCargo = rootCargoRaw ? parseCargoManifest(rootCargoRaw, "") : void 0;
-  if (rootCargo) {
-    const own2 = resolveRustLibTargetFromManifest(rootCargo, "", existsLocal);
-    if (own2) cargoMap.set(own2.crateName, { dir: own2.dir, rootFile: own2.rootFile });
-    for (const dep of rootCargo.pathDeps ?? []) {
-      cargoDirs.add(dep.depDir);
-    }
-    if (rootCargo.workspaceMembers && rootCargo.workspaceMembers.length > 0) {
-      const excludes = rootCargo.workspaceExclude ?? [];
-      if (opts.knownFiles) {
-        for (const f2 of opts.knownFiles) {
-          if (!f2.endsWith("/Cargo.toml")) continue;
-          const dir = import_node_path3.posix.dirname(f2);
-          if (rootCargo.workspaceMembers.some((p2) => matchesGlob(dir, p2)) && !excludes.some((ex) => matchesGlob(dir, ex))) {
-            cargoDirs.add(dir);
-          }
-        }
-      } else {
-        for (const dir of discoverDirsMatchingPatterns(
-          workspaceDir,
-          [...rootCargo.workspaceMembers, ...excludes.map((e2) => `!${e2}`)],
-          "Cargo.toml"
-        )) {
-          cargoDirs.add(dir);
-        }
-      }
-    }
-  }
-  if (opts.knownFiles && cargoDirs.size === 0) {
-    for (const f2 of opts.knownFiles) {
-      if (f2.endsWith("/Cargo.toml")) {
-        cargoDirs.add(import_node_path3.posix.dirname(f2));
-      }
-    }
-  }
-  for (const dir of [...cargoDirs].slice(0, 64)) {
-    const cRaw = readOptionalFile(workspaceDir, dir ? `${dir}/Cargo.toml` : "Cargo.toml");
-    if (!cRaw) continue;
-    const cInfo = parseCargoManifest(cRaw, dir);
-    const lib = resolveRustLibTargetFromManifest(cInfo, dir, existsLocal);
-    if (lib && !cargoMap.has(lib.crateName)) {
-      cargoMap.set(lib.crateName, { dir: lib.dir, rootFile: lib.rootFile });
-    }
-  }
-  if (cargoMap.size > 0) ctx.cargoWorkspaceCrates = cargoMap;
-  const dartPkgDirs = /* @__PURE__ */ new Set();
-  const dartWorkspaceMap = /* @__PURE__ */ new Map();
-  const pubRaw = readOptionalFile(workspaceDir, "pubspec.yaml");
-  if (pubRaw) {
-    const rootPub = parsePubspecInfo(pubRaw, "");
-    if (rootPub.name) {
-      ctx.dartPackage = rootPub.name;
-      if (rootPub.workspaceDirs.length > 0 || rootPub.pathDeps.length > 0) {
-        dartWorkspaceMap.set(rootPub.name, "");
-      }
-    }
-    for (const d2 of rootPub.workspaceDirs) dartPkgDirs.add(d2);
-    for (const dep of rootPub.pathDeps) {
-      if (!dartWorkspaceMap.has(dep.name)) dartWorkspaceMap.set(dep.name, dep.dir);
-      dartPkgDirs.add(dep.dir);
-    }
-  }
-  for (const dir of [...dartPkgDirs].slice(0, 64)) {
-    const rel = dir ? `${dir}/pubspec.yaml` : "pubspec.yaml";
-    const dRaw = readOptionalFile(workspaceDir, rel);
-    if (!dRaw) continue;
-    const info2 = parsePubspecInfo(dRaw, dir);
-    if (info2.name && !dartWorkspaceMap.has(info2.name)) {
-      dartWorkspaceMap.set(info2.name, dir);
-    }
-  }
-  if (dartWorkspaceMap.size > 0) ctx.dartWorkspacePackages = dartWorkspaceMap;
-  const pyRoots = /* @__PURE__ */ new Set();
-  const rootPyproject = readOptionalFile(workspaceDir, "pyproject.toml");
-  if (rootPyproject) {
-    for (const r2 of parsePyprojectRoots(rootPyproject, "")) pyRoots.add(r2);
-  }
-  if (opts.knownFiles) {
-    let seenPyprojects = 0;
-    for (const f2 of opts.knownFiles) {
-      if (f2.endsWith("/pyproject.toml") && seenPyprojects < 32) {
-        seenPyprojects += 1;
-        const dir = import_node_path3.posix.dirname(f2);
-        const raw = readOptionalFile(workspaceDir, f2);
-        if (raw) {
-          for (const r2 of parsePyprojectRoots(raw, dir)) pyRoots.add(r2);
-        }
-      }
-    }
-    for (const r2 of getPythonRootsFromKnownFiles(opts.knownFiles)) {
-      pyRoots.add(r2);
-    }
-  }
-  if (pyRoots.size > 0) ctx.pythonRoots = [...pyRoots];
-  return ctx;
-}
-function existsRepoFile(path28, ctx) {
-  const norm = normalizePath(path28);
-  if (!norm) return false;
-  if (ctx.extraFiles?.has(norm)) return true;
-  if (ctx.knownFiles) {
-    return ctx.knownFiles.has(norm);
-  }
-  if (!ctx.workspaceDir) return false;
-  try {
-    return (0, import_node_fs2.statSync)((0, import_node_path3.resolve)(ctx.workspaceDir, norm)).isFile();
-  } catch {
-    return false;
-  }
-}
-var repoPrefixCache = /* @__PURE__ */ new WeakMap();
-function getRepoPrefixSet(files) {
-  const cached2 = repoPrefixCache.get(files);
-  if (cached2) return cached2;
-  const prefixes = /* @__PURE__ */ new Set();
-  for (const file2 of files) {
-    let idx = file2.lastIndexOf("/");
-    while (idx > 0) {
-      const dir = file2.slice(0, idx);
-      if (prefixes.has(dir)) break;
-      prefixes.add(dir);
-      idx = dir.lastIndexOf("/");
-    }
-  }
-  repoPrefixCache.set(files, prefixes);
-  return prefixes;
-}
-function existsRepoPrefix(prefixDir, ctx) {
-  const norm = normalizePath(prefixDir);
-  if (!norm) return false;
-  if (ctx.extraFiles && getRepoPrefixSet(ctx.extraFiles).has(norm)) {
-    return true;
-  }
-  if (ctx.knownFiles) {
-    return getRepoPrefixSet(ctx.knownFiles).has(norm);
-  }
-  if (!ctx.workspaceDir) return false;
-  try {
-    return (0, import_node_fs2.existsSync)((0, import_node_path3.resolve)(ctx.workspaceDir, norm));
-  } catch {
-    return false;
-  }
-}
-function expandTsJsCandidatePaths(basePath) {
-  const norm = normalizePath(basePath);
-  if (!norm) return [];
-  if (norm.endsWith(".js")) {
-    const stem = norm.slice(0, -3);
-    return [norm, `${stem}.ts`, `${stem}.tsx`, `${stem}.d.ts`];
-  }
-  if (norm.endsWith(".jsx")) {
-    const stem = norm.slice(0, -4);
-    return [norm, `${stem}.tsx`, `${stem}.ts`, `${stem}.d.ts`];
-  }
-  if (norm.endsWith(".mjs")) {
-    const stem = norm.slice(0, -4);
-    return [norm, `${stem}.mts`, `${stem}.d.mts`];
-  }
-  if (norm.endsWith(".cjs")) {
-    const stem = norm.slice(0, -4);
-    return [norm, `${stem}.cts`, `${stem}.d.cts`];
-  }
-  const suffixCandidates = [
-    `${norm}.ts`,
-    `${norm}.tsx`,
-    `${norm}.mts`,
-    `${norm}.cts`,
-    `${norm}.d.ts`,
-    `${norm}.js`,
-    `${norm}.jsx`,
-    `${norm}.mjs`,
-    `${norm}.cjs`,
-    `${norm}/index.ts`,
-    `${norm}/index.tsx`,
-    `${norm}/index.d.ts`,
-    `${norm}/index.js`,
-    `${norm}/index.jsx`
-  ];
-  return /\.[^/]+$/.test(norm) ? [norm, ...suffixCandidates] : [...suffixCandidates, norm];
-}
-function resolveTsJsCandidate(basePath, ctx) {
-  const norm = normalizePath(basePath);
-  const candidates = expandTsJsCandidatePaths(norm);
-  for (const c2 of candidates) {
-    if (existsRepoFile(c2, ctx)) return c2;
-  }
-  return norm;
-}
-function findMatchingTsConfigPaths(specifier, tsconfig) {
-  const matches = [];
-  for (const [pattern, targets] of Object.entries(tsconfig.paths)) {
-    if (targets.length === 0) continue;
-    const starIdx = pattern.indexOf("*");
-    if (starIdx === -1) {
-      if (specifier === pattern) {
-        matches.push({
-          exact: true,
-          prefixLen: pattern.length,
-          suffixLen: 0,
-          wildcard: "",
-          targets
-        });
-      }
-      continue;
-    }
-    if (pattern.indexOf("*", starIdx + 1) !== -1) continue;
-    const prefix = pattern.slice(0, starIdx);
-    const suffix = pattern.slice(starIdx + 1);
-    if (specifier.length >= prefix.length + suffix.length && specifier.startsWith(prefix) && specifier.endsWith(suffix)) {
-      matches.push({
-        exact: false,
-        prefixLen: prefix.length,
-        suffixLen: suffix.length,
-        wildcard: specifier.slice(prefix.length, specifier.length - suffix.length),
-        targets
-      });
-    }
-  }
-  matches.sort((a2, b2) => {
-    if (a2.exact !== b2.exact) return a2.exact ? -1 : 1;
-    if (b2.prefixLen !== a2.prefixLen) return b2.prefixLen - a2.prefixLen;
-    return b2.suffixLen - a2.suffixLen;
-  });
-  return matches;
-}
-function hasExplicitTsConfigPathMatch(specifier, tsconfig) {
-  return findMatchingTsConfigPaths(specifier, tsconfig).length > 0;
-}
-function listTsConfigAliasCandidates(specifier, tsconfig) {
-  const seen = /* @__PURE__ */ new Set();
-  const out2 = [];
-  const pushAll = (basePath) => {
-    for (const candidate of expandTsJsCandidatePaths(basePath)) {
-      if (!seen.has(candidate)) {
-        seen.add(candidate);
-        out2.push(candidate);
-      }
-    }
-  };
-  for (const match of findMatchingTsConfigPaths(specifier, tsconfig)) {
-    for (const target of match.targets) {
-      const substituted = match.exact ? target : target.replace("*", match.wildcard);
-      pushAll(substituted);
-    }
-  }
-  if (tsconfig.baseUrl) {
-    const basePrefix = tsconfig.baseUrl !== "." ? `${tsconfig.baseUrl}/` : "";
-    pushAll(import_node_path3.posix.join(basePrefix, specifier));
-  }
-  return out2;
-}
-function matchTsConfigAlias(specifier, tsconfig, ctx) {
-  const matches = findMatchingTsConfigPaths(specifier, tsconfig);
-  if (matches.length > 0) {
-    const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
-    for (const match of matches) {
-      for (const target of match.targets) {
-        const substituted = match.exact ? target : target.replace("*", match.wildcard);
-        const joined = normalizePath(substituted);
-        const resolved = resolveTsJsCandidate(joined, ctx);
-        if (existsRepoFile(resolved, ctx)) {
-          return resolved;
-        }
-      }
-    }
-    const top = matches[0];
-    const firstTarget = top.targets[0];
-    const isCatchAllWildcard = !top.exact && top.prefixLen === 0 && top.suffixLen === 0;
-    if (!hasRepoTree && !isCatchAllWildcard && firstTarget !== void 0) {
-      const substituted = top.exact ? firstTarget : firstTarget.replace("*", top.wildcard);
-      return normalizePath(substituted);
-    }
-  }
-  if (tsconfig.baseUrl) {
-    const basePrefix = tsconfig.baseUrl !== "." ? `${tsconfig.baseUrl}/` : "";
-    const joined = normalizePath(import_node_path3.posix.join(basePrefix, specifier));
-    const resolved = resolveTsJsCandidate(joined, ctx);
-    if (existsRepoFile(resolved, ctx)) return resolved;
-  }
-  return void 0;
-}
-function extractNpmPackageName(specifier) {
-  if (specifier.startsWith("node:")) return specifier;
-  if (specifier.startsWith("@")) {
-    const parts = specifier.split("/");
-    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : specifier;
-  }
-  return specifier.split("/")[0] ?? specifier;
-}
-function joinRelativePosix(sourceFilePath, relSpec) {
-  const dir = import_node_path3.posix.dirname(normalizePath(sourceFilePath));
-  const raw = dir === "." ? relSpec : import_node_path3.posix.join(dir, relSpec);
-  return normalizePath(import_node_path3.posix.normalize(raw));
-}
-var KNOWN_EXTERNAL_JVM_PREFIXES = [
-  "java.",
-  "javax.",
-  "jakarta.",
-  "kotlin.",
-  "kotlinx.",
-  "scala.",
-  "org.springframework.",
-  "org.hibernate.",
-  "io.ktor.",
-  "org.junit.",
-  "org.slf4j.",
-  "com.fasterxml."
-];
-function resolveRelativePythonSpec(specifier, normSource, ctx) {
-  const dotMatch = specifier.match(/^(\.+)(.*)$/);
-  const dots = dotMatch?.[1]?.length ?? 1;
-  const remainder = (dotMatch?.[2] ?? "").replace(/^\./, "").replace(/\./g, "/");
-  let dir = import_node_path3.posix.dirname(normSource);
-  for (let i2 = 1; i2 < dots; i2++) {
-    dir = import_node_path3.posix.dirname(dir);
-  }
-  const joined = normalizePath(
-    dir === "." ? remainder : remainder ? import_node_path3.posix.join(dir, remainder) : dir
-  );
-  const pyFile = `${joined}.py`;
-  const pyInit = `${joined}/__init__.py`;
-  if (existsRepoFile(pyFile, ctx)) return { resolvedPath: pyFile, matchedRepo: true };
-  if (existsRepoFile(pyInit, ctx)) return { resolvedPath: pyInit, matchedRepo: true };
-  if (existsRepoPrefix(joined, ctx)) return { resolvedPath: joined, matchedRepo: true };
-  return { resolvedPath: joined, matchedRepo: false };
-}
-function resolveAbsolutePythonSpec(specifier, normSource, ctx) {
-  const modPath = specifier.replace(/\./g, "/");
-  const candidateRoots = [];
-  const addCandidateRoot = (r2) => {
-    const clean = normalizePath(r2);
-    const val = clean === "." ? "" : clean;
-    if (!candidateRoots.includes(val)) candidateRoots.push(val);
-  };
-  addCandidateRoot("");
-  addCandidateRoot("src");
-  for (const r2 of ctx.pythonRoots ?? []) addCandidateRoot(r2);
-  if (ctx.knownFiles) {
-    for (const r2 of getPythonRootsFromKnownFiles(ctx.knownFiles)) addCandidateRoot(r2);
-  }
-  for (const dir of listAncestorDirs(normSource)) {
-    if (dir && (dir === "src" || dir.endsWith("/src") || dir === "backend")) {
-      addCandidateRoot(dir);
-    }
-  }
-  const enclosingRoots = candidateRoots.filter((r2) => r2 !== "" && normSource.startsWith(`${r2}/`)).sort((a2, b2) => b2.length - a2.length);
-  const searchRoots = [...enclosingRoots];
-  for (const r2 of ["", "src", ...candidateRoots]) {
-    if (!searchRoots.includes(r2)) searchRoots.push(r2);
-  }
-  for (const root of searchRoots) {
-    const base = root ? `${root}/${modPath}` : modPath;
-    for (const c2 of [`${base}.py`, `${base}/__init__.py`]) {
-      if (existsRepoFile(c2, ctx)) return { resolvedPath: c2, matchedRepo: true };
-    }
-  }
-  for (const root of searchRoots) {
-    const base = root ? `${root}/${modPath}` : modPath;
-    if (existsRepoPrefix(base, ctx)) {
-      return { resolvedPath: base, matchedRepo: true };
-    }
-  }
-  const sourceSegs = normSource.split("/").filter(Boolean);
-  const firstImportSeg = modPath.split("/")[0];
-  if (firstImportSeg) {
-    if (sourceSegs[0] === firstImportSeg) {
-      return { resolvedPath: modPath, matchedRepo: false };
-    }
-    if (sourceSegs[0] === "src" && sourceSegs[1] === firstImportSeg) {
-      return { resolvedPath: `src/${modPath}`, matchedRepo: false };
-    }
-    for (const root of searchRoots) {
-      if (!root) continue;
-      if (normSource.startsWith(`${root}/${firstImportSeg}/`)) {
-        return { resolvedPath: `${root}/${modPath}`, matchedRepo: false };
-      }
-    }
-  }
-  return { packageName: firstImportSeg ?? specifier, matchedRepo: false };
-}
-function resolveSinglePythonSpec(specifier, normSource, line, snippet, ctx, isTypeOnly) {
-  if (specifier.startsWith(".")) {
-    const rel = resolveRelativePythonSpec(specifier, normSource, ctx);
-    return {
-      specifier,
-      line,
-      snippet,
-      language: "python",
-      resolvedPath: rel.resolvedPath,
-      ...isTypeOnly ? { isTypeOnly: true } : {}
-    };
-  }
-  const abs = resolveAbsolutePythonSpec(specifier, normSource, ctx);
-  return {
-    specifier,
-    line,
-    snippet,
-    language: "python",
-    ...abs.resolvedPath !== void 0 ? { resolvedPath: abs.resolvedPath } : {},
-    ...abs.packageName !== void 0 ? { packageName: abs.packageName } : {},
-    ...isTypeOnly ? { isTypeOnly: true } : {}
-  };
-}
-function resolvePythonSubmodules(imp, normSource, ctx) {
-  const typeOnlySpread = imp.isTypeOnly ? { isTypeOnly: true } : {};
-  if (!imp.importedNames || imp.importedNames.length === 0) {
-    return [
-      resolveSinglePythonSpec(
-        imp.specifier,
-        normSource,
-        imp.line,
-        imp.snippet,
-        ctx,
-        imp.isTypeOnly
-      )
-    ];
-  }
-  const hasRepoTree = Boolean(ctx.workspaceDir || ctx.knownFiles);
-  const sourceSegs = normSource.split("/").filter(Boolean);
-  const matchedSubs = [];
-  let hasNonSubmodule = false;
-  for (const item of imp.importedNames) {
-    const subSpec = imp.specifier.endsWith(".") ? `${imp.specifier}${item.name}` : `${imp.specifier}.${item.name}`;
-    if (subSpec.startsWith(".")) {
-      const rel = resolveRelativePythonSpec(subSpec, normSource, ctx);
-      if (rel.matchedRepo) {
-        matchedSubs.push({
-          specifier: subSpec,
-          line: item.line,
-          snippet: imp.snippet,
-          language: "python",
-          resolvedPath: rel.resolvedPath,
-          ...typeOnlySpread
-        });
-        continue;
-      }
-      hasNonSubmodule = true;
-      continue;
-    }
-    const abs = resolveAbsolutePythonSpec(subSpec, normSource, ctx);
-    if (abs.matchedRepo && abs.resolvedPath) {
-      matchedSubs.push({
-        specifier: subSpec,
-        line: item.line,
-        snippet: imp.snippet,
-        language: "python",
-        resolvedPath: abs.resolvedPath,
-        ...typeOnlySpread
-      });
-      continue;
-    }
-    if (!hasRepoTree && !imp.specifier.includes(".") && /^[a-z][a-z0-9_]*$/.test(item.name) && abs.resolvedPath) {
-      const matchesOwnRoot = sourceSegs[0] === imp.specifier || sourceSegs[0] === "src" && sourceSegs[1] === imp.specifier;
-      if (matchesOwnRoot) {
-        matchedSubs.push({
-          specifier: subSpec,
-          line: item.line,
-          snippet: imp.snippet,
-          language: "python",
-          resolvedPath: abs.resolvedPath,
-          ...typeOnlySpread
-        });
-        continue;
-      }
-    }
-    hasNonSubmodule = true;
-  }
-  if (matchedSubs.length === 0) {
-    return [
-      resolveSinglePythonSpec(
-        imp.specifier,
-        normSource,
-        imp.line,
-        imp.snippet,
-        ctx,
-        imp.isTypeOnly
-      )
-    ];
-  }
-  if (hasNonSubmodule) {
-    return [
-      ...matchedSubs,
-      resolveSinglePythonSpec(
-        imp.specifier,
-        normSource,
-        imp.line,
-        imp.snippet,
-        ctx,
-        imp.isTypeOnly
-      )
-    ];
-  }
-  return matchedSubs;
-}
-function resolveImports(imports, sourceFilePath, ctx, fileMeta = {}) {
-  const normSource = normalizePath(sourceFilePath);
-  const out2 = [];
-  for (const imp of imports) {
-    if (imp.language === "python") {
-      out2.push(...resolvePythonSubmodules(imp, normSource, ctx));
-    } else {
-      out2.push(resolveImport(imp, sourceFilePath, ctx, fileMeta));
-    }
-  }
-  return out2;
-}
-var RUST_TARGET_SUBDIRS = {
-  bin: "src/bin",
-  example: "examples",
-  test: "tests",
-  bench: "benches"
-};
-var RUST_TARGET_KIND_PRIORITY = {
-  lib: 0,
-  bin: 1,
-  example: 2,
-  test: 3,
-  bench: 4
-};
-var DEFAULT_CARGO_MANIFEST = {
-  isPackage: false,
-  hasLibTable: false,
-  autolib: true,
-  explicitTargets: [],
-  namedTargets: [],
-  hasExplicitLibPath: false,
-  autobins: true,
-  autoexamples: true,
-  autotests: true,
-  autobenches: true
-};
-function joinCargoPkgPath(pkgDir, rel) {
-  return pkgDir ? `${pkgDir}/${rel}` : rel;
-}
-function targetContainsSource(dir, rootFile, normSource) {
-  if (rootFile && rootFile === normSource) return true;
-  if (dir === "") return true;
-  return normSource === dir || normSource.startsWith(`${dir}/`);
-}
-var rustSingleFileTargetsCache = /* @__PURE__ */ new WeakMap();
-function getRustSingleFileTargetMap(files) {
-  const cached2 = rustSingleFileTargetsCache.get(files);
-  if (cached2) return cached2;
-  const map2 = /* @__PURE__ */ new Map();
-  for (const f2 of files) {
-    if (!f2.endsWith(".rs")) continue;
-    const slash = f2.lastIndexOf("/");
-    const base = slash === -1 ? f2 : f2.slice(slash + 1);
-    if (base === "mod.rs") continue;
-    const dir = slash === -1 ? "" : f2.slice(0, slash);
-    let bucket = map2.get(dir);
-    if (!bucket) {
-      bucket = [];
-      map2.set(dir, bucket);
-    }
-    bucket.push(f2);
-  }
-  for (const bucket of map2.values()) bucket.sort();
-  rustSingleFileTargetsCache.set(files, map2);
-  return map2;
-}
-function findSingleFileRustTargetsInDir(containerDir, ctx) {
-  const normDir = containerDir ? normalizePath(containerDir) : "";
-  const found = /* @__PURE__ */ new Set();
-  if (ctx.extraFiles) {
-    for (const f2 of getRustSingleFileTargetMap(ctx.extraFiles).get(normDir) ?? []) {
-      found.add(f2);
-    }
-  }
-  if (ctx.knownFiles) {
-    for (const f2 of getRustSingleFileTargetMap(ctx.knownFiles).get(normDir) ?? []) {
-      found.add(f2);
-    }
-    return [...found].sort();
-  }
-  if (ctx.workspaceDir && normDir !== ".." && !normDir.startsWith("../")) {
-    try {
-      const absDir = normDir ? (0, import_node_path3.resolve)(ctx.workspaceDir, normDir) : (0, import_node_path3.resolve)(ctx.workspaceDir);
-      for (const entry of (0, import_node_fs2.readdirSync)(absDir, { withFileTypes: true })) {
-        if (!entry.isFile()) continue;
-        if (entry.name.endsWith(".rs") && entry.name !== "mod.rs") {
-          found.add(normDir ? `${normDir}/${entry.name}` : entry.name);
-        }
-      }
-    } catch {
-    }
-  }
-  return [...found].sort();
-}
-function escapeRegExpLiteral(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function findRustCrateTarget(normSource, ctx) {
-  const manifestHit = resolveCargoManifestForFile(normSource, ctx);
-  let pkgDir;
-  let manifest;
-  if (manifestHit) {
-    pkgDir = manifestHit.dir;
-    manifest = manifestHit.manifest;
-  } else {
-    const srcIdx = normSource.lastIndexOf("/src/");
-    if (srcIdx !== -1) {
-      pkgDir = normSource.slice(0, srcIdx);
-    } else if (normSource.startsWith("src/")) {
-      pkgDir = "";
-    } else {
-      const dirMatch = normSource.match(/^(?:(.*)\/)?(examples|tests|benches)\/(.+)$/);
-      if (!dirMatch) {
-        return { dir: "" };
-      }
-      pkgDir = dirMatch[1] ?? "";
-    }
-    manifest = DEFAULT_CARGO_MANIFEST;
-  }
-  const relToPkg = pkgDir ? normSource.startsWith(`${pkgDir}/`) ? normSource.slice(pkgDir.length + 1) : normSource : normSource;
-  if (manifest.isPackage && relToPkg === "build.rs") {
-    return { dir: pkgDir, rootFile: normSource };
-  }
-  const candidates = [];
-  for (const target of manifest.explicitTargets) {
-    if (targetContainsSource(target.dir, target.rootFile, normSource)) {
-      candidates.push({
-        dir: target.dir,
-        rootFile: target.rootFile,
-        kind: target.kind,
-        explicit: true
-      });
-    }
-  }
-  for (const named of manifest.namedTargets) {
-    const sub = RUST_TARGET_SUBDIRS[named.kind];
-    const multiDir = joinCargoPkgPath(pkgDir, `${sub}/${named.name}`);
-    const multiMain = `${multiDir}/main.rs`;
-    const singleFile = joinCargoPkgPath(pkgDir, `${sub}/${named.name}.rs`);
-    const singleDir = joinCargoPkgPath(pkgDir, sub);
-    if (normSource === multiMain || existsRepoFile(multiMain, ctx)) {
-      if (targetContainsSource(multiDir, multiMain, normSource)) {
-        candidates.push({ dir: multiDir, rootFile: multiMain, kind: named.kind, explicit: false });
-      }
-    } else if (normSource === singleFile || existsRepoFile(singleFile, ctx)) {
-      if (targetContainsSource(singleDir, singleFile, normSource)) {
-        candidates.push({
-          dir: singleDir,
-          rootFile: singleFile,
-          kind: named.kind,
-          explicit: false
-        });
-      }
-    } else if (named.kind === "bin" && manifest.packageName && named.name === manifest.packageName) {
-      const srcDir = joinCargoPkgPath(pkgDir, "src");
-      const srcMain = `${srcDir}/main.rs`;
-      if ((normSource === srcMain || existsRepoFile(srcMain, ctx)) && targetContainsSource(srcDir, srcMain, normSource)) {
-        candidates.push({ dir: srcDir, rootFile: srcMain, kind: "bin", explicit: false });
-      }
-    }
-  }
-  const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
-  const autoFamilies = [
-    ["bin", "src/bin", manifest.autobins],
-    ["example", "examples", manifest.autoexamples],
-    ["test", "tests", manifest.autotests],
-    ["bench", "benches", manifest.autobenches]
-  ];
-  for (const [kind2, prefix, enabled] of autoFamilies) {
-    if (!enabled) continue;
-    const escapedPrefix = escapeRegExpLiteral(prefix);
-    const singleMatch = relToPkg.match(new RegExp(`^${escapedPrefix}/([^/]+\\.rs)$`));
-    if (singleMatch && singleMatch[1] !== "mod.rs") {
-      candidates.push({
-        dir: joinCargoPkgPath(pkgDir, prefix),
-        rootFile: normSource,
-        kind: kind2,
-        explicit: false
-      });
-      continue;
-    }
-    const nestedMatch = relToPkg.match(new RegExp(`^${escapedPrefix}/([^/]+)/(.+)$`));
-    if (!nestedMatch) continue;
-    const targetName = nestedMatch[1];
-    const rest = nestedMatch[2];
-    const targetDir = joinCargoPkgPath(pkgDir, `${prefix}/${targetName}`);
-    const targetMain = `${targetDir}/main.rs`;
-    if (normSource === targetMain || existsRepoFile(targetMain, ctx)) {
-      candidates.push({ dir: targetDir, rootFile: targetMain, kind: kind2, explicit: false });
-    } else if (hasRepoTree) {
-      const containerDir = joinCargoPkgPath(pkgDir, prefix);
-      const singleFiles = findSingleFileRustTargetsInDir(containerDir, ctx);
-      if (singleFiles.length === 1) {
-        candidates.push({
-          dir: containerDir,
-          rootFile: singleFiles[0],
-          kind: kind2,
-          explicit: false
-        });
-      } else if (singleFiles.length > 1) {
-        candidates.push({ dir: containerDir, kind: kind2, explicit: false });
-      }
-    } else if (kind2 === "bin" || rest.includes("/")) {
-      candidates.push({ dir: targetDir, rootFile: targetMain, kind: kind2, explicit: false });
-    } else {
-      candidates.push({
-        dir: joinCargoPkgPath(pkgDir, prefix),
-        kind: kind2,
-        explicit: false
-      });
-    }
-  }
-  if (relToPkg.startsWith("src/")) {
-    const srcDir = joinCargoPkgPath(pkgDir, "src");
-    const srcLib = `${srcDir}/lib.rs`;
-    const srcMain = `${srcDir}/main.rs`;
-    let addedSrcTarget = false;
-    if (!manifest.hasExplicitLibPath && (manifest.autolib || manifest.hasLibTable) && (normSource === srcLib || existsRepoFile(srcLib, ctx))) {
-      candidates.push({ dir: srcDir, rootFile: srcLib, kind: "lib", explicit: false });
-      addedSrcTarget = true;
-    }
-    if (manifest.autobins && (normSource === srcMain || existsRepoFile(srcMain, ctx))) {
-      candidates.push({ dir: srcDir, rootFile: srcMain, kind: "bin", explicit: false });
-      addedSrcTarget = true;
-    }
-    if (!addedSrcTarget) {
-      candidates.push({ dir: srcDir, kind: "lib", explicit: false });
-    }
-  }
-  const exactMatch = candidates.find((c2) => c2.rootFile === normSource);
-  if (exactMatch) {
-    return { dir: exactMatch.dir, rootFile: exactMatch.rootFile };
-  }
-  if (candidates.length === 0) {
-    return relToPkg.startsWith("src/") ? { dir: joinCargoPkgPath(pkgDir, "src") } : { dir: pkgDir };
-  }
-  const depthOf = (dir) => dir ? dir.split("/").length : 0;
-  let maxDepth = -1;
-  for (const c2 of candidates) {
-    const d2 = depthOf(c2.dir);
-    if (d2 > maxDepth) maxDepth = d2;
-  }
-  let remaining = candidates.filter((c2) => depthOf(c2.dir) === maxDepth);
-  let bestKindPriority = Number.POSITIVE_INFINITY;
-  for (const c2 of remaining) {
-    const p2 = RUST_TARGET_KIND_PRIORITY[c2.kind];
-    if (p2 < bestKindPriority) bestKindPriority = p2;
-  }
-  remaining = remaining.filter((c2) => RUST_TARGET_KIND_PRIORITY[c2.kind] === bestKindPriority);
-  if (remaining.some((c2) => c2.explicit)) {
-    remaining = remaining.filter((c2) => c2.explicit);
-  }
-  const distinctRoots = /* @__PURE__ */ new Set();
-  for (const c2 of remaining) {
-    if (c2.rootFile) distinctRoots.add(c2.rootFile);
-  }
-  const chosenDir = remaining[0].dir;
-  if (distinctRoots.size === 1) {
-    const [onlyRoot] = distinctRoots;
-    return { dir: chosenDir, rootFile: onlyRoot };
-  }
-  return { dir: chosenDir };
-}
-function findOwnRustLibTarget(normSource, ctx) {
-  const manifestHit = resolveCargoManifestForFile(normSource, ctx);
-  if (!manifestHit) return void 0;
-  const { dir: pkgDir, manifest } = manifestHit;
-  const rawName = manifest.libName ?? manifest.packageName;
-  if (!rawName) return void 0;
-  const crateName = rawName.trim().replace(/-/g, "_");
-  if (!crateName) return void 0;
-  const explicitLib = manifest.explicitTargets.find((t2) => t2.kind === "lib");
-  if (explicitLib) {
-    return {
-      crateName,
-      target: { dir: explicitLib.dir, rootFile: explicitLib.rootFile }
-    };
-  }
-  if (!manifest.autolib && !manifest.hasLibTable) {
-    return void 0;
-  }
-  const defaultLibFile = joinCargoPkgPath(pkgDir, "src/lib.rs");
-  const defaultLibDir = joinCargoPkgPath(pkgDir, "src");
-  if (manifest.hasLibTable || existsRepoFile(defaultLibFile, ctx)) {
-    return {
-      crateName,
-      target: { dir: defaultLibDir, rootFile: defaultLibFile }
-    };
-  }
-  return void 0;
-}
-function resolveRustModulePath(joined, crateTarget, ctx) {
-  const normJoined = normalizePath(joined);
-  const normRoot = crateTarget.dir ? normalizePath(crateTarget.dir) : "";
-  const normRootFile = crateTarget.rootFile ? normalizePath(crateTarget.rootFile) : void 0;
-  const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
-  let candidate = normJoined;
-  while (true) {
-    if (normRoot && candidate !== normRoot && !candidate.startsWith(`${normRoot}/`)) {
-      break;
-    }
-    if (candidate === normRoot) {
-      if (hasRepoTree || normJoined === normRoot) {
-        if (normRootFile && existsRepoFile(normRootFile, ctx)) return normRootFile;
-        const libRs = normRoot ? `${normRoot}/lib.rs` : "lib.rs";
-        if (existsRepoFile(libRs, ctx)) return libRs;
-        const mainRs = normRoot ? `${normRoot}/main.rs` : "main.rs";
-        if (existsRepoFile(mainRs, ctx)) return mainRs;
-      }
-      break;
-    }
-    if (candidate && candidate !== ".") {
-      const rsFile = `${candidate}.rs`;
-      if (existsRepoFile(rsFile, ctx)) return rsFile;
-      const rsMod = `${candidate}/mod.rs`;
-      if (existsRepoFile(rsMod, ctx)) return rsMod;
-    }
-    const slash = candidate.lastIndexOf("/");
-    if (slash === -1) {
-      if (normRoot === "" && candidate !== "") {
-        candidate = "";
-        continue;
-      }
-      break;
-    }
-    candidate = candidate.slice(0, slash);
-  }
-  return normJoined;
-}
-function rustLogicalModuleDir(normSource, crateTarget) {
-  if (crateTarget?.rootFile !== void 0 && normSource === crateTarget.rootFile) {
-    return import_node_path3.posix.dirname(normSource);
-  }
-  const baseName = import_node_path3.posix.basename(normSource);
-  const isDirModule = baseName === "mod.rs" || baseName === "lib.rs" || baseName === "main.rs";
-  return isDirModule ? import_node_path3.posix.dirname(normSource) : normSource.replace(/\.rs$/, "");
-}
-function existsCSharpTarget(candidate, ctx) {
-  if (existsRepoFile(`${candidate}.cs`, ctx)) return `${candidate}.cs`;
-  if (existsRepoPrefix(candidate, ctx)) return candidate;
-  return void 0;
-}
-function alignCSharpSpecCandidates(specSegs, dirSegs, pkgSegs) {
-  const candidates = [];
-  let fallbackPath;
-  for (let dirIdx = dirSegs.length - 1; dirIdx >= 0; dirIdx--) {
-    const seg = dirSegs[dirIdx];
-    if (!seg.includes(".")) continue;
-    const maxSegs = Math.min(pkgSegs.length, seg.split(".").length);
-    for (let m2 = maxSegs; m2 >= 2; m2--) {
-      if (pkgSegs.slice(0, m2).join(".") !== seg) continue;
-      if (pkgSegs[0] && specSegs[0] === pkgSegs[0]) {
-        const dirPrefix = dirSegs.slice(0, dirIdx);
-        const startCount = Math.min(m2, specSegs.length);
-        for (let sc = startCount; sc >= 2; sc--) {
-          const mapped = [
-            ...dirPrefix,
-            specSegs.slice(0, sc).join("."),
-            ...specSegs.slice(sc)
-          ].join("/");
-          candidates.push(mapped);
-          fallbackPath ??= mapped;
-        }
-      }
-      return { candidates, fallbackPath };
-    }
-  }
-  const maxOverlap = Math.min(pkgSegs.length, dirSegs.length);
-  for (let k2 = maxOverlap; k2 >= 1; k2--) {
-    let matched = true;
-    for (let i2 = 0; i2 < k2; i2++) {
-      if (pkgSegs[pkgSegs.length - k2 + i2] !== dirSegs[dirSegs.length - k2 + i2]) {
-        matched = false;
-        break;
-      }
-    }
-    if (!matched) continue;
-    const nsPrefix = pkgSegs.slice(0, pkgSegs.length - k2);
-    const dirPrefix = dirSegs.slice(0, dirSegs.length - k2);
-    if (nsPrefix.length > 0 && specSegs.length > nsPrefix.length && nsPrefix.every((seg, idx) => specSegs[idx] === seg)) {
-      const mapped = [...dirPrefix, ...specSegs.slice(nsPrefix.length)].join("/");
-      candidates.push(mapped);
-      if (dirPrefix.length > 0) {
-        fallbackPath = mapped;
-      }
-    }
-    break;
-  }
-  return { candidates, fallbackPath };
-}
-function resolveCSharpImport(specifier, normSource, declaredPackage, ctx) {
-  if (ctx.csharpNamespaces) {
-    const exact = ctx.csharpNamespaces.get(specifier);
-    if (exact) return { resolvedPath: exact };
-  }
-  const nsPath = specifier.replace(/\./g, "/");
-  const directHit = existsCSharpTarget(nsPath, ctx);
-  if (directHit) return { resolvedPath: directHit };
-  let alignedFallback;
-  let sameRoot = false;
-  if (declaredPackage) {
-    const pkgSegs = declaredPackage.split(".");
-    const specSegs = specifier.split(".");
-    const rootNs = pkgSegs[0];
-    sameRoot = Boolean(
-      rootNs && specSegs[0] === rootNs && rootNs !== "System" && rootNs !== "Microsoft"
-    );
-    const sourceDir = import_node_path3.posix.dirname(normSource);
-    const dirSegs = sourceDir === "." ? [] : sourceDir.split("/");
-    const aligned = alignCSharpSpecCandidates(specSegs, dirSegs, pkgSegs);
-    for (const candidate of aligned.candidates) {
-      const hit = existsCSharpTarget(candidate, ctx);
-      if (hit) return { resolvedPath: hit };
-    }
-    if (sameRoot) {
-      alignedFallback = aligned.fallbackPath;
-    }
-  }
-  if (ctx.csharpNamespaces) {
-    let prefix = specifier;
-    while (prefix.includes(".")) {
-      prefix = prefix.slice(0, prefix.lastIndexOf("."));
-      const parentMatch = ctx.csharpNamespaces.get(prefix);
-      if (parentMatch) return { resolvedPath: parentMatch };
-    }
-  }
-  if (sameRoot) {
-    return { resolvedPath: alignedFallback ?? nsPath };
-  }
-  return { packageName: specifier };
-}
-function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
-  const base = {
-    specifier: imp.specifier,
-    line: imp.line,
-    snippet: imp.snippet,
-    language: imp.language,
-    ...imp.isTypeOnly ? { isTypeOnly: true } : {},
-    ...imp.isReExport ? { isReExport: true } : {},
-    ...imp.isTestOnly ? { isTestOnly: true } : {}
-  };
-  const normSource = normalizePath(sourceFilePath);
-  switch (imp.language) {
-    case "typescript":
-    case "javascript": {
-      if (imp.specifier.startsWith("./") || imp.specifier.startsWith("../")) {
-        const joined = joinRelativePosix(normSource, imp.specifier);
-        return { ...base, resolvedPath: resolveTsJsCandidate(joined, ctx) };
-      }
-      if (imp.specifier.startsWith("#")) {
-        const pkgImports = resolvePackageImportsForFile(normSource, ctx);
-        if (pkgImports) {
-          const hit = resolvePackageHashImport(
-            imp.specifier,
-            pkgImports,
-            (p2) => existsRepoFile(p2, ctx),
-            (b2) => resolveTsJsCandidate(b2, ctx)
-          );
-          if (hit?.kind === "file") return { ...base, resolvedPath: hit.path };
-          if (hit?.kind === "package") {
-            if (ctx.nodeWorkspacePackages && ctx.nodeWorkspacePackages.size > 0) {
-              const wsHit = resolveNodeWorkspaceSpecifier(
-                hit.specifier,
-                ctx.nodeWorkspacePackages,
-                (p2) => existsRepoFile(p2, ctx),
-                (b2) => resolveTsJsCandidate(b2, ctx)
-              );
-              if (wsHit) return { ...base, resolvedPath: wsHit };
-            }
-            return { ...base, packageName: extractNpmPackageName(hit.specifier) };
-          }
-        }
-      }
-      const tsconfig = resolveTsConfigForFile(normSource, ctx);
-      if (tsconfig) {
-        const aliased = matchTsConfigAlias(imp.specifier, tsconfig, ctx);
-        if (aliased) return { ...base, resolvedPath: aliased };
-      }
-      if (ctx.nodeWorkspacePackages && ctx.nodeWorkspacePackages.size > 0) {
-        const wsHit = resolveNodeWorkspaceSpecifier(
-          imp.specifier,
-          ctx.nodeWorkspacePackages,
-          (p2) => existsRepoFile(p2, ctx),
-          (b2) => resolveTsJsCandidate(b2, ctx)
-        );
-        if (wsHit) return { ...base, resolvedPath: wsHit };
-      }
-      return { ...base, packageName: extractNpmPackageName(imp.specifier) };
-    }
-    case "go": {
-      const resolvedPath = resolveGoImport(imp.specifier, normSource, ctx);
-      if (resolvedPath !== void 0) {
-        return { ...base, resolvedPath };
-      }
-      return { ...base, packageName: imp.specifier };
-    }
-    case "dart": {
-      if (imp.specifier.startsWith("dart:")) {
-        return { ...base, packageName: imp.specifier };
-      }
-      if (imp.specifier.startsWith("package:")) {
-        const rest = imp.specifier.slice("package:".length);
-        const slash = rest.indexOf("/");
-        const pkg = slash === -1 ? rest : rest.slice(0, slash);
-        const subpath = slash === -1 ? "" : rest.slice(slash + 1);
-        const relLib = subpath ? `lib/${subpath}` : "lib";
-        const dartPubspec = resolveDartPubspecForFile(normSource, ctx);
-        if (dartPubspec) {
-          if (dartPubspec.info.name === pkg) {
-            return {
-              ...base,
-              resolvedPath: normalizePath(
-                dartPubspec.dir ? import_node_path3.posix.join(dartPubspec.dir, relLib) : relLib
-              )
-            };
-          }
-          const pathDep = dartPubspec.info.pathDeps.find((d2) => d2.name === pkg);
-          if (pathDep) {
-            return {
-              ...base,
-              resolvedPath: normalizePath(pathDep.dir ? import_node_path3.posix.join(pathDep.dir, relLib) : relLib)
-            };
-          }
-        } else {
-          const dartPkg = resolveDartPackageForFile(normSource, ctx);
-          if (dartPkg && pkg === dartPkg.packageName) {
-            return {
-              ...base,
-              resolvedPath: normalizePath(dartPkg.dir ? import_node_path3.posix.join(dartPkg.dir, relLib) : relLib)
-            };
-          }
-        }
-        const wsPkgDir = ctx.dartWorkspacePackages?.get(pkg);
-        if (wsPkgDir !== void 0) {
-          return {
-            ...base,
-            resolvedPath: normalizePath(wsPkgDir ? import_node_path3.posix.join(wsPkgDir, relLib) : relLib)
-          };
-        }
-        return { ...base, packageName: pkg };
-      }
-      return { ...base, resolvedPath: joinRelativePosix(normSource, imp.specifier) };
-    }
-    case "python": {
-      return resolvePythonSubmodules(imp, normSource, ctx)[0];
-    }
-    case "rust": {
-      const crateTarget = findRustCrateTarget(normSource, ctx);
-      const spec = imp.specifier.replace(/\s*::\s*/g, "::").replace(/^::/, "").trim();
-      const fileModDir = rustLogicalModuleDir(normSource, crateTarget);
-      const scopedModDir = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? fileModDir === "." ? imp.rustModuleScope.join("/") : import_node_path3.posix.join(fileModDir, ...imp.rustModuleScope) : fileModDir;
-      if (spec.startsWith("mod:")) {
-        const modName = spec.slice(4);
-        let modFsDir = fileModDir;
-        if (imp.rustModuleScope && imp.rustModuleScope.length > 0) {
-          for (let i2 = 0; i2 < imp.rustModuleScope.length; i2++) {
-            const seg = imp.rustModuleScope[i2];
-            const inlinePath = imp.rustInlineModPaths?.[i2]?.replace(/\\/g, "/").trim();
-            if (inlinePath) {
-              const attrBase = i2 === 0 ? import_node_path3.posix.dirname(normSource) : modFsDir;
-              const rebased = normalizePath(
-                attrBase === "." ? inlinePath : import_node_path3.posix.join(attrBase, inlinePath)
-              );
-              modFsDir = rebased || ".";
-            } else {
-              modFsDir = modFsDir === "." ? seg : import_node_path3.posix.join(modFsDir, seg);
-            }
-          }
-        }
-        const explicitAttr = imp.rustModPath?.replace(/\\/g, "/").trim();
-        if (explicitAttr) {
-          const attrBase = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? modFsDir : import_node_path3.posix.dirname(normSource);
-          const resolvedExplicit = normalizePath(
-            attrBase === "." ? explicitAttr : import_node_path3.posix.join(attrBase, explicitAttr)
-          );
-          return { ...base, resolvedPath: resolvedExplicit };
-        }
-        const direct = normalizePath(
-          modFsDir === "." ? `${modName}.rs` : `${modFsDir}/${modName}.rs`
-        );
-        const nested = normalizePath(
-          modFsDir === "." ? `${modName}/mod.rs` : `${modFsDir}/${modName}/mod.rs`
-        );
-        if (existsRepoFile(nested, ctx)) return { ...base, resolvedPath: nested };
-        return { ...base, resolvedPath: direct };
-      }
-      if (spec.startsWith("crate::")) {
-        const rel = spec.slice("crate::".length).replace(/::/g, "/");
-        const joined = normalizePath(crateTarget.dir ? `${crateTarget.dir}/${rel}` : rel);
-        return {
-          ...base,
-          resolvedPath: resolveRustModulePath(joined, crateTarget, ctx)
-        };
-      }
-      if (spec === "self" || spec === "super" || spec.startsWith("super::") || spec.startsWith("self::")) {
-        let modDir = scopedModDir;
-        let rest = spec;
-        if (rest === "self") {
-          rest = "";
-        } else if (rest.startsWith("self::")) {
-          rest = rest.slice("self::".length);
-        }
-        while (rest === "super" || rest.startsWith("super::")) {
-          rest = rest === "super" ? "" : rest.slice("super::".length);
-          modDir = import_node_path3.posix.dirname(modDir);
-        }
-        const rel = rest ? rest.replace(/::/g, "/") : "";
-        const joined = normalizePath(
-          rel ? modDir === "." ? rel : import_node_path3.posix.join(modDir, rel) : modDir
-        );
-        return {
-          ...base,
-          resolvedPath: resolveRustModulePath(joined, crateTarget, ctx)
-        };
-      }
-      const segments = spec.split("::");
-      const crateName = (segments[0] ?? spec).trim();
-      if (crateName) {
-        const ownLib = findOwnRustLibTarget(normSource, ctx);
-        const normalizedCrate = crateName.replace(/^r#/, "");
-        if (ownLib && normalizedCrate === ownLib.crateName) {
-          const rest = segments.slice(1).join("/");
-          const joined = normalizePath(
-            rest ? ownLib.target.dir ? `${ownLib.target.dir}/${rest}` : rest : ownLib.target.dir
-          );
-          return {
-            ...base,
-            resolvedPath: resolveRustModulePath(joined, ownLib.target, ctx)
-          };
-        }
-        const ownManifest = resolveCargoManifestForFile(normSource, ctx);
-        const pathDep = ownManifest?.manifest.pathDeps?.find(
-          (d2) => d2.crateName === normalizedCrate
-        );
-        if (pathDep) {
-          let depManifest = ctx.cargoManifestsByDir?.get(pathDep.depDir) ?? void 0;
-          if (depManifest === void 0 && ctx.workspaceDir) {
-            const depRaw = readOptionalFile(
-              ctx.workspaceDir,
-              pathDep.depDir ? `${pathDep.depDir}/Cargo.toml` : "Cargo.toml"
-            );
-            if (depRaw !== null) {
-              depManifest = parseCargoManifest(depRaw, pathDep.depDir);
-            }
-          }
-          const depLib = depManifest ? resolveRustLibTargetFromManifest(
-            depManifest,
-            pathDep.depDir,
-            (p2) => existsRepoFile(p2, ctx)
-          ) : void 0;
-          const target = depLib ? { dir: depLib.dir, rootFile: depLib.rootFile } : {
-            dir: pathDep.depDir ? `${pathDep.depDir}/src` : "src",
-            rootFile: pathDep.depDir ? `${pathDep.depDir}/src/lib.rs` : "src/lib.rs"
-          };
-          const rest = segments.slice(1).join("/");
-          const joined = normalizePath(
-            rest ? target.dir ? `${target.dir}/${rest}` : rest : target.dir
-          );
-          return {
-            ...base,
-            resolvedPath: resolveRustModulePath(joined, target, ctx)
-          };
-        }
-        const wsCrate = ctx.cargoWorkspaceCrates?.get(normalizedCrate);
-        if (wsCrate) {
-          const rest = segments.slice(1).join("/");
-          const joined = normalizePath(
-            rest ? wsCrate.dir ? `${wsCrate.dir}/${rest}` : rest : wsCrate.dir
-          );
-          return {
-            ...base,
-            resolvedPath: resolveRustModulePath(joined, wsCrate, ctx)
-          };
-        }
-        return { ...base, packageName: crateName };
-      }
-      return base;
-    }
-    case "java":
-    case "kotlin": {
-      const isWildcard = imp.specifier.endsWith(".*");
-      const cleanSpec = imp.specifier.replace(/\.\*$/, "");
-      const specPath = cleanSpec.replace(/\./g, "/");
-      const sourceRoot = findJvmSourceRoot(normSource, fileMeta.declaredPackage);
-      const prefix = sourceRoot ? `${sourceRoot}/` : "";
-      if (!isWildcard && ctx.kotlinSymbols) {
-        const exact = ctx.kotlinSymbols.get(cleanSpec);
-        if (exact) return { ...base, resolvedPath: exact };
-      }
-      const exts = imp.language === "java" ? ["java", "kt", "kts"] : ["kt", "kts", "java"];
-      for (const ext of exts) {
-        const candidate = `${prefix}${specPath}.${ext}`;
-        if (existsRepoFile(candidate, ctx)) return { ...base, resolvedPath: candidate };
-      }
-      if (!isWildcard) {
-        const crossRootFile = findJvmFileAcrossRoots(specPath, exts, ctx);
-        if (crossRootFile) return { ...base, resolvedPath: crossRootFile };
-      }
-      if (!isWildcard && ctx.kotlinSymbols) {
-        let symbolPrefix = cleanSpec;
-        while (symbolPrefix.includes(".")) {
-          symbolPrefix = symbolPrefix.slice(0, symbolPrefix.lastIndexOf("."));
-          const parentHit = ctx.kotlinSymbols.get(symbolPrefix);
-          if (parentHit) return { ...base, resolvedPath: parentHit };
-        }
-      }
-      if (!isWildcard && specPath.includes("/")) {
-        let parentPath = specPath;
-        while (parentPath.includes("/")) {
-          parentPath = parentPath.slice(0, parentPath.lastIndexOf("/"));
-          for (const ext of exts) {
-            const candidate = `${prefix}${parentPath}.${ext}`;
-            if (existsRepoFile(candidate, ctx)) return { ...base, resolvedPath: candidate };
-          }
-          const crossParent = findJvmFileAcrossRoots(parentPath, exts, ctx);
-          if (crossParent) return { ...base, resolvedPath: crossParent };
-        }
-      }
-      if (existsRepoPrefix(`${prefix}${specPath}`, ctx)) {
-        return { ...base, resolvedPath: `${prefix}${specPath}` };
-      }
-      const crossPkgDirs = findJvmPackageDirsInTree(specPath, ctx);
-      if (crossPkgDirs.length > 0) {
-        return { ...base, resolvedPath: crossPkgDirs[0] };
-      }
-      if (!isWildcard && specPath.includes("/")) {
-        const lastSlash = specPath.lastIndexOf("/");
-        const pkgPath = specPath.slice(0, lastSlash);
-        const symName = specPath.slice(lastSlash + 1);
-        const enclosingDirs = findJvmPackageDirsInTree(pkgPath, ctx);
-        if (enclosingDirs.length > 0) {
-          return { ...base, resolvedPath: `${enclosingDirs[0]}/${symName}` };
-        }
-      }
-      if (fileMeta.declaredPackage && !KNOWN_EXTERNAL_JVM_PREFIXES.some((p2) => cleanSpec.startsWith(p2))) {
-        const pkgSegs = fileMeta.declaredPackage.split(".");
-        const specSegs = cleanSpec.split(".");
-        const sameRoot = pkgSegs.length >= 2 && specSegs.length >= 2 && pkgSegs[0] === specSegs[0] && pkgSegs[1] === specSegs[1];
-        if (sameRoot) {
-          return { ...base, resolvedPath: `${prefix}${specPath}` };
-        }
-      }
-      return { ...base, packageName: imp.specifier };
-    }
-    case "csharp": {
-      const resolved = resolveCSharpImport(
-        imp.specifier,
-        normSource,
-        fileMeta.declaredPackage,
-        ctx
-      );
-      return { ...base, ...resolved };
-    }
-  }
-}
-
-// src/architecture/evaluator.ts
-function isDirectoryTarget(normPath) {
-  return detectArchLanguage(normPath) === null && !/\.(?:json|ya?ml|md|txt|toml|xml|csproj|fsproj|sln|lock|mod|sum)$/i.test(normPath);
-}
-function matchesTargetGlob(filePath, pattern, forceDir = false) {
-  const norm = normalizePath(filePath);
-  if (!norm) return false;
-  const isDir = forceDir || isDirectoryTarget(norm);
-  return matchesGlob(norm, pattern) || isDir && matchesGlob(`${norm}/index`, pattern);
-}
-function matchesTargetPatterns(filePath, patterns, forceDir = false) {
-  const norm = normalizePath(filePath);
-  if (!norm || patterns.length === 0) return false;
-  const isDir = forceDir || isDirectoryTarget(norm);
-  let matchedPositive = false;
-  for (const raw of patterns) {
-    const { negated, pattern } = parseNegatedGlob(raw);
-    if (!pattern) continue;
-    const hit = matchesTargetGlob(norm, pattern, isDir);
-    if (negated) {
-      if (hit) return false;
-    } else if (hit) {
-      matchedPositive = true;
-    }
-  }
-  return matchedPositive;
-}
-function matchesLayerPath(filePath, patterns) {
-  const norm = normalizePath(filePath);
-  if (!norm) return -1;
-  const isDir = isDirectoryTarget(norm);
-  let best = -1;
-  for (const raw of patterns) {
-    const { negated, pattern } = parseNegatedGlob(raw);
-    if (!pattern) continue;
-    const hit = matchesGlob(norm, pattern) || isDir && matchesGlob(`${norm}/index`, pattern);
-    if (negated) {
-      if (hit) return -1;
-      continue;
-    }
-    if (hit) {
-      const score = globSpecificity(pattern);
-      if (score > best) best = score;
-    }
-  }
-  return best;
-}
-function classifyLayer(filePath, spec) {
-  let best = null;
-  let bestScore = -1;
-  for (const [name, def] of Object.entries(spec.layers)) {
-    const score = matchesLayerPath(filePath, def.paths);
-    if (score >= 0 && score > bestScore) {
-      bestScore = score;
-      best = { name, def };
-    }
-  }
-  return best;
-}
-function matchesPackagePattern(packageName, rawSpecifier, pattern) {
-  const p2 = pattern.trim();
-  if (!p2) return false;
-  if (p2.endsWith("*")) {
-    const prefix = p2.slice(0, -1);
-    return packageName.startsWith(prefix) || rawSpecifier.startsWith(prefix);
-  }
-  return packageName === p2 || rawSpecifier === p2 || rawSpecifier.startsWith(`${p2}/`);
-}
-function fingerprintOf(rule_id, file_path, specifier, occurrence) {
-  return (0, import_node_crypto.createHash)("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
-}
-function isSharedContextRoot(contextRoot, spec) {
-  return spec.contexts?.shared !== void 0 && matchesTargetPatterns(contextRoot, spec.contexts.shared, true);
-}
-var DEFAULT_PUBLIC_API_PATTERNS = [
-  "index.*",
-  "__init__.py",
-  "mod.rs",
-  "lib.rs",
-  "public/**",
-  "contracts/**",
-  "api/**"
-];
-function matchesAnyTarget(target, resolvedPath, targetLayer) {
-  if (targetLayer && target === targetLayer.name) return true;
-  if (!resolvedPath) return false;
-  return matchesTargetGlob(resolvedPath, target);
-}
-var ROOT_ENTRYPOINT_PROBES = ["index", "index.ts", "__init__.py", "mod.rs", "lib.rs"];
-function hasNegatedGlobMatch(filePath, patterns) {
-  const norm = normalizePath(filePath);
-  if (!norm) return false;
-  for (const raw of patterns) {
-    const { negated, pattern } = parseNegatedGlob(raw);
-    if (!negated || !pattern) continue;
-    if (matchesTargetGlob(norm, pattern, true)) return true;
-  }
-  return false;
-}
-function allowsRootEntrypoint(publicGlobs) {
-  if (hasNegatedGlobMatch("index", publicGlobs)) return false;
-  return ROOT_ENTRYPOINT_PROBES.some((probe) => matchesTargetPatterns(probe, publicGlobs));
-}
-function matchesRuleTargetList(targets, resolvedPath, targetLayer) {
-  let matchedPositive = false;
-  for (const raw of targets) {
-    const { negated, pattern } = parseNegatedGlob(raw);
-    if (!pattern) continue;
-    const hit = matchesAnyTarget(pattern, resolvedPath, targetLayer);
-    if (negated) {
-      if (hit) return false;
-    } else if (hit) {
-      matchedPositive = true;
-    }
-  }
-  return matchedPositive;
-}
-function matchesRuleFromList(fromList, normFile, sourceLayer) {
-  let matchedPositive = false;
-  for (const raw of fromList) {
-    const { negated, pattern } = parseNegatedGlob(raw);
-    if (!pattern) continue;
-    const hit = sourceLayer !== null && pattern === sourceLayer.name || matchesGlob(normFile, pattern);
-    if (negated) {
-      if (hit) return false;
-    } else if (hit) {
-      matchedPositive = true;
-    }
-  }
-  return matchedPositive;
-}
-function isPermittedContextFacade(sourceCtx, targetPath, spec) {
-  if (!spec.contexts) return null;
-  const targetCtx = extractContext(targetPath, spec.contexts.pattern);
-  if (!targetCtx || targetCtx.contextRoot === sourceCtx.contextRoot) return null;
-  if (isSharedContextRoot(targetCtx.contextRoot, spec)) return null;
-  const allowDeps = spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? spec.contexts.allow_dependencies?.[sourceCtx.context];
-  if (allowDeps !== void 0 && !allowDeps.includes(targetCtx.contextRoot) && !allowDeps.includes(targetCtx.context)) {
-    return null;
-  }
-  const publicGlobs = spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
-  const allowPublicApi = spec.contexts.allow_public_api_imports !== false;
-  if (!allowPublicApi) return null;
-  const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
-  const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
-  return isPublicTarget ? targetCtx : null;
-}
-function evaluateResolvedImportRules(params) {
-  const {
-    normFile,
-    sourceLayer,
-    sourceCtx,
-    resolved,
-    spec,
-    viaChain,
-    skipContextBoundary,
-    emitViolation
-  } = params;
-  const viaNote = viaChain ? ` (via re-export chain \`${viaChain}\`)` : "";
-  const targetLayer = resolved.resolvedPath ? classifyLayer(resolved.resolvedPath, spec) : null;
-  const allowLayerType = resolved.isTypeOnly === true && sourceLayer?.def.allow_type_imports === true;
-  if (!allowLayerType && sourceLayer && targetLayer && sourceLayer.name !== targetLayer.name) {
-    const forbiddenExplicit = sourceLayer.def.cannot_import?.includes(targetLayer.name) ?? false;
-    const disallowedByAllowlist = sourceLayer.def.can_import !== void 0 && !sourceLayer.def.can_import.includes(targetLayer.name);
-    if (forbiddenExplicit || disallowedByAllowlist) {
-      const rule_id = `arch:layer:${sourceLayer.name}-to-${targetLayer.name}`;
-      const allowedText = sourceLayer.def.can_import === void 0 ? "" : sourceLayer.def.can_import.length > 0 ? ` Allowed layer dependencies for \`${sourceLayer.name}\`: ${sourceLayer.def.can_import.map((l2) => `\`${l2}\``).join(", ")}.` : ` Layer \`${sourceLayer.name}\` cannot import any other layer (\`can_import: []\`).`;
-      emitViolation({
-        rule_id,
-        file_path: normFile,
-        line: resolved.line,
-        severity: sourceLayer.def.severity ?? spec.severity,
-        title: `Layer '${sourceLayer.name}' cannot import '${targetLayer.name}'`,
-        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports \`${resolved.specifier}\` ` + (resolved.resolvedPath ? `(resolved to \`${resolved.resolvedPath}\`${viaNote}, layer \`${targetLayer.name}\`), which violates ` : `(layer \`${targetLayer.name}\`), which violates `) + `the configured \`${spec.preset}\` architecture boundaries.${allowedText}`,
-        specifier: resolved.specifier,
-        snippet: resolved.snippet,
-        source_layer: sourceLayer.name,
-        target_layer: targetLayer.name
-      });
-    }
-  }
-  let matchedForbiddenPackage = false;
-  if (!allowLayerType && !resolved.resolvedPath && resolved.packageName && sourceLayer?.def.forbid_packages?.length) {
-    const matchedPattern = sourceLayer.def.forbid_packages.find(
-      (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
-    );
-    if (matchedPattern) {
-      matchedForbiddenPackage = true;
-      emitViolation({
-        rule_id: `arch:forbidden-package:${sourceLayer.name}`,
-        file_path: normFile,
-        line: resolved.line,
-        severity: sourceLayer.def.severity ?? spec.severity,
-        title: `Forbidden package '${resolved.packageName}' in '${sourceLayer.name}' layer`,
-        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports package \`${resolved.packageName}\` (matched rule \`${matchedPattern}\`). Pure \`${sourceLayer.name}\` code must remain independent of framework, transport, and persistence libraries; depend on a port/interface instead.`,
-        specifier: resolved.specifier,
-        snippet: resolved.snippet,
-        source_layer: sourceLayer.name
-      });
-    }
-  }
-  if (!allowLayerType && !matchedForbiddenPackage && !resolved.resolvedPath && resolved.packageName && sourceLayer?.def.allow_packages !== void 0) {
-    const allowed = sourceLayer.def.allow_packages.some(
-      (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
-    );
-    if (!allowed) {
-      const allowListText = sourceLayer.def.allow_packages.length > 0 ? ` Allowed packages: ${sourceLayer.def.allow_packages.map((p2) => `\`${p2}\``).join(", ")}.` : " No external packages are permitted in this layer.";
-      emitViolation({
-        rule_id: `arch:disallowed-package:${sourceLayer.name}`,
-        file_path: normFile,
-        line: resolved.line,
-        severity: sourceLayer.def.severity ?? spec.severity,
-        title: `Package '${resolved.packageName}' is not allowlisted for '${sourceLayer.name}'`,
-        description: `\`${normFile}\` (layer \`${sourceLayer.name}\`) imports external package \`${resolved.packageName}\`, which is outside the layer's \`allow_packages\` policy.${allowListText}`,
-        specifier: resolved.specifier,
-        snippet: resolved.snippet,
-        source_layer: sourceLayer.name
-      });
-    }
-  }
-  const allowContextType = resolved.isTypeOnly === true && spec.contexts?.allow_type_imports === true;
-  if (!skipContextBoundary && !allowContextType && spec.contexts && sourceCtx && resolved.resolvedPath) {
-    const targetCtx = extractContext(resolved.resolvedPath, spec.contexts.pattern);
-    if (targetCtx && targetCtx.contextRoot !== sourceCtx.contextRoot) {
-      const isShared = isSharedContextRoot(targetCtx.contextRoot, spec);
-      if (!isShared) {
-        const ctxSeverity = spec.contexts.severity ?? spec.severity;
-        const allowDeps = spec.contexts.allow_dependencies?.[sourceCtx.contextRoot] ?? spec.contexts.allow_dependencies?.[sourceCtx.context];
-        const sameLeafName = targetCtx.context === sourceCtx.context;
-        const sourceLabel = sameLeafName ? sourceCtx.contextRoot : sourceCtx.context;
-        const targetLabel = sameLeafName ? targetCtx.contextRoot : targetCtx.context;
-        const targetAllowed = allowDeps !== void 0 && (allowDeps.includes(targetCtx.contextRoot) || allowDeps.includes(targetCtx.context));
-        if (allowDeps !== void 0 && !targetAllowed) {
-          const permitted = allowDeps.length > 0 ? ` Allowed context dependencies: ${allowDeps.map((c2) => `\`${c2}\``).join(", ")}.` : " This context has no allowed cross-context dependencies.";
-          emitViolation({
-            rule_id: "arch:context-boundary",
-            file_path: normFile,
-            line: resolved.line,
-            severity: ctxSeverity,
-            title: `Context '${sourceLabel}' cannot depend on context '${targetLabel}'`,
-            description: `\`${normFile}\` (context \`${sourceLabel}\`) imports \`${resolved.resolvedPath}\`${viaNote} (context \`${targetLabel}\`).${permitted}`,
-            specifier: resolved.specifier,
-            snippet: resolved.snippet,
-            source_context: sourceCtx.context,
-            target_context: targetCtx.context
-          });
-        } else {
-          const publicGlobs = spec.contexts.public_api ?? DEFAULT_PUBLIC_API_PATTERNS;
-          const allowPublicApi = spec.contexts.allow_public_api_imports !== false;
-          const isRootEntrypoint = targetCtx.relativePath === "" || targetCtx.relativePath === "index";
-          const isPublicTarget = matchesTargetPatterns(targetCtx.relativePath, publicGlobs) || isRootEntrypoint && allowsRootEntrypoint(publicGlobs);
-          if (!allowPublicApi || !isPublicTarget) {
-            emitViolation({
-              rule_id: "arch:context-boundary",
-              file_path: normFile,
-              line: resolved.line,
-              severity: ctxSeverity,
-              title: `Cross-context import bypasses '${targetLabel}' public API`,
-              description: `\`${normFile}\` (context \`${sourceLabel}\`) imports internal path \`${resolved.resolvedPath}\`${viaNote} from context \`${targetLabel}\`. ` + (allowPublicApi ? `Import through \`${targetLabel}\`'s public API (${publicGlobs.map((g2) => `\`${g2}\``).join(", ")}) or shared kernel instead.` : `Direct cross-context imports are disabled; communicate via events or shared contracts.`),
-              specifier: resolved.specifier,
-              snippet: resolved.snippet,
-              source_context: sourceCtx.context,
-              target_context: targetCtx.context
-            });
-          }
-        }
-      }
-    }
-  }
-  for (const rule of spec.rules) {
-    if (resolved.isTypeOnly === true && rule.allow_type_imports === true) continue;
-    const fromList = Array.isArray(rule.from) ? rule.from : [rule.from];
-    if (!matchesRuleFromList(fromList, normFile, sourceLayer)) continue;
-    let violated = false;
-    if (rule.forbid_imports?.length && resolved.resolvedPath) {
-      violated = matchesRuleTargetList(rule.forbid_imports, resolved.resolvedPath, targetLayer);
-    }
-    if (!violated && rule.forbid_packages?.length && !resolved.resolvedPath && resolved.packageName) {
-      violated = rule.forbid_packages.some(
-        (p2) => matchesPackagePattern(resolved.packageName, resolved.specifier, p2)
-      );
-    }
-    if (violated) {
-      emitViolation({
-        rule_id: `arch:rule:${rule.id}`,
-        file_path: normFile,
-        line: resolved.line,
-        severity: rule.severity ?? spec.severity,
-        title: `Architecture rule '${rule.id}' violated`,
-        description: `${rule.reason} (offending import: \`${resolved.specifier}\`${viaNote}).`,
-        specifier: resolved.specifier,
-        snippet: resolved.snippet,
-        ...sourceLayer ? { source_layer: sourceLayer.name } : {},
-        ...targetLayer ? { target_layer: targetLayer.name } : {}
-      });
-    }
-  }
-}
-function evaluateFileArchitectureDetailed(input2) {
-  const normFile = normalizePath(input2.filePath);
-  if (!normFile) {
-    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
-  }
-  if (input2.spec.ignore_tests && isTestFile(normFile)) {
-    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
-  }
-  if (matchesAnyGlob(normFile, input2.spec.exclude)) {
-    return { violations: [], resolvedImports: [], sourceLayer: null, sourceContext: null };
-  }
-  const sourceLayer = classifyLayer(normFile, input2.spec);
-  const sourceCtx = input2.spec.contexts ? extractContext(normFile, input2.spec.contexts.pattern) : null;
-  const { imports, meta: meta3 } = extractImports(normFile, input2.content);
-  if (imports.length === 0) {
-    return { violations: [], resolvedImports: [], sourceLayer, sourceContext: sourceCtx };
-  }
-  const allResolved = resolveImports(imports, normFile, input2.resolveCtx, meta3);
-  const activeResolved = input2.spec.ignore_tests ? allResolved.filter((r2) => !r2.isTestOnly) : allResolved;
-  if (activeResolved.length === 0) {
-    return { violations: [], resolvedImports: [], sourceLayer, sourceContext: sourceCtx };
-  }
-  if (input2.onlyLines && !activeResolved.some((r2) => input2.onlyLines.has(r2.line))) {
-    return {
-      violations: [],
-      resolvedImports: activeResolved,
-      sourceLayer,
-      sourceContext: sourceCtx
-    };
-  }
-  const violations = [];
-  const occCounts = /* @__PURE__ */ new Map();
-  const pushViolation = (v2) => {
-    const key = `${v2.rule_id}:${v2.specifier}`;
-    const occ = occCounts.get(key) ?? 0;
-    occCounts.set(key, occ + 1);
-    if (input2.onlyLines && !input2.onlyLines.has(v2.line)) {
-      return;
-    }
-    violations.push({
-      ...v2,
-      fingerprint: fingerprintOf(v2.rule_id, normFile, v2.specifier, occ)
-    });
-  };
-  for (const resolved of activeResolved) {
-    evaluateResolvedImportRules({
-      normFile,
-      sourceLayer,
-      sourceCtx,
-      resolved,
-      spec: input2.spec,
-      emitViolation: pushViolation
-    });
-  }
-  return {
-    violations,
-    resolvedImports: activeResolved,
-    sourceLayer,
-    sourceContext: sourceCtx
-  };
-}
-function evaluateFileArchitecture(input2) {
-  return evaluateFileArchitectureDetailed(input2).violations;
-}
 
 // src/architecture/graph.ts
 function findStronglyConnectedComponents(adjacency) {
@@ -83422,6 +82735,696 @@ function detectCouplingBudgetViolations(edges, scannedFiles, spec) {
   return violations;
 }
 
+// src/architecture/loader.ts
+var import_node_fs2 = require("node:fs");
+var import_node_path3 = require("node:path");
+var import_yaml5 = __toESM(require_dist(), 1);
+
+// src/config/loader.ts
+var import_yaml4 = __toESM(require_dist(), 1);
+
+// src/config/schema.ts
+var severitySchema = external_exports.enum(["critical", "important", "minor", "nit"]);
+var eventSchema = external_exports.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
+var providerSchema = external_exports.enum(["anthropic", "openai"]);
+var openaiReasoningEffortSchema = external_exports.enum([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
+]);
+var unsafeOpenAIReasoningEffortOverrideSchema = external_exports.string().regex(
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/,
+  "must be a 1-64 character provider value containing only letters, numbers, dot, underscore, or hyphen"
+).refine((value) => value !== "pro" && value !== "standard", {
+  message: "cannot use an OpenAI reasoning mode as a reasoning effort"
+});
+var scannerCommon = external_exports.object({
+  enabled: external_exports.boolean(),
+  min_severity: severitySchema.optional()
+});
+var semgrepSchema = external_exports.object({
+  // Path is a free-form string (relative to workspaceDir OR absolute) that
+  // we existence-check at run time; treating it as a path-segment regex
+  // here would reject perfectly valid absolute paths on Windows.
+  //
+  // The empty string is allowed and acts as an explicit opt-out: it
+  // bypasses the default `.vor/semgrep-rules` directory without
+  // forcing the operator to also disable the entire sast scanner. The
+  // resolver in semgrep.ts treats unset, empty, and missing-on-disk
+  // identically — all three forward only `--config=auto`.
+  custom_rules_path: external_exports.string().optional()
+});
+var sastSchema = scannerCommon.extend({
+  semgrep: semgrepSchema.optional(),
+  // tsc gets an explicit per-linter opt-out (the rest of the SAST linters
+  // quietly no-op when their binary isn't installed; tsc's binary is
+  // present in most npm-install'd workspaces, so operators may legitimately
+  // want it OFF without disabling all of sast).
+  tsc: external_exports.object({ enabled: external_exports.boolean().optional() }).optional()
+});
+var securitySchema = external_exports.object({
+  enabled: external_exports.boolean(),
+  ignore_file: external_exports.string(),
+  scanners: external_exports.object({
+    dependency_cve: scannerCommon.extend({ osv_endpoint: external_exports.string().url().optional() }),
+    secrets: scannerCommon.extend({ include_generic_entropy: external_exports.boolean() }),
+    sast: sastSchema,
+    container_cve: scannerCommon,
+    coverage_delta: scannerCommon,
+    debris: scannerCommon,
+    migration_safety: scannerCommon,
+    dependency_hygiene: scannerCommon,
+    image_ocr: scannerCommon.extend({
+      max_image_bytes: external_exports.number().int().positive().optional(),
+      languages: external_exports.array(external_exports.string().min(1)).optional()
+    })
+  }),
+  cache: external_exports.object({ enabled: external_exports.boolean() }),
+  persistence: external_exports.object({ enabled: external_exports.boolean() })
+});
+var imageUnderstandingSchema = external_exports.object({
+  enabled: external_exports.boolean(),
+  model: external_exports.string().min(1).optional(),
+  max_images: external_exports.number().int().positive().optional()
+});
+var experimentalSchema = external_exports.object({
+  worker_delegation: external_exports.object({
+    enabled: external_exports.boolean(),
+    worker_model: external_exports.string().min(1)
+  }),
+  scanner_findings_in_user_prompt: external_exports.boolean()
+});
+var openaiProviderConfigSchema = external_exports.object({
+  service_tier: external_exports.enum(["auto", "default", "flex"]).optional(),
+  prompt_cache_key: external_exports.string().min(1).max(256).optional(),
+  prompt_cache_retention: external_exports.enum(["in_memory", "24h"]).optional(),
+  reasoning_effort: openaiReasoningEffortSchema.optional(),
+  unsafe_reasoning_effort_override: unsafeOpenAIReasoningEffortOverrideSchema.optional(),
+  text_verbosity: external_exports.enum(["low", "medium", "high"]).optional()
+}).strict().superRefine((config2, ctx) => {
+  if (config2.reasoning_effort !== void 0 && config2.unsafe_reasoning_effort_override !== void 0) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["unsafe_reasoning_effort_override"],
+      message: "cannot be combined with reasoning_effort"
+    });
+  }
+});
+var providerConfigSchema = external_exports.object({
+  openai: openaiProviderConfigSchema
+}).strict();
+var architecturePresetSchema = external_exports.enum([
+  "hexagonal",
+  "ddd",
+  "clean",
+  "layered",
+  "modular-monolith",
+  "custom"
+]);
+var globPatternSchema = external_exports.string().min(1).refine((s2) => {
+  const trimmed = s2.trim();
+  return trimmed.length > 0 && (!trimmed.startsWith("!") || trimmed.slice(1).trim().length > 0);
+}, 'Glob pattern cannot be empty or a bare "!" negation');
+var architectureLayerOverrideSchema = external_exports.object({
+  paths: external_exports.array(globPatternSchema).optional(),
+  description: external_exports.string().optional(),
+  can_import: external_exports.array(external_exports.string().min(1)).optional(),
+  cannot_import: external_exports.array(external_exports.string().min(1)).optional(),
+  forbid_packages: external_exports.array(external_exports.string().min(1)).optional(),
+  allow_packages: external_exports.array(external_exports.string().min(1)).optional(),
+  allow_type_imports: external_exports.boolean().optional(),
+  max_fan_out: external_exports.number().int().min(0).optional(),
+  max_fan_in: external_exports.number().int().min(0).optional(),
+  severity: severitySchema.optional()
+}).strict();
+var architectureCyclesSchema = external_exports.object({
+  contexts: external_exports.boolean().optional(),
+  layers: external_exports.boolean().optional(),
+  files: external_exports.boolean().optional(),
+  ignore_type_imports: external_exports.boolean().optional(),
+  severity: severitySchema.optional()
+}).strict();
+var architectureUnmappedPolicySchema = external_exports.enum(["ignore", "warn", "forbid"]);
+var architectureContextsSchema = external_exports.object({
+  pattern: external_exports.string().min(1),
+  public_api: external_exports.array(globPatternSchema).optional(),
+  shared: external_exports.array(globPatternSchema).optional(),
+  allow_public_api_imports: external_exports.boolean().optional(),
+  allow_dependencies: external_exports.record(external_exports.string().min(1), external_exports.array(external_exports.string().min(1))).optional(),
+  allow_type_imports: external_exports.boolean().optional(),
+  max_fan_out: external_exports.number().int().min(0).optional(),
+  max_fan_in: external_exports.number().int().min(0).optional(),
+  severity: severitySchema.optional()
+}).strict();
+var architectureCustomRuleSchema = external_exports.object({
+  id: external_exports.string().min(1),
+  from: external_exports.union([globPatternSchema, external_exports.array(globPatternSchema).min(1)]),
+  forbid_imports: external_exports.array(globPatternSchema).optional(),
+  forbid_packages: external_exports.array(external_exports.string().min(1)).optional(),
+  allow_type_imports: external_exports.boolean().optional(),
+  severity: severitySchema.optional(),
+  reason: external_exports.string().min(1)
+}).strict();
+var architectureSchema = external_exports.object({
+  enabled: external_exports.boolean(),
+  file: external_exports.string().min(1).optional(),
+  preset: architecturePresetSchema.optional(),
+  root: external_exports.string().min(1).optional(),
+  severity: severitySchema,
+  layers: external_exports.record(external_exports.string().min(1), architectureLayerOverrideSchema).optional(),
+  contexts: architectureContextsSchema.optional(),
+  cycles: architectureCyclesSchema.optional(),
+  barrel_depth: external_exports.number().int().min(0).max(2).optional(),
+  strict_layers: external_exports.boolean().optional(),
+  unmapped_policy: architectureUnmappedPolicySchema.optional(),
+  rules: external_exports.array(architectureCustomRuleSchema).optional(),
+  principles: external_exports.array(external_exports.string().min(1)).optional(),
+  include_preset_principles: external_exports.boolean().optional(),
+  llm_enforcement: external_exports.boolean(),
+  deterministic_enforcement: external_exports.boolean(),
+  exclude: external_exports.array(external_exports.string().min(1)).optional(),
+  ignore_tests: external_exports.boolean(),
+  baseline_file: external_exports.string().min(1).optional()
+}).strict();
+var architectureExternalFileSchema = architectureSchema.omit({ file: true }).partial().strict();
+var referenceModeSchema = external_exports.enum(["auto", "inline", "on_demand"]);
+var referenceSourceObjectSchema = external_exports.object({
+  id: external_exports.string().min(1).optional(),
+  title: external_exports.string().min(1).optional(),
+  path: external_exports.string().min(1).optional(),
+  glob: external_exports.string().min(1).optional(),
+  url: external_exports.string().url().optional(),
+  github: external_exports.string().min(1).optional(),
+  mode: referenceModeSchema.optional(),
+  ttl_seconds: external_exports.number().int().nonnegative().optional(),
+  applies_to: external_exports.union([external_exports.string().min(1), external_exports.array(external_exports.string().min(1)).min(1)]).optional()
+}).strict();
+var referenceSourceSchema = external_exports.union([external_exports.string().min(1), referenceSourceObjectSchema]);
+var referencesSchema = external_exports.object({
+  enabled: external_exports.boolean(),
+  sources: external_exports.array(referenceSourceSchema),
+  max_inline_bytes: external_exports.number().int().positive().max(2e6),
+  max_doc_bytes: external_exports.number().int().positive().max(1e6),
+  max_docs: external_exports.number().int().positive().max(500),
+  cache: external_exports.object({
+    enabled: external_exports.boolean(),
+    dir: external_exports.string().min(1).optional(),
+    ttl_seconds: external_exports.number().int().nonnegative(),
+    stale_on_error: external_exports.boolean(),
+    max_bytes: external_exports.number().int().min(1024).max(1e9)
+  }).strict(),
+  prompt_cache: external_exports.object({
+    enabled: external_exports.boolean(),
+    anthropic_ttl: external_exports.enum(["5m", "1h"]),
+    auto_openai_cache_key: external_exports.boolean(),
+    openai_retention: external_exports.enum(["in_memory", "24h"])
+  }).strict()
+}).strict();
+var configSchema = external_exports.object({
+  model: external_exports.string().min(1),
+  provider: providerSchema.optional(),
+  max_turns: external_exports.number().int().positive().max(200),
+  exclude: external_exports.object({
+    paths: external_exports.array(external_exports.string()),
+    max_diff_lines_per_file: external_exports.number().int().positive()
+  }),
+  focus: external_exports.object({
+    security: external_exports.boolean(),
+    performance: external_exports.boolean(),
+    correctness: external_exports.boolean(),
+    style: external_exports.boolean(),
+    tests: external_exports.boolean(),
+    docs: external_exports.boolean()
+  }),
+  severity: external_exports.object({
+    floor: severitySchema,
+    max_comments_per_file: external_exports.number().int().positive().max(50),
+    max_comments_total: external_exports.number().int().positive().max(200)
+  }),
+  context: external_exports.object({
+    include: external_exports.array(external_exports.string()),
+    max_context_bytes: external_exports.number().int().positive().max(5e5),
+    blast_radius: external_exports.object({
+      enabled: external_exports.boolean(),
+      max_symbols: external_exports.number().int().positive().max(200),
+      max_refs_per_symbol: external_exports.number().int().positive().max(50)
+    })
+  }),
+  prompt: external_exports.object({
+    additions: external_exports.string()
+  }),
+  review: external_exports.object({
+    event: eventSchema,
+    sticky: external_exports.boolean(),
+    post_summary: external_exports.boolean()
+  }),
+  budget: external_exports.object({
+    max_input_tokens: external_exports.number().int().positive(),
+    max_output_tokens: external_exports.number().int().positive()
+  }),
+  security: securitySchema,
+  providers: providerConfigSchema,
+  image_understanding: imageUnderstandingSchema,
+  architecture: architectureSchema,
+  references: referencesSchema,
+  experimental: experimentalSchema
+}).strict();
+function deepPartial2(schema) {
+  if (schema instanceof external_exports.ZodOptional) return deepPartial2(schema.unwrap());
+  if (!(schema instanceof external_exports.ZodObject)) return schema;
+  const shape = {};
+  for (const [key, field] of Object.entries(schema.shape)) {
+    shape[key] = deepPartial2(field).optional();
+  }
+  const isStrict = schema.def.catchall instanceof external_exports.ZodNever;
+  const rebuilt = isStrict ? external_exports.strictObject(shape) : external_exports.object(shape);
+  const checks = schema.def.checks ?? [];
+  return checks.length > 0 ? rebuilt.check(...checks) : rebuilt;
+}
+var partialConfigSchema = deepPartial2(configSchema);
+
+// src/config/loader.ts
+function deepMerge(base, override) {
+  if (override === void 0 || override === null) return base;
+  if (Array.isArray(base) || Array.isArray(override)) return override;
+  if (typeof base !== "object" || typeof override !== "object") return override;
+  const result = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    result[key] = deepMerge(base[key], value);
+  }
+  return result;
+}
+function loadConfigWithRawFromString(yaml) {
+  if (!yaml || yaml.trim().length === 0) {
+    return { config: DEFAULT_CONFIG, raw: {} };
+  }
+  let parsed;
+  try {
+    parsed = (0, import_yaml4.parse)(yaml);
+  } catch (err) {
+    void logger.warn(`Failed to parse .vor.yml: ${err.message}. Using defaults.`);
+    return { config: DEFAULT_CONFIG, raw: {} };
+  }
+  if (parsed == null || typeof parsed !== "object") {
+    return { config: DEFAULT_CONFIG, raw: {} };
+  }
+  const result = partialConfigSchema.safeParse(parsed);
+  if (!result.success) {
+    const errMsg = result.error.issues.map((i2) => `${i2.path.join(".")}: ${i2.message}`).join("; ");
+    void logger.warn(`.vor.yml validation failed: ${errMsg}. Using defaults.`);
+    return { config: DEFAULT_CONFIG, raw: {} };
+  }
+  return {
+    config: deepMerge(DEFAULT_CONFIG, result.data),
+    raw: result.data
+  };
+}
+function loadConfigStrictWithRaw(yaml) {
+  let parsed;
+  try {
+    parsed = (0, import_yaml4.parse)(yaml);
+  } catch (err) {
+    throw new ConfigError(`YAML parse error: ${err.message}`, { cause: err });
+  }
+  const result = partialConfigSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new ConfigError(`Config validation failed: ${result.error.message}`);
+  }
+  return {
+    config: deepMerge(DEFAULT_CONFIG, result.data),
+    raw: result.data
+  };
+}
+function loadConfigStrict(yaml) {
+  return loadConfigStrictWithRaw(yaml).config;
+}
+
+// src/architecture/loader.ts
+var DEFAULT_ARCH_FILE = ".vor/architecture.yml";
+var DEFAULT_BASELINE_FILE = ".vor/arch-baseline.json";
+var baselineFileSchema = external_exports.object({
+  version: external_exports.literal(1),
+  fingerprints: external_exports.array(external_exports.string().min(1))
+});
+function isSafeRelativePath(workspaceDir, relPath) {
+  if (!relPath || relPath.trim().length === 0 || (0, import_node_path3.isAbsolute)(relPath)) return false;
+  const root = (0, import_node_path3.resolve)(workspaceDir);
+  const target = (0, import_node_path3.resolve)(root, relPath);
+  const rel = (0, import_node_path3.relative)(root, target);
+  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path3.isAbsolute)(rel);
+}
+function validateArchitectureRules(rules) {
+  const issues = [];
+  for (const rule of rules) {
+    const hasImports = rule.forbid_imports !== void 0 && rule.forbid_imports.length > 0;
+    const hasPackages = rule.forbid_packages !== void 0 && rule.forbid_packages.length > 0;
+    if (!hasImports && !hasPackages) {
+      issues.push(
+        `rule '${rule.id}' must specify at least one of forbid_imports or forbid_packages`
+      );
+    }
+  }
+  return issues;
+}
+function parseExternalArchitectureYamlStrict(yaml) {
+  let parsed;
+  try {
+    parsed = (0, import_yaml5.parse)(yaml);
+  } catch (err) {
+    throw new ConfigError(`Architecture YAML parse error: ${err.message}`, {
+      cause: err
+    });
+  }
+  if (parsed == null) return {};
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ConfigError("Architecture file must parse to a YAML mapping/object.");
+  }
+  const result = architectureExternalFileSchema.safeParse(parsed);
+  if (!result.success) {
+    const detail = result.error.issues.map((i2) => `${i2.path.join(".")}: ${i2.message}`).join("; ");
+    throw new ConfigError(`Architecture config validation failed: ${detail}`);
+  }
+  const data = result.data;
+  if (data.rules) {
+    const ruleIssues = validateArchitectureRules(data.rules);
+    if (ruleIssues.length > 0) {
+      throw new ConfigError(`Architecture config validation failed: ${ruleIssues.join("; ")}`);
+    }
+  }
+  return data;
+}
+function parseExternalArchitectureYamlSafe(yaml, sourceLabel) {
+  try {
+    return parseExternalArchitectureYamlStrict(yaml);
+  } catch (err) {
+    void logger.warn(
+      `Failed to load ${sourceLabel}: ${err.message}. Ignoring external architecture file.`
+    );
+    return null;
+  }
+}
+function mergeArchitectureConfig(inline, external, rawInline) {
+  const def = DEFAULT_CONFIG.architecture;
+  const pickScalar = (key) => {
+    if (rawInline && key in rawInline && rawInline[key] !== void 0) {
+      return inline[key];
+    }
+    if (external[key] !== void 0 && inline[key] === def[key]) {
+      return external[key];
+    }
+    return inline[key];
+  };
+  let mergedLayers;
+  if (external.layers || inline.layers) {
+    mergedLayers = {};
+    const names = /* @__PURE__ */ new Set([
+      ...Object.keys(external.layers ?? {}),
+      ...Object.keys(inline.layers ?? {})
+    ]);
+    for (const name of names) {
+      mergedLayers[name] = {
+        ...external.layers?.[name] ?? {},
+        ...inline.layers?.[name] ?? {}
+      };
+    }
+  }
+  const enabled = external.enabled === false ? false : inline.enabled;
+  const mergedCycles = inline.cycles || external.cycles ? { ...external.cycles ?? {}, ...inline.cycles ?? {} } : void 0;
+  return {
+    enabled,
+    ...inline.file !== void 0 ? { file: inline.file } : {},
+    ...inline.preset !== void 0 ? { preset: inline.preset } : external.preset !== void 0 ? { preset: external.preset } : {},
+    ...inline.root !== void 0 ? { root: inline.root } : external.root !== void 0 ? { root: external.root } : {},
+    severity: pickScalar("severity"),
+    ...mergedLayers !== void 0 ? { layers: mergedLayers } : {},
+    ...inline.contexts !== void 0 ? { contexts: inline.contexts } : external.contexts !== void 0 ? { contexts: external.contexts } : {},
+    ...mergedCycles !== void 0 ? { cycles: mergedCycles } : {},
+    ...inline.barrel_depth !== void 0 ? { barrel_depth: inline.barrel_depth } : external.barrel_depth !== void 0 ? { barrel_depth: external.barrel_depth } : {},
+    ...inline.strict_layers !== void 0 ? { strict_layers: inline.strict_layers } : external.strict_layers !== void 0 ? { strict_layers: external.strict_layers } : {},
+    ...inline.unmapped_policy !== void 0 ? { unmapped_policy: inline.unmapped_policy } : external.unmapped_policy !== void 0 ? { unmapped_policy: external.unmapped_policy } : {},
+    ...inline.rules !== void 0 ? { rules: inline.rules } : external.rules !== void 0 ? { rules: external.rules } : {},
+    ...inline.principles !== void 0 ? { principles: inline.principles } : external.principles !== void 0 ? { principles: external.principles } : {},
+    ...inline.include_preset_principles !== void 0 ? { include_preset_principles: inline.include_preset_principles } : external.include_preset_principles !== void 0 ? { include_preset_principles: external.include_preset_principles } : {},
+    llm_enforcement: pickScalar("llm_enforcement"),
+    deterministic_enforcement: pickScalar("deterministic_enforcement"),
+    ...inline.exclude !== void 0 ? { exclude: inline.exclude } : external.exclude !== void 0 ? { exclude: external.exclude } : {},
+    ignore_tests: pickScalar("ignore_tests"),
+    ...inline.baseline_file !== void 0 ? { baseline_file: inline.baseline_file } : external.baseline_file !== void 0 ? { baseline_file: external.baseline_file } : {}
+  };
+}
+async function resolveEffectiveArchitectureConfig(config2, opts = {}) {
+  if (!config2.enabled || !config2.file) {
+    return config2;
+  }
+  const baseDir = opts.workspaceDir ?? process.cwd();
+  if (!isSafeRelativePath(baseDir, config2.file)) {
+    void logger.warn(
+      `Architecture file path '${config2.file}' escapes workspace root. Using inline config.`
+    );
+    return config2;
+  }
+  let raw = null;
+  if (opts.fileReader && opts.owner && opts.repo && opts.ref) {
+    try {
+      raw = await opts.fileReader.read({
+        owner: opts.owner,
+        repo: opts.repo,
+        path: config2.file,
+        ref: opts.ref
+      });
+    } catch (err) {
+      const status2 = err instanceof GitHubApiError && err.status != null ? ` (status ${err.status})` : "";
+      void logger.debug(
+        `Could not read ${config2.file}@${opts.ref}${status2}: ${err.message}`
+      );
+    }
+  }
+  if (raw == null && opts.workspaceDir) {
+    let safePath = null;
+    try {
+      safePath = resolveSafeWorkspaceReadPath(opts.workspaceDir, config2.file);
+    } catch (err) {
+      if (err instanceof ConfigError) {
+        void logger.warn(
+          `Architecture file path '${config2.file}' escapes workspace root (${err.message}). Using inline config.`
+        );
+        return config2;
+      }
+      throw err;
+    }
+    if (safePath) {
+      try {
+        raw = (0, import_node_fs2.readFileSync)(safePath, "utf-8");
+      } catch {
+      }
+    }
+  }
+  if (raw == null || raw.trim().length === 0) {
+    void logger.warn(
+      `Configured architecture file '${config2.file}' was not found or is empty. Using inline config.`
+    );
+    return config2;
+  }
+  const parsed = parseExternalArchitectureYamlSafe(raw, config2.file);
+  if (!parsed) return config2;
+  return mergeArchitectureConfig(config2, parsed, opts.rawInline);
+}
+function resolveSafeWorkspaceWritePath(workspaceDir, relPath) {
+  if (!isSafeRelativePath(workspaceDir, relPath)) {
+    throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
+  }
+  const lexicalRoot = (0, import_node_path3.resolve)(workspaceDir);
+  const lexicalTarget = (0, import_node_path3.resolve)(lexicalRoot, relPath);
+  let realRoot;
+  try {
+    realRoot = (0, import_node_fs2.realpathSync)(lexicalRoot);
+  } catch (err) {
+    throw new ConfigError(
+      `Workspace root '${workspaceDir}' is not accessible: ${err.message}`,
+      { cause: err }
+    );
+  }
+  const parts = (0, import_node_path3.relative)(lexicalRoot, lexicalTarget).split(import_node_path3.sep).filter(Boolean);
+  if (parts.length === 0) {
+    throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
+  }
+  let current = lexicalRoot;
+  let lastSafeReal = realRoot;
+  for (let i2 = 0; i2 < parts.length; i2++) {
+    const isFinal = i2 === parts.length - 1;
+    current = (0, import_node_path3.join)(current, parts[i2]);
+    let st2;
+    try {
+      st2 = (0, import_node_fs2.lstatSync)(current);
+    } catch (err) {
+      if (err.code === "ENOENT") {
+        return (0, import_node_path3.resolve)(lastSafeReal, ...parts.slice(i2));
+      }
+      throw new ConfigError(`Cannot inspect path '${relPath}': ${err.message}`, {
+        cause: err
+      });
+    }
+    let realCurrent;
+    try {
+      realCurrent = (0, import_node_fs2.realpathSync)(current);
+    } catch (err) {
+      throw new ConfigError(
+        `Path '${relPath}' contains an unresolvable symlink: ${err.message}`,
+        { cause: err }
+      );
+    }
+    const rel = (0, import_node_path3.relative)(realRoot, realCurrent);
+    if (rel.startsWith("..") || (0, import_node_path3.isAbsolute)(rel) || isFinal && (rel === "" || st2.isDirectory())) {
+      throw new ConfigError(`Path '${relPath}' resolves outside the workspace root.`);
+    }
+    lastSafeReal = realCurrent;
+  }
+  return lastSafeReal;
+}
+function resolveSafeWorkspaceReadPath(workspaceDir, relPath) {
+  if (!isSafeRelativePath(workspaceDir, relPath)) {
+    throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
+  }
+  try {
+    (0, import_node_fs2.realpathSync)((0, import_node_path3.resolve)(workspaceDir));
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      return null;
+    }
+    throw new ConfigError(
+      `Workspace root '${workspaceDir}' is not accessible: ${err.message}`,
+      { cause: err }
+    );
+  }
+  return resolveSafeWorkspaceWritePath(workspaceDir, relPath);
+}
+function parseArchBaselineContent(raw, baselinePath) {
+  try {
+    const parsed = JSON.parse(raw);
+    const result = baselineFileSchema.safeParse(parsed);
+    if (!result.success) {
+      void logger.warn(`Baseline file '${baselinePath}' has invalid schema. Ignoring baseline.`);
+      return /* @__PURE__ */ new Set();
+    }
+    return new Set(result.data.fingerprints);
+  } catch (err) {
+    void logger.warn(
+      `Failed to parse baseline file '${baselinePath}': ${err.message}. Ignoring baseline.`
+    );
+    return /* @__PURE__ */ new Set();
+  }
+}
+function loadArchBaseline(workspaceDir, baselinePath) {
+  let fullPath;
+  try {
+    fullPath = resolveSafeWorkspaceReadPath(workspaceDir, baselinePath);
+  } catch (err) {
+    void logger.warn(`${err.message} Ignoring baseline.`);
+    return /* @__PURE__ */ new Set();
+  }
+  if (!fullPath) return /* @__PURE__ */ new Set();
+  let raw;
+  try {
+    raw = (0, import_node_fs2.readFileSync)(fullPath, "utf-8");
+  } catch {
+    return /* @__PURE__ */ new Set();
+  }
+  return parseArchBaselineContent(raw, baselinePath);
+}
+function saveArchBaseline(workspaceDir, baselinePath, fingerprints) {
+  const fullPath = resolveSafeWorkspaceWritePath(workspaceDir, baselinePath);
+  (0, import_node_fs2.mkdirSync)((0, import_node_path3.dirname)(fullPath), { recursive: true });
+  const uniqueSorted = [...new Set(fingerprints)].sort();
+  const payload = { version: 1, fingerprints: uniqueSorted };
+  (0, import_node_fs2.writeFileSync)(fullPath, JSON.stringify(payload, null, 2) + "\n", "utf-8");
+  return fullPath;
+}
+function resolveWorkspaceArchitectureConfig(opts) {
+  const configRel = opts.configPath ?? ".vor.yml";
+  const safeVorPath = resolveSafeWorkspaceReadPath(opts.workspaceDir, configRel);
+  let rawVorYml = null;
+  if (safeVorPath) {
+    try {
+      rawVorYml = (0, import_node_fs2.readFileSync)(safeVorPath, "utf-8");
+    } catch {
+      rawVorYml = null;
+    }
+  }
+  const loaded = rawVorYml === null ? { config: DEFAULT_CONFIG, raw: {} } : opts.strict ? loadConfigStrictWithRaw(rawVorYml) : loadConfigWithRawFromString(rawVorYml);
+  const reviewConfig = loaded.config;
+  const rawInline = loaded.raw.architecture;
+  if (opts.strict && reviewConfig.architecture.rules) {
+    const issues = validateArchitectureRules(reviewConfig.architecture.rules);
+    if (issues.length > 0) {
+      throw new ConfigError(`Architecture config validation failed: ${issues.join("; ")}`);
+    }
+  }
+  let arch2 = reviewConfig.architecture;
+  const explicitFile = opts.archConfigPath ?? arch2.file;
+  if (explicitFile) {
+    const safeExtPath = resolveSafeWorkspaceReadPath(opts.workspaceDir, explicitFile);
+    let extRaw = null;
+    if (safeExtPath) {
+      try {
+        extRaw = (0, import_node_fs2.readFileSync)(safeExtPath, "utf-8");
+      } catch (err) {
+        if (opts.strict) {
+          throw new ConfigError(
+            `Architecture config file '${explicitFile}' could not be read: ${err.message}`,
+            { cause: err }
+          );
+        }
+        void logger.warn(
+          `Architecture config file '${explicitFile}' could not be read: ${err.message}. Using inline config.`
+        );
+      }
+    }
+    if (extRaw !== null) {
+      const extParsed = opts.strict ? parseExternalArchitectureYamlStrict(extRaw) : parseExternalArchitectureYamlSafe(extRaw, explicitFile);
+      if (extParsed) {
+        const baseArch = opts.archConfigPath ? { ...arch2, enabled: extParsed.enabled !== false } : arch2;
+        arch2 = mergeArchitectureConfig(baseArch, extParsed, rawInline);
+      }
+    }
+  } else if (!arch2.enabled && isSafeRelativePath(opts.workspaceDir, DEFAULT_ARCH_FILE)) {
+    let defaultRaw = null;
+    try {
+      const safeDefaultPath = resolveSafeWorkspaceReadPath(opts.workspaceDir, DEFAULT_ARCH_FILE);
+      if (safeDefaultPath) {
+        defaultRaw = (0, import_node_fs2.readFileSync)(safeDefaultPath, "utf-8");
+      }
+    } catch (err) {
+      if (err instanceof ConfigError) {
+        if (opts.strict) throw err;
+        void logger.warn(`${err.message} Ignoring default '${DEFAULT_ARCH_FILE}'.`);
+      }
+      defaultRaw = null;
+    }
+    if (defaultRaw !== null && defaultRaw.trim().length > 0) {
+      const extParsed = opts.strict ? parseExternalArchitectureYamlStrict(defaultRaw) : parseExternalArchitectureYamlSafe(defaultRaw, DEFAULT_ARCH_FILE);
+      if (extParsed) {
+        arch2 = mergeArchitectureConfig(
+          { ...arch2, enabled: extParsed.enabled !== false },
+          extParsed,
+          rawInline
+        );
+      }
+    }
+  }
+  if (opts.preset !== void 0 || opts.root !== void 0) {
+    arch2 = {
+      ...arch2,
+      ...opts.preset !== void 0 ? { preset: opts.preset, enabled: true } : {},
+      ...opts.root !== void 0 ? { root: opts.root } : {}
+    };
+  }
+  return { reviewConfig, architecture: arch2 };
+}
+
 // src/architecture/repo-scan.ts
 var WALK_SKIP_DIRS = /* @__PURE__ */ new Set([
   ".git",
@@ -83583,13 +83586,22 @@ function buildKotlinSymbolIndex(workspaceDir, repoFiles, excludeGlobs = [], onCa
   );
   return index;
 }
-async function runRepoArchitectureCheck(opts) {
-  const started = Date.now();
-  const failOn = opts.failOn ?? "minor";
+function summarizeUnclassifiedDirs(paths) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const filePath of paths) {
+    const parts = normalizePath(filePath).split("/").filter(Boolean);
+    let dir = ".";
+    if (parts.length >= 3) dir = `${parts[0]}/${parts[1]}`;
+    else if (parts.length === 2) dir = parts[0];
+    counts.set(dir, (counts.get(dir) ?? 0) + 1);
+  }
+  return Array.from(counts.entries()).map(([dir, count]) => ({ dir, count })).sort((a2, b2) => b2.count - a2.count || a2.dir.localeCompare(b2.dir)).slice(0, 20);
+}
+function scanRepoArchitecture(opts) {
+  const excludePaths = opts.excludePaths ?? [];
   const allRepoFiles = enumerateRepoFiles(opts.workspaceDir);
   const knownFiles = new Set(allRepoFiles);
   const resolveCtx = loadWorkspaceResolveContext(opts.workspaceDir, { knownFiles });
-  const excludePaths = opts.excludePaths ?? [];
   const allExcludeGlobs = [...excludePaths, ...opts.spec.exclude];
   const warnings = [];
   let hasScannableCSharp = false;
@@ -83597,9 +83609,7 @@ async function runRepoArchitectureCheck(opts) {
   for (const filePath of allRepoFiles) {
     const lang = detectArchLanguage(filePath);
     if (lang !== "csharp" && lang !== "kotlin") continue;
-    if (matchesAnyGlob(filePath, allExcludeGlobs)) {
-      continue;
-    }
+    if (matchesAnyGlob(filePath, allExcludeGlobs)) continue;
     if (opts.spec.ignore_tests && isTestFile(filePath)) continue;
     if (lang === "csharp") hasScannableCSharp = true;
     else hasScannableKotlin = true;
@@ -83629,41 +83639,17 @@ async function runRepoArchitectureCheck(opts) {
       }
     );
   }
-  const ignoreList = loadLocalIgnoreList(
-    opts.workspaceDir,
-    opts.ignoreFilePath ?? ".vor/security-ignore.yml"
-  );
-  const baselinePath = opts.baselinePath ?? opts.spec.baseline_file ?? DEFAULT_BASELINE_FILE;
-  const baseline = opts.useBaseline === false ? /* @__PURE__ */ new Set() : loadArchBaseline(opts.workspaceDir, baselinePath);
   let filesScanned = 0;
   let layersMatched = 0;
   let contextsMatched = 0;
-  let suppressedByIgnore = 0;
-  let suppressedByBaseline = 0;
   const hasLayerRules = Object.keys(opts.spec.layers).length > 0;
   const scannedFiles = [];
   const unclassifiedFiles = [];
   const edges = [];
   const directViolations = [];
-  const violations = [];
-  const allFingerprints = [];
-  const recordViolation = (v2) => {
-    const probe = violationToIgnoreProbe(v2);
-    const ignoreMatch = ignoreList.matches(probe);
-    if (ignoreMatch.ignored) {
-      suppressedByIgnore += 1;
-      if (ignoreMatch.expired) {
-        void logger.notice(expiredIgnoreNotice("architecture", probe, ignoreMatch));
-      }
-      return;
-    }
-    allFingerprints.push(v2.fingerprint);
-    if (baseline.has(v2.fingerprint)) {
-      suppressedByBaseline += 1;
-      return;
-    }
-    violations.push(v2);
-  };
+  const rawViolations = [];
+  const fileLayers = /* @__PURE__ */ new Map();
+  const fileContexts = /* @__PURE__ */ new Map();
   for (const filePath of allRepoFiles) {
     if (detectArchLanguage(filePath) === null) continue;
     if (matchesAnyGlob(filePath, excludePaths)) continue;
@@ -83695,17 +83681,28 @@ async function runRepoArchitectureCheck(opts) {
     });
     if (fileRes.sourceLayer) {
       layersMatched += 1;
+      fileLayers.set(normFile, fileRes.sourceLayer.name);
     } else if (hasLayerRules) {
       unclassifiedFiles.push(normFile);
     }
     if (fileRes.sourceContext) {
       contextsMatched += 1;
+      fileContexts.set(normFile, fileRes.sourceContext.context);
     }
     for (const resolved of fileRes.resolvedImports) {
       if (!resolved.resolvedPath) continue;
+      const targetNorm = normalizePath(resolved.resolvedPath);
+      if (!fileLayers.has(targetNorm)) {
+        const targetLayer = classifyLayer(targetNorm, opts.spec);
+        if (targetLayer) fileLayers.set(targetNorm, targetLayer.name);
+      }
+      if (!fileContexts.has(targetNorm) && opts.spec.contexts) {
+        const targetCtx = extractContext(targetNorm, opts.spec.contexts.pattern);
+        if (targetCtx) fileContexts.set(targetNorm, targetCtx.context);
+      }
       edges.push({
         fromFile: normFile,
-        toFile: normalizePath(resolved.resolvedPath),
+        toFile: targetNorm,
         line: resolved.line,
         specifier: resolved.specifier,
         snippet: resolved.snippet,
@@ -83715,17 +83712,17 @@ async function runRepoArchitectureCheck(opts) {
     }
     for (const v2 of fileRes.violations) {
       directViolations.push(v2);
-      recordViolation(v2);
+      rawViolations.push(v2);
     }
   }
   for (const v2 of detectCycleViolations(edges, opts.spec)) {
-    recordViolation(v2);
+    rawViolations.push(v2);
   }
   for (const v2 of detectBarrelViolations(edges, opts.spec, directViolations)) {
-    recordViolation(v2);
+    rawViolations.push(v2);
   }
   for (const v2 of detectCouplingBudgetViolations(edges, scannedFiles, opts.spec)) {
-    recordViolation(v2);
+    rawViolations.push(v2);
   }
   if (hasLayerRules && filesScanned > 0 && layersMatched === 0) {
     const zeroMsg = "Warning: 0 files matched any configured layer glob. Verify `root` or `layers.*.paths`.";
@@ -83743,7 +83740,7 @@ async function runRepoArchitectureCheck(opts) {
     } else if (unmappedPolicy === "forbid") {
       for (const unmappedPath of unclassifiedFiles) {
         const rule_id = "arch:unmapped-layer";
-        recordViolation({
+        rawViolations.push({
           rule_id,
           file_path: unmappedPath,
           line: 1,
@@ -83757,6 +83754,54 @@ async function runRepoArchitectureCheck(opts) {
       }
     }
   }
+  return {
+    filesScanned,
+    layersMatched,
+    contextsMatched,
+    hasLayerRules,
+    unclassifiedFiles,
+    unclassifiedDirs: summarizeUnclassifiedDirs(unclassifiedFiles),
+    warnings,
+    edges,
+    rawViolations,
+    fileLayers,
+    fileContexts
+  };
+}
+async function runRepoArchitectureCheck(opts) {
+  const started = Date.now();
+  const failOn = opts.failOn ?? "minor";
+  const scan = scanRepoArchitecture(opts);
+  const ignoreList = loadLocalIgnoreList(
+    opts.workspaceDir,
+    opts.ignoreFilePath ?? ".vor/security-ignore.yml"
+  );
+  const useBaseline = opts.useBaseline !== false;
+  const baselinePath = opts.baselinePath ?? opts.spec.baseline_file ?? DEFAULT_BASELINE_FILE;
+  const baseline = useBaseline ? loadArchBaseline(opts.workspaceDir, baselinePath) : /* @__PURE__ */ new Set();
+  let suppressedByIgnore = 0;
+  let suppressedByBaseline = 0;
+  const violations = [];
+  const allFingerprints = [];
+  for (const v2 of scan.rawViolations) {
+    const probe = violationToIgnoreProbe(v2);
+    const ignoreMatch = ignoreList.matches(probe);
+    if (ignoreMatch.ignored) {
+      suppressedByIgnore += 1;
+      if (ignoreMatch.expired) {
+        void logger.notice(expiredIgnoreNotice("architecture", probe, ignoreMatch));
+      }
+      continue;
+    }
+    allFingerprints.push(v2.fingerprint);
+    if (baseline.has(v2.fingerprint)) {
+      suppressedByBaseline += 1;
+      continue;
+    }
+    violations.push(v2);
+  }
+  const activeSet = new Set(allFingerprints);
+  const staleBaselineCount = useBaseline && baseline.size > 0 ? [...baseline].filter((fp) => !activeSet.has(fp)).length : 0;
   violations.sort((a2, b2) => {
     const sevDiff = SEVERITY_RANK[b2.severity] - SEVERITY_RANK[a2.severity];
     if (sevDiff !== 0) return sevDiff;
@@ -83765,20 +83810,134 @@ async function runRepoArchitectureCheck(opts) {
     return a2.line - b2.line;
   });
   const passed = !violations.some((v2) => SEVERITY_RANK[v2.severity] >= SEVERITY_RANK[failOn]);
+  const unmappedPolicy = opts.spec.unmapped_policy ?? (opts.spec.strict_layers ? "forbid" : "ignore");
   return {
     preset: opts.spec.preset,
-    files_scanned: filesScanned,
-    layers_matched: layersMatched,
-    contexts_matched: contextsMatched,
-    unclassified_files: unclassifiedFiles.length,
-    ...unclassifiedFiles.length > 0 && unmappedPolicy !== "ignore" ? { unclassified_paths: unclassifiedFiles.slice(0, 50) } : {},
-    ...warnings.length > 0 ? { warnings } : {},
+    files_scanned: scan.filesScanned,
+    layers_matched: scan.layersMatched,
+    contexts_matched: scan.contextsMatched,
+    unclassified_files: scan.unclassifiedFiles.length,
+    unclassified_files_count: scan.unclassifiedFiles.length,
+    unclassified_dirs: scan.unclassifiedDirs,
+    ...scan.unclassifiedFiles.length > 0 && unmappedPolicy !== "ignore" ? { unclassified_paths: scan.unclassifiedFiles.slice(0, 50) } : {},
+    ...scan.warnings.length > 0 ? { warnings: scan.warnings } : {},
     suppressed_by_ignore: suppressedByIgnore,
     suppressed_by_baseline: suppressedByBaseline,
+    stale_baseline_count: staleBaselineCount,
     violations,
     all_fingerprints: allFingerprints,
     passed,
     fail_on: failOn,
+    duration_ms: Date.now() - started
+  };
+}
+async function buildRepoArchitectureGraph(opts) {
+  const started = Date.now();
+  const scan = scanRepoArchitecture(opts);
+  const violationsByLoc = /* @__PURE__ */ new Map();
+  const aggregateViolationsByEdgeKey = /* @__PURE__ */ new Map();
+  for (const v2 of scan.rawViolations) {
+    const locKey = `${v2.file_path}:${v2.line}:${v2.specifier}`;
+    const list = violationsByLoc.get(locKey) ?? [];
+    list.push(v2);
+    violationsByLoc.set(locKey, list);
+    if (v2.source_layer && v2.target_layer) {
+      const k2 = `layer:${v2.source_layer}->${v2.target_layer}`;
+      const agg = aggregateViolationsByEdgeKey.get(k2) ?? [];
+      agg.push(v2);
+      aggregateViolationsByEdgeKey.set(k2, agg);
+    }
+    if (v2.source_context && v2.target_context && v2.source_context !== v2.target_context) {
+      const k2 = `context:${v2.source_context}->${v2.target_context}`;
+      const agg = aggregateViolationsByEdgeKey.get(k2) ?? [];
+      agg.push(v2);
+      aggregateViolationsByEdgeKey.set(k2, agg);
+    }
+  }
+  const edgeMap = /* @__PURE__ */ new Map();
+  const addEdgeHit = (kind2, from, to, edge, matchedViolations) => {
+    const key = `${kind2}:${from}->${to}`;
+    let entry = edgeMap.get(key);
+    if (!entry) {
+      entry = {
+        from,
+        to,
+        kind: kind2,
+        count: 0,
+        violating_count: 0,
+        ruleIds: /* @__PURE__ */ new Set(),
+        sampleFiles: /* @__PURE__ */ new Set()
+      };
+      edgeMap.set(key, entry);
+    }
+    entry.count += 1;
+    if (matchedViolations.length > 0) {
+      entry.violating_count += matchedViolations.length;
+      for (const mv of matchedViolations) {
+        entry.ruleIds.add(mv.rule_id);
+      }
+    }
+    if (entry.sampleFiles.size < 5) {
+      entry.sampleFiles.add(edge.fromFile);
+    }
+  };
+  for (const edge of scan.edges) {
+    const locViolations = violationsByLoc.get(`${edge.fromFile}:${edge.line}:${edge.specifier}`) ?? [];
+    const fromLayer = scan.fileLayers.get(edge.fromFile);
+    const toLayer = scan.fileLayers.get(edge.toFile);
+    if (fromLayer && toLayer) {
+      const layerViolations = locViolations.filter(
+        (v2) => v2.rule_id.startsWith("arch:layer:") || v2.rule_id.startsWith("arch:rule:") || v2.rule_id.startsWith("arch:barrel-")
+      );
+      if (fromLayer !== toLayer || layerViolations.length > 0) {
+        addEdgeHit("layer", fromLayer, toLayer, edge, layerViolations);
+      }
+    }
+    const fromCtx = scan.fileContexts.get(edge.fromFile);
+    const toCtx = scan.fileContexts.get(edge.toFile);
+    if (fromCtx && toCtx && fromCtx !== toCtx) {
+      const ctxViolations = locViolations.filter(
+        (v2) => v2.rule_id === "arch:context-boundary" || v2.rule_id.startsWith("arch:barrel-")
+      );
+      addEdgeHit("context", fromCtx, toCtx, edge, ctxViolations);
+    }
+  }
+  for (const [key, aggViolations] of aggregateViolationsByEdgeKey) {
+    const existing = edgeMap.get(key);
+    if (!existing) continue;
+    for (const v2 of aggViolations) {
+      if (v2.rule_id.startsWith("arch:cycle:")) {
+        existing.violating_count += 1;
+        existing.ruleIds.add(v2.rule_id);
+      }
+    }
+  }
+  const edges = Array.from(edgeMap.values()).map((e2) => ({
+    from: e2.from,
+    to: e2.to,
+    kind: e2.kind,
+    count: e2.count,
+    violating_count: e2.violating_count,
+    rule_ids: Array.from(e2.ruleIds).sort(),
+    sample_files: Array.from(e2.sampleFiles).sort()
+  })).sort(
+    (a2, b2) => a2.kind.localeCompare(b2.kind) || a2.from.localeCompare(b2.from) || a2.to.localeCompare(b2.to)
+  );
+  const layers = Array.from(
+    /* @__PURE__ */ new Set([...Object.keys(opts.spec.layers), ...scan.fileLayers.values()])
+  ).sort();
+  const contexts = Array.from(new Set(scan.fileContexts.values())).sort();
+  return {
+    preset: opts.spec.preset,
+    files_scanned: scan.filesScanned,
+    layers_matched: scan.layersMatched,
+    contexts_matched: scan.contextsMatched,
+    layers,
+    contexts,
+    edges,
+    unclassified_files_count: scan.unclassifiedFiles.length,
+    unclassified_dirs: scan.unclassifiedDirs,
+    violations_count: scan.rawViolations.length,
     duration_ms: Date.now() - started
   };
 }
@@ -83866,6 +84025,180 @@ function explainFileArchitecture(workspaceDir, filePath, spec, excludePaths = []
     layer: layerSummary,
     context: contextMatch,
     imports: explainedImports
+  };
+}
+
+// src/architecture/detect.ts
+var KNOWN_MANIFESTS = /* @__PURE__ */ new Set([
+  "tsconfig.json",
+  "package.json",
+  "go.mod",
+  "Cargo.toml",
+  "pyproject.toml",
+  "pubspec.yaml",
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts"
+]);
+var CANDIDATE_ROOTS = ["src", "lib", "app", "pkg", "internal", "packages"];
+var AUXILIARY_DIRS = /* @__PURE__ */ new Set([
+  "scripts",
+  "e2e",
+  "fixtures",
+  "migrations",
+  "generated",
+  "site",
+  "docs",
+  "examples"
+]);
+var BUILTIN_PRESETS = [
+  "hexagonal",
+  "ddd",
+  "clean",
+  "layered",
+  "modular-monolith"
+];
+function detectRootDirectory(sourceFiles) {
+  if (sourceFiles.length === 0) return void 0;
+  let bestRoot;
+  let bestCount = 0;
+  for (const root of CANDIDATE_ROOTS) {
+    const count = sourceFiles.filter((f2) => f2.startsWith(`${root}/`)).length;
+    if (count > bestCount) {
+      bestCount = count;
+      bestRoot = root;
+    }
+  }
+  if (bestRoot && bestCount / sourceFiles.length >= 0.6) {
+    return bestRoot;
+  }
+  return void 0;
+}
+function inferCustomLayers(sourceFiles, root) {
+  const dirCounts = /* @__PURE__ */ new Map();
+  for (const f2 of sourceFiles) {
+    const rel = root && f2.startsWith(`${root}/`) ? f2.slice(root.length + 1) : f2;
+    const parts = rel.split("/").filter(Boolean);
+    if (parts.length < 2) continue;
+    const top = parts[0];
+    if (!/^[A-Za-z0-9_-]+$/.test(top)) continue;
+    dirCounts.set(top, (dirCounts.get(top) ?? 0) + 1);
+  }
+  const ranked = Array.from(dirCounts.entries()).sort((a2, b2) => b2[1] - a2[1] || a2[0].localeCompare(b2[0])).slice(0, 6);
+  if (ranked.length === 0) return void 0;
+  const layers = {};
+  for (const [dirName] of ranked) {
+    const safeName = dirName.replace(/[^A-Za-z0-9_-]/g, "_");
+    const glob = root ? `${root}/${dirName}/**` : `${dirName}/**`;
+    layers[safeName] = { paths: [glob], can_import: [safeName] };
+  }
+  return layers;
+}
+function detectRepoArchitecture(workspaceDir, opts = {}) {
+  const allFiles = enumerateRepoFiles(workspaceDir);
+  const manifests = [];
+  const languages = /* @__PURE__ */ new Set();
+  const sourceFiles = [];
+  for (const rawPath of allFiles) {
+    const norm = normalizePath(rawPath);
+    const base = norm.split("/").pop() ?? norm;
+    if (KNOWN_MANIFESTS.has(base) || base.endsWith(".csproj")) {
+      if (!manifests.includes(norm)) manifests.push(norm);
+    }
+    const lang = detectArchLanguage(norm);
+    if (!lang) continue;
+    if (isTestFile(norm)) continue;
+    languages.add(lang);
+    sourceFiles.push(norm);
+  }
+  manifests.sort();
+  const root = opts.root ? normalizePath(opts.root) : detectRootDirectory(sourceFiles);
+  const auxDirsFound = /* @__PURE__ */ new Set();
+  for (const f2 of sourceFiles) {
+    const top = f2.split("/")[0];
+    if (!top || top === root) continue;
+    if (AUXILIARY_DIRS.has(top)) {
+      auxDirsFound.add(`${top}/**`);
+    }
+  }
+  const suggestedExcludes = Array.from(auxDirsFound).sort();
+  const scopedSources = suggestedExcludes.length > 0 ? sourceFiles.filter((f2) => !matchesAnyGlob(f2, suggestedExcludes)) : sourceFiles;
+  const evalFiles = scopedSources.length > 0 ? scopedSources : sourceFiles;
+  const candidates = BUILTIN_PRESETS.map((preset) => {
+    const spec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset,
+      ...root !== void 0 ? { root } : {},
+      exclude: suggestedExcludes
+    });
+    let matched = 0;
+    const hitLayers = /* @__PURE__ */ new Set();
+    const hitContexts = /* @__PURE__ */ new Set();
+    for (const f2 of evalFiles) {
+      const layer = classifyLayer(f2, spec);
+      const ctx = spec.contexts ? extractContext(f2, spec.contexts.pattern) : null;
+      if (layer) hitLayers.add(layer.name);
+      if (ctx) hitContexts.add(ctx.context);
+      if (layer || ctx) matched += 1;
+    }
+    return {
+      preset,
+      matched_files: matched,
+      total_source_files: evalFiles.length,
+      coverage: evalFiles.length > 0 ? matched / evalFiles.length : 0,
+      matched_layers: hitLayers.size,
+      matched_contexts: hitContexts.size
+    };
+  });
+  const rankedCandidates = [...candidates].sort((a2, b2) => {
+    const multiA = a2.matched_layers >= 2 || a2.matched_contexts >= 2 ? 1 : 0;
+    const multiB = b2.matched_layers >= 2 || b2.matched_contexts >= 2 ? 1 : 0;
+    if (multiB !== multiA) return multiB - multiA;
+    if (b2.coverage !== a2.coverage) return b2.coverage - a2.coverage;
+    const structureA = a2.matched_layers + a2.matched_contexts;
+    const structureB = b2.matched_layers + b2.matched_contexts;
+    if (structureB !== structureA) return structureB - structureA;
+    return 0;
+  });
+  const best = rankedCandidates[0];
+  const useBuiltin = best !== void 0 && best.matched_files > 0 && (best.matched_layers >= 2 || best.matched_contexts >= 2 || best.coverage >= 0.25);
+  const chosenPreset = useBuiltin ? best.preset : "custom";
+  const customLayers = chosenPreset === "custom" ? inferCustomLayers(evalFiles, root) : void 0;
+  let matchedFiles = best?.matched_files ?? 0;
+  let coverage = best?.coverage ?? 0;
+  if (chosenPreset === "custom" && customLayers) {
+    const customSpec = resolveArchitectureSpec({
+      ...DEFAULT_CONFIG.architecture,
+      enabled: true,
+      preset: "custom",
+      layers: customLayers,
+      exclude: suggestedExcludes
+    });
+    matchedFiles = evalFiles.filter((f2) => classifyLayer(f2, customSpec) !== null).length;
+    coverage = evalFiles.length > 0 ? matchedFiles / evalFiles.length : 0;
+  }
+  const pct = Math.round(coverage * 100);
+  const langList = Array.from(languages).sort();
+  const detectedComment = `Generated by \`vor arch init --detect\` (languages: ${langList.join(", ") || "none"}, coverage: ${matchedFiles}/${evalFiles.length} = ${pct}%)`;
+  const yaml = generateStarterYaml(chosenPreset, {
+    ...root !== void 0 ? { root } : {},
+    ...suggestedExcludes.length > 0 ? { exclude: suggestedExcludes } : {},
+    ...customLayers !== void 0 ? { customLayers } : {},
+    detectedComment
+  });
+  return {
+    preset: chosenPreset,
+    ...root !== void 0 ? { root } : {},
+    languages: langList,
+    manifests,
+    total_source_files: evalFiles.length,
+    matched_files: matchedFiles,
+    coverage,
+    suggested_excludes: suggestedExcludes,
+    candidates: rankedCandidates,
+    ...customLayers !== void 0 ? { custom_layers: customLayers } : {},
+    yaml
   };
 }
 
@@ -84098,6 +84431,40 @@ function parseSeverityOrExit(raw) {
   );
   process.exit(2);
 }
+var CHECK_FORMATS = ["text", "json", "sarif", "github"];
+var GRAPH_FORMATS = ["mermaid", "dot", "json"];
+var GRAPH_SCOPES = ["all", "layers", "contexts"];
+function resolveCheckFormatOrExit(rawFormat, jsonFlag) {
+  if (rawFormat === void 0) {
+    return jsonFlag ? "json" : "text";
+  }
+  if (!CHECK_FORMATS.includes(rawFormat)) {
+    status(
+      color("red", `Invalid --format '${rawFormat}'. Valid values: ${CHECK_FORMATS.join(", ")}.`)
+    );
+    process.exit(2);
+  }
+  const fmt = rawFormat;
+  if (jsonFlag && fmt !== "json") {
+    status(color("red", `Cannot combine --json with --format ${fmt}.`));
+    process.exit(2);
+  }
+  return fmt;
+}
+function parseGraphFormatOrExit(raw) {
+  if (GRAPH_FORMATS.includes(raw)) {
+    return raw;
+  }
+  status(color("red", `Invalid --format '${raw}'. Valid values: ${GRAPH_FORMATS.join(", ")}.`));
+  process.exit(2);
+}
+function parseGraphScopeOrExit(raw) {
+  if (GRAPH_SCOPES.includes(raw)) {
+    return raw;
+  }
+  status(color("red", `Invalid --scope '${raw}'. Valid values: ${GRAPH_SCOPES.join(", ")}.`));
+  process.exit(2);
+}
 function renderArchCheck(result) {
   const lines = [];
   const badge = result.passed ? color("blue", "PASS") : color("red", "FAIL");
@@ -84113,6 +84480,20 @@ function renderArchCheck(result) {
     if (result.suppressed_by_ignore > 0) bits.push(`${result.suppressed_by_ignore} ignored`);
     if (result.suppressed_by_baseline > 0) bits.push(`${result.suppressed_by_baseline} baselined`);
     lines.push(color("dim", `Suppressed: ${bits.join(", ")}`));
+  }
+  if (result.stale_baseline_count > 0) {
+    lines.push(
+      color(
+        "dim",
+        `Stale baseline entries: ${result.stale_baseline_count} (run --update-baseline to prune)`
+      )
+    );
+  }
+  if (result.unclassified_files_count > 0 && result.unclassified_dirs.length > 0) {
+    const topDirs = result.unclassified_dirs.slice(0, 5).map((d2) => `${d2.dir} (${d2.count})`).join(", ");
+    lines.push(
+      color("dim", `Unclassified: ${result.unclassified_files_count} file(s) across ${topDirs}`)
+    );
   }
   if (result.warnings && result.warnings.length > 0) {
     for (const warning2 of result.warnings) {
@@ -84211,14 +84592,169 @@ function renderArchPresets() {
   }
   return lines.join("\n").trimEnd();
 }
+function sarifLevel(severity) {
+  if (severity === "critical" || severity === "important") return "error";
+  if (severity === "minor") return "warning";
+  return "note";
+}
+function renderArchCheckSarif(result) {
+  const rulesMap = /* @__PURE__ */ new Map();
+  for (const v2 of result.violations) {
+    if (!rulesMap.has(v2.rule_id)) {
+      rulesMap.set(v2.rule_id, {
+        id: v2.rule_id,
+        shortDescription: { text: v2.title },
+        defaultConfiguration: { level: sarifLevel(v2.severity) }
+      });
+    }
+  }
+  const sarif = {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "vor-architecture",
+            version: packageVersion(),
+            informationUri: "https://github.com/driches/vor",
+            rules: Array.from(rulesMap.values())
+          }
+        },
+        results: result.violations.map((v2) => ({
+          ruleId: v2.rule_id,
+          level: sarifLevel(v2.severity),
+          message: { text: `${v2.title} \u2014 ${v2.description}` },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: v2.file_path },
+                region: { startLine: Math.max(1, v2.line) }
+              }
+            }
+          ],
+          partialFingerprints: {
+            primaryLocationLineHash: v2.fingerprint
+          }
+        }))
+      }
+    ]
+  };
+  return JSON.stringify(sarif, null, 2);
+}
+function escapeGitHubData(value) {
+  return value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+}
+function escapeGitHubProperty(value) {
+  return escapeGitHubData(value).replaceAll(":", "%3A").replaceAll(",", "%2C");
+}
+function renderArchCheckGitHub(result) {
+  return result.violations.map((v2) => {
+    const level = v2.severity === "critical" || v2.severity === "important" ? "error" : v2.severity === "minor" ? "warning" : "notice";
+    const title = escapeGitHubProperty(`${v2.rule_id}: ${v2.title}`);
+    const file2 = escapeGitHubProperty(v2.file_path);
+    const line = Math.max(1, v2.line);
+    const msg = escapeGitHubData(v2.description);
+    return `::${level} file=${file2},line=${line},title=${title}::${msg}`;
+  }).join("\n");
+}
+function filterGraphEdges(graph, scope) {
+  if (scope === "layers") return graph.edges.filter((e2) => e2.kind === "layer");
+  if (scope === "contexts") return graph.edges.filter((e2) => e2.kind === "context");
+  return graph.edges;
+}
+function graphNodeId(kind2, name) {
+  const prefix = kind2 === "layer" ? "layer" : "ctx";
+  const slug = name.replace(/[^A-Za-z0-9_]/g, "_");
+  return `${prefix}_${slug}`;
+}
+function escapeDotLabel(value) {
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+}
+function escapeMermaidLabel(value) {
+  return value.replaceAll('"', "'");
+}
+function renderArchGraphMermaid(graph, scope = "all") {
+  const edges = filterGraphEdges(graph, scope);
+  const lines = ["flowchart LR"];
+  if (scope === "all" || scope === "layers") {
+    for (const layer of graph.layers) {
+      lines.push(`  ${graphNodeId("layer", layer)}["layer: ${escapeMermaidLabel(layer)}"]`);
+    }
+  }
+  if (scope === "all" || scope === "contexts") {
+    for (const ctx of graph.contexts) {
+      lines.push(`  ${graphNodeId("context", ctx)}["context: ${escapeMermaidLabel(ctx)}"]`);
+    }
+  }
+  const violatingIndices = [];
+  edges.forEach((edge, idx) => {
+    const fromId = graphNodeId(edge.kind, edge.from);
+    const toId = graphNodeId(edge.kind, edge.to);
+    if (edge.violating_count > 0) {
+      violatingIndices.push(idx);
+      const rules = edge.rule_ids.length > 0 ? `: ${edge.rule_ids.join(", ")}` : "";
+      const label = escapeMermaidLabel(
+        `${edge.count} (${edge.violating_count} violation(s)${rules})`
+      );
+      lines.push(`  ${fromId} -.->|"${label}"| ${toId}`);
+    } else {
+      lines.push(`  ${fromId} -->|"${edge.count}"| ${toId}`);
+    }
+  });
+  for (const idx of violatingIndices) {
+    lines.push(`  linkStyle ${idx} stroke:#e53935,stroke-width:2px`);
+  }
+  if (graph.unclassified_dirs.length > 0) {
+    const summary2 = graph.unclassified_dirs.slice(0, 8).map((d2) => `${d2.dir} (${d2.count})`).join(", ");
+    lines.push(`  %% Unclassified (${graph.unclassified_files_count}): ${summary2}`);
+  }
+  return lines.join("\n");
+}
+function renderArchGraphDot(graph, scope = "all") {
+  const edges = filterGraphEdges(graph, scope);
+  const lines = ["digraph vor_architecture {", "  rankdir=LR;"];
+  if (graph.unclassified_dirs.length > 0) {
+    const summary2 = graph.unclassified_dirs.slice(0, 8).map((d2) => `${d2.dir} (${d2.count})`).join(", ");
+    lines.push(`  // Unclassified (${graph.unclassified_files_count}): ${summary2}`);
+  }
+  if (scope === "all" || scope === "layers") {
+    for (const layer of graph.layers) {
+      lines.push(
+        `  "${escapeDotLabel(graphNodeId("layer", layer))}" [label="${escapeDotLabel(`layer: ${layer}`)}"];`
+      );
+    }
+  }
+  if (scope === "all" || scope === "contexts") {
+    for (const ctx of graph.contexts) {
+      lines.push(
+        `  "${escapeDotLabel(graphNodeId("context", ctx))}" [label="${escapeDotLabel(`context: ${ctx}`)}"];`
+      );
+    }
+  }
+  for (const edge of edges) {
+    const fromId = escapeDotLabel(graphNodeId(edge.kind, edge.from));
+    const toId = escapeDotLabel(graphNodeId(edge.kind, edge.to));
+    if (edge.violating_count > 0) {
+      const rules = edge.rule_ids.length > 0 ? `: ${edge.rule_ids.join(", ")}` : "";
+      const label = escapeDotLabel(`${edge.count} (${edge.violating_count} violation(s)${rules})`);
+      lines.push(`  "${fromId}" -> "${toId}" [label="${label}", color="red", penwidth=2];`);
+    } else {
+      lines.push(`  "${fromId}" -> "${toId}" [label="${edge.count}"];`);
+    }
+  }
+  lines.push("}");
+  return lines.join("\n");
+}
 function registerArch(program2) {
   const arch2 = program2.command("arch").description(
     "Enforce software architecture standards (hexagonal, DDD, clean, layered, modular-monolith)"
   );
   arch2.command("check").description(
     "Check the repository deterministically against configured architecture rules (zero LLM cost)"
-  ).option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").option("--arch-config <path>", "Path to standalone architecture YAML file").option("--preset <preset>", "Override or run ad-hoc with a built-in preset").option("--root <dir>", "Scope default preset globs under a root directory (e.g. src)").option("--fail-on <severity>", "Minimum severity to fail with exit code 1", "minor").option("--json", "Emit JSON result to stdout").option("--update-baseline", "Write current violations to baseline file and exit 0").option("--no-baseline", "Ignore any existing baseline file during check").action(
+  ).option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").option("--arch-config <path>", "Path to standalone architecture YAML file").option("--preset <preset>", "Override or run ad-hoc with a built-in preset").option("--root <dir>", "Scope default preset globs under a root directory (e.g. src)").option("--fail-on <severity>", "Minimum severity to fail with exit code 1", "minor").option("--json", "Emit JSON result to stdout").option("--format <format>", "Output format (text, json, sarif, github)").option("--update-baseline", "Write current violations to baseline file and exit 0").option("--no-baseline", "Ignore any existing baseline file during check").action(
     async (flags) => {
+      const format = resolveCheckFormatOrExit(flags.format, flags.json);
       const ws = workspace();
       const preset = flags.preset ? parsePresetOrExit(flags.preset) : void 0;
       const failOn = parseSeverityOrExit(flags.failOn);
@@ -84251,6 +84787,14 @@ function registerArch(program2) {
         useBaseline: flags.updateBaseline ? false : flags.baseline,
         failOn
       });
+      const printResult = () => {
+        if (format === "json") out(JSON.stringify(result, null, 2));
+        else if (format === "sarif") out(renderArchCheckSarif(result));
+        else if (format === "github") {
+          const annotations = renderArchCheckGitHub(result);
+          if (annotations.length > 0) out(annotations);
+        } else out(renderArchCheck(result));
+      };
       if (flags.updateBaseline) {
         const baselinePath = spec.baseline_file ?? DEFAULT_BASELINE_FILE;
         saveArchBaseline(ws, baselinePath, result.all_fingerprints);
@@ -84260,35 +84804,46 @@ function registerArch(program2) {
             `Saved ${new Set(result.all_fingerprints).size} baseline fingerprint(s) to ${baselinePath}.`
           )
         );
-        if (flags.json) {
-          out(JSON.stringify(result, null, 2));
-        } else {
-          out(renderArchCheck(result));
-        }
+        printResult();
         return;
       }
-      if (flags.json) {
-        out(JSON.stringify(result, null, 2));
-      } else {
-        out(renderArchCheck(result));
-      }
+      printResult();
       if (!result.passed) {
         process.exit(1);
       }
     }
   );
-  arch2.command("init").description("Generate a starter architecture configuration YAML").option("--preset <preset>", "Architecture preset", "hexagonal").option("--root <dir>", "Optional root directory (e.g. src)").option("--file <path>", "Target file when --write is set", DEFAULT_ARCH_FILE).option("--write", "Write generated config to --file instead of printing only").option("--force", "Overwrite --file if it already exists").action(
+  arch2.command("init").description("Generate a starter architecture configuration YAML").option("--preset <preset>", "Architecture preset", "hexagonal").option("--root <dir>", "Optional root directory (e.g. src)").option("--file <path>", "Target file when --write is set", DEFAULT_ARCH_FILE).option("--detect", "Inspect repository layout and manifests to recommend preset and excludes").option("--write", "Write generated config to --file instead of printing only").option("--force", "Overwrite --file if it already exists").action(
     (flags) => {
-      const preset = parsePresetOrExit(flags.preset);
-      const yaml = generateStarterYaml(
-        preset,
-        flags.root !== void 0 ? { root: flags.root } : {}
-      );
+      const ws = workspace();
+      let chosenPreset = parsePresetOrExit(flags.preset);
+      let yaml;
+      if (flags.detect) {
+        const detected = detectRepoArchitecture(
+          ws,
+          flags.root !== void 0 ? { root: flags.root } : {}
+        );
+        chosenPreset = detected.preset;
+        yaml = detected.yaml;
+        status(
+          color(
+            "dim",
+            `Detected preset=${detected.preset} (${detected.matched_files}/${detected.total_source_files} source files matched${detected.root ? `, root=${detected.root}` : ""}${detected.languages.length > 0 ? `, languages=${detected.languages.join(",")}` : ""}).`
+          )
+        );
+        if (detected.suggested_excludes.length > 0) {
+          status(color("dim", `Suggested excludes: ${detected.suggested_excludes.join(", ")}`));
+        }
+      } else {
+        yaml = generateStarterYaml(
+          chosenPreset,
+          flags.root !== void 0 ? { root: flags.root } : {}
+        );
+      }
       if (!flags.write) {
         out(yaml.trimEnd());
         return;
       }
-      const ws = workspace();
       let target;
       try {
         target = resolveSafeWorkspaceWritePath(ws, flags.file);
@@ -84302,10 +84857,49 @@ function registerArch(program2) {
       }
       (0, import_node_fs5.mkdirSync)((0, import_node_path6.dirname)(target), { recursive: true });
       (0, import_node_fs5.writeFileSync)(target, yaml, "utf-8");
-      status(color("blue", `Wrote ${flags.file} (preset: ${preset}).`));
+      status(color("blue", `Wrote ${flags.file} (preset: ${chosenPreset}).`));
       status(
         `To enable during PR reviews, add \`architecture: { enabled: true, file: ${flags.file} }\` to .vor.yml (or run \`vor arch check\` directly).`
       );
+    }
+  );
+  arch2.command("graph").description(
+    "Export deterministic layer and bounded-context dependency graph (mermaid, dot, json)"
+  ).option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").option("--arch-config <path>", "Path to standalone architecture YAML file").option("--preset <preset>", "Override or inspect with a built-in preset").option("--root <dir>", "Scope default preset globs under a root directory").option("--format <format>", "Output format (mermaid, dot, json)", "mermaid").option("--scope <scope>", "Graph scope (all, layers, contexts)", "all").action(
+    async (flags) => {
+      const format = parseGraphFormatOrExit(flags.format);
+      const scope = parseGraphScopeOrExit(flags.scope);
+      const ws = workspace();
+      const preset = flags.preset ? parsePresetOrExit(flags.preset) : void 0;
+      let resolved;
+      try {
+        resolved = resolveWorkspaceArchitectureConfig({
+          workspaceDir: ws,
+          configPath: flags.config,
+          ...flags.archConfig !== void 0 ? { archConfigPath: flags.archConfig } : {},
+          ...preset !== void 0 ? { preset } : {},
+          ...flags.root !== void 0 ? { root: flags.root } : {},
+          strict: true
+        });
+      } catch (err) {
+        status(color("red", err.message));
+        process.exit(2);
+      }
+      if (!resolved.architecture.enabled) {
+        status(
+          "No architecture configuration found. Add an `architecture:` block to .vor.yml, create .vor/architecture.yml, or pass `--preset hexagonal`."
+        );
+        process.exit(2);
+      }
+      const spec = resolveArchitectureSpec(resolved.architecture);
+      const graph = await buildRepoArchitectureGraph({
+        workspaceDir: ws,
+        spec,
+        excludePaths: resolved.reviewConfig.exclude.paths
+      });
+      if (format === "json") out(JSON.stringify(graph, null, 2));
+      else if (format === "dot") out(renderArchGraphDot(graph, scope));
+      else out(renderArchGraphMermaid(graph, scope));
     }
   );
   arch2.command("presets").description("List built-in architecture presets and their layers/principles").option("--json", "Emit JSON instead of human-readable text").action((flags) => {
@@ -118046,6 +118640,10 @@ async function runLocalReview(opts = {}, deps = {}) {
 
 // src/local/summary.ts
 function summarizeRun(record2) {
+  const archFindings = record2.result.kept_comments.filter(
+    (c2) => c2.category === "architecture"
+  ).length;
+  const refsRead = record2.result.telemetry?.tool_calls.reference_doc_reads.length ?? 0;
   return {
     id: record2.id,
     timestamp: record2.timestamp,
@@ -118058,6 +118656,8 @@ function summarizeRun(record2) {
     ended: record2.result.ended,
     turns: record2.result.turns,
     cost_usd: record2.result.cost_usd,
+    ...archFindings > 0 ? { architecture_findings: archFindings } : {},
+    ...refsRead > 0 ? { reference_docs_read: refsRead } : {},
     findings: record2.result.kept_comments.map((c2) => ({
       severity: c2.severity,
       file: c2.file_path,
@@ -118110,6 +118710,69 @@ async function handleApi(method, pathname, body, deps) {
       status: 200,
       body: { ...resolved.reviewConfig, architecture: resolved.architecture }
     };
+  }
+  if (method === "GET" && pathname === "/api/architecture") {
+    try {
+      const resolved = resolveWorkspaceArchitectureConfig({
+        workspaceDir: deps.workspace,
+        strict: false
+      });
+      if (!resolved.architecture.enabled) {
+        return { status: 200, body: { enabled: false } };
+      }
+      const spec = resolveArchitectureSpec(resolved.architecture);
+      const result = await runRepoArchitectureCheck({
+        workspaceDir: deps.workspace,
+        spec,
+        excludePaths: resolved.reviewConfig.exclude.paths,
+        ignoreFilePath: resolved.reviewConfig.security.ignore_file
+      });
+      const { all_fingerprints: _omitted, ...summary2 } = result;
+      void _omitted;
+      return { status: 200, body: { enabled: true, ...summary2 } };
+    } catch (err) {
+      return {
+        status: 500,
+        body: { error: "architecture_failed", message: err.message }
+      };
+    }
+  }
+  if (method === "GET" && pathname === "/api/references") {
+    try {
+      const resolved = resolveWorkspaceArchitectureConfig({
+        workspaceDir: deps.workspace,
+        strict: false
+      });
+      if (!resolved.reviewConfig.references.enabled) {
+        return { status: 200, body: { enabled: false, docs: [] } };
+      }
+      const token = process.env.GITHUB_TOKEN?.trim();
+      const octokit = token ? createOctokit({ auth: token }) : void 0;
+      const corpus = await loadReferences({
+        config: resolved.reviewConfig.references,
+        workspaceDir: deps.workspace,
+        ...octokit ? { octokit } : {},
+        forceRefresh: false
+      });
+      return {
+        status: 200,
+        body: {
+          enabled: true,
+          corpus_digest: corpus.corpus_digest,
+          total_inline_bytes: corpus.total_inline_bytes,
+          total_bytes: corpus.total_bytes,
+          cache_dir: corpus.cache_dir,
+          cache_stats: corpus.cache_stats,
+          warnings: corpus.warnings,
+          docs: listReferenceCatalog(corpus)
+        }
+      };
+    } catch (err) {
+      return {
+        status: 500,
+        body: { error: "references_failed", message: err.message }
+      };
+    }
   }
   if (method === "POST" && pathname === "/api/review") {
     const parsed = reviewBody.safeParse(body ?? {});
@@ -128054,6 +128717,13 @@ var checkArchitectureInput = {
   fail_on: external_exports.enum(["critical", "important", "minor", "nit"]).optional(),
   use_baseline: external_exports.boolean().optional()
 };
+var explainArchitectureInput = {
+  file: external_exports.string().min(1),
+  config_path: external_exports.string().optional(),
+  arch_config_path: external_exports.string().optional(),
+  preset: architecturePresetSchema.optional(),
+  root: external_exports.string().optional()
+};
 var listReferencesInput = {
   config_path: external_exports.string().optional(),
   refresh: external_exports.boolean().optional()
@@ -128064,7 +128734,8 @@ var readReferenceInput = {
   section: external_exports.string().min(1).optional(),
   query: external_exports.string().min(1).optional(),
   start_line: external_exports.number().int().positive().optional(),
-  end_line: external_exports.number().int().positive().optional()
+  end_line: external_exports.number().int().positive().optional(),
+  refresh: external_exports.boolean().optional()
 };
 var REFERENCE_CORPUS_MEMO_TTL_MS = 1e4;
 function ok(payload) {
@@ -128165,9 +128836,38 @@ function createHandlers(deps) {
           ...args.fail_on !== void 0 ? { failOn: args.fail_on } : {},
           ...args.use_baseline !== void 0 ? { useBaseline: args.use_baseline } : {}
         });
-        return ok(result);
+        const { all_fingerprints: _omitted, ...summary2 } = result;
+        void _omitted;
+        return ok(summary2);
       } catch (err) {
         return fail(`Architecture check failed: ${err.message}`);
+      }
+    },
+    explain_architecture: async (args) => {
+      try {
+        const resolved = resolveWorkspaceArchitectureConfig({
+          workspaceDir: workspace2,
+          ...args.config_path !== void 0 ? { configPath: args.config_path } : {},
+          ...args.arch_config_path !== void 0 ? { archConfigPath: args.arch_config_path } : {},
+          ...args.preset !== void 0 ? { preset: args.preset } : {},
+          ...args.root !== void 0 ? { root: args.root } : {},
+          strict: true
+        });
+        if (!resolved.architecture.enabled) {
+          return fail(
+            "No architecture configuration found. Configure `architecture` in .vor.yml, create .vor/architecture.yml, or pass a `preset`."
+          );
+        }
+        const spec = resolveArchitectureSpec(resolved.architecture);
+        const explanation = explainFileArchitecture(
+          workspace2,
+          args.file,
+          spec,
+          resolved.reviewConfig.exclude.paths
+        );
+        return ok(explanation);
+      } catch (err) {
+        return fail(`Architecture explain failed: ${err.message}`);
       }
     },
     list_references: async (args) => {
@@ -128203,7 +128903,7 @@ function createHandlers(deps) {
             "Reference documentation is not enabled in .vor.yml (`references.enabled: true`)."
           );
         }
-        const corpus = await getReferenceCorpus(cfg.references);
+        const corpus = await getReferenceCorpus(cfg.references, Boolean(args.refresh));
         if (args.id && args.query) {
           const doc = corpus.docs.find((d2) => d2.id === args.id);
           if (!doc) {
@@ -128244,7 +128944,7 @@ function createHandlers(deps) {
 
 // src/mcp/server.ts
 function buildMcpServer(deps = defaultDeps()) {
-  const server = new McpServer({ name: "vor", version: "1.0.0" });
+  const server = new McpServer({ name: "vor", version: packageVersion() });
   const handlers = createHandlers(deps);
   server.registerTool(
     "review_local_changes",
@@ -128285,6 +128985,14 @@ function buildMcpServer(deps = defaultDeps()) {
       inputSchema: checkArchitectureInput
     },
     handlers.check_architecture
+  );
+  server.registerTool(
+    "explain_architecture",
+    {
+      description: "Explain which architecture layer and bounded context a file belongs to, and check each of its imports against configured architecture rules.",
+      inputSchema: explainArchitectureInput
+    },
+    handlers.explain_architecture
   );
   server.registerTool(
     "list_references",

@@ -8,10 +8,15 @@
  *   GET  /api/runs/:id      → one run summary
  *   POST /api/review        → run a review, persist it, return the summary
  *   GET  /api/config        → resolved .vor.yml
+ *   GET  /api/architecture  → deterministic repo architecture check summary
+ *   GET  /api/references    → configured reference docs catalog & cache stats
  */
 
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
+import { resolveArchitectureSpec } from '../architecture/presets.js';
+import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
+import { createOctokit } from '../github/client.js';
 import {
   NothingToReviewError,
   ReviewSkippedError,
@@ -23,6 +28,8 @@ import {
   saveRun as defaultSaveRun,
 } from '../local/store.js';
 import { summarizeRun } from '../local/summary.js';
+import { loadReferences } from '../references/loader.js';
+import { listReferenceCatalog } from '../references/search.js';
 
 export interface DashboardDeps {
   runLocalReview: typeof defaultRunLocalReview;
@@ -85,6 +92,71 @@ export async function handleApi(
       status: 200,
       body: { ...resolved.reviewConfig, architecture: resolved.architecture },
     };
+  }
+
+  if (method === 'GET' && pathname === '/api/architecture') {
+    try {
+      const resolved = resolveWorkspaceArchitectureConfig({
+        workspaceDir: deps.workspace,
+        strict: false,
+      });
+      if (!resolved.architecture.enabled) {
+        return { status: 200, body: { enabled: false } };
+      }
+      const spec = resolveArchitectureSpec(resolved.architecture);
+      const result = await runRepoArchitectureCheck({
+        workspaceDir: deps.workspace,
+        spec,
+        excludePaths: resolved.reviewConfig.exclude.paths,
+        ignoreFilePath: resolved.reviewConfig.security.ignore_file,
+      });
+      const { all_fingerprints: _omitted, ...summary } = result;
+      void _omitted;
+      return { status: 200, body: { enabled: true, ...summary } };
+    } catch (err) {
+      return {
+        status: 500,
+        body: { error: 'architecture_failed', message: (err as Error).message },
+      };
+    }
+  }
+
+  if (method === 'GET' && pathname === '/api/references') {
+    try {
+      const resolved = resolveWorkspaceArchitectureConfig({
+        workspaceDir: deps.workspace,
+        strict: false,
+      });
+      if (!resolved.reviewConfig.references.enabled) {
+        return { status: 200, body: { enabled: false, docs: [] } };
+      }
+      const token = process.env.GITHUB_TOKEN?.trim();
+      const octokit = token ? createOctokit({ auth: token }) : undefined;
+      const corpus = await loadReferences({
+        config: resolved.reviewConfig.references,
+        workspaceDir: deps.workspace,
+        ...(octokit ? { octokit } : {}),
+        forceRefresh: false,
+      });
+      return {
+        status: 200,
+        body: {
+          enabled: true,
+          corpus_digest: corpus.corpus_digest,
+          total_inline_bytes: corpus.total_inline_bytes,
+          total_bytes: corpus.total_bytes,
+          cache_dir: corpus.cache_dir,
+          cache_stats: corpus.cache_stats,
+          warnings: corpus.warnings,
+          docs: listReferenceCatalog(corpus),
+        },
+      };
+    } catch (err) {
+      return {
+        status: 500,
+        body: { error: 'references_failed', message: (err as Error).message },
+      };
+    }
   }
 
   if (method === 'POST' && pathname === '/api/review') {

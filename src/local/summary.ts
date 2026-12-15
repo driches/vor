@@ -29,10 +29,17 @@ export interface RunSummary {
   ended: string;
   turns: number;
   cost_usd: number;
+  architecture_findings?: number;
+  reference_docs_read?: number;
   findings: RunFinding[];
 }
 
 export function summarizeRun(record: LocalRunRecord): RunSummary {
+  const archFindings = record.result.kept_comments.filter(
+    (c) => c.category === 'architecture',
+  ).length;
+  const refsRead = record.result.telemetry?.tool_calls.reference_doc_reads.length ?? 0;
+
   return {
     id: record.id,
     timestamp: record.timestamp,
@@ -45,6 +52,8 @@ export function summarizeRun(record: LocalRunRecord): RunSummary {
     ended: record.result.ended,
     turns: record.result.turns,
     cost_usd: record.result.cost_usd,
+    ...(archFindings > 0 ? { architecture_findings: archFindings } : {}),
+    ...(refsRead > 0 ? { reference_docs_read: refsRead } : {}),
     findings: record.result.kept_comments.map((c) => ({
       severity: c.severity,
       file: c.file_path,
