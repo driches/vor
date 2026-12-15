@@ -10,7 +10,13 @@ permissions:
 
 jobs:
   test:
-    runs-on: [self-hosted, linux, x64, "${{ format('vor-test-{0}-{1}', github.run_id, github.run_attempt) }}"]
+    runs-on:
+      [
+        self-hosted,
+        linux,
+        x64,
+        "${{ format('vor-test-{0}-{1}', github.run_id, github.run_attempt) }}",
+      ]
     steps:
       - uses: actions/checkout@v5
 
