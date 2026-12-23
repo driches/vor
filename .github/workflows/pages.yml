@@ -33,7 +33,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  site-preview:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner
+    permissions:
+      contents: read
+    runs-on: [self-hosted, linux, x64, "${{ format('vor-site-preview-{0}-{1}', github.run_id, github.run_attempt) }}"]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: site
+      - run: npm run build
+        working-directory: site
+
   build:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
