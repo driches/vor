@@ -37,7 +37,13 @@ jobs:
     if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == github.repository_owner && github.actor == github.repository_owner
     permissions:
       contents: read
-    runs-on: [self-hosted, linux, x64, "${{ format('vor-site-preview-{0}-{1}', github.run_id, github.run_attempt) }}"]
+    runs-on:
+      [
+        self-hosted,
+        linux,
+        x64,
+        "${{ format('vor-site-preview-{0}-{1}', github.run_id, github.run_attempt) }}",
+      ]
     steps:
       - uses: actions/checkout@v5
         with:
