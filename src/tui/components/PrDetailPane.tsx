@@ -307,13 +307,29 @@ function ThreadsTab({
   const listHeight = Math.max(4, Math.floor(height * 0.45));
   const win = computeViewportWindow(pr.threads.length, safeIdx, listHeight);
   const selected = pr.threads[safeIdx]!;
-  // Make all replies reachable via scrolling instead of capping at the oldest 6.
-  // addressing #5063026085 (Codex review).
+  // Flatten all comments into wrapped terminal lines so both long comment
+  // bodies and replies beyond the first page remain reachable via scrolling.
+  // addressing #5063026085, #5063218846 (Codex review).
+  const replyLines: Array<{ text: string; color: string; bold?: boolean }> = [];
+  const bodyWidth = Math.max(10, width - 2);
+  for (const c of selected.comments) {
+    replyLines.push({
+      text: truncateText(`@${c.author} · ${formatRelativeTime(c.createdAt)}`, width),
+      color: TUI_THEME.coral,
+      bold: true,
+    });
+    const paragraphs = c.body.split(/\r?\n/);
+    for (const para of paragraphs) {
+      if (!para.trim()) continue;
+      for (const wrapped of wrapTerminalLines(para, bodyWidth)) {
+        replyLines.push({ text: `  ${wrapped}`, color: TUI_THEME.text });
+      }
+    }
+  }
   const replyAreaHeight = Math.max(2, height - listHeight - 2);
-  const commentsPerPage = Math.max(1, Math.floor(replyAreaHeight / 2));
-  const maxCommentStart = Math.max(0, selected.comments.length - commentsPerPage);
-  const commentStart = Math.min(Math.max(scrollOffset, 0), maxCommentStart);
-  const visibleComments = selected.comments.slice(commentStart, commentStart + commentsPerPage);
+  const maxLineStart = Math.max(0, replyLines.length - replyAreaHeight);
+  const lineStart = Math.min(Math.max(scrollOffset, 0), maxLineStart);
+  const visibleLines = replyLines.slice(lineStart, lineStart + replyAreaHeight);
 
   return (
     <Box flexDirection="column" marginTop={1} height={height}>
@@ -357,17 +373,12 @@ function ThreadsTab({
         borderColor={TUI_THEME.borderDim}
       >
         <Text bold color={TUI_THEME.brandBright}>
-          {`${sanitizeTerminalText(selected.path)}:${selected.line ?? selected.originalLine ?? '?'} · replies ${commentStart + 1}-${commentStart + visibleComments.length}/${selected.comments.length} · n/p:scroll · c:reply`}
+          {`${sanitizeTerminalText(selected.path)}:${selected.line ?? selected.originalLine ?? '?'} · ${selected.comments.length} comment(s) · lines ${replyLines.length === 0 ? 0 : lineStart + 1}-${lineStart + visibleLines.length}/${replyLines.length} · n/p:scroll · c:reply`}
         </Text>
-        {visibleComments.map((c) => (
-          <Box key={c.id} flexDirection="column">
-            <Text color={TUI_THEME.coral}>
-              {truncateText(`@${c.author} · ${formatRelativeTime(c.createdAt)}`, width)}
-            </Text>
-            <Text color={TUI_THEME.text} wrap="truncate-end">
-              {truncateText(c.body.replace(/\n+/g, ' '), Math.max(10, width - 2))}
-            </Text>
-          </Box>
+        {visibleLines.map((entry, i) => (
+          <Text key={i} color={entry.color} bold={Boolean(entry.bold)} wrap="truncate-end">
+            {entry.text}
+          </Text>
         ))}
       </Box>
     </Box>

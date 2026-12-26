@@ -119381,6 +119381,22 @@ function resolveGitHubToken(opts) {
     registerSecret(fromOpt);
     return { token: fromOpt, source: "option" };
   }
+  const normalizedHost = opts?.host?.trim().toLowerCase();
+  const isEnterpriseHost = Boolean(normalizedHost && normalizedHost !== "github.com");
+  if (isEnterpriseHost) {
+    const ghHost = process.env.GH_HOST?.trim().toLowerCase();
+    const fromEnterpriseEnv = process.env.GH_ENTERPRISE_TOKEN?.trim();
+    if (ghHost === normalizedHost && fromEnterpriseEnv) {
+      registerSecret(fromEnterpriseEnv);
+      return { token: fromEnterpriseEnv, source: "GH_ENTERPRISE_TOKEN" };
+    }
+    const fromCli2 = (opts?.execGhToken ?? defaultExecGhToken)(normalizedHost)?.trim();
+    if (fromCli2) {
+      registerSecret(fromCli2);
+      return { token: fromCli2, source: "gh-cli" };
+    }
+    return null;
+  }
   const fromGithubEnv = process.env.GITHUB_TOKEN?.trim();
   if (fromGithubEnv) {
     registerSecret(fromGithubEnv);
@@ -119990,6 +120006,11 @@ function createPrService(opts = {}) {
     }
     const auth2 = resolveAuth(repo.host);
     if (!auth2) {
+      if (repo.host) {
+        throw new Error(
+          `No GitHub token authorized for host "${repo.host}". Authenticate with \`gh auth login --hostname ${repo.host}\` or set GH_HOST=${repo.host} and GH_ENTERPRISE_TOKEN (GITHUB_TOKEN/GH_TOKEN are scoped to github.com).`
+        );
+      }
       throw new Error(
         "No GitHub token found. Set GITHUB_TOKEN, GH_TOKEN, or sign in with `gh auth login`."
       );

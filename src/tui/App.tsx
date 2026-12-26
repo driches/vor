@@ -19,7 +19,7 @@ import { HelpModal, SubmitReviewModal, TextInputModal } from './components/Modal
 import { PrDetailPane } from './components/PrDetailPane.js';
 import { PrListPane } from './components/PrListPane.js';
 import { RunsPane } from './components/RunsPane.js';
-import { findDiffLineIndex, parseDiffLines } from './diff-lines.js';
+import { buildAnnotatedDiffRows, findAnnotatedDiffRowIndex, parseDiffLines } from './diff-lines.js';
 import { useTerminalSize } from './hooks/useTerminalSize.js';
 import {
   PR_SUB_TABS,
@@ -825,10 +825,19 @@ export function App({
               (file) => file.path === f.file_path,
             );
             if (targetFileIdx >= 0) {
+              const targetFile = activePrDetail.files[targetFileIdx]!;
               setPrFileIndex(targetFileIdx);
-              const parsedLines = parseDiffLines(activePrDetail.files[targetFileIdx]!.patch);
-              const lineIdx = findDiffLineIndex(parsedLines, f.line, f.side);
-              setDetailScroll(Math.max(0, lineIdx - 3));
+              const parsedLines = parseDiffLines(targetFile.patch);
+              const fileFindings = findings.filter((item) => item.file_path === targetFile.path);
+              const fileThreads = activePrDetail.threads.filter(
+                (t) => t.path === targetFile.path && t.line !== null,
+              );
+              const rowIdx = findAnnotatedDiffRowIndex(
+                buildAnnotatedDiffRows(parsedLines, fileFindings, fileThreads),
+                f.line,
+                f.side,
+              );
+              setDetailScroll(rowIdx >= 0 ? Math.max(0, rowIdx - 3) : 0);
               setPrSubTab('diff');
             } else {
               showToast(`File ${f.file_path} not found in PR diff.`, 'error');

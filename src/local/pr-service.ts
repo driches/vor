@@ -583,6 +583,11 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
     }
     const auth = resolveAuth(repo.host);
     if (!auth) {
+      if (repo.host) {
+        throw new Error(
+          `No GitHub token authorized for host "${repo.host}". Authenticate with \`gh auth login --hostname ${repo.host}\` or set GH_HOST=${repo.host} and GH_ENTERPRISE_TOKEN (GITHUB_TOKEN/GH_TOKEN are scoped to github.com).`,
+        );
+      }
       throw new Error(
         'No GitHub token found. Set GITHUB_TOKEN, GH_TOKEN, or sign in with `gh auth login`.',
       );

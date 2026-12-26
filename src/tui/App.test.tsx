@@ -608,14 +608,191 @@ describe('TUI App', () => {
     await new Promise((r) => setTimeout(r, 60));
     writeInput('t');
     await new Promise((r) => setTimeout(r, 50));
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 16; i += 1) {
       writeInput('n');
       await new Promise((r) => setTimeout(r, 15));
     }
     await new Promise((r) => setTimeout(r, 50));
 
     expect(getOutput()).toContain('Reply number 10');
-    expect(getOutput()).toContain('/10');
+    expect(getOutput()).toContain('10 comment(s)');
+
+    instance.unmount();
+  });
+
+  it('wraps and scrolls a long single thread comment body in a narrow pane', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams({ columns: 60 });
+    const longBody = `${'detailed rebuttal text '.repeat(14)}THREAD_EVIDENCE_END`;
+    const service = mockService({
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Single long comment PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [],
+        threads: [
+          {
+            id: 1,
+            path: 'src/a.ts',
+            line: 1,
+            side: 'RIGHT' as const,
+            outdated: false,
+            isVorFinding: false,
+            comments: [
+              {
+                id: 1,
+                author: 'reviewer',
+                body: longBody,
+                createdAt: '2026-06-01T00:00:00Z',
+                updatedAt: '2026-06-01T00:00:00Z',
+              },
+            ],
+          },
+        ],
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('t');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(getOutput()).not.toContain('THREAD_EVIDENCE_END');
+
+    for (let i = 0; i < 16; i += 1) {
+      writeInput('n');
+      await new Promise((r) => setTimeout(r, 12));
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    expect(getOutput()).toContain('THREAD_EVIDENCE_END');
+
+    instance.unmount();
+  });
+
+  it('jumps to finding diff row accounting for preceding thread annotations', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const patchLines = ['@@ -1,0 +1,32 @@'];
+    for (let i = 1; i <= 32; i += 1) {
+      patchLines.push(i === 30 ? '+const x = TARGET_LINE_30;' : `+const l${i} = ${i};`);
+    }
+    const threads = Array.from({ length: 20 }, (_, i) => ({
+      id: i + 1,
+      path: 'src/a.ts',
+      line: i + 1,
+      side: 'RIGHT' as const,
+      outdated: false,
+      isVorFinding: false,
+      comments: [
+        {
+          id: i + 1,
+          author: 'reviewer',
+          body: `Note ${i + 1}`,
+          createdAt: '2026-06-01T00:00:00Z',
+          updatedAt: '2026-06-01T00:00:00Z',
+        },
+      ],
+    }));
+    const runPrReview = vi.fn(async () => ({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 77,
+      headSha: 'head',
+      ranAt: '2026-06-01T00:00:00Z',
+      ended: 'summary_posted',
+      turns: 1,
+      costUsd: 0.01,
+      findings: [
+        {
+          severity: 'important' as const,
+          file_path: 'src/a.ts',
+          line: 30,
+          side: 'RIGHT' as const,
+          category: 'bug' as const,
+          title: 'Target finding on line 30',
+          why_it_matters: 'Needs review at line 30.',
+          confidence: 'high' as const,
+        },
+      ],
+      summaryFindings: [],
+      logs: [],
+    }));
+    const service = mockService({
+      runPrReview,
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Annotated diff PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 32,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [
+          {
+            path: 'src/a.ts',
+            status: 'modified' as const,
+            additions: 32,
+            deletions: 0,
+            isBinary: false,
+            language: 'typescript',
+            isGenerated: false,
+            reviewableLines: [],
+            patch: patchLines.join('\n'),
+          },
+        ],
+        threads,
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 80));
+    writeInput('d');
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(getOutput()).toContain('TARGET_LINE_30');
 
     instance.unmount();
   });

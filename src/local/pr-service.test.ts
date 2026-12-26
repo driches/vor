@@ -910,4 +910,43 @@ describe('createPrService', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('refuses to forward github.com env tokens to non-github.com origin hosts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-pr-gitlab-'));
+    const prevGithub = process.env.GITHUB_TOKEN;
+    const prevGh = process.env.GH_TOKEN;
+    const prevGhHost = process.env.GH_HOST;
+    const prevGhEnt = process.env.GH_ENTERPRISE_TOKEN;
+    try {
+      execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['remote', 'add', 'origin', 'https://gitlab.example/org/project.git'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      process.env.GITHUB_TOKEN = 'ghp_dotcom_secret';
+      process.env.GH_TOKEN = 'ghp_dotcom_secret_2';
+      delete process.env.GH_HOST;
+      delete process.env.GH_ENTERPRISE_TOKEN;
+      const octokitFactory = vi.fn(() => mockOctokit().octokit);
+      const service = createPrService({
+        workspace: dir,
+        octokitFactory,
+        execGhToken: () => null,
+      });
+
+      expect(service.getContext().auth.authenticated).toBe(false);
+      await expect(service.listPullRequests()).rejects.toThrow(/gitlab\.example/);
+      expect(octokitFactory).not.toHaveBeenCalled();
+    } finally {
+      if (prevGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = prevGithub;
+      if (prevGh === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = prevGh;
+      if (prevGhHost === undefined) delete process.env.GH_HOST;
+      else process.env.GH_HOST = prevGhHost;
+      if (prevGhEnt === undefined) delete process.env.GH_ENTERPRISE_TOKEN;
+      else process.env.GH_ENTERPRISE_TOKEN = prevGhEnt;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

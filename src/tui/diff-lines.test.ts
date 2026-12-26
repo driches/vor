@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { annotationsForDiffLine, findDiffLineIndex, parseDiffLines } from './diff-lines.js';
+import {
+  annotationsForDiffLine,
+  buildAnnotatedDiffRows,
+  findAnnotatedDiffRowIndex,
+  findDiffLineIndex,
+  parseDiffLines,
+} from './diff-lines.js';
 
 describe('parseDiffLines', () => {
   it('tracks old and new line numbers across hunks', () => {
@@ -45,5 +51,24 @@ describe('parseDiffLines', () => {
 
   it('handles empty patches cleanly', () => {
     expect(parseDiffLines('')).toEqual([]);
+  });
+
+  it('computes jump row indices accounting for preceding annotations', () => {
+    const patchLines = ['@@ -1,0 +1,32 @@'];
+    for (let i = 1; i <= 32; i += 1) {
+      patchLines.push(`+const line${i} = ${i};`);
+    }
+    const lines = parseDiffLines(patchLines.join('\n'));
+    const threads = Array.from({ length: 20 }, (_, i) => ({
+      side: 'RIGHT' as const,
+      line: i + 1,
+      outdated: false,
+    }));
+    const rows = buildAnnotatedDiffRows(lines, [], threads);
+    const rawIdx = findDiffLineIndex(lines, 30, 'RIGHT');
+    const annotatedIdx = findAnnotatedDiffRowIndex(rows, 30, 'RIGHT');
+    expect(annotatedIdx).toBe(rawIdx + 20);
+    expect(findAnnotatedDiffRowIndex(rows, null, 'RIGHT')).toBe(-1);
+    expect(findAnnotatedDiffRowIndex(rows, 999, 'RIGHT')).toBe(-1);
   });
 });

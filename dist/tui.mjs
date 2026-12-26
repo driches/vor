@@ -138448,6 +138448,22 @@ function resolveGitHubToken(opts) {
     registerSecret(fromOpt);
     return { token: fromOpt, source: "option" };
   }
+  const normalizedHost = opts?.host?.trim().toLowerCase();
+  const isEnterpriseHost = Boolean(normalizedHost && normalizedHost !== "github.com");
+  if (isEnterpriseHost) {
+    const ghHost = process.env.GH_HOST?.trim().toLowerCase();
+    const fromEnterpriseEnv = process.env.GH_ENTERPRISE_TOKEN?.trim();
+    if (ghHost === normalizedHost && fromEnterpriseEnv) {
+      registerSecret(fromEnterpriseEnv);
+      return { token: fromEnterpriseEnv, source: "GH_ENTERPRISE_TOKEN" };
+    }
+    const fromCli2 = (opts?.execGhToken ?? defaultExecGhToken)(normalizedHost)?.trim();
+    if (fromCli2) {
+      registerSecret(fromCli2);
+      return { token: fromCli2, source: "gh-cli" };
+    }
+    return null;
+  }
   const fromGithubEnv = process.env.GITHUB_TOKEN?.trim();
   if (fromGithubEnv) {
     registerSecret(fromGithubEnv);
@@ -139057,6 +139073,11 @@ function createPrService(opts = {}) {
     }
     const auth2 = resolveAuth(repo.host);
     if (!auth2) {
+      if (repo.host) {
+        throw new Error(
+          `No GitHub token authorized for host "${repo.host}". Authenticate with \`gh auth login --hostname ${repo.host}\` or set GH_HOST=${repo.host} and GH_ENTERPRISE_TOKEN (GITHUB_TOKEN/GH_TOKEN are scoped to github.com).`
+        );
+      }
       throw new Error(
         "No GitHub token found. Set GITHUB_TOKEN, GH_TOKEN, or sign in with `gh auth login`."
       );
@@ -139927,20 +139948,37 @@ function parseDiffLines(patch) {
   }
   return out;
 }
-function findDiffLineIndex(lines, targetLine, side = "RIGHT") {
-  if (targetLine === null) return -1;
-  for (let i2 = 0; i2 < lines.length; i2 += 1) {
-    const l2 = lines[i2];
-    if (side === "LEFT" && l2.oldLine === targetLine) return i2;
-    if (side === "RIGHT" && l2.newLine === targetLine) return i2;
-  }
-  return -1;
-}
 function annotationsForDiffLine(items, diffLine) {
   return items.filter((item) => {
     if (item.outdated === true || item.line === null) return false;
     return item.side === "LEFT" ? diffLine.oldLine === item.line : diffLine.newLine === item.line;
   });
+}
+function buildAnnotatedDiffRows(lines, fileFindings, fileThreads) {
+  const rows = [];
+  for (let i2 = 0; i2 < lines.length; i2 += 1) {
+    const l2 = lines[i2];
+    rows.push({ kind: "line", lineIndex: i2, line: l2 });
+    const lineFindings = annotationsForDiffLine(fileFindings, l2);
+    for (let fi = 0; fi < lineFindings.length; fi += 1) {
+      rows.push({ kind: "finding", lineIndex: i2, findingIndex: fi, finding: lineFindings[fi] });
+    }
+    const lineThreads = annotationsForDiffLine(fileThreads, l2);
+    for (let ti = 0; ti < lineThreads.length; ti += 1) {
+      rows.push({ kind: "thread", lineIndex: i2, threadIndex: ti, thread: lineThreads[ti] });
+    }
+  }
+  return rows;
+}
+function findAnnotatedDiffRowIndex(rows, targetLine, side = "RIGHT") {
+  if (targetLine === null) return -1;
+  for (let i2 = 0; i2 < rows.length; i2 += 1) {
+    const row = rows[i2];
+    if (row.kind !== "line") continue;
+    if (side === "LEFT" && row.line.oldLine === targetLine) return i2;
+    if (side === "RIGHT" && row.line.newLine === targetLine) return i2;
+  }
+  return -1;
 }
 
 // src/tui/components/DiffView.tsx
@@ -139976,29 +140014,30 @@ function DiffView({
   const lines = parseDiffLines(file2.patch);
   const fileFindings = findings.filter((f2) => f2.file_path === file2.path);
   const fileThreads = threads.filter((t2) => t2.path === file2.path && t2.line !== null);
-  const rows = [];
-  for (let i2 = 0; i2 < lines.length; i2 += 1) {
-    const l2 = lines[i2];
-    const oldNum = l2.oldLine !== null ? String(l2.oldLine).padStart(4, " ") : "    ";
-    const newNum = l2.newLine !== null ? String(l2.newLine).padStart(4, " ") : "    ";
-    const prefix = l2.kind === "add" ? "+" : l2.kind === "del" ? "-" : " ";
-    const color = l2.kind === "add" ? "#b7f5c4" : l2.kind === "del" ? "#ffc1be" : l2.kind === "hunk" ? TUI_THEME.brandBright : l2.kind === "header" ? TUI_THEME.dim : TUI_THEME.muted;
-    const bg = l2.kind === "add" ? TUI_THEME.addBg : l2.kind === "del" ? TUI_THEME.delBg : l2.kind === "hunk" ? TUI_THEME.hunkBg : void 0;
-    rows.push({
-      key: `l-${i2}`,
-      oldNum,
-      newNum,
-      prefix,
-      text: truncateText2(l2.text, maxTextWidth),
-      color,
-      ...bg ? { bg } : {},
-      gutterColor: l2.kind === "add" ? TUI_THEME.green : l2.kind === "del" ? TUI_THEME.red : TUI_THEME.dim
-    });
-    const lineFindings = annotationsForDiffLine(fileFindings, l2);
-    for (let fi = 0; fi < lineFindings.length; fi += 1) {
-      const f2 = lineFindings[fi];
-      rows.push({
-        key: `f-${i2}-${fi}`,
+  const annotatedRows = buildAnnotatedDiffRows(lines, fileFindings, fileThreads);
+  const rows = annotatedRows.map((entry) => {
+    if (entry.kind === "line") {
+      const l2 = entry.line;
+      const oldNum = l2.oldLine !== null ? String(l2.oldLine).padStart(4, " ") : "    ";
+      const newNum = l2.newLine !== null ? String(l2.newLine).padStart(4, " ") : "    ";
+      const prefix = l2.kind === "add" ? "+" : l2.kind === "del" ? "-" : " ";
+      const color = l2.kind === "add" ? "#b7f5c4" : l2.kind === "del" ? "#ffc1be" : l2.kind === "hunk" ? TUI_THEME.brandBright : l2.kind === "header" ? TUI_THEME.dim : TUI_THEME.muted;
+      const bg = l2.kind === "add" ? TUI_THEME.addBg : l2.kind === "del" ? TUI_THEME.delBg : l2.kind === "hunk" ? TUI_THEME.hunkBg : void 0;
+      return {
+        key: `l-${entry.lineIndex}`,
+        oldNum,
+        newNum,
+        prefix,
+        text: truncateText2(l2.text, maxTextWidth),
+        color,
+        ...bg ? { bg } : {},
+        gutterColor: l2.kind === "add" ? TUI_THEME.green : l2.kind === "del" ? TUI_THEME.red : TUI_THEME.dim
+      };
+    }
+    if (entry.kind === "finding") {
+      const f2 = entry.finding;
+      return {
+        key: `f-${entry.lineIndex}-${entry.findingIndex}`,
         oldNum: "    ",
         newNum: "    ",
         prefix: "\u25C8",
@@ -140006,27 +140045,24 @@ function DiffView({
         color: severityBadgeColor(f2.severity),
         bg: TUI_THEME.rowHighlightBg,
         gutterColor: severityBadgeColor(f2.severity)
-      });
+      };
     }
-    const lineThreads = annotationsForDiffLine(fileThreads, l2);
-    for (let ti = 0; ti < lineThreads.length; ti += 1) {
-      const t2 = lineThreads[ti];
-      const first = t2.comments[0];
-      rows.push({
-        key: `t-${i2}-${ti}`,
-        oldNum: "    ",
-        newNum: "    ",
-        prefix: "\u25C8",
-        text: truncateText2(
-          `${t2.isVorFinding ? "VOR thread" : "thread"} @${first?.author ?? "unknown"}: ${first?.body.split("\n")[0] ?? ""}`,
-          maxTextWidth
-        ),
-        color: t2.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
-        bg: TUI_THEME.rowHighlightBg,
-        gutterColor: TUI_THEME.brand
-      });
-    }
-  }
+    const t2 = entry.thread;
+    const first = t2.comments[0];
+    return {
+      key: `t-${entry.lineIndex}-${entry.threadIndex}`,
+      oldNum: "    ",
+      newNum: "    ",
+      prefix: "\u25C8",
+      text: truncateText2(
+        `${t2.isVorFinding ? "VOR thread" : "thread"} @${first?.author ?? "unknown"}: ${first?.body.split("\n")[0] ?? ""}`,
+        maxTextWidth
+      ),
+      color: t2.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
+      bg: TUI_THEME.rowHighlightBg,
+      gutterColor: TUI_THEME.brand
+    };
+  });
   const viewportRows = Math.max(1, height - 3);
   const maxScroll = Math.max(0, rows.length - viewportRows);
   const clampedScroll = Math.min(Math.max(scrollOffset, 0), maxScroll);
@@ -140521,11 +140557,26 @@ function ThreadsTab({
   const listHeight = Math.max(4, Math.floor(height * 0.45));
   const win = computeViewportWindow(pr2.threads.length, safeIdx, listHeight);
   const selected = pr2.threads[safeIdx];
+  const replyLines = [];
+  const bodyWidth = Math.max(10, width - 2);
+  for (const c2 of selected.comments) {
+    replyLines.push({
+      text: truncateText2(`@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}`, width),
+      color: TUI_THEME.coral,
+      bold: true
+    });
+    const paragraphs = c2.body.split(/\r?\n/);
+    for (const para of paragraphs) {
+      if (!para.trim()) continue;
+      for (const wrapped of wrapTerminalLines(para, bodyWidth)) {
+        replyLines.push({ text: `  ${wrapped}`, color: TUI_THEME.text });
+      }
+    }
+  }
   const replyAreaHeight = Math.max(2, height - listHeight - 2);
-  const commentsPerPage = Math.max(1, Math.floor(replyAreaHeight / 2));
-  const maxCommentStart = Math.max(0, selected.comments.length - commentsPerPage);
-  const commentStart = Math.min(Math.max(scrollOffset, 0), maxCommentStart);
-  const visibleComments = selected.comments.slice(commentStart, commentStart + commentsPerPage);
+  const maxLineStart = Math.max(0, replyLines.length - replyAreaHeight);
+  const lineStart = Math.min(Math.max(scrollOffset, 0), maxLineStart);
+  const visibleLines = replyLines.slice(lineStart, lineStart + replyAreaHeight);
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { flexDirection: "column", height: listHeight, children: pr2.threads.slice(win.start, win.end).map((t2, idx) => {
       const actual = win.start + idx;
@@ -140567,11 +140618,8 @@ function ThreadsTab({
         borderRight: false,
         borderColor: TUI_THEME.borderDim,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `${sanitizeTerminalText(selected.path)}:${selected.line ?? selected.originalLine ?? "?"} \xB7 replies ${commentStart + 1}-${commentStart + visibleComments.length}/${selected.comments.length} \xB7 n/p:scroll \xB7 c:reply` }),
-          visibleComments.map((c2) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.coral, children: truncateText2(`@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}`, width) }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "truncate-end", children: truncateText2(c2.body.replace(/\n+/g, " "), Math.max(10, width - 2)) })
-          ] }, c2.id))
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `${sanitizeTerminalText(selected.path)}:${selected.line ?? selected.originalLine ?? "?"} \xB7 ${selected.comments.length} comment(s) \xB7 lines ${replyLines.length === 0 ? 0 : lineStart + 1}-${lineStart + visibleLines.length}/${replyLines.length} \xB7 n/p:scroll \xB7 c:reply` }),
+          visibleLines.map((entry, i2) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: entry.color, bold: Boolean(entry.bold), wrap: "truncate-end", children: entry.text }, i2))
         ]
       }
     )
@@ -141616,10 +141664,19 @@ function App2({
               (file2) => file2.path === f2.file_path
             );
             if (targetFileIdx >= 0) {
+              const targetFile = activePrDetail.files[targetFileIdx];
               setPrFileIndex(targetFileIdx);
-              const parsedLines = parseDiffLines(activePrDetail.files[targetFileIdx].patch);
-              const lineIdx = findDiffLineIndex(parsedLines, f2.line, f2.side);
-              setDetailScroll(Math.max(0, lineIdx - 3));
+              const parsedLines = parseDiffLines(targetFile.patch);
+              const fileFindings = findings.filter((item) => item.file_path === targetFile.path);
+              const fileThreads = activePrDetail.threads.filter(
+                (t2) => t2.path === targetFile.path && t2.line !== null
+              );
+              const rowIdx = findAnnotatedDiffRowIndex(
+                buildAnnotatedDiffRows(parsedLines, fileFindings, fileThreads),
+                f2.line,
+                f2.side
+              );
+              setDetailScroll(rowIdx >= 0 ? Math.max(0, rowIdx - 3) : 0);
               setPrSubTab("diff");
             } else {
               showToast(`File ${f2.file_path} not found in PR diff.`, "error");

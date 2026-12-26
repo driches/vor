@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink';
 import type { PrFileDiff, PrReviewThread } from '../../local/pr-service.js';
 import type { PostedComment } from '../../types.js';
-import { annotationsForDiffLine, parseDiffLines } from '../diff-lines.js';
+import { buildAnnotatedDiffRows, parseDiffLines } from '../diff-lines.js';
 import { sanitizeTerminalText, severityBadgeColor, truncateText } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 
@@ -54,6 +54,9 @@ export function DiffView({
   const fileFindings = findings.filter((f) => f.file_path === file.path);
   const fileThreads = threads.filter((t) => t.path === file.path && t.line !== null);
 
+  // Reuse buildAnnotatedDiffRows so DiffView and finding jump navigation share
+  // the exact same row sequence. addressing #5063218855 (Codex review).
+  const annotatedRows = buildAnnotatedDiffRows(lines, fileFindings, fileThreads);
   const rows: Array<{
     key: string;
     oldNum: string;
@@ -63,51 +66,47 @@ export function DiffView({
     color: string;
     bg?: string;
     gutterColor: string;
-  }> = [];
+  }> = annotatedRows.map((entry) => {
+    if (entry.kind === 'line') {
+      const l = entry.line;
+      const oldNum = l.oldLine !== null ? String(l.oldLine).padStart(4, ' ') : '    ';
+      const newNum = l.newLine !== null ? String(l.newLine).padStart(4, ' ') : '    ';
+      const prefix = l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' ';
+      const color =
+        l.kind === 'add'
+          ? '#b7f5c4'
+          : l.kind === 'del'
+            ? '#ffc1be'
+            : l.kind === 'hunk'
+              ? TUI_THEME.brandBright
+              : l.kind === 'header'
+                ? TUI_THEME.dim
+                : TUI_THEME.muted;
+      const bg =
+        l.kind === 'add'
+          ? TUI_THEME.addBg
+          : l.kind === 'del'
+            ? TUI_THEME.delBg
+            : l.kind === 'hunk'
+              ? TUI_THEME.hunkBg
+              : undefined;
+      return {
+        key: `l-${entry.lineIndex}`,
+        oldNum,
+        newNum,
+        prefix,
+        text: truncateText(l.text, maxTextWidth),
+        color,
+        ...(bg ? { bg } : {}),
+        gutterColor:
+          l.kind === 'add' ? TUI_THEME.green : l.kind === 'del' ? TUI_THEME.red : TUI_THEME.dim,
+      };
+    }
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const l = lines[i]!;
-    const oldNum = l.oldLine !== null ? String(l.oldLine).padStart(4, ' ') : '    ';
-    const newNum = l.newLine !== null ? String(l.newLine).padStart(4, ' ') : '    ';
-    const prefix = l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' ';
-    const color =
-      l.kind === 'add'
-        ? '#b7f5c4'
-        : l.kind === 'del'
-          ? '#ffc1be'
-          : l.kind === 'hunk'
-            ? TUI_THEME.brandBright
-            : l.kind === 'header'
-              ? TUI_THEME.dim
-              : TUI_THEME.muted;
-    const bg =
-      l.kind === 'add'
-        ? TUI_THEME.addBg
-        : l.kind === 'del'
-          ? TUI_THEME.delBg
-          : l.kind === 'hunk'
-            ? TUI_THEME.hunkBg
-            : undefined;
-
-    rows.push({
-      key: `l-${i}`,
-      oldNum,
-      newNum,
-      prefix,
-      text: truncateText(l.text, maxTextWidth),
-      color,
-      ...(bg ? { bg } : {}),
-      gutterColor:
-        l.kind === 'add' ? TUI_THEME.green : l.kind === 'del' ? TUI_THEME.red : TUI_THEME.dim,
-    });
-
-    // Match LEFT annotations against oldLine and RIGHT annotations against newLine.
-    // addressing #5062752439 (Codex review).
-    const lineFindings = annotationsForDiffLine(fileFindings, l);
-    for (let fi = 0; fi < lineFindings.length; fi += 1) {
-      const f = lineFindings[fi]!;
-      rows.push({
-        key: `f-${i}-${fi}`,
+    if (entry.kind === 'finding') {
+      const f = entry.finding;
+      return {
+        key: `f-${entry.lineIndex}-${entry.findingIndex}`,
         oldNum: '    ',
         newNum: '    ',
         prefix: '◈',
@@ -115,27 +114,25 @@ export function DiffView({
         color: severityBadgeColor(f.severity),
         bg: TUI_THEME.rowHighlightBg,
         gutterColor: severityBadgeColor(f.severity),
-      });
+      };
     }
-    const lineThreads = annotationsForDiffLine(fileThreads, l);
-    for (let ti = 0; ti < lineThreads.length; ti += 1) {
-      const t = lineThreads[ti]!;
-      const first = t.comments[0];
-      rows.push({
-        key: `t-${i}-${ti}`,
-        oldNum: '    ',
-        newNum: '    ',
-        prefix: '◈',
-        text: truncateText(
-          `${t.isVorFinding ? 'VOR thread' : 'thread'} @${first?.author ?? 'unknown'}: ${first?.body.split('\n')[0] ?? ''}`,
-          maxTextWidth,
-        ),
-        color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
-        bg: TUI_THEME.rowHighlightBg,
-        gutterColor: TUI_THEME.brand,
-      });
-    }
-  }
+
+    const t = entry.thread;
+    const first = t.comments[0];
+    return {
+      key: `t-${entry.lineIndex}-${entry.threadIndex}`,
+      oldNum: '    ',
+      newNum: '    ',
+      prefix: '◈',
+      text: truncateText(
+        `${t.isVorFinding ? 'VOR thread' : 'thread'} @${first?.author ?? 'unknown'}: ${first?.body.split('\n')[0] ?? ''}`,
+        maxTextWidth,
+      ),
+      color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
+      bg: TUI_THEME.rowHighlightBg,
+      gutterColor: TUI_THEME.brand,
+    };
+  });
 
   const viewportRows = Math.max(1, height - 3);
   const maxScroll = Math.max(0, rows.length - viewportRows);

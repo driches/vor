@@ -14,7 +14,7 @@ export interface GitHubRepoRef {
   host?: string;
 }
 
-export type TokenSource = 'option' | 'GITHUB_TOKEN' | 'GH_TOKEN' | 'gh-cli';
+export type TokenSource = 'option' | 'GITHUB_TOKEN' | 'GH_TOKEN' | 'GH_ENTERPRISE_TOKEN' | 'gh-cli';
 
 export interface ResolvedGitHubToken {
   token: string;
@@ -138,8 +138,12 @@ function defaultExecGhToken(host?: string): string | null {
 }
 
 /**
- * Resolve a GitHub token from explicit option, `GITHUB_TOKEN`, `GH_TOKEN`, or
- * `gh auth token`. Registers any resolved token with the logger secret masker.
+ * Resolve a GitHub token scoped to the target repository host.
+ * `GITHUB_TOKEN` and `GH_TOKEN` are scoped strictly to `github.com`; for
+ * non-`github.com` hosts, only `GH_ENTERPRISE_TOKEN` (when `GH_HOST` matches
+ * the exact host) or host-scoped `gh auth token --hostname <host>` is used so
+ * github.com credentials are never forwarded to arbitrary git remote origins.
+ * addressing #5063218840 (Codex review).
  */
 export function resolveGitHubToken(opts?: {
   token?: string;
@@ -150,6 +154,24 @@ export function resolveGitHubToken(opts?: {
   if (fromOpt) {
     registerSecret(fromOpt);
     return { token: fromOpt, source: 'option' };
+  }
+
+  const normalizedHost = opts?.host?.trim().toLowerCase();
+  const isEnterpriseHost = Boolean(normalizedHost && normalizedHost !== 'github.com');
+
+  if (isEnterpriseHost) {
+    const ghHost = process.env.GH_HOST?.trim().toLowerCase();
+    const fromEnterpriseEnv = process.env.GH_ENTERPRISE_TOKEN?.trim();
+    if (ghHost === normalizedHost && fromEnterpriseEnv) {
+      registerSecret(fromEnterpriseEnv);
+      return { token: fromEnterpriseEnv, source: 'GH_ENTERPRISE_TOKEN' };
+    }
+    const fromCli = (opts?.execGhToken ?? defaultExecGhToken)(normalizedHost)?.trim();
+    if (fromCli) {
+      registerSecret(fromCli);
+      return { token: fromCli, source: 'gh-cli' };
+    }
+    return null;
   }
 
   const fromGithubEnv = process.env.GITHUB_TOKEN?.trim();

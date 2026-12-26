@@ -90,12 +90,18 @@ describe('detectGitHubRepo', () => {
 describe('resolveGitHubToken', () => {
   const origGithub = process.env.GITHUB_TOKEN;
   const origGh = process.env.GH_TOKEN;
+  const origGhHost = process.env.GH_HOST;
+  const origGhEnterprise = process.env.GH_ENTERPRISE_TOKEN;
 
   afterEach(() => {
     if (origGithub === undefined) delete process.env.GITHUB_TOKEN;
     else process.env.GITHUB_TOKEN = origGithub;
     if (origGh === undefined) delete process.env.GH_TOKEN;
     else process.env.GH_TOKEN = origGh;
+    if (origGhHost === undefined) delete process.env.GH_HOST;
+    else process.env.GH_HOST = origGhHost;
+    if (origGhEnterprise === undefined) delete process.env.GH_ENTERPRISE_TOKEN;
+    else process.env.GH_ENTERPRISE_TOKEN = origGhEnterprise;
   });
 
   it('follows precedence option > GITHUB_TOKEN > GH_TOKEN > gh-cli', () => {
@@ -124,6 +130,38 @@ describe('resolveGitHubToken', () => {
       source: 'gh-cli',
     });
     expect(ghSpy).toHaveBeenCalledOnce();
+  });
+
+  it('does not send GITHUB_TOKEN or GH_TOKEN to non-github.com hosts', () => {
+    process.env.GITHUB_TOKEN = 'env-github';
+    process.env.GH_TOKEN = 'env-gh';
+    delete process.env.GH_HOST;
+    delete process.env.GH_ENTERPRISE_TOKEN;
+    const ghSpy = vi.fn(() => null);
+
+    expect(resolveGitHubToken({ host: 'gitlab.example', execGhToken: ghSpy })).toBeNull();
+    expect(ghSpy).toHaveBeenCalledWith('gitlab.example');
+
+    process.env.GH_HOST = 'ghe.example.com';
+    process.env.GH_ENTERPRISE_TOKEN = 'ent-token';
+    expect(resolveGitHubToken({ host: 'ghe.example.com', execGhToken: ghSpy })).toEqual({
+      token: 'ent-token',
+      source: 'GH_ENTERPRISE_TOKEN',
+    });
+    expect(resolveGitHubToken({ host: 'other.example.com', execGhToken: () => null })).toBeNull();
+    expect(resolveGitHubToken({ host: 'ghe.example.com', execGhToken: () => 'cli-ent' })).toEqual({
+      token: 'ent-token',
+      source: 'GH_ENTERPRISE_TOKEN',
+    });
+
+    delete process.env.GH_HOST;
+    delete process.env.GH_ENTERPRISE_TOKEN;
+    const entSpy = vi.fn(() => 'cli-ent');
+    expect(resolveGitHubToken({ host: 'ghe.example.com', execGhToken: entSpy })).toEqual({
+      token: 'cli-ent',
+      source: 'gh-cli',
+    });
+    expect(entSpy).toHaveBeenCalledWith('ghe.example.com');
   });
 
   it('returns null when no token source is available', () => {
