@@ -26,6 +26,7 @@ import {
   clampIndex,
   clearAllFindings,
   clearAllSummaryFindings,
+  doesLocalRunMatchWorkspace,
   filterPrs,
   initSummaryTriageSelection,
   initTriageSelection,
@@ -225,7 +226,9 @@ export function App({
 
   const loadLocal = useCallback(() => {
     try {
-      setLocalStatus(service.getLocalWorkspaceStatus());
+      const nextStatus = service.getLocalWorkspaceStatus();
+      setLocalStatus(nextStatus);
+      setLocalLastRun((prev) => (doesLocalRunMatchWorkspace(prev, nextStatus) ? prev : null));
     } catch (err) {
       showToast((err as Error).message, 'error');
     }
@@ -236,11 +239,10 @@ export function App({
       const list = service.listLocalRuns(50);
       setRuns(list);
       setRunIndex((prev) => clampIndex(prev, list.length));
-      if (!localLastRun && list.length > 0) setLocalLastRun(list[0]!);
     } catch (err) {
       showToast((err as Error).message, 'error');
     }
-  }, [localLastRun, service, showToast]);
+  }, [service, showToast]);
 
   useEffect(() => {
     void loadPrs(stateFilter);
@@ -360,6 +362,11 @@ export function App({
         onLog: (entry) => setLocalReviewLogs((prev) => [...prev.slice(-199), entry]),
       });
       if (controller.signal.aborted || quitPendingRef.current) return;
+      try {
+        setLocalStatus(service.getLocalWorkspaceStatus());
+      } catch {
+        /* keep previous status if git status refresh fails */
+      }
       setLocalLastRun(rec);
       loadRuns();
       showToast(`Local review finished: ${rec.result.kept_comments.length} finding(s)`, 'success');

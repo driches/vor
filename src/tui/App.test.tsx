@@ -1145,4 +1145,137 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('does not attach historical saved run findings to a different local workspace snapshot', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const service = mockService({
+      getLocalWorkspaceStatus: () => ({
+        branch: 'feat/new',
+        headSha: 'NEW_SHA',
+        dirty: true,
+        files: [
+          {
+            path: 'src/a.ts',
+            status: 'modified',
+            additions: 1,
+            deletions: 0,
+            isBinary: false,
+            language: 'typescript',
+            isGenerated: false,
+            reviewableLines: [],
+            patch: '@@ -1,0 +1,1 @@\n+export const current = true;',
+          },
+        ],
+        additions: 1,
+        deletions: 0,
+      }),
+      listLocalRuns: () => [
+        {
+          id: 'run-old',
+          timestamp: '2026-06-01T00:00:00Z',
+          target: 'working-tree',
+          base: { ref: 'HEAD', sha: 'OLD_SHA' },
+          head: { ref: 'working-tree', sha: null },
+          workspace: '/tmp/ws',
+          project_slug: 'vor',
+          config_path: '.vor.yml',
+          files: 1,
+          additions: 1,
+          deletions: 0,
+          result: {
+            comment_count: 1,
+            ended: 'summary_posted',
+            turns: 1,
+            cost_usd: 0.01,
+            dry_run: true,
+            kept_comments: [
+              {
+                severity: 'critical',
+                file_path: 'src/a.ts',
+                line: 1,
+                side: 'RIGHT',
+                category: 'bug',
+                title: 'STALE_OLD_FINDING',
+                why_it_matters: 'Belongs to OLD_SHA only.',
+                confidence: 'high',
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('2');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getOutput()).toContain('export const current = true;');
+    expect(getOutput()).not.toContain('STALE_OLD_FINDING');
+
+    instance.unmount();
+  });
+
+  it('wraps long saved finding details in Runs so scrolling reveals the end marker', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams({ columns: 120 });
+    const longDetail = `${'saved run explanation detail '.repeat(14)}RUNS_DETAIL_END`;
+    const service = mockService({
+      listLocalRuns: () => [
+        {
+          id: 'run-long',
+          timestamp: '2026-06-01T00:00:00Z',
+          target: 'working-tree',
+          base: { ref: 'HEAD', sha: 'abc1234' },
+          head: { ref: 'working-tree', sha: null },
+          workspace: '/tmp/ws',
+          project_slug: 'vor',
+          config_path: '.vor.yml',
+          files: 1,
+          additions: 1,
+          deletions: 0,
+          result: {
+            comment_count: 1,
+            ended: 'summary_posted',
+            turns: 1,
+            cost_usd: 0.01,
+            dry_run: true,
+            kept_comments: [
+              {
+                severity: 'important',
+                file_path: 'src/a.ts',
+                line: 1,
+                side: 'RIGHT',
+                category: 'bug',
+                title: 'Long saved finding',
+                why_it_matters: longDetail,
+                confidence: 'high',
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('3');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getOutput()).toContain('Long saved finding');
+    expect(getOutput()).toContain('RUNS_DETAIL_END');
+
+    instance.unmount();
+  });
 });

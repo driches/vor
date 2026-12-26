@@ -6,6 +6,7 @@ import {
   formatShortTime,
   severityBadgeColor,
   truncateText,
+  wrapTerminalLines,
   type PaneFocus,
 } from '../state.js';
 import { TUI_THEME } from '../theme.js';
@@ -33,23 +34,39 @@ export function RunsPane({
   const activeRun = runs[safeIdx] ?? null;
   const win = computeViewportWindow(runs.length, safeIdx, Math.max(1, height - 4));
 
+  const innerWidth = Math.max(16, detailWidth - 4);
+  const titleWrapWidth = Math.max(10, innerWidth - 2);
+  const bodyWrapWidth = Math.max(10, innerWidth - 4);
   const detailLines: Array<{ text: string; color?: string; bold?: boolean }> = [];
   if (activeRun) {
     const target =
       activeRun.target === 'working-tree'
         ? `working tree vs ${activeRun.base.ref}`
         : `${activeRun.base.ref} → ${activeRun.head.ref}`;
-    detailLines.push({ text: target, bold: true, color: TUI_THEME.brandBright });
     detailLines.push({
-      text: `${activeRun.files} files · +${activeRun.additions}/-${activeRun.deletions} · ${activeRun.result.turns} turns · $${activeRun.result.cost_usd.toFixed(4)} · ${activeRun.result.ended}`,
+      text: truncateText(target, innerWidth),
+      bold: true,
+      color: TUI_THEME.brandBright,
+    });
+    detailLines.push({
+      text: truncateText(
+        `${activeRun.files} files · +${activeRun.additions}/-${activeRun.deletions} · ${activeRun.result.turns} turns · $${activeRun.result.cost_usd.toFixed(4)} · ${activeRun.result.ended}`,
+        innerWidth,
+      ),
       color: TUI_THEME.muted,
     });
-    detailLines.push({ text: `id: ${activeRun.id}`, color: TUI_THEME.dim });
+    detailLines.push({
+      text: truncateText(`id: ${activeRun.id}`, innerWidth),
+      color: TUI_THEME.dim,
+    });
     detailLines.push({ text: '' });
 
     if (activeRun.result.kept_comments.length === 0) {
       detailLines.push({ text: '✓ No findings.', color: TUI_THEME.green });
     } else {
+      // Wrap finding titles, explanations, remediation, and suggestions into
+      // viewport rows before slicing so full saved details remain scrollable.
+      // addressing #5063423629 (Codex review).
       for (const sev of SEVERITY_ORDER) {
         const group = activeRun.result.kept_comments.filter((c) => c.severity === sev);
         if (group.length === 0) continue;
@@ -59,32 +76,46 @@ export function RunsPane({
           color: severityBadgeColor(sev),
         });
         for (const c of group) {
-          detailLines.push({
-            text: `  ${c.title} (${c.file_path}:${c.line})`,
-            bold: true,
-            color: TUI_THEME.text,
-          });
-          detailLines.push({ text: `    ${c.why_it_matters}`, color: TUI_THEME.muted });
+          for (const wrapped of wrapTerminalLines(
+            `${c.title} (${c.file_path}:${c.line})`,
+            titleWrapWidth,
+          )) {
+            detailLines.push({ text: `  ${wrapped}`, bold: true, color: TUI_THEME.text });
+          }
+          for (const para of c.why_it_matters.split(/\r?\n/)) {
+            if (!para.trim()) continue;
+            for (const wrapped of wrapTerminalLines(para, bodyWrapWidth)) {
+              detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.muted });
+            }
+          }
           if (c.remediation) {
-            detailLines.push({
-              text: `    Refactor: ${c.remediation}`,
-              color: TUI_THEME.brandBright,
-            });
+            for (const wrapped of wrapTerminalLines(`Refactor: ${c.remediation}`, bodyWrapWidth)) {
+              detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.brandBright });
+            }
           }
           if (c.suggestion) {
-            detailLines.push({
-              text: `    Fix: ${c.suggestion.replace(/\n/g, ' ')}`,
-              color: TUI_THEME.green,
-            });
+            const sLines = c.suggestion.split(/\r?\n/);
+            let first = true;
+            for (const sl of sLines) {
+              if (!sl.trim()) continue;
+              const label = first ? `Fix: ${sl}` : sl;
+              first = false;
+              for (const wrapped of wrapTerminalLines(label, bodyWrapWidth)) {
+                detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.green });
+              }
+            }
           }
         }
       }
     }
   }
 
-  const bodyRows = Math.max(1, height - 3);
+  const maxRows = Math.max(1, height - 3);
+  const isScrollable = detailLines.length > maxRows;
+  const bodyRows = isScrollable ? Math.max(1, maxRows - 1) : maxRows;
   const maxScroll = Math.max(0, detailLines.length - bodyRows);
   const clamped = Math.min(Math.max(scrollOffset, 0), maxScroll);
+  const visibleLines = detailLines.slice(clamped, clamped + bodyRows);
 
   return (
     <Box width={width} height={height}>
@@ -138,11 +169,18 @@ export function RunsPane({
         {!activeRun ? (
           <Text color={TUI_THEME.muted}>Select a run to inspect its findings.</Text>
         ) : (
-          detailLines.slice(clamped, clamped + bodyRows).map((l, idx) => (
-            <Text key={idx} bold={l.bold} color={l.color} wrap="truncate-end">
-              {truncateText(l.text, detailWidth - 4)}
-            </Text>
-          ))
+          <>
+            {visibleLines.map((l, idx) => (
+              <Text key={idx} bold={Boolean(l.bold)} color={l.color} wrap="truncate-end">
+                {l.text}
+              </Text>
+            ))}
+            {isScrollable ? (
+              <Text color={TUI_THEME.dim}>
+                {`lines ${clamped + 1}-${clamped + visibleLines.length}/${detailLines.length} · j/k:scroll`}
+              </Text>
+            ) : null}
+          </>
         )}
       </Box>
     </Box>

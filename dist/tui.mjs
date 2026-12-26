@@ -139825,6 +139825,16 @@ function resolveSubmissionCommitSha(prHeadSha, reviewHeadSha) {
   }
   return { commitId: prHeadSha, shaMismatch: false };
 }
+function doesLocalRunMatchWorkspace(run, status) {
+  if (!run || !status) return false;
+  if (run.files !== status.files.length || run.additions !== status.additions || run.deletions !== status.deletions) {
+    return false;
+  }
+  if (status.dirty) {
+    return run.target === "working-tree" && run.base.sha === status.headSha;
+  }
+  return run.target === "range" && run.head.sha === status.headSha;
+}
 
 // src/tui/components/FooterBar.tsx
 var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
@@ -140157,6 +140167,63 @@ function LocalPane({
   const files = status?.files ?? [];
   const win = computeViewportWindow(files.length, fileIndex, Math.max(1, height - 7));
   const bar = status ? renderDiffBar(status.additions, status.deletions, 10) : null;
+  const matchingRun = doesLocalRunMatchWorkspace(lastRun, status) ? lastRun : null;
+  const innerDetailWidth = Math.max(20, detailWidth - 4);
+  const reviewLines = [];
+  if (matchingRun) {
+    if (matchingRun.result.ended !== "summary_posted") {
+      reviewLines.push({
+        text: truncateText2(
+          `! Review ended early (${matchingRun.result.ended}) \u2014 coverage may be incomplete.`,
+          innerDetailWidth
+        ),
+        color: TUI_THEME.amber,
+        bold: true
+      });
+    }
+    reviewLines.push({
+      text: `${matchingRun.result.kept_comments.length} finding(s) \xB7 ${matchingRun.result.turns} turns \xB7 $${matchingRun.result.cost_usd.toFixed(4)} \xB7 ${matchingRun.result.ended}`,
+      color: TUI_THEME.text
+    });
+    for (const f2 of matchingRun.result.kept_comments) {
+      for (const wrapped of wrapTerminalLines(
+        `[${f2.severity}] ${f2.title} (${f2.file_path}:${f2.line})`,
+        innerDetailWidth
+      )) {
+        reviewLines.push({ text: wrapped, color: severityBadgeColor(f2.severity), bold: true });
+      }
+      for (const para of f2.why_it_matters.split(/\r?\n/)) {
+        if (!para.trim()) continue;
+        for (const wrapped of wrapTerminalLines(para, Math.max(10, innerDetailWidth - 2))) {
+          reviewLines.push({ text: `  ${wrapped}`, color: TUI_THEME.muted });
+        }
+      }
+      if (f2.remediation) {
+        for (const wrapped of wrapTerminalLines(
+          `Refactor: ${f2.remediation}`,
+          Math.max(10, innerDetailWidth - 2)
+        )) {
+          reviewLines.push({ text: `  ${wrapped}`, color: TUI_THEME.brandBright });
+        }
+      }
+      if (f2.suggestion) {
+        const sLines = f2.suggestion.split(/\r?\n/);
+        let first = true;
+        for (const sl of sLines) {
+          if (!sl.trim()) continue;
+          const label = first ? `Fix: ${sl}` : sl;
+          first = false;
+          for (const wrapped of wrapTerminalLines(label, Math.max(10, innerDetailWidth - 2))) {
+            reviewLines.push({ text: `  ${wrapped}`, color: TUI_THEME.green });
+          }
+        }
+      }
+    }
+  }
+  const reviewBodyRows = Math.max(1, height - 5);
+  const reviewMaxScroll = Math.max(0, reviewLines.length - reviewBodyRows);
+  const reviewScroll = Math.min(Math.max(0, scrollOffset), reviewMaxScroll);
+  const visibleReviewLines = reviewLines.slice(reviewScroll, reviewScroll + reviewBodyRows);
   return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
       Box_default,
@@ -140238,7 +140305,7 @@ function LocalPane({
                 bold: subTab === "review",
                 color: subTab === "review" ? TUI_THEME.brandBright : TUI_THEME.dim,
                 underline: subTab === "review",
-                children: `[v] Vor Review (${lastRun?.result.kept_comments.length ?? 0})`
+                children: `[v] Vor Review (${matchingRun?.result.kept_comments.length ?? 0})`
               }
             )
           ] }),
@@ -140250,7 +140317,7 @@ function LocalPane({
               scrollOffset,
               width: Math.max(20, detailWidth - 4),
               height: Math.max(4, height - 4),
-              findings: lastRun?.result.kept_comments ?? []
+              findings: matchingRun?.result.kept_comments ?? []
             }
           ) : reviewRunning ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, children: [
             /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, color: TUI_THEME.coral, children: "\u25CF Running local Vor review\u2026" }),
@@ -140263,12 +140330,9 @@ function LocalPane({
               },
               idx
             ))
-          ] }) : !lastRun ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.muted, children: "Press R to run a local review and save it to ~/.vor/runs." }) }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.text, children: `${lastRun.result.kept_comments.length} finding(s) \xB7 ${lastRun.result.turns} turns \xB7 $${lastRun.result.cost_usd.toFixed(4)} \xB7 ${lastRun.result.ended}` }),
-            lastRun.result.kept_comments.slice(0, Math.max(1, height - 6)).map((f2, idx) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { gap: 1, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, color: severityBadgeColor(f2.severity), children: `[${f2.severity}]` }),
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.text, wrap: "truncate-end", children: truncateText2(`${f2.title} (${f2.file_path}:${f2.line})`, detailWidth - 16) })
-            ] }, idx))
+          ] }) : !matchingRun ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { marginTop: 1, children: lastRun ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.amber, wrap: "wrap", children: "Workspace changed since last local review \u2014 press R to re-run, or press 3 for Run History." }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.muted, children: "Press R to run a local review and save it to ~/.vor/runs." }) }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, children: [
+            visibleReviewLines.map((line, idx) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: Boolean(line.bold), color: line.color, wrap: "truncate-end", children: line.text }, idx)),
+            reviewLines.length > reviewBodyRows ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.dim, children: `lines ${reviewScroll + 1}-${reviewScroll + visibleReviewLines.length}/${reviewLines.length} \xB7 j/k:scroll` }) : null
           ] })
         ]
       }
@@ -140912,15 +140976,28 @@ function RunsPane({
   const safeIdx = runs.length > 0 ? Math.min(Math.max(selectedIndex, 0), runs.length - 1) : 0;
   const activeRun = runs[safeIdx] ?? null;
   const win = computeViewportWindow(runs.length, safeIdx, Math.max(1, height - 4));
+  const innerWidth = Math.max(16, detailWidth - 4);
+  const titleWrapWidth = Math.max(10, innerWidth - 2);
+  const bodyWrapWidth = Math.max(10, innerWidth - 4);
   const detailLines = [];
   if (activeRun) {
     const target = activeRun.target === "working-tree" ? `working tree vs ${activeRun.base.ref}` : `${activeRun.base.ref} \u2192 ${activeRun.head.ref}`;
-    detailLines.push({ text: target, bold: true, color: TUI_THEME.brandBright });
     detailLines.push({
-      text: `${activeRun.files} files \xB7 +${activeRun.additions}/-${activeRun.deletions} \xB7 ${activeRun.result.turns} turns \xB7 $${activeRun.result.cost_usd.toFixed(4)} \xB7 ${activeRun.result.ended}`,
+      text: truncateText2(target, innerWidth),
+      bold: true,
+      color: TUI_THEME.brandBright
+    });
+    detailLines.push({
+      text: truncateText2(
+        `${activeRun.files} files \xB7 +${activeRun.additions}/-${activeRun.deletions} \xB7 ${activeRun.result.turns} turns \xB7 $${activeRun.result.cost_usd.toFixed(4)} \xB7 ${activeRun.result.ended}`,
+        innerWidth
+      ),
       color: TUI_THEME.muted
     });
-    detailLines.push({ text: `id: ${activeRun.id}`, color: TUI_THEME.dim });
+    detailLines.push({
+      text: truncateText2(`id: ${activeRun.id}`, innerWidth),
+      color: TUI_THEME.dim
+    });
     detailLines.push({ text: "" });
     if (activeRun.result.kept_comments.length === 0) {
       detailLines.push({ text: "\u2713 No findings.", color: TUI_THEME.green });
@@ -140934,31 +141011,45 @@ function RunsPane({
           color: severityBadgeColor(sev)
         });
         for (const c2 of group2) {
-          detailLines.push({
-            text: `  ${c2.title} (${c2.file_path}:${c2.line})`,
-            bold: true,
-            color: TUI_THEME.text
-          });
-          detailLines.push({ text: `    ${c2.why_it_matters}`, color: TUI_THEME.muted });
+          for (const wrapped of wrapTerminalLines(
+            `${c2.title} (${c2.file_path}:${c2.line})`,
+            titleWrapWidth
+          )) {
+            detailLines.push({ text: `  ${wrapped}`, bold: true, color: TUI_THEME.text });
+          }
+          for (const para of c2.why_it_matters.split(/\r?\n/)) {
+            if (!para.trim()) continue;
+            for (const wrapped of wrapTerminalLines(para, bodyWrapWidth)) {
+              detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.muted });
+            }
+          }
           if (c2.remediation) {
-            detailLines.push({
-              text: `    Refactor: ${c2.remediation}`,
-              color: TUI_THEME.brandBright
-            });
+            for (const wrapped of wrapTerminalLines(`Refactor: ${c2.remediation}`, bodyWrapWidth)) {
+              detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.brandBright });
+            }
           }
           if (c2.suggestion) {
-            detailLines.push({
-              text: `    Fix: ${c2.suggestion.replace(/\n/g, " ")}`,
-              color: TUI_THEME.green
-            });
+            const sLines = c2.suggestion.split(/\r?\n/);
+            let first = true;
+            for (const sl of sLines) {
+              if (!sl.trim()) continue;
+              const label = first ? `Fix: ${sl}` : sl;
+              first = false;
+              for (const wrapped of wrapTerminalLines(label, bodyWrapWidth)) {
+                detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.green });
+              }
+            }
           }
         }
       }
     }
   }
-  const bodyRows = Math.max(1, height - 3);
+  const maxRows = Math.max(1, height - 3);
+  const isScrollable = detailLines.length > maxRows;
+  const bodyRows = isScrollable ? Math.max(1, maxRows - 1) : maxRows;
   const maxScroll = Math.max(0, detailLines.length - bodyRows);
   const clamped = Math.min(Math.max(scrollOffset, 0), maxScroll);
+  const visibleLines = detailLines.slice(clamped, clamped + bodyRows);
   return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
       Box_default,
@@ -141009,7 +141100,10 @@ function RunsPane({
         borderStyle: "round",
         borderColor: focus === "detail" ? TUI_THEME.brand : TUI_THEME.borderDim,
         paddingX: 1,
-        children: !activeRun ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TUI_THEME.muted, children: "Select a run to inspect its findings." }) : detailLines.slice(clamped, clamped + bodyRows).map((l2, idx) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: l2.bold, color: l2.color, wrap: "truncate-end", children: truncateText2(l2.text, detailWidth - 4) }, idx))
+        children: !activeRun ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TUI_THEME.muted, children: "Select a run to inspect its findings." }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+          visibleLines.map((l2, idx) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: Boolean(l2.bold), color: l2.color, wrap: "truncate-end", children: l2.text }, idx)),
+          isScrollable ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TUI_THEME.dim, children: `lines ${clamped + 1}-${clamped + visibleLines.length}/${detailLines.length} \xB7 j/k:scroll` }) : null
+        ] })
       }
     )
   ] });
@@ -141168,7 +141262,9 @@ function App2({
   );
   const loadLocal = (0, import_react30.useCallback)(() => {
     try {
-      setLocalStatus(service.getLocalWorkspaceStatus());
+      const nextStatus = service.getLocalWorkspaceStatus();
+      setLocalStatus(nextStatus);
+      setLocalLastRun((prev) => doesLocalRunMatchWorkspace(prev, nextStatus) ? prev : null);
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -141178,11 +141274,10 @@ function App2({
       const list = service.listLocalRuns(50);
       setRuns(list);
       setRunIndex((prev) => clampIndex(prev, list.length));
-      if (!localLastRun && list.length > 0) setLocalLastRun(list[0]);
     } catch (err) {
       showToast(err.message, "error");
     }
-  }, [localLastRun, service, showToast]);
+  }, [service, showToast]);
   (0, import_react30.useEffect)(() => {
     void loadPrs(stateFilter);
   }, [loadPrs, stateFilter]);
@@ -141290,6 +141385,10 @@ function App2({
         onLog: (entry) => setLocalReviewLogs((prev) => [...prev.slice(-199), entry])
       });
       if (controller.signal.aborted || quitPendingRef.current) return;
+      try {
+        setLocalStatus(service.getLocalWorkspaceStatus());
+      } catch {
+      }
       setLocalLastRun(rec);
       loadRuns();
       showToast(`Local review finished: ${rec.result.kept_comments.length} finding(s)`, "success");

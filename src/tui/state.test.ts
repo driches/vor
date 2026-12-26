@@ -5,6 +5,7 @@ import {
   clampIndex,
   clearAllFindings,
   computeViewportWindow,
+  doesLocalRunMatchWorkspace,
   filterPrs,
   initTriageSelection,
   renderDiffBar,
@@ -158,5 +159,55 @@ describe('TUI filtering and viewport helpers', () => {
     expect(wrapped.join('')).not.toContain('\x1b');
     expect(wrapped.join('')).toContain('superlongtokenwithoutspaces');
     expect(wrapTerminalLines('', 10)).toEqual([]);
+  });
+
+  it('matches saved local runs strictly against the current workspace snapshot', () => {
+    const baseStatus = {
+      branch: 'main',
+      headSha: 'new-sha',
+      dirty: true,
+      files: [],
+      additions: 10,
+      deletions: 2,
+    };
+    const matchingWorktree = {
+      id: 'run-1',
+      timestamp: '2026-06-01T00:00:00Z',
+      target: 'working-tree' as const,
+      base: { ref: 'HEAD', sha: 'new-sha' },
+      head: { ref: 'working-tree', sha: null },
+      workspace: '/tmp/ws',
+      project_slug: 'vor',
+      config_path: '.vor.yml',
+      files: 0,
+      additions: 10,
+      deletions: 2,
+      result: {
+        comment_count: 0,
+        ended: 'summary_posted',
+        turns: 1,
+        cost_usd: 0,
+        dry_run: true,
+        kept_comments: [],
+      },
+    };
+    expect(doesLocalRunMatchWorkspace(matchingWorktree, baseStatus)).toBe(true);
+    expect(
+      doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, headSha: 'old-sha' }),
+    ).toBe(false);
+    expect(doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, additions: 99 })).toBe(
+      false,
+    );
+    expect(doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, dirty: false })).toBe(
+      false,
+    );
+    const matchingRange = {
+      ...matchingWorktree,
+      target: 'range' as const,
+      base: { ref: 'origin/main', sha: 'base-sha' },
+      head: { ref: 'HEAD', sha: 'new-sha' },
+    };
+    expect(doesLocalRunMatchWorkspace(matchingRange, { ...baseStatus, dirty: false })).toBe(true);
+    expect(doesLocalRunMatchWorkspace(null, baseStatus)).toBe(false);
   });
 });

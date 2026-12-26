@@ -2,7 +2,8 @@
  * Pure state helpers for the interactive terminal PR dashboard.
  */
 
-import type { PrListItem } from '../local/pr-service.js';
+import type { LocalWorkspaceStatus, PrListItem } from '../local/pr-service.js';
+import type { LocalRunRecord } from '../local/types.js';
 import type { PostedComment, Severity, SummaryOnlyFinding } from '../types.js';
 
 import { TUI_THEME } from './theme.js';
@@ -413,4 +414,27 @@ export function resolveSubmissionCommitSha(
     };
   }
   return { commitId: prHeadSha, shaMismatch: false };
+}
+
+/**
+ * Check whether a saved local review run matches the current workspace
+ * snapshot so stale findings from another branch or revision are never
+ * attached to unrelated diff lines. addressing #5063423623 (Codex review).
+ */
+export function doesLocalRunMatchWorkspace(
+  run: LocalRunRecord | null,
+  status: LocalWorkspaceStatus | null,
+): boolean {
+  if (!run || !status) return false;
+  if (
+    run.files !== status.files.length ||
+    run.additions !== status.additions ||
+    run.deletions !== status.deletions
+  ) {
+    return false;
+  }
+  if (status.dirty) {
+    return run.target === 'working-tree' && run.base.sha === status.headSha;
+  }
+  return run.target === 'range' && run.head.sha === status.headSha;
 }
