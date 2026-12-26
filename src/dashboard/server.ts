@@ -14,6 +14,7 @@ import { materializeDashboard, serveStatic } from './static.js';
 export interface DashboardOptions {
   port: number;
   host?: string;
+  repo?: string;
   open?: boolean;
   /** Override the workspace + data sources (used by tests). */
   deps?: DashboardDeps;
@@ -121,7 +122,11 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
   // Read history under the repo root so it matches the slug runLocalReview saves
   // to (it normalizes to the root); otherwise a review started from a nested dir
   // would never appear in /api/runs.
-  const deps = opts.deps ?? defaultDashboardDeps(repoRoot(process.cwd()));
+  const deps =
+    opts.deps ??
+    defaultDashboardDeps(repoRoot(process.cwd()), {
+      ...(opts.repo !== undefined ? { repo: opts.repo } : {}),
+    });
   const assetDir = materializeDashboard(packageVersion());
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -157,7 +162,7 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
           }
           body = parsed.kind === 'json' ? parsed.value : undefined;
         }
-        const result = await handleApi(method, url.pathname, body, deps);
+        const result = await handleApi(method, url.pathname, body, deps, url.searchParams);
         res.writeHead(result.status, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(result.body));
         return;

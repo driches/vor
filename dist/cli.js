@@ -41613,6 +41613,301 @@ var require_light = __commonJS({
   }
 });
 
+// node_modules/parse-diff/index.js
+var require_parse_diff = __commonJS({
+  "node_modules/parse-diff/index.js"(exports2, module2) {
+    "use strict";
+    function _typeof(obj) {
+      "@babel/helpers - typeof";
+      return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(obj2) {
+        return typeof obj2;
+      } : function(obj2) {
+        return obj2 && "function" == typeof Symbol && obj2.constructor === Symbol && obj2 !== Symbol.prototype ? "symbol" : typeof obj2;
+      }, _typeof(obj);
+    }
+    function _createForOfIteratorHelper(o2, allowArrayLike) {
+      var it2 = typeof Symbol !== "undefined" && o2[Symbol.iterator] || o2["@@iterator"];
+      if (!it2) {
+        if (Array.isArray(o2) || (it2 = _unsupportedIterableToArray(o2)) || allowArrayLike && o2 && typeof o2.length === "number") {
+          if (it2) o2 = it2;
+          var i2 = 0;
+          var F2 = function F3() {
+          };
+          return { s: F2, n: function n2() {
+            if (i2 >= o2.length) return { done: true };
+            return { done: false, value: o2[i2++] };
+          }, e: function e2(_e2) {
+            throw _e2;
+          }, f: F2 };
+        }
+        throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
+      }
+      var normalCompletion = true, didErr = false, err;
+      return { s: function s2() {
+        it2 = it2.call(o2);
+      }, n: function n2() {
+        var step = it2.next();
+        normalCompletion = step.done;
+        return step;
+      }, e: function e2(_e3) {
+        didErr = true;
+        err = _e3;
+      }, f: function f2() {
+        try {
+          if (!normalCompletion && it2["return"] != null) it2["return"]();
+        } finally {
+          if (didErr) throw err;
+        }
+      } };
+    }
+    function _defineProperty(obj, key, value) {
+      key = _toPropertyKey(key);
+      if (key in obj) {
+        Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
+      } else {
+        obj[key] = value;
+      }
+      return obj;
+    }
+    function _toPropertyKey(arg) {
+      var key = _toPrimitive(arg, "string");
+      return _typeof(key) === "symbol" ? key : String(key);
+    }
+    function _toPrimitive(input2, hint) {
+      if (_typeof(input2) !== "object" || input2 === null) return input2;
+      var prim = input2[Symbol.toPrimitive];
+      if (prim !== void 0) {
+        var res = prim.call(input2, hint || "default");
+        if (_typeof(res) !== "object") return res;
+        throw new TypeError("@@toPrimitive must return a primitive value.");
+      }
+      return (hint === "string" ? String : Number)(input2);
+    }
+    function _slicedToArray(arr, i2) {
+      return _arrayWithHoles(arr) || _iterableToArrayLimit(arr, i2) || _unsupportedIterableToArray(arr, i2) || _nonIterableRest();
+    }
+    function _nonIterableRest() {
+      throw new TypeError("Invalid attempt to destructure non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
+    }
+    function _unsupportedIterableToArray(o2, minLen) {
+      if (!o2) return;
+      if (typeof o2 === "string") return _arrayLikeToArray(o2, minLen);
+      var n2 = Object.prototype.toString.call(o2).slice(8, -1);
+      if (n2 === "Object" && o2.constructor) n2 = o2.constructor.name;
+      if (n2 === "Map" || n2 === "Set") return Array.from(o2);
+      if (n2 === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n2)) return _arrayLikeToArray(o2, minLen);
+    }
+    function _arrayLikeToArray(arr, len) {
+      if (len == null || len > arr.length) len = arr.length;
+      for (var i2 = 0, arr2 = new Array(len); i2 < len; i2++) {
+        arr2[i2] = arr[i2];
+      }
+      return arr2;
+    }
+    function _iterableToArrayLimit(arr, i2) {
+      var _i = null == arr ? null : "undefined" != typeof Symbol && arr[Symbol.iterator] || arr["@@iterator"];
+      if (null != _i) {
+        var _s, _e2, _x, _r2, _arr = [], _n = true, _d = false;
+        try {
+          if (_x = (_i = _i.call(arr)).next, 0 === i2) {
+            if (Object(_i) !== _i) return;
+            _n = false;
+          } else for (; !(_n = (_s = _x.call(_i)).done) && (_arr.push(_s.value), _arr.length !== i2); _n = true) {
+            ;
+          }
+        } catch (err) {
+          _d = true, _e2 = err;
+        } finally {
+          try {
+            if (!_n && null != _i["return"] && (_r2 = _i["return"](), Object(_r2) !== _r2)) return;
+          } finally {
+            if (_d) throw _e2;
+          }
+        }
+        return _arr;
+      }
+    }
+    function _arrayWithHoles(arr) {
+      if (Array.isArray(arr)) return arr;
+    }
+    module2.exports = function(input2) {
+      if (!input2) return [];
+      if (typeof input2 !== "string" || input2.match(/^\s+$/)) return [];
+      var lines = input2.split("\n");
+      if (lines.length === 0) return [];
+      var files = [];
+      var currentFile = null;
+      var currentChunk = null;
+      var deletedLineCounter = 0;
+      var addedLineCounter = 0;
+      var currentFileChanges = null;
+      var normal = function normal2(line2) {
+        var _currentChunk;
+        (_currentChunk = currentChunk) === null || _currentChunk === void 0 ? void 0 : _currentChunk.changes.push({ type: "normal", normal: true, ln1: deletedLineCounter++, ln2: addedLineCounter++, content: line2 });
+        currentFileChanges.oldLines--;
+        currentFileChanges.newLines--;
+      };
+      var start = function start2(line2) {
+        var _parseFiles;
+        var _ref = (_parseFiles = parseFiles(line2)) !== null && _parseFiles !== void 0 ? _parseFiles : [], _ref2 = _slicedToArray(_ref, 2), fromFileName = _ref2[0], toFileName = _ref2[1];
+        currentFile = { chunks: [], deletions: 0, additions: 0, from: fromFileName, to: toFileName };
+        files.push(currentFile);
+      };
+      var restart = function restart2() {
+        if (!currentFile || currentFile.chunks.length) start();
+      };
+      var newFile = function newFile2(_2, match) {
+        restart();
+        currentFile["new"] = true;
+        currentFile.newMode = match[1];
+        currentFile.from = "/dev/null";
+      };
+      var deletedFile = function deletedFile2(_2, match) {
+        restart();
+        currentFile.deleted = true;
+        currentFile.oldMode = match[1];
+        currentFile.to = "/dev/null";
+      };
+      var oldMode = function oldMode2(_2, match) {
+        restart();
+        currentFile.oldMode = match[1];
+      };
+      var newMode = function newMode2(_2, match) {
+        restart();
+        currentFile.newMode = match[1];
+      };
+      var index = function index2(line2, match) {
+        restart();
+        currentFile.index = line2.split(" ").slice(1);
+        if (match[1]) {
+          currentFile.oldMode = currentFile.newMode = match[1].trim();
+        }
+      };
+      var fromFile = function fromFile2(line2) {
+        restart();
+        currentFile.from = parseOldOrNewFile(line2);
+      };
+      var toFile3 = function toFile4(line2) {
+        restart();
+        currentFile.to = parseOldOrNewFile(line2);
+      };
+      var toNumOfLines = function toNumOfLines2(number4) {
+        return +(number4 || 1);
+      };
+      var chunk2 = function chunk3(line2, match) {
+        if (!currentFile) {
+          start(line2);
+        }
+        var _match$slice = match.slice(1), _match$slice2 = _slicedToArray(_match$slice, 4), oldStart = _match$slice2[0], oldNumLines = _match$slice2[1], newStart = _match$slice2[2], newNumLines = _match$slice2[3];
+        deletedLineCounter = +oldStart;
+        addedLineCounter = +newStart;
+        currentChunk = { content: line2, changes: [], oldStart: +oldStart, oldLines: toNumOfLines(oldNumLines), newStart: +newStart, newLines: toNumOfLines(newNumLines) };
+        currentFileChanges = { oldLines: toNumOfLines(oldNumLines), newLines: toNumOfLines(newNumLines) };
+        currentFile.chunks.push(currentChunk);
+      };
+      var del = function del2(line2) {
+        if (!currentChunk) return;
+        currentChunk.changes.push({ type: "del", del: true, ln: deletedLineCounter++, content: line2 });
+        currentFile.deletions++;
+        currentFileChanges.oldLines--;
+      };
+      var add = function add2(line2) {
+        if (!currentChunk) return;
+        currentChunk.changes.push({ type: "add", add: true, ln: addedLineCounter++, content: line2 });
+        currentFile.additions++;
+        currentFileChanges.newLines--;
+      };
+      var eof = function eof2(line2) {
+        var _currentChunk$changes3;
+        if (!currentChunk) return;
+        var _currentChunk$changes = currentChunk.changes.slice(-1), _currentChunk$changes2 = _slicedToArray(_currentChunk$changes, 1), mostRecentChange = _currentChunk$changes2[0];
+        currentChunk.changes.push((_currentChunk$changes3 = { type: mostRecentChange.type }, _defineProperty(_currentChunk$changes3, mostRecentChange.type, true), _defineProperty(_currentChunk$changes3, "ln1", mostRecentChange.ln1), _defineProperty(_currentChunk$changes3, "ln2", mostRecentChange.ln2), _defineProperty(_currentChunk$changes3, "ln", mostRecentChange.ln), _defineProperty(_currentChunk$changes3, "content", line2), _currentChunk$changes3));
+      };
+      var schemaHeaders = [[/^diff\s/, start], [/^new file mode (\d+)$/, newFile], [/^deleted file mode (\d+)$/, deletedFile], [/^old mode (\d+)$/, oldMode], [/^new mode (\d+)$/, newMode], [/^index\s[\da-zA-Z]+\.\.[\da-zA-Z]+(\s(\d+))?$/, index], [/^---\s/, fromFile], [/^\+\+\+\s/, toFile3], [/^@@\s+-(\d+),?(\d+)?\s+\+(\d+),?(\d+)?\s@@/, chunk2], [/^\\ No newline at end of file$/, eof]];
+      var schemaContent = [[/^\\ No newline at end of file$/, eof], [/^-/, del], [/^\+/, add], [/^\s+/, normal]];
+      var parseContentLine = function parseContentLine2(line2) {
+        for (var _i2 = 0, _schemaContent = schemaContent; _i2 < _schemaContent.length; _i2++) {
+          var _schemaContent$_i = _slicedToArray(_schemaContent[_i2], 2), pattern = _schemaContent$_i[0], handler2 = _schemaContent$_i[1];
+          var match = line2.match(pattern);
+          if (match) {
+            handler2(line2, match);
+            break;
+          }
+        }
+        if (currentFileChanges.oldLines === 0 && currentFileChanges.newLines === 0) {
+          currentFileChanges = null;
+        }
+      };
+      var parseHeaderLine = function parseHeaderLine2(line2) {
+        for (var _i3 = 0, _schemaHeaders = schemaHeaders; _i3 < _schemaHeaders.length; _i3++) {
+          var _schemaHeaders$_i = _slicedToArray(_schemaHeaders[_i3], 2), pattern = _schemaHeaders$_i[0], handler2 = _schemaHeaders$_i[1];
+          var match = line2.match(pattern);
+          if (match) {
+            handler2(line2, match);
+            break;
+          }
+        }
+      };
+      var parseLine = function parseLine2(line2) {
+        if (currentFileChanges) {
+          parseContentLine(line2);
+        } else {
+          parseHeaderLine(line2);
+        }
+        return;
+      };
+      var _iterator = _createForOfIteratorHelper(lines), _step;
+      try {
+        for (_iterator.s(); !(_step = _iterator.n()).done; ) {
+          var line = _step.value;
+          parseLine(line);
+        }
+      } catch (err) {
+        _iterator.e(err);
+      } finally {
+        _iterator.f();
+      }
+      return files;
+    };
+    var fileNameDiffRegex = /(a|i|w|c|o|1|2)\/.*(?=["']? ["']?(b|i|w|c|o|1|2)\/)|(b|i|w|c|o|1|2)\/.*$/g;
+    var gitFileHeaderRegex = /^(a|b|i|w|c|o|1|2)\//;
+    var parseFiles = function parseFiles2(line) {
+      var fileNames = line === null || line === void 0 ? void 0 : line.match(fileNameDiffRegex);
+      return fileNames === null || fileNames === void 0 ? void 0 : fileNames.map(function(fileName) {
+        return fileName.replace(gitFileHeaderRegex, "").replace(/("|')$/, "");
+      });
+    };
+    var qoutedFileNameRegex = /^\\?['"]|\\?['"]$/g;
+    var parseOldOrNewFile = function parseOldOrNewFile2(line) {
+      var fileName = leftTrimChars(line, "-+").trim();
+      fileName = removeTimeStamp(fileName);
+      return fileName.replace(qoutedFileNameRegex, "").replace(gitFileHeaderRegex, "");
+    };
+    var leftTrimChars = function leftTrimChars2(string4, trimmingChars) {
+      string4 = makeString(string4);
+      if (!trimmingChars && String.prototype.trimLeft) return string4.trimLeft();
+      var trimmingString = formTrimmingString(trimmingChars);
+      return string4.replace(new RegExp("^".concat(trimmingString, "+")), "");
+    };
+    var timeStampRegex = /\t.*|\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d(.\d+)?\s(\+|-)\d\d\d\d/;
+    var removeTimeStamp = function removeTimeStamp2(string4) {
+      var timeStamp = timeStampRegex.exec(string4);
+      if (timeStamp) {
+        string4 = string4.substring(0, timeStamp.index).trim();
+      }
+      return string4;
+    };
+    var formTrimmingString = function formTrimmingString2(trimmingChars) {
+      if (trimmingChars === null || trimmingChars === void 0) return "\\s";
+      else if (trimmingChars instanceof RegExp) return trimmingChars.source;
+      return "[".concat(makeString(trimmingChars).replace(/([.*+?^=!:${}()|[\]/\\])/g, "\\$1"), "]");
+    };
+    var makeString = function makeString2(itemToConvert) {
+      return (itemToConvert !== null && itemToConvert !== void 0 ? itemToConvert : "") + "";
+    };
+  }
+});
+
 // node_modules/regenerator-runtime/runtime.js
 var require_runtime = __commonJS({
   "node_modules/regenerator-runtime/runtime.js"(exports2, module2) {
@@ -42818,301 +43113,6 @@ var require_src = __commonJS({
       createWorker,
       setLogging,
       ...Tesseract
-    };
-  }
-});
-
-// node_modules/parse-diff/index.js
-var require_parse_diff = __commonJS({
-  "node_modules/parse-diff/index.js"(exports2, module2) {
-    "use strict";
-    function _typeof(obj) {
-      "@babel/helpers - typeof";
-      return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(obj2) {
-        return typeof obj2;
-      } : function(obj2) {
-        return obj2 && "function" == typeof Symbol && obj2.constructor === Symbol && obj2 !== Symbol.prototype ? "symbol" : typeof obj2;
-      }, _typeof(obj);
-    }
-    function _createForOfIteratorHelper(o2, allowArrayLike) {
-      var it2 = typeof Symbol !== "undefined" && o2[Symbol.iterator] || o2["@@iterator"];
-      if (!it2) {
-        if (Array.isArray(o2) || (it2 = _unsupportedIterableToArray(o2)) || allowArrayLike && o2 && typeof o2.length === "number") {
-          if (it2) o2 = it2;
-          var i2 = 0;
-          var F2 = function F3() {
-          };
-          return { s: F2, n: function n2() {
-            if (i2 >= o2.length) return { done: true };
-            return { done: false, value: o2[i2++] };
-          }, e: function e2(_e2) {
-            throw _e2;
-          }, f: F2 };
-        }
-        throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
-      }
-      var normalCompletion = true, didErr = false, err;
-      return { s: function s2() {
-        it2 = it2.call(o2);
-      }, n: function n2() {
-        var step = it2.next();
-        normalCompletion = step.done;
-        return step;
-      }, e: function e2(_e3) {
-        didErr = true;
-        err = _e3;
-      }, f: function f2() {
-        try {
-          if (!normalCompletion && it2["return"] != null) it2["return"]();
-        } finally {
-          if (didErr) throw err;
-        }
-      } };
-    }
-    function _defineProperty(obj, key, value) {
-      key = _toPropertyKey(key);
-      if (key in obj) {
-        Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
-      } else {
-        obj[key] = value;
-      }
-      return obj;
-    }
-    function _toPropertyKey(arg) {
-      var key = _toPrimitive(arg, "string");
-      return _typeof(key) === "symbol" ? key : String(key);
-    }
-    function _toPrimitive(input2, hint) {
-      if (_typeof(input2) !== "object" || input2 === null) return input2;
-      var prim = input2[Symbol.toPrimitive];
-      if (prim !== void 0) {
-        var res = prim.call(input2, hint || "default");
-        if (_typeof(res) !== "object") return res;
-        throw new TypeError("@@toPrimitive must return a primitive value.");
-      }
-      return (hint === "string" ? String : Number)(input2);
-    }
-    function _slicedToArray(arr, i2) {
-      return _arrayWithHoles(arr) || _iterableToArrayLimit(arr, i2) || _unsupportedIterableToArray(arr, i2) || _nonIterableRest();
-    }
-    function _nonIterableRest() {
-      throw new TypeError("Invalid attempt to destructure non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
-    }
-    function _unsupportedIterableToArray(o2, minLen) {
-      if (!o2) return;
-      if (typeof o2 === "string") return _arrayLikeToArray(o2, minLen);
-      var n2 = Object.prototype.toString.call(o2).slice(8, -1);
-      if (n2 === "Object" && o2.constructor) n2 = o2.constructor.name;
-      if (n2 === "Map" || n2 === "Set") return Array.from(o2);
-      if (n2 === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n2)) return _arrayLikeToArray(o2, minLen);
-    }
-    function _arrayLikeToArray(arr, len) {
-      if (len == null || len > arr.length) len = arr.length;
-      for (var i2 = 0, arr2 = new Array(len); i2 < len; i2++) {
-        arr2[i2] = arr[i2];
-      }
-      return arr2;
-    }
-    function _iterableToArrayLimit(arr, i2) {
-      var _i = null == arr ? null : "undefined" != typeof Symbol && arr[Symbol.iterator] || arr["@@iterator"];
-      if (null != _i) {
-        var _s, _e2, _x, _r2, _arr = [], _n = true, _d = false;
-        try {
-          if (_x = (_i = _i.call(arr)).next, 0 === i2) {
-            if (Object(_i) !== _i) return;
-            _n = false;
-          } else for (; !(_n = (_s = _x.call(_i)).done) && (_arr.push(_s.value), _arr.length !== i2); _n = true) {
-            ;
-          }
-        } catch (err) {
-          _d = true, _e2 = err;
-        } finally {
-          try {
-            if (!_n && null != _i["return"] && (_r2 = _i["return"](), Object(_r2) !== _r2)) return;
-          } finally {
-            if (_d) throw _e2;
-          }
-        }
-        return _arr;
-      }
-    }
-    function _arrayWithHoles(arr) {
-      if (Array.isArray(arr)) return arr;
-    }
-    module2.exports = function(input2) {
-      if (!input2) return [];
-      if (typeof input2 !== "string" || input2.match(/^\s+$/)) return [];
-      var lines = input2.split("\n");
-      if (lines.length === 0) return [];
-      var files = [];
-      var currentFile = null;
-      var currentChunk = null;
-      var deletedLineCounter = 0;
-      var addedLineCounter = 0;
-      var currentFileChanges = null;
-      var normal = function normal2(line2) {
-        var _currentChunk;
-        (_currentChunk = currentChunk) === null || _currentChunk === void 0 ? void 0 : _currentChunk.changes.push({ type: "normal", normal: true, ln1: deletedLineCounter++, ln2: addedLineCounter++, content: line2 });
-        currentFileChanges.oldLines--;
-        currentFileChanges.newLines--;
-      };
-      var start = function start2(line2) {
-        var _parseFiles;
-        var _ref = (_parseFiles = parseFiles(line2)) !== null && _parseFiles !== void 0 ? _parseFiles : [], _ref2 = _slicedToArray(_ref, 2), fromFileName = _ref2[0], toFileName = _ref2[1];
-        currentFile = { chunks: [], deletions: 0, additions: 0, from: fromFileName, to: toFileName };
-        files.push(currentFile);
-      };
-      var restart = function restart2() {
-        if (!currentFile || currentFile.chunks.length) start();
-      };
-      var newFile = function newFile2(_2, match) {
-        restart();
-        currentFile["new"] = true;
-        currentFile.newMode = match[1];
-        currentFile.from = "/dev/null";
-      };
-      var deletedFile = function deletedFile2(_2, match) {
-        restart();
-        currentFile.deleted = true;
-        currentFile.oldMode = match[1];
-        currentFile.to = "/dev/null";
-      };
-      var oldMode = function oldMode2(_2, match) {
-        restart();
-        currentFile.oldMode = match[1];
-      };
-      var newMode = function newMode2(_2, match) {
-        restart();
-        currentFile.newMode = match[1];
-      };
-      var index = function index2(line2, match) {
-        restart();
-        currentFile.index = line2.split(" ").slice(1);
-        if (match[1]) {
-          currentFile.oldMode = currentFile.newMode = match[1].trim();
-        }
-      };
-      var fromFile = function fromFile2(line2) {
-        restart();
-        currentFile.from = parseOldOrNewFile(line2);
-      };
-      var toFile3 = function toFile4(line2) {
-        restart();
-        currentFile.to = parseOldOrNewFile(line2);
-      };
-      var toNumOfLines = function toNumOfLines2(number4) {
-        return +(number4 || 1);
-      };
-      var chunk2 = function chunk3(line2, match) {
-        if (!currentFile) {
-          start(line2);
-        }
-        var _match$slice = match.slice(1), _match$slice2 = _slicedToArray(_match$slice, 4), oldStart = _match$slice2[0], oldNumLines = _match$slice2[1], newStart = _match$slice2[2], newNumLines = _match$slice2[3];
-        deletedLineCounter = +oldStart;
-        addedLineCounter = +newStart;
-        currentChunk = { content: line2, changes: [], oldStart: +oldStart, oldLines: toNumOfLines(oldNumLines), newStart: +newStart, newLines: toNumOfLines(newNumLines) };
-        currentFileChanges = { oldLines: toNumOfLines(oldNumLines), newLines: toNumOfLines(newNumLines) };
-        currentFile.chunks.push(currentChunk);
-      };
-      var del = function del2(line2) {
-        if (!currentChunk) return;
-        currentChunk.changes.push({ type: "del", del: true, ln: deletedLineCounter++, content: line2 });
-        currentFile.deletions++;
-        currentFileChanges.oldLines--;
-      };
-      var add = function add2(line2) {
-        if (!currentChunk) return;
-        currentChunk.changes.push({ type: "add", add: true, ln: addedLineCounter++, content: line2 });
-        currentFile.additions++;
-        currentFileChanges.newLines--;
-      };
-      var eof = function eof2(line2) {
-        var _currentChunk$changes3;
-        if (!currentChunk) return;
-        var _currentChunk$changes = currentChunk.changes.slice(-1), _currentChunk$changes2 = _slicedToArray(_currentChunk$changes, 1), mostRecentChange = _currentChunk$changes2[0];
-        currentChunk.changes.push((_currentChunk$changes3 = { type: mostRecentChange.type }, _defineProperty(_currentChunk$changes3, mostRecentChange.type, true), _defineProperty(_currentChunk$changes3, "ln1", mostRecentChange.ln1), _defineProperty(_currentChunk$changes3, "ln2", mostRecentChange.ln2), _defineProperty(_currentChunk$changes3, "ln", mostRecentChange.ln), _defineProperty(_currentChunk$changes3, "content", line2), _currentChunk$changes3));
-      };
-      var schemaHeaders = [[/^diff\s/, start], [/^new file mode (\d+)$/, newFile], [/^deleted file mode (\d+)$/, deletedFile], [/^old mode (\d+)$/, oldMode], [/^new mode (\d+)$/, newMode], [/^index\s[\da-zA-Z]+\.\.[\da-zA-Z]+(\s(\d+))?$/, index], [/^---\s/, fromFile], [/^\+\+\+\s/, toFile3], [/^@@\s+-(\d+),?(\d+)?\s+\+(\d+),?(\d+)?\s@@/, chunk2], [/^\\ No newline at end of file$/, eof]];
-      var schemaContent = [[/^\\ No newline at end of file$/, eof], [/^-/, del], [/^\+/, add], [/^\s+/, normal]];
-      var parseContentLine = function parseContentLine2(line2) {
-        for (var _i2 = 0, _schemaContent = schemaContent; _i2 < _schemaContent.length; _i2++) {
-          var _schemaContent$_i = _slicedToArray(_schemaContent[_i2], 2), pattern = _schemaContent$_i[0], handler2 = _schemaContent$_i[1];
-          var match = line2.match(pattern);
-          if (match) {
-            handler2(line2, match);
-            break;
-          }
-        }
-        if (currentFileChanges.oldLines === 0 && currentFileChanges.newLines === 0) {
-          currentFileChanges = null;
-        }
-      };
-      var parseHeaderLine = function parseHeaderLine2(line2) {
-        for (var _i3 = 0, _schemaHeaders = schemaHeaders; _i3 < _schemaHeaders.length; _i3++) {
-          var _schemaHeaders$_i = _slicedToArray(_schemaHeaders[_i3], 2), pattern = _schemaHeaders$_i[0], handler2 = _schemaHeaders$_i[1];
-          var match = line2.match(pattern);
-          if (match) {
-            handler2(line2, match);
-            break;
-          }
-        }
-      };
-      var parseLine = function parseLine2(line2) {
-        if (currentFileChanges) {
-          parseContentLine(line2);
-        } else {
-          parseHeaderLine(line2);
-        }
-        return;
-      };
-      var _iterator = _createForOfIteratorHelper(lines), _step;
-      try {
-        for (_iterator.s(); !(_step = _iterator.n()).done; ) {
-          var line = _step.value;
-          parseLine(line);
-        }
-      } catch (err) {
-        _iterator.e(err);
-      } finally {
-        _iterator.f();
-      }
-      return files;
-    };
-    var fileNameDiffRegex = /(a|i|w|c|o|1|2)\/.*(?=["']? ["']?(b|i|w|c|o|1|2)\/)|(b|i|w|c|o|1|2)\/.*$/g;
-    var gitFileHeaderRegex = /^(a|b|i|w|c|o|1|2)\//;
-    var parseFiles = function parseFiles2(line) {
-      var fileNames = line === null || line === void 0 ? void 0 : line.match(fileNameDiffRegex);
-      return fileNames === null || fileNames === void 0 ? void 0 : fileNames.map(function(fileName) {
-        return fileName.replace(gitFileHeaderRegex, "").replace(/("|')$/, "");
-      });
-    };
-    var qoutedFileNameRegex = /^\\?['"]|\\?['"]$/g;
-    var parseOldOrNewFile = function parseOldOrNewFile2(line) {
-      var fileName = leftTrimChars(line, "-+").trim();
-      fileName = removeTimeStamp(fileName);
-      return fileName.replace(qoutedFileNameRegex, "").replace(gitFileHeaderRegex, "");
-    };
-    var leftTrimChars = function leftTrimChars2(string4, trimmingChars) {
-      string4 = makeString(string4);
-      if (!trimmingChars && String.prototype.trimLeft) return string4.trimLeft();
-      var trimmingString = formTrimmingString(trimmingChars);
-      return string4.replace(new RegExp("^".concat(trimmingString, "+")), "");
-    };
-    var timeStampRegex = /\t.*|\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d(.\d+)?\s(\+|-)\d\d\d\d/;
-    var removeTimeStamp = function removeTimeStamp2(string4) {
-      var timeStamp = timeStampRegex.exec(string4);
-      if (timeStamp) {
-        string4 = string4.substring(0, timeStamp.index).trim();
-      }
-      return string4;
-    };
-    var formTrimmingString = function formTrimmingString2(trimmingChars) {
-      if (trimmingChars === null || trimmingChars === void 0) return "\\s";
-      else if (trimmingChars instanceof RegExp) return trimmingChars.source;
-      return "[".concat(makeString(trimmingChars).replace(/([.*+?^=!:${}()|[\]/\\])/g, "\\$1"), "]");
-    };
-    var makeString = function makeString2(itemToConvert) {
-      return (itemToConvert !== null && itemToConvert !== void 0 ? itemToConvert : "") + "";
     };
   }
 });
@@ -56164,7 +56164,7 @@ var {
 } = import_index.default;
 
 // src/cli/index.ts
-var import_node_url3 = require("node:url");
+var import_node_url4 = require("node:url");
 
 // src/util/secrets.ts
 var registered = /* @__PURE__ */ new Set();
@@ -56185,8 +56185,24 @@ function redact(input2) {
 // src/util/logger.ts
 var coreImpl = null;
 var stderrOnly = false;
+var customSink = null;
+var logListeners = /* @__PURE__ */ new Set();
 function useStderr() {
   stderrOnly = true;
+}
+function addLogListener(listener) {
+  logListeners.add(listener);
+  return () => {
+    logListeners.delete(listener);
+  };
+}
+function notifyListeners(level, safeMessage) {
+  for (const listener of logListeners) {
+    try {
+      listener(level, safeMessage);
+    } catch {
+    }
+  }
 }
 async function getCore() {
   if (coreImpl) return coreImpl;
@@ -56222,6 +56238,11 @@ async function getCore() {
 }
 async function log(level, message) {
   const safe = redact(message);
+  notifyListeners(level, safe);
+  if (customSink !== null) {
+    customSink(level, safe);
+    return;
+  }
   if (stderrOnly) {
     process.stderr.write(`${level === "info" ? "" : `[${level}] `}${safe}
 `);
@@ -56238,24 +56259,30 @@ var logger = {
   error: (m2) => log("error", m2),
   /** Tells GitHub Actions to mask this string in all subsequent logs. */
   setSecret: async (s2) => {
-    if (stderrOnly) return;
+    if (stderrOnly || customSink !== null) return;
     const core = await getCore();
     core.setSecret(s2);
   },
   setOutput: async (k2, v2) => {
-    if (stderrOnly) return;
+    if (stderrOnly || customSink !== null) return;
     const core = await getCore();
     core.setOutput(k2, v2);
   },
   setFailed: async (m2) => {
+    const safe = redact(m2);
+    notifyListeners("error", safe);
+    if (customSink !== null) {
+      customSink("error", safe);
+      return;
+    }
     if (stderrOnly) {
-      process.stderr.write(`[error] ${redact(m2)}
+      process.stderr.write(`[error] ${safe}
 `);
       process.exitCode = 1;
       return;
     }
     const core = await getCore();
-    core.setFailed(redact(m2));
+    core.setFailed(safe);
   }
 };
 
@@ -76184,6 +76211,10 @@ var DEFAULT_CONFIG = {
     // at a cost cut; needs A/B data per repo before flipping on.
     scanner_findings_in_user_prompt: false
   }
+};
+var OLLAMA_DEFAULT_BUDGET = {
+  max_input_tokens: 15e5,
+  max_output_tokens: 25e4
 };
 
 // src/config/loader.ts
@@ -98831,6 +98862,7 @@ function isUndiciDispatcherVersionMismatchError(error63) {
 var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
 var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
 var DEFAULT_OLLAMA_TIMEOUT_MS = 3e5;
+var OLLAMA_MAX_PER_REQUEST_TOKENS = 32768;
 function normalizeOllamaBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -99003,7 +99035,7 @@ var OllamaProvider = class {
         model: opts.model,
         messages: chatMessages,
         ...chatTools.length > 0 ? { tools: chatTools } : {},
-        max_tokens: opts.maxOutputTokens,
+        max_tokens: Math.min(opts.maxOutputTokens, OLLAMA_MAX_PER_REQUEST_TOKENS),
         temperature: opts.temperature ?? 0.5
       },
       opts.abortSignal ? { signal: opts.abortSignal } : void 0
@@ -99975,6 +100007,14 @@ function registerConfig(program2) {
 
 // src/dashboard/server.ts
 var import_node_http = require("node:http");
+
+// src/dashboard/api.ts
+var import_node_crypto11 = require("node:crypto");
+
+// src/local/pr-service.ts
+var import_node_fs18 = require("node:fs");
+var import_node_os5 = require("node:os");
+var import_node_path35 = require("node:path");
 
 // node_modules/universal-user-agent/index.js
 function getUserAgent() {
@@ -103842,6 +103882,410 @@ function createOctokit(opts) {
   });
 }
 
+// src/github/diff-parser.ts
+var import_parse_diff = __toESM(require_parse_diff(), 1);
+
+// src/github/reviewable-lines.ts
+function computeReviewableLines(chunks) {
+  const set2 = /* @__PURE__ */ new Set();
+  const addedSet = /* @__PURE__ */ new Set();
+  const text = /* @__PURE__ */ new Map();
+  for (const chunk2 of chunks) {
+    for (const change of chunk2.changes) {
+      if (change.type === "add") {
+        set2.add(change.ln);
+        addedSet.add(change.ln);
+        text.set(change.ln, stripDiffMarker(change.content));
+      } else if (change.type === "normal") {
+        set2.add(change.ln2);
+        text.set(change.ln2, stripDiffMarker(change.content));
+      }
+    }
+  }
+  return {
+    ranges: collapseToRanges(set2),
+    set: set2,
+    addedSet,
+    text
+  };
+}
+function collapseToRanges(lines) {
+  const sorted = [...new Set(lines)].sort((a2, b2) => a2 - b2);
+  if (sorted.length === 0) return [];
+  const ranges = [];
+  let start = sorted[0];
+  let end = sorted[0];
+  for (let i2 = 1; i2 < sorted.length; i2++) {
+    const n2 = sorted[i2];
+    if (n2 === end + 1) {
+      end = n2;
+    } else {
+      ranges.push([start, end]);
+      start = n2;
+      end = n2;
+    }
+  }
+  ranges.push([start, end]);
+  return ranges;
+}
+function isLineReviewable(line, ranges) {
+  for (const [s2, e2] of ranges) {
+    if (line >= s2 && line <= e2) return true;
+  }
+  return false;
+}
+function formatRanges(ranges) {
+  return ranges.map(([s2, e2]) => s2 === e2 ? `${s2}` : `${s2}-${e2}`).join(", ");
+}
+function stripDiffMarker(content) {
+  if (content.length === 0) return content;
+  const first = content[0];
+  if (first === "+" || first === "-" || first === " ") {
+    return content.slice(1);
+  }
+  return content;
+}
+
+// src/github/diff-parser.ts
+var GENERATED_PATTERNS = [
+  /\.lock$/i,
+  /package-lock\.json$/,
+  /yarn\.lock$/,
+  /pnpm-lock\.yaml$/,
+  /go\.sum$/,
+  /poetry\.lock$/,
+  /Cargo\.lock$/,
+  /Gemfile\.lock$/,
+  /composer\.lock$/,
+  /^dist\//,
+  /^build\//,
+  /^vendor\//,
+  /node_modules\//,
+  /__generated__\//,
+  /\.min\.(js|css)$/,
+  /\.map$/,
+  /_pb2\.py$/
+];
+var LANGUAGE_BY_EXT = {
+  ts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  py: "python",
+  go: "go",
+  rs: "rust",
+  rb: "ruby",
+  java: "java",
+  kt: "kotlin",
+  swift: "swift",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  cc: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  php: "php",
+  scala: "scala",
+  sh: "shell",
+  bash: "shell",
+  zsh: "shell",
+  sql: "sql",
+  yaml: "yaml",
+  yml: "yaml",
+  json: "json",
+  toml: "toml",
+  md: "markdown",
+  html: "html",
+  css: "css",
+  scss: "scss",
+  vue: "vue",
+  svelte: "svelte",
+  tf: "terraform",
+  hcl: "hcl",
+  dockerfile: "dockerfile"
+};
+function detectLanguage(path29) {
+  const name = path29.split("/").pop() ?? "";
+  if (/^Dockerfile/i.test(name)) return "dockerfile";
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  return LANGUAGE_BY_EXT[ext] ?? "plain";
+}
+function isGenerated(path29) {
+  return GENERATED_PATTERNS.some((re2) => re2.test(path29));
+}
+function determineStatus(file2) {
+  if (file2.deleted) return "removed";
+  if (file2.new) return "added";
+  if (file2.from && file2.to && file2.from !== file2.to) return "renamed";
+  return "modified";
+}
+function collectBinaryDiffPaths(diff) {
+  const binaryPaths = /* @__PURE__ */ new Set();
+  for (const section of diff.split(/^diff --git /m)) {
+    if (!/^(?:Binary files .+ differ|GIT binary patch)$/m.test(section)) continue;
+    const renameToMatch = /^rename to (.+)$/m.exec(section);
+    if (renameToMatch?.[1]) {
+      binaryPaths.add(renameToMatch[1].trim().replace(/^"|"$/g, ""));
+      continue;
+    }
+    const firstLine = section.split("\n", 1)[0] ?? "";
+    const bIdx = firstLine.lastIndexOf(" b/");
+    if (bIdx !== -1) {
+      binaryPaths.add(
+        firstLine.slice(bIdx + 3).trim().replace(/^"|"$/g, "")
+      );
+    }
+  }
+  return binaryPaths;
+}
+function parseUnifiedDiff(diff) {
+  const files = (0, import_parse_diff.default)(diff);
+  const binaryDiffPaths = collectBinaryDiffPaths(diff);
+  return files.map((file2) => {
+    const path29 = file2.to && file2.to !== "/dev/null" ? file2.to : file2.from ?? "";
+    const previousPath = file2.from && file2.from !== file2.to ? file2.from : void 0;
+    const status2 = determineStatus(file2);
+    const reviewable = computeReviewableLines(file2.chunks);
+    const totalChanges = file2.chunks.reduce((sum, c2) => sum + c2.changes.length, 0);
+    const isBinary = status2 === "renamed" ? binaryDiffPaths.has(path29) : file2.chunks.length === 0 && totalChanges === 0;
+    return {
+      path: path29,
+      ...previousPath ? { previous_path: previousPath } : {},
+      status: status2,
+      additions: file2.additions,
+      deletions: file2.deletions,
+      reviewable_lines: reviewable.ranges,
+      added_lines: reviewable.addedSet,
+      language: detectLanguage(path29),
+      is_generated: isGenerated(path29),
+      is_binary: isBinary,
+      size_bytes: 0,
+      // Filled in by pr-context.ts via the Files API
+      head_line_text: reviewable.text
+    };
+  });
+}
+
+// src/github/diff-fetcher.ts
+async function fetchPullRequestDiff(octokit, ref) {
+  try {
+    const response = await octokit.rest.pulls.get({
+      owner: ref.owner,
+      repo: ref.repo,
+      pull_number: ref.pull_number,
+      mediaType: { format: "diff" }
+    });
+    return response.data;
+  } catch (err) {
+    const status2 = err.status;
+    throw new GitHubApiError(
+      `Failed to fetch diff for ${ref.owner}/${ref.repo}#${ref.pull_number}`,
+      status2,
+      { cause: err }
+    );
+  }
+}
+
+// src/github/pr-context.ts
+async function fetchPRContext(octokit, ref) {
+  let prData;
+  try {
+    const r2 = await octokit.rest.pulls.get({
+      owner: ref.owner,
+      repo: ref.repo,
+      pull_number: ref.pull_number
+    });
+    prData = r2.data;
+  } catch (err) {
+    const status2 = err.status;
+    throw new GitHubApiError(
+      `Failed to fetch PR ${ref.owner}/${ref.repo}#${ref.pull_number}`,
+      status2,
+      { cause: err }
+    );
+  }
+  const metadata = {
+    number: prData.number,
+    title: prData.title,
+    body: prData.body ?? "",
+    author: prData.user?.login ?? "unknown",
+    base_sha: prData.base.sha,
+    head_sha: prData.head.sha,
+    base_ref: prData.base.ref,
+    head_ref: prData.head.ref,
+    labels: prData.labels.map((l2) => l2.name),
+    changed_file_count: prData.changed_files,
+    additions: prData.additions,
+    deletions: prData.deletions,
+    draft: Boolean(prData.draft)
+  };
+  const diff = await fetchPullRequestDiff(octokit, ref);
+  const filesFromDiff = parseUnifiedDiff(diff);
+  const filesByPath = await fetchPRFiles(octokit, ref);
+  const files = filesFromDiff.map((f2) => {
+    const apiFile = filesByPath.get(f2.path);
+    if (!apiFile) return f2;
+    const isPureRename = (f2.status === "renamed" || apiFile.status === "renamed") && (apiFile.changes ?? 0) === 0;
+    return {
+      ...f2,
+      size_bytes: apiFile.changes ?? 0,
+      is_binary: f2.is_binary || apiFile.patch == null && !isPureRename
+    };
+  });
+  return { metadata, files, diff };
+}
+async function fetchPRFiles(octokit, ref) {
+  const out2 = /* @__PURE__ */ new Map();
+  let page = 1;
+  while (true) {
+    const r2 = await octokit.rest.pulls.listFiles({
+      owner: ref.owner,
+      repo: ref.repo,
+      pull_number: ref.pull_number,
+      per_page: 100,
+      page
+    });
+    for (const file2 of r2.data) {
+      out2.set(file2.filename, {
+        changes: file2.changes,
+        ...typeof file2.status === "string" ? { status: file2.status } : {},
+        patch: file2.patch ?? null
+      });
+    }
+    if (r2.data.length < 100) break;
+    page += 1;
+  }
+  return out2;
+}
+
+// src/github/prior-reviews.ts
+var AGENT_REVIEW_MARKER = "<!-- driches/vor: agent-review v1 -->";
+async function dismissPriorAgentReviews(octokit, ref, newHeadSha) {
+  let page = 1;
+  let dismissed = 0;
+  while (true) {
+    const r2 = await octokit.rest.pulls.listReviews({
+      owner: ref.owner,
+      repo: ref.repo,
+      pull_number: ref.pull_number,
+      per_page: 100,
+      page
+    });
+    for (const review of r2.data) {
+      const body = review.body ?? "";
+      if (!body.includes(AGENT_REVIEW_MARKER)) continue;
+      if (review.state === "DISMISSED") continue;
+      if (review.state !== "CHANGES_REQUESTED" && review.state !== "APPROVED") continue;
+      try {
+        await octokit.rest.pulls.dismissReview({
+          owner: ref.owner,
+          repo: ref.repo,
+          pull_number: ref.pull_number,
+          review_id: review.id,
+          message: `Superseded by review on commit ${newHeadSha.slice(0, 7)}.`
+        });
+        dismissed += 1;
+      } catch (err) {
+        void logger.warn(`Failed to dismiss prior review ${review.id}: ${err.message}`);
+      }
+    }
+    if (r2.data.length < 100) break;
+    page += 1;
+  }
+  return dismissed;
+}
+
+// src/github/review-poster.ts
+async function postReview(octokit, input2) {
+  const bodyWithMarker = `${AGENT_REVIEW_MARKER}
+
+${input2.body}`;
+  const inlineComments = input2.comments.map((c2) => ({
+    path: c2.file_path,
+    line: c2.line,
+    side: c2.side,
+    body: renderCommentBody(c2),
+    ...c2.start_line !== void 0 ? { start_line: c2.start_line, start_side: c2.side } : {}
+  }));
+  try {
+    const r2 = await octokit.rest.pulls.createReview({
+      owner: input2.owner,
+      repo: input2.repo,
+      pull_number: input2.pull_number,
+      commit_id: input2.commit_id,
+      event: input2.event,
+      body: bodyWithMarker,
+      comments: inlineComments
+    });
+    return { review_id: r2.data.id, comment_count: inlineComments.length };
+  } catch (err) {
+    const status2 = err.status;
+    throw new GitHubApiError(
+      `Failed to create review on ${input2.owner}/${input2.repo}#${input2.pull_number}`,
+      status2,
+      { cause: err }
+    );
+  }
+}
+function renderCommentBody(c2) {
+  const severityTag = c2.severity.toUpperCase();
+  const confTag = c2.confidence === "low" ? " \xB7 low confidence" : c2.confidence === "medium" ? " \xB7 medium confidence" : "";
+  const heading = `**[${severityTag} \xB7 ${c2.category}${confTag}]** ${c2.title}`;
+  const why = c2.why_it_matters;
+  const remediation = c2.remediation ? `
+
+**Suggested refactor:** ${c2.remediation}` : "";
+  const suggestion = c2.suggestion ? `
+
+\`\`\`suggestion
+${c2.suggestion.replace(/\n$/, "")}
+\`\`\`` : "";
+  const provenance = renderProvenanceTag(c2);
+  return `${heading}
+
+${why}${remediation}${suggestion}${provenance}`;
+}
+function renderProvenanceTag(c2) {
+  if (!c2.source || c2.source.kind !== "scanner") return "";
+  switch (c2.source.scanner) {
+    case "dependency-cve": {
+      const id = c2.source.cve_id ?? c2.source.ghsa_id ?? c2.source.rule_id?.replace(/^osv:/, "") ?? "";
+      return `
+
+_via OSV \xB7 ${id}_`;
+    }
+    case "secrets":
+      return "\n\n_via secrets scan_";
+    case "sast":
+      return "\n\n_via SAST_";
+    case "container-cve":
+      return "\n\n_via container scan_";
+    case "coverage-delta":
+      return "\n\n_via coverage scan_";
+    case "debris":
+      return "\n\n_via debris scan_";
+    case "migration-safety":
+      return "\n\n_via migration safety scan_";
+    case "dependency-hygiene":
+      return "\n\n_via dependency hygiene scan_";
+    case "conventions":
+      return "\n\n_via conventions scan_";
+    case "image-ocr":
+      return "\n\n_via image OCR scan_";
+    case "architecture":
+      return c2.source.rule_id ? `
+
+_via architecture scan \xB7 ${c2.source.rule_id}_` : "\n\n_via architecture scan_";
+    default: {
+      const _exhaustive = c2.source.scanner;
+      void _exhaustive;
+      return "";
+    }
+  }
+}
+
 // src/orchestrator.ts
 var import_promises2 = require("node:fs/promises");
 var import_node_path33 = require("node:path");
@@ -104363,67 +104807,6 @@ function makeGrepRepoAtRefTool(deps) {
       }
     }
   );
-}
-
-// src/github/reviewable-lines.ts
-function computeReviewableLines(chunks) {
-  const set2 = /* @__PURE__ */ new Set();
-  const addedSet = /* @__PURE__ */ new Set();
-  const text = /* @__PURE__ */ new Map();
-  for (const chunk2 of chunks) {
-    for (const change of chunk2.changes) {
-      if (change.type === "add") {
-        set2.add(change.ln);
-        addedSet.add(change.ln);
-        text.set(change.ln, stripDiffMarker(change.content));
-      } else if (change.type === "normal") {
-        set2.add(change.ln2);
-        text.set(change.ln2, stripDiffMarker(change.content));
-      }
-    }
-  }
-  return {
-    ranges: collapseToRanges(set2),
-    set: set2,
-    addedSet,
-    text
-  };
-}
-function collapseToRanges(lines) {
-  const sorted = [...new Set(lines)].sort((a2, b2) => a2 - b2);
-  if (sorted.length === 0) return [];
-  const ranges = [];
-  let start = sorted[0];
-  let end = sorted[0];
-  for (let i2 = 1; i2 < sorted.length; i2++) {
-    const n2 = sorted[i2];
-    if (n2 === end + 1) {
-      end = n2;
-    } else {
-      ranges.push([start, end]);
-      start = n2;
-      end = n2;
-    }
-  }
-  ranges.push([start, end]);
-  return ranges;
-}
-function isLineReviewable(line, ranges) {
-  for (const [s2, e2] of ranges) {
-    if (line >= s2 && line <= e2) return true;
-  }
-  return false;
-}
-function formatRanges(ranges) {
-  return ranges.map(([s2, e2]) => s2 === e2 ? `${s2}` : `${s2}-${e2}`).join(", ");
-}
-function stripDiffMarker(content) {
-  if (content.length === 0) return content;
-  const first = content[0];
-  if (first === "+" || first === "-" || first === " ") {
-    return content.slice(1);
-  }
-  return content;
 }
 
 // src/tools/list-changed-files.ts
@@ -108136,258 +108519,6 @@ var FileReader = class {
   }
 };
 
-// src/github/diff-fetcher.ts
-async function fetchPullRequestDiff(octokit, ref) {
-  try {
-    const response = await octokit.rest.pulls.get({
-      owner: ref.owner,
-      repo: ref.repo,
-      pull_number: ref.pull_number,
-      mediaType: { format: "diff" }
-    });
-    return response.data;
-  } catch (err) {
-    const status2 = err.status;
-    throw new GitHubApiError(
-      `Failed to fetch diff for ${ref.owner}/${ref.repo}#${ref.pull_number}`,
-      status2,
-      { cause: err }
-    );
-  }
-}
-
-// src/github/diff-parser.ts
-var import_parse_diff = __toESM(require_parse_diff(), 1);
-var GENERATED_PATTERNS = [
-  /\.lock$/i,
-  /package-lock\.json$/,
-  /yarn\.lock$/,
-  /pnpm-lock\.yaml$/,
-  /go\.sum$/,
-  /poetry\.lock$/,
-  /Cargo\.lock$/,
-  /Gemfile\.lock$/,
-  /composer\.lock$/,
-  /^dist\//,
-  /^build\//,
-  /^vendor\//,
-  /node_modules\//,
-  /__generated__\//,
-  /\.min\.(js|css)$/,
-  /\.map$/,
-  /_pb2\.py$/
-];
-var LANGUAGE_BY_EXT = {
-  ts: "typescript",
-  tsx: "typescript",
-  js: "javascript",
-  jsx: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  py: "python",
-  go: "go",
-  rs: "rust",
-  rb: "ruby",
-  java: "java",
-  kt: "kotlin",
-  swift: "swift",
-  c: "c",
-  h: "c",
-  cpp: "cpp",
-  cc: "cpp",
-  hpp: "cpp",
-  cs: "csharp",
-  php: "php",
-  scala: "scala",
-  sh: "shell",
-  bash: "shell",
-  zsh: "shell",
-  sql: "sql",
-  yaml: "yaml",
-  yml: "yaml",
-  json: "json",
-  toml: "toml",
-  md: "markdown",
-  html: "html",
-  css: "css",
-  scss: "scss",
-  vue: "vue",
-  svelte: "svelte",
-  tf: "terraform",
-  hcl: "hcl",
-  dockerfile: "dockerfile"
-};
-function detectLanguage(path29) {
-  const name = path29.split("/").pop() ?? "";
-  if (/^Dockerfile/i.test(name)) return "dockerfile";
-  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
-  return LANGUAGE_BY_EXT[ext] ?? "plain";
-}
-function isGenerated(path29) {
-  return GENERATED_PATTERNS.some((re2) => re2.test(path29));
-}
-function determineStatus(file2) {
-  if (file2.deleted) return "removed";
-  if (file2.new) return "added";
-  if (file2.from && file2.to && file2.from !== file2.to) return "renamed";
-  return "modified";
-}
-function collectBinaryDiffPaths(diff) {
-  const binaryPaths = /* @__PURE__ */ new Set();
-  for (const section of diff.split(/^diff --git /m)) {
-    if (!/^(?:Binary files .+ differ|GIT binary patch)$/m.test(section)) continue;
-    const renameToMatch = /^rename to (.+)$/m.exec(section);
-    if (renameToMatch?.[1]) {
-      binaryPaths.add(renameToMatch[1].trim().replace(/^"|"$/g, ""));
-      continue;
-    }
-    const firstLine = section.split("\n", 1)[0] ?? "";
-    const bIdx = firstLine.lastIndexOf(" b/");
-    if (bIdx !== -1) {
-      binaryPaths.add(
-        firstLine.slice(bIdx + 3).trim().replace(/^"|"$/g, "")
-      );
-    }
-  }
-  return binaryPaths;
-}
-function parseUnifiedDiff(diff) {
-  const files = (0, import_parse_diff.default)(diff);
-  const binaryDiffPaths = collectBinaryDiffPaths(diff);
-  return files.map((file2) => {
-    const path29 = file2.to && file2.to !== "/dev/null" ? file2.to : file2.from ?? "";
-    const previousPath = file2.from && file2.from !== file2.to ? file2.from : void 0;
-    const status2 = determineStatus(file2);
-    const reviewable = computeReviewableLines(file2.chunks);
-    const totalChanges = file2.chunks.reduce((sum, c2) => sum + c2.changes.length, 0);
-    const isBinary = status2 === "renamed" ? binaryDiffPaths.has(path29) : file2.chunks.length === 0 && totalChanges === 0;
-    return {
-      path: path29,
-      ...previousPath ? { previous_path: previousPath } : {},
-      status: status2,
-      additions: file2.additions,
-      deletions: file2.deletions,
-      reviewable_lines: reviewable.ranges,
-      added_lines: reviewable.addedSet,
-      language: detectLanguage(path29),
-      is_generated: isGenerated(path29),
-      is_binary: isBinary,
-      size_bytes: 0,
-      // Filled in by pr-context.ts via the Files API
-      head_line_text: reviewable.text
-    };
-  });
-}
-
-// src/github/pr-context.ts
-async function fetchPRContext(octokit, ref) {
-  let prData;
-  try {
-    const r2 = await octokit.rest.pulls.get({
-      owner: ref.owner,
-      repo: ref.repo,
-      pull_number: ref.pull_number
-    });
-    prData = r2.data;
-  } catch (err) {
-    const status2 = err.status;
-    throw new GitHubApiError(
-      `Failed to fetch PR ${ref.owner}/${ref.repo}#${ref.pull_number}`,
-      status2,
-      { cause: err }
-    );
-  }
-  const metadata = {
-    number: prData.number,
-    title: prData.title,
-    body: prData.body ?? "",
-    author: prData.user?.login ?? "unknown",
-    base_sha: prData.base.sha,
-    head_sha: prData.head.sha,
-    base_ref: prData.base.ref,
-    head_ref: prData.head.ref,
-    labels: prData.labels.map((l2) => l2.name),
-    changed_file_count: prData.changed_files,
-    additions: prData.additions,
-    deletions: prData.deletions,
-    draft: Boolean(prData.draft)
-  };
-  const diff = await fetchPullRequestDiff(octokit, ref);
-  const filesFromDiff = parseUnifiedDiff(diff);
-  const filesByPath = await fetchPRFiles(octokit, ref);
-  const files = filesFromDiff.map((f2) => {
-    const apiFile = filesByPath.get(f2.path);
-    if (!apiFile) return f2;
-    const isPureRename = (f2.status === "renamed" || apiFile.status === "renamed") && (apiFile.changes ?? 0) === 0;
-    return {
-      ...f2,
-      size_bytes: apiFile.changes ?? 0,
-      is_binary: f2.is_binary || apiFile.patch == null && !isPureRename
-    };
-  });
-  return { metadata, files, diff };
-}
-async function fetchPRFiles(octokit, ref) {
-  const out2 = /* @__PURE__ */ new Map();
-  let page = 1;
-  while (true) {
-    const r2 = await octokit.rest.pulls.listFiles({
-      owner: ref.owner,
-      repo: ref.repo,
-      pull_number: ref.pull_number,
-      per_page: 100,
-      page
-    });
-    for (const file2 of r2.data) {
-      out2.set(file2.filename, {
-        changes: file2.changes,
-        ...typeof file2.status === "string" ? { status: file2.status } : {},
-        patch: file2.patch ?? null
-      });
-    }
-    if (r2.data.length < 100) break;
-    page += 1;
-  }
-  return out2;
-}
-
-// src/github/prior-reviews.ts
-var AGENT_REVIEW_MARKER = "<!-- driches/vor: agent-review v1 -->";
-async function dismissPriorAgentReviews(octokit, ref, newHeadSha) {
-  let page = 1;
-  let dismissed = 0;
-  while (true) {
-    const r2 = await octokit.rest.pulls.listReviews({
-      owner: ref.owner,
-      repo: ref.repo,
-      pull_number: ref.pull_number,
-      per_page: 100,
-      page
-    });
-    for (const review of r2.data) {
-      const body = review.body ?? "";
-      if (!body.includes(AGENT_REVIEW_MARKER)) continue;
-      if (review.state === "DISMISSED") continue;
-      if (review.state !== "CHANGES_REQUESTED" && review.state !== "APPROVED") continue;
-      try {
-        await octokit.rest.pulls.dismissReview({
-          owner: ref.owner,
-          repo: ref.repo,
-          pull_number: ref.pull_number,
-          review_id: review.id,
-          message: `Superseded by review on commit ${newHeadSha.slice(0, 7)}.`
-        });
-        dismissed += 1;
-      } catch (err) {
-        void logger.warn(`Failed to dismiss prior review ${review.id}: ${err.message}`);
-      }
-    }
-    if (r2.data.length < 100) break;
-    page += 1;
-  }
-  return dismissed;
-}
-
 // src/github/prior-review-threads.ts
 var EXCERPT_MAX = 200;
 var DISMISSABLE_STATES = /* @__PURE__ */ new Set(["CHANGES_REQUESTED", "APPROVED"]);
@@ -108504,95 +108635,6 @@ function excerpt(body, max = EXCERPT_MAX) {
   const line = lines.find((l2) => !l2.startsWith(">")) ?? lines[0] ?? "";
   const cleaned = line.replace(/\*\*/g, "").replace(/`/g, "").replace(/^[>#\s-]+/, "").trim();
   return cleaned.length > max ? `${cleaned.slice(0, max - 3)}...` : cleaned;
-}
-
-// src/github/review-poster.ts
-async function postReview(octokit, input2) {
-  const bodyWithMarker = `${AGENT_REVIEW_MARKER}
-
-${input2.body}`;
-  const inlineComments = input2.comments.map((c2) => ({
-    path: c2.file_path,
-    line: c2.line,
-    side: c2.side,
-    body: renderCommentBody(c2),
-    ...c2.start_line !== void 0 ? { start_line: c2.start_line, start_side: c2.side } : {}
-  }));
-  try {
-    const r2 = await octokit.rest.pulls.createReview({
-      owner: input2.owner,
-      repo: input2.repo,
-      pull_number: input2.pull_number,
-      commit_id: input2.commit_id,
-      event: input2.event,
-      body: bodyWithMarker,
-      comments: inlineComments
-    });
-    return { review_id: r2.data.id, comment_count: inlineComments.length };
-  } catch (err) {
-    const status2 = err.status;
-    throw new GitHubApiError(
-      `Failed to create review on ${input2.owner}/${input2.repo}#${input2.pull_number}`,
-      status2,
-      { cause: err }
-    );
-  }
-}
-function renderCommentBody(c2) {
-  const severityTag = c2.severity.toUpperCase();
-  const confTag = c2.confidence === "low" ? " \xB7 low confidence" : c2.confidence === "medium" ? " \xB7 medium confidence" : "";
-  const heading = `**[${severityTag} \xB7 ${c2.category}${confTag}]** ${c2.title}`;
-  const why = c2.why_it_matters;
-  const remediation = c2.remediation ? `
-
-**Suggested refactor:** ${c2.remediation}` : "";
-  const suggestion = c2.suggestion ? `
-
-\`\`\`suggestion
-${c2.suggestion.replace(/\n$/, "")}
-\`\`\`` : "";
-  const provenance = renderProvenanceTag(c2);
-  return `${heading}
-
-${why}${remediation}${suggestion}${provenance}`;
-}
-function renderProvenanceTag(c2) {
-  if (!c2.source || c2.source.kind !== "scanner") return "";
-  switch (c2.source.scanner) {
-    case "dependency-cve": {
-      const id = c2.source.cve_id ?? c2.source.ghsa_id ?? c2.source.rule_id?.replace(/^osv:/, "") ?? "";
-      return `
-
-_via OSV \xB7 ${id}_`;
-    }
-    case "secrets":
-      return "\n\n_via secrets scan_";
-    case "sast":
-      return "\n\n_via SAST_";
-    case "container-cve":
-      return "\n\n_via container scan_";
-    case "coverage-delta":
-      return "\n\n_via coverage scan_";
-    case "debris":
-      return "\n\n_via debris scan_";
-    case "migration-safety":
-      return "\n\n_via migration safety scan_";
-    case "dependency-hygiene":
-      return "\n\n_via dependency hygiene scan_";
-    case "conventions":
-      return "\n\n_via conventions scan_";
-    case "image-ocr":
-      return "\n\n_via image OCR scan_";
-    case "architecture":
-      return c2.source.rule_id ? `
-
-_via architecture scan \xB7 ${c2.source.rule_id}_` : "\n\n_via architecture scan_";
-    default: {
-      const _exhaustive = c2.source.scanner;
-      void _exhaustive;
-      return "";
-    }
-  }
 }
 
 // src/output/aggregator.ts
@@ -118209,8 +118251,11 @@ ${base}` : base;
     userPrompt: finalUserPrompt,
     model: config2.model,
     maxTurns: config2.max_turns,
-    maxInputTokens: config2.budget.max_input_tokens,
-    maxOutputTokens: config2.budget.max_output_tokens,
+    // Reasoning/thinking Ollama models emit substantially more output tokens
+    // per turn than paid-API defaults, so raise the cumulative cap unless
+    // the operator explicitly configured a budget override in `.vor.yml`.
+    maxInputTokens: resolvedProvider === "ollama" && config2.budget.max_input_tokens === DEFAULT_CONFIG.budget.max_input_tokens ? OLLAMA_DEFAULT_BUDGET.max_input_tokens : config2.budget.max_input_tokens,
+    maxOutputTokens: resolvedProvider === "ollama" && config2.budget.max_output_tokens === DEFAULT_CONFIG.budget.max_output_tokens ? OLLAMA_DEFAULT_BUDGET.max_output_tokens : config2.budget.max_output_tokens,
     apiKey,
     openai: effectiveOpenAI,
     ...effectiveAnthropic ? { anthropic: effectiveAnthropic } : {},
@@ -118550,6 +118595,97 @@ function deriveOpenAIAutoPromptCacheKey(owner, repo) {
   return `vor:${sha256Hex(direct).slice(0, 32)}`;
 }
 
+// src/local/github-auth.ts
+var import_node_child_process16 = require("node:child_process");
+var VALID_SEGMENT = /^[A-Za-z0-9._-]+$/;
+function toRepoRef(owner, repo) {
+  const cleanOwner = owner.trim();
+  const cleanRepo = repo.trim().replace(/\.git$/i, "");
+  if (!cleanOwner || !cleanRepo) return null;
+  if (!VALID_SEGMENT.test(cleanOwner) || !VALID_SEGMENT.test(cleanRepo)) return null;
+  if (cleanOwner === "." || cleanOwner === ".." || cleanRepo === "." || cleanRepo === "..") {
+    return null;
+  }
+  return { owner: cleanOwner, repo: cleanRepo };
+}
+function parseRepoSlug(slug) {
+  const trimmed = slug.trim();
+  const parts = trimmed.split("/");
+  if (parts.length !== 2) {
+    throw new Error(`Invalid repository slug "${slug}". Expected "owner/repo".`);
+  }
+  const ref = toRepoRef(parts[0], parts[1]);
+  if (!ref) {
+    throw new Error(`Invalid repository slug "${slug}". Expected "owner/repo".`);
+  }
+  return ref;
+}
+function parseGitHubRemoteUrl(url2) {
+  const trimmed = url2.trim();
+  if (!trimmed) return null;
+  const scpMatch = trimmed.match(/^(?:[^@/\s]+@)?[^:/\s]+:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  if (scpMatch && !trimmed.includes("://")) {
+    return toRepoRef(scpMatch[1], scpMatch[2]);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:" && parsed.protocol !== "ssh:") {
+      return null;
+    }
+    const segments = parsed.pathname.split("/").filter((s2) => s2.length > 0);
+    if (segments.length < 2) return null;
+    return toRepoRef(segments[segments.length - 2], segments[segments.length - 1]);
+  } catch {
+    return null;
+  }
+}
+function detectGitHubRepo(workspace2, override) {
+  if (override !== void 0 && override.trim().length > 0) {
+    return parseRepoSlug(override);
+  }
+  try {
+    const remoteUrl = git(["remote", "get-url", "origin"], workspace2);
+    return parseGitHubRemoteUrl(remoteUrl);
+  } catch {
+    return null;
+  }
+}
+function defaultExecGhToken() {
+  try {
+    const token = (0, import_node_child_process16.execFileSync)("gh", ["auth", "token"], {
+      encoding: "utf-8",
+      timeout: 3e3,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+    return token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
+}
+function resolveGitHubToken(opts) {
+  const fromOpt = opts?.token?.trim();
+  if (fromOpt) {
+    registerSecret(fromOpt);
+    return { token: fromOpt, source: "option" };
+  }
+  const fromGithubEnv = process.env.GITHUB_TOKEN?.trim();
+  if (fromGithubEnv) {
+    registerSecret(fromGithubEnv);
+    return { token: fromGithubEnv, source: "GITHUB_TOKEN" };
+  }
+  const fromGhEnv = process.env.GH_TOKEN?.trim();
+  if (fromGhEnv) {
+    registerSecret(fromGhEnv);
+    return { token: fromGhEnv, source: "GH_TOKEN" };
+  }
+  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)()?.trim();
+  if (fromCli) {
+    registerSecret(fromCli);
+    return { token: fromCli, source: "gh-cli" };
+  }
+  return null;
+}
+
 // src/local/git-octokit.ts
 function buildLocalOctokit(opts) {
   const patchesByPath = splitPatchesByFile(opts.diff);
@@ -118875,6 +119011,506 @@ async function runLocalReview(opts = {}, deps = {}) {
   };
 }
 
+// src/local/pr-service.ts
+function unquoteGitPath(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\").replace(/\\t/g, "	");
+  }
+  return trimmed;
+}
+function stripDiffPrefix(path29, prefix) {
+  const unquoted = unquoteGitPath(path29);
+  return unquoted.startsWith(prefix) ? unquoted.slice(prefix.length) : unquoted;
+}
+function parseDiffHeaderPaths(headerLine) {
+  const body = headerLine.slice("diff --git ".length);
+  const quoted = body.match(/^("(?:\\.|[^"\\])*")\s+("(?:\\.|[^"\\])*")$/);
+  if (quoted) {
+    return {
+      from: stripDiffPrefix(quoted[1], "a/"),
+      to: stripDiffPrefix(quoted[2], "b/")
+    };
+  }
+  const simple = body.match(/^(\S+)\s+(\S+)$/);
+  if (simple) {
+    return {
+      from: stripDiffPrefix(simple[1], "a/"),
+      to: stripDiffPrefix(simple[2], "b/")
+    };
+  }
+  return null;
+}
+function splitUnifiedDiffByFile(diff) {
+  const out2 = /* @__PURE__ */ new Map();
+  if (!diff.trim()) return out2;
+  const lines = diff.split("\n");
+  let currentLines = [];
+  let currentFrom = "";
+  let currentTo = "";
+  const flush = () => {
+    if (currentLines.length === 0) return;
+    const text = currentLines.join("\n").trimEnd();
+    const key = currentTo && currentTo !== "/dev/null" ? currentTo : currentFrom && currentFrom !== "/dev/null" ? currentFrom : "";
+    if (key) out2.set(key, text);
+    currentLines = [];
+    currentFrom = "";
+    currentTo = "";
+  };
+  for (const line of lines) {
+    if (line.startsWith("diff --git ")) {
+      flush();
+      const parsed = parseDiffHeaderPaths(line);
+      if (parsed) {
+        currentFrom = parsed.from;
+        currentTo = parsed.to;
+      }
+      currentLines.push(line);
+      continue;
+    }
+    if (currentLines.length > 0) {
+      if (line.startsWith("--- ")) {
+        const fromPath = stripDiffPrefix(line.slice(4), "a/");
+        if (fromPath !== "/dev/null") currentFrom = fromPath;
+      } else if (line.startsWith("+++ ")) {
+        const toPath = stripDiffPrefix(line.slice(4), "b/");
+        if (toPath !== "/dev/null") currentTo = toPath;
+      }
+      currentLines.push(line);
+    }
+  }
+  flush();
+  return out2;
+}
+function toPrFileDiffs(files, diff) {
+  const patches = splitUnifiedDiffByFile(diff);
+  return files.map((f2) => ({
+    path: f2.path,
+    ...f2.previous_path !== void 0 ? { previousPath: f2.previous_path } : {},
+    status: f2.status,
+    additions: f2.additions,
+    deletions: f2.deletions,
+    language: f2.language,
+    isBinary: f2.is_binary,
+    isGenerated: f2.is_generated,
+    reviewableLines: f2.reviewable_lines,
+    patch: patches.get(f2.path) ?? (f2.previous_path ? patches.get(f2.previous_path) ?? "" : "")
+  }));
+}
+function missingKeyEnvVar(provider) {
+  if (provider === "openai") return "OPENAI_API_KEY";
+  if (provider === "ollama") return "OLLAMA_API_KEY";
+  return "ANTHROPIC_API_KEY";
+}
+function resolveRootId2(start, byId) {
+  let current = start;
+  const seen = /* @__PURE__ */ new Set();
+  while (current.in_reply_to_id != null) {
+    if (seen.has(current.id)) return current.id;
+    seen.add(current.id);
+    const parent = byId.get(current.in_reply_to_id);
+    if (!parent) return current.in_reply_to_id;
+    current = parent;
+  }
+  return current.id;
+}
+function buildReviewThreads(comments, vorReviewIds) {
+  const byId = /* @__PURE__ */ new Map();
+  for (const c2 of comments) byId.set(c2.id, c2);
+  const repliesByRoot = /* @__PURE__ */ new Map();
+  const roots = [];
+  for (const c2 of comments) {
+    if (c2.in_reply_to_id == null) {
+      roots.push(c2);
+      continue;
+    }
+    const rootId = resolveRootId2(c2, byId);
+    const list = repliesByRoot.get(rootId) ?? [];
+    list.push(c2);
+    repliesByRoot.set(rootId, list);
+  }
+  return roots.sort((a2, b2) => a2.id - b2.id).map((root) => {
+    const replies = (repliesByRoot.get(root.id) ?? []).sort((a2, b2) => a2.id - b2.id);
+    const threadComments = [root, ...replies].map(
+      (c2) => ({
+        id: c2.id,
+        author: c2.user?.login ?? "unknown",
+        body: c2.body,
+        createdAt: c2.created_at,
+        updatedAt: c2.updated_at,
+        ...c2.in_reply_to_id != null ? { inReplyToId: c2.in_reply_to_id } : {},
+        ...c2.html_url !== void 0 ? { htmlUrl: c2.html_url } : {}
+      })
+    );
+    return {
+      id: root.id,
+      path: root.path,
+      line: root.line ?? root.original_line ?? null,
+      side: root.side === "LEFT" ? "LEFT" : "RIGHT",
+      outdated: root.line == null,
+      isVorFinding: root.pull_request_review_id != null && vorReviewIds.has(root.pull_request_review_id),
+      comments: threadComments
+    };
+  });
+}
+function createPrService(opts = {}) {
+  const workspace2 = repoRoot(opts.workspace ?? process.cwd());
+  const octokitFactory = opts.octokitFactory ?? createOctokit;
+  const runOrchestratorImpl = opts.runOrchestratorImpl ?? runOrchestrator;
+  const runLocalReviewImpl = opts.runLocalReviewImpl ?? runLocalReview;
+  const listRunsImpl = opts.listRunsImpl ?? listRuns;
+  const getRunImpl = opts.getRunImpl ?? getRun;
+  const saveRunImpl = opts.saveRunImpl ?? saveRun;
+  const resolveAuth = () => resolveGitHubToken({
+    ...opts.githubToken !== void 0 ? { token: opts.githubToken } : {},
+    ...opts.execGhToken !== void 0 ? { execGhToken: opts.execGhToken } : {}
+  });
+  const resolveRepo = () => detectGitHubRepo(workspace2, opts.repoOverride);
+  const requireGitHub = () => {
+    const repo = resolveRepo();
+    if (!repo) {
+      throw new Error(
+        "No GitHub repository detected. Pass --repo owner/repo or configure a GitHub origin remote."
+      );
+    }
+    const auth2 = resolveAuth();
+    if (!auth2) {
+      throw new Error(
+        "No GitHub token found. Set GITHUB_TOKEN, GH_TOKEN, or sign in with `gh auth login`."
+      );
+    }
+    return { repo, token: auth2.token, octokit: octokitFactory({ auth: auth2.token }) };
+  };
+  return {
+    getContext() {
+      const auth2 = resolveAuth();
+      let repo = null;
+      try {
+        repo = resolveRepo();
+      } catch {
+        repo = null;
+      }
+      return {
+        workspace: workspace2,
+        repo,
+        auth: {
+          authenticated: auth2 !== null,
+          source: auth2?.source ?? null
+        }
+      };
+    },
+    async listPullRequests(req) {
+      const { repo, octokit } = requireGitHub();
+      const state = req?.state ?? "open";
+      const limit2 = Math.min(Math.max(req?.limit ?? 30, 1), 100);
+      const res = await octokit.rest.pulls.list({
+        owner: repo.owner,
+        repo: repo.repo,
+        state,
+        sort: "updated",
+        direction: "desc",
+        per_page: limit2
+      });
+      return res.data.map((pr2) => ({
+        number: pr2.number,
+        title: pr2.title,
+        state: pr2.state === "closed" ? "closed" : "open",
+        merged: Boolean(pr2.merged_at),
+        draft: Boolean(pr2.draft),
+        author: pr2.user?.login ?? "unknown",
+        headRef: pr2.head.ref,
+        baseRef: pr2.base.ref,
+        updatedAt: pr2.updated_at,
+        createdAt: pr2.created_at,
+        labels: pr2.labels.map((l2) => typeof l2 === "string" ? l2 : l2.name ?? "").filter((n2) => n2.length > 0),
+        commentsCount: 0,
+        reviewCommentsCount: 0,
+        htmlUrl: pr2.html_url
+      }));
+    },
+    async getPullRequestDetail(pullNumber) {
+      const { repo, octokit } = requireGitHub();
+      const ref = { owner: repo.owner, repo: repo.repo, pull_number: pullNumber };
+      const [prContext, prGetRes, reviewsRes, reviewCommentsRes, issueCommentsRes] = await Promise.all([
+        fetchPRContext(octokit, ref),
+        octokit.rest.pulls.get(ref),
+        octokit.rest.pulls.listReviews({ ...ref, per_page: 100 }),
+        octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100 }),
+        octokit.rest.issues.listComments({
+          owner: repo.owner,
+          repo: repo.repo,
+          issue_number: pullNumber,
+          per_page: 100
+        })
+      ]);
+      const prData = prGetRes.data;
+      const vorReviewIds = /* @__PURE__ */ new Set();
+      const reviews = reviewsRes.data.map((r2) => {
+        const isVor = (r2.body ?? "").includes(AGENT_REVIEW_MARKER);
+        if (isVor) vorReviewIds.add(r2.id);
+        return {
+          id: r2.id,
+          author: r2.user?.login ?? "unknown",
+          state: r2.state,
+          body: r2.body ?? "",
+          submittedAt: r2.submitted_at ?? "",
+          isVor
+        };
+      });
+      const threads = buildReviewThreads(
+        reviewCommentsRes.data,
+        vorReviewIds
+      );
+      const issueComments = issueCommentsRes.data.map((c2) => ({
+        id: c2.id,
+        author: c2.user?.login ?? "unknown",
+        body: c2.body ?? "",
+        createdAt: c2.created_at,
+        updatedAt: c2.updated_at,
+        htmlUrl: c2.html_url
+      }));
+      return {
+        owner: repo.owner,
+        repo: repo.repo,
+        number: prData.number,
+        title: prData.title,
+        body: prData.body ?? "",
+        state: prData.state === "closed" ? "closed" : "open",
+        merged: Boolean(prData.merged_at),
+        draft: Boolean(prData.draft),
+        author: prData.user?.login ?? "unknown",
+        baseRef: prData.base.ref,
+        headRef: prData.head.ref,
+        baseSha: prData.base.sha,
+        headSha: prData.head.sha,
+        labels: prData.labels.map((l2) => typeof l2 === "string" ? l2 : l2.name ?? "").filter((n2) => n2.length > 0),
+        additions: prData.additions,
+        deletions: prData.deletions,
+        changedFilesCount: prData.changed_files,
+        htmlUrl: prData.html_url,
+        ...prData.mergeable_state ? { mergeableState: prData.mergeable_state } : {},
+        files: toPrFileDiffs(prContext.files, prContext.diff),
+        threads,
+        reviews,
+        issueComments
+      };
+    },
+    async runPrReview(pullNumber, req) {
+      const { repo, token, octokit } = requireGitHub();
+      const prGet = await octokit.rest.pulls.get({
+        owner: repo.owner,
+        repo: repo.repo,
+        pull_number: pullNumber
+      });
+      const headSha = prGet.data.head.sha;
+      const logs = [];
+      const unsubscribe = addLogListener((level, message) => {
+        const entry = {
+          ts: (/* @__PURE__ */ new Date()).toISOString(),
+          level,
+          message
+        };
+        logs.push(entry);
+        req?.onLog?.(entry);
+      });
+      const tempDir = (0, import_node_fs18.mkdtempSync)((0, import_node_path35.join)((0, import_node_os5.tmpdir)(), "vor-pr-review-"));
+      const ranAt = (/* @__PURE__ */ new Date()).toISOString();
+      const model = req?.model ?? opts.model;
+      const provider = req?.provider ?? opts.provider;
+      const ollamaHost = req?.ollamaHost ?? opts.ollamaHost ?? (process.env.INPUT_OLLAMA_HOST ?? process.env.OLLAMA_HOST ?? "").trim();
+      const ollamaApiKey = (process.env.OLLAMA_API_KEY ?? "").trim();
+      try {
+        const result = await runOrchestratorImpl({
+          owner: repo.owner,
+          repo: repo.repo,
+          pull_number: pullNumber,
+          anthropic_api_key: (process.env.ANTHROPIC_API_KEY ?? "").trim(),
+          openai_api_key: (process.env.OPENAI_API_KEY ?? "").trim(),
+          ...ollamaApiKey ? { ollama_api_key: ollamaApiKey } : {},
+          ...ollamaHost ? { ollama_host: ollamaHost } : {},
+          github_token: token,
+          ...model !== void 0 ? { model_override: model } : {},
+          ...provider !== void 0 ? { provider_override: provider } : {},
+          ...req?.maxTurns !== void 0 ? { max_turns_override: req.maxTurns } : {},
+          config_path: req?.configPath ?? opts.configPath ?? ".vor.yml",
+          dry_run: true,
+          workspace_dir: tempDir,
+          octokitFactory: () => octokit
+        });
+        if (result.ended.startsWith("skipped_no_key_")) {
+          const resolvedProvider = result.ended.slice("skipped_no_key_".length);
+          throw new ReviewSkippedError(
+            `Review skipped: the resolved provider (${resolvedProvider}) has no API key. Set ${missingKeyEnvVar(resolvedProvider)} and retry.`
+          );
+        }
+        return {
+          owner: repo.owner,
+          repo: repo.repo,
+          pullNumber,
+          headSha,
+          ranAt,
+          ended: result.ended,
+          turns: result.turns,
+          costUsd: result.cost_usd,
+          findings: [...result.kept_comments],
+          logs
+        };
+      } finally {
+        unsubscribe();
+        (0, import_node_fs18.rmSync)(tempDir, { recursive: true, force: true });
+      }
+    },
+    async submitPrReview(input2) {
+      const { repo, octokit } = requireGitHub();
+      if (input2.event === "COMMENT" && input2.comments.length === 0 && input2.body.trim().length === 0) {
+        throw new Error("A COMMENT review requires either a body or at least one inline finding.");
+      }
+      if (input2.comments.length > 0) {
+        const res2 = await postReview(octokit, {
+          owner: repo.owner,
+          repo: repo.repo,
+          pull_number: input2.pullNumber,
+          commit_id: input2.commitId,
+          event: input2.event,
+          body: input2.body.trim() || "VOR interactive review",
+          comments: input2.comments
+        });
+        return { reviewId: res2.review_id, commentCount: res2.comment_count };
+      }
+      const res = await octokit.rest.pulls.createReview({
+        owner: repo.owner,
+        repo: repo.repo,
+        pull_number: input2.pullNumber,
+        commit_id: input2.commitId,
+        event: input2.event,
+        body: input2.body
+      });
+      return { reviewId: res.data.id, commentCount: 0 };
+    },
+    async replyToReviewThread(input2) {
+      const { repo, octokit } = requireGitHub();
+      const body = input2.body.trim();
+      if (!body) {
+        throw new Error("Reply body cannot be empty.");
+      }
+      const res = await octokit.rest.pulls.createReplyForReviewComment({
+        owner: repo.owner,
+        repo: repo.repo,
+        pull_number: input2.pullNumber,
+        comment_id: input2.commentId,
+        body
+      });
+      return {
+        id: res.data.id,
+        author: res.data.user?.login ?? "unknown",
+        body: res.data.body,
+        createdAt: res.data.created_at,
+        updatedAt: res.data.updated_at,
+        inReplyToId: res.data.in_reply_to_id ?? input2.commentId,
+        htmlUrl: res.data.html_url
+      };
+    },
+    async postIssueComment(input2) {
+      const { repo, octokit } = requireGitHub();
+      const body = input2.body.trim();
+      if (!body) {
+        throw new Error("Comment body cannot be empty.");
+      }
+      const res = await octokit.rest.issues.createComment({
+        owner: repo.owner,
+        repo: repo.repo,
+        issue_number: input2.pullNumber,
+        body
+      });
+      return {
+        id: res.data.id,
+        author: res.data.user?.login ?? "unknown",
+        body: res.data.body ?? body,
+        createdAt: res.data.created_at,
+        updatedAt: res.data.updated_at,
+        htmlUrl: res.data.html_url
+      };
+    },
+    getLocalWorkspaceStatus() {
+      let branch = "HEAD";
+      let headSha = "";
+      try {
+        branch = git(["rev-parse", "--abbrev-ref", "HEAD"], workspace2).trim() || "HEAD";
+      } catch {
+      }
+      try {
+        headSha = git(["rev-parse", "HEAD"], workspace2).trim();
+      } catch {
+      }
+      let dirty = false;
+      try {
+        dirty = hasWorkingTreeChanges(workspace2);
+      } catch {
+        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+      }
+      if (dirty) {
+        const wt2 = workingTreeChanges(workspace2);
+        const parsed = parseUnifiedDiff(wt2.diff);
+        const additions = wt2.files.reduce((sum, f2) => sum + f2.additions, 0);
+        const deletions = wt2.files.reduce((sum, f2) => sum + f2.deletions, 0);
+        return {
+          branch,
+          headSha,
+          dirty: true,
+          files: toPrFileDiffs(parsed, wt2.diff),
+          additions,
+          deletions
+        };
+      }
+      try {
+        const range = ["origin/main...HEAD"];
+        const list = changedFiles(workspace2, range);
+        const diff = unifiedDiff(workspace2, range);
+        const parsed = parseUnifiedDiff(diff);
+        const additions = list.reduce((sum, f2) => sum + f2.additions, 0);
+        const deletions = list.reduce((sum, f2) => sum + f2.deletions, 0);
+        return {
+          branch,
+          headSha,
+          dirty: false,
+          files: toPrFileDiffs(parsed, diff),
+          additions,
+          deletions
+        };
+      } catch {
+        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+      }
+    },
+    async runLocalWorkspaceReview(req) {
+      const unsubscribe = addLogListener((level, message) => {
+        req?.onLog?.({ ts: (/* @__PURE__ */ new Date()).toISOString(), level, message });
+      });
+      try {
+        const record2 = await runLocalReviewImpl({
+          workspace: workspace2,
+          target: req?.target ?? "auto",
+          ...req?.base !== void 0 ? { base: req.base } : {},
+          ...req?.head !== void 0 ? { head: req.head } : {},
+          ...req?.model !== void 0 ? { model: req.model } : opts.model !== void 0 ? { model: opts.model } : {},
+          ...req?.provider !== void 0 ? { provider: req.provider } : opts.provider !== void 0 ? { provider: opts.provider } : {},
+          ...req?.ollamaHost !== void 0 ? { ollamaHost: req.ollamaHost } : opts.ollamaHost !== void 0 ? { ollamaHost: opts.ollamaHost } : {},
+          ...opts.configPath !== void 0 ? { configPath: opts.configPath } : {}
+        });
+        if (req?.save !== false) saveRunImpl(record2);
+        return record2;
+      } finally {
+        unsubscribe();
+      }
+    },
+    listLocalRuns(limit2 = 50) {
+      return listRunsImpl(workspace2, { limit: limit2 });
+    },
+    getLocalRun(id) {
+      return getRunImpl(workspace2, id);
+    }
+  };
+}
+
 // src/local/summary.ts
 function summarizeRun(record2) {
   return {
@@ -118903,25 +119539,135 @@ function summarizeRun(record2) {
 }
 
 // src/dashboard/api.ts
-function defaultDashboardDeps(workspace2) {
+var MAX_JOBS = 50;
+function defaultDashboardDeps(workspace2, opts) {
+  const jobs = /* @__PURE__ */ new Map();
   return {
     runLocalReview,
     saveRun,
     listRuns,
     getRun,
-    workspace: workspace2
+    workspace: workspace2,
+    prService: createPrService({
+      workspace: workspace2,
+      ...opts?.repo !== void 0 ? { repoOverride: opts.repo } : {}
+    }),
+    jobs
   };
 }
+var providerSchema2 = external_exports.enum(["anthropic", "openai", "ollama"]);
 var reviewBody = external_exports.object({
   target: external_exports.enum(["auto", "working-tree", "range"]).optional(),
   base: external_exports.string().optional(),
   head: external_exports.string().optional(),
-  model: external_exports.string().optional()
+  model: external_exports.string().optional(),
+  provider: providerSchema2.optional(),
+  ollamaHost: external_exports.string().optional(),
+  async: external_exports.boolean().optional()
+});
+var prReviewBody = external_exports.object({
+  model: external_exports.string().optional(),
+  provider: providerSchema2.optional(),
+  ollamaHost: external_exports.string().optional(),
+  maxTurns: external_exports.number().int().positive().max(100).optional(),
+  async: external_exports.boolean().optional()
+});
+var findingSchema = external_exports.object({
+  severity: external_exports.enum(["critical", "important", "minor", "nit"]),
+  file_path: external_exports.string().min(1),
+  line: external_exports.number().int().positive(),
+  start_line: external_exports.number().int().positive().optional(),
+  side: external_exports.enum(["LEFT", "RIGHT"]),
+  category: external_exports.enum(CATEGORIES),
+  title: external_exports.string().min(1),
+  why_it_matters: external_exports.string().min(1),
+  suggestion: external_exports.string().optional(),
+  remediation: external_exports.string().optional(),
+  confidence: external_exports.enum(["high", "medium", "low"]),
+  source: external_exports.union([
+    external_exports.object({ kind: external_exports.literal("agent"), model: external_exports.string() }),
+    external_exports.object({
+      kind: external_exports.literal("scanner"),
+      scanner: external_exports.enum([
+        "dependency-cve",
+        "secrets",
+        "sast",
+        "container-cve",
+        "coverage-delta",
+        "debris",
+        "migration-safety",
+        "dependency-hygiene",
+        "conventions",
+        "image-ocr",
+        "architecture"
+      ]),
+      rule_id: external_exports.string().optional(),
+      cve_id: external_exports.string().optional(),
+      ghsa_id: external_exports.string().optional()
+    })
+  ]).optional()
+});
+var submitBody = external_exports.object({
+  commitId: external_exports.string().min(1),
+  event: external_exports.enum(["APPROVE", "COMMENT", "REQUEST_CHANGES"]),
+  body: external_exports.string(),
+  comments: external_exports.array(findingSchema)
+});
+var commentBody = external_exports.object({
+  body: external_exports.string().trim().min(1)
 });
 function notFound() {
   return { status: 404, body: { error: "not_found" } };
 }
-async function handleApi(method, pathname, body, deps) {
+function getOrCreatePrService(deps) {
+  if (deps.prService) return deps.prService;
+  return createPrService({
+    workspace: deps.workspace,
+    runLocalReviewImpl: deps.runLocalReview,
+    saveRunImpl: deps.saveRun,
+    listRunsImpl: deps.listRuns,
+    getRunImpl: deps.getRun
+  });
+}
+function getOrCreateJobs(deps) {
+  if (deps.jobs) return deps.jobs;
+  const fallback = /* @__PURE__ */ new Map();
+  deps.jobs = fallback;
+  return fallback;
+}
+function recordJob(jobs, job) {
+  jobs.set(job.id, job);
+  while (jobs.size > MAX_JOBS) {
+    const oldest = jobs.keys().next().value;
+    if (oldest === void 0) break;
+    jobs.delete(oldest);
+  }
+}
+function parsePositiveInt(raw) {
+  if (!/^\d+$/.test(raw)) return null;
+  const n2 = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(n2) && n2 > 0 ? n2 : null;
+}
+function errorStatusForPr(err) {
+  if (err instanceof ReviewSkippedError) return 400;
+  if (/No GitHub (repository|token)/i.test(err.message)) return 400;
+  return 500;
+}
+async function handleApi(method, pathname, body, deps, searchParams) {
+  const prService = getOrCreatePrService(deps);
+  const jobs = getOrCreateJobs(deps);
+  if (method === "GET" && pathname === "/api/context") {
+    return {
+      status: 200,
+      body: {
+        ...prService.getContext(),
+        localStatus: prService.getLocalWorkspaceStatus()
+      }
+    };
+  }
+  if (method === "GET" && pathname === "/api/local/status") {
+    return { status: 200, body: prService.getLocalWorkspaceStatus() };
+  }
   if (method === "GET" && pathname === "/api/runs") {
     const runs = deps.listRuns(deps.workspace, { limit: 50 }).map(summarizeRun);
     return { status: 200, body: { runs } };
@@ -118942,10 +119688,63 @@ async function handleApi(method, pathname, body, deps) {
       body: { ...resolved.reviewConfig, architecture: resolved.architecture }
     };
   }
+  const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/);
+  if (method === "GET" && jobMatch) {
+    const job = jobs.get(decodeURIComponent(jobMatch[1]));
+    if (!job) return notFound();
+    return { status: 200, body: job };
+  }
   if (method === "POST" && pathname === "/api/review") {
     const parsed = reviewBody.safeParse(body ?? {});
     if (!parsed.success) {
       return { status: 400, body: { error: "invalid_request", detail: parsed.error.issues } };
+    }
+    if (parsed.data.async) {
+      const id = (0, import_node_crypto11.randomUUID)();
+      const startedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const logs = [];
+      recordJob(jobs, {
+        id,
+        kind: "local",
+        target: parsed.data.target ?? "auto",
+        status: "running",
+        startedAt,
+        logs
+      });
+      void prService.runLocalWorkspaceReview({
+        target: parsed.data.target ?? "auto",
+        ...parsed.data.base !== void 0 ? { base: parsed.data.base } : {},
+        ...parsed.data.head !== void 0 ? { head: parsed.data.head } : {},
+        ...parsed.data.model !== void 0 ? { model: parsed.data.model } : {},
+        ...parsed.data.provider !== void 0 ? { provider: parsed.data.provider } : {},
+        ...parsed.data.ollamaHost !== void 0 ? { ollamaHost: parsed.data.ollamaHost } : {},
+        save: true,
+        onLog: (entry) => logs.push(entry)
+      }).then((record2) => {
+        recordJob(jobs, {
+          id,
+          kind: "local",
+          target: parsed.data.target ?? "auto",
+          status: "done",
+          startedAt,
+          finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          logs,
+          result: summarizeRun(record2)
+        });
+      }).catch((err) => {
+        recordJob(jobs, {
+          id,
+          kind: "local",
+          target: parsed.data.target ?? "auto",
+          status: "error",
+          startedAt,
+          finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          logs,
+          error: err.message,
+          code: err instanceof NothingToReviewError ? "nothing_to_review" : err instanceof ReviewSkippedError ? "no_api_key" : "review_failed"
+        });
+      });
+      return { status: 202, body: { jobId: id } };
     }
     try {
       const record2 = await deps.runLocalReview({
@@ -118953,7 +119752,9 @@ async function handleApi(method, pathname, body, deps) {
         target: parsed.data.target ?? "auto",
         ...parsed.data.base !== void 0 ? { base: parsed.data.base } : {},
         ...parsed.data.head !== void 0 ? { head: parsed.data.head } : {},
-        ...parsed.data.model !== void 0 ? { model: parsed.data.model } : {}
+        ...parsed.data.model !== void 0 ? { model: parsed.data.model } : {},
+        ...parsed.data.provider !== void 0 ? { provider: parsed.data.provider } : {},
+        ...parsed.data.ollamaHost !== void 0 ? { ollamaHost: parsed.data.ollamaHost } : {}
       });
       deps.saveRun(record2);
       return { status: 200, body: summarizeRun(record2) };
@@ -118967,13 +119768,211 @@ async function handleApi(method, pathname, body, deps) {
       return { status: 500, body: { error: "review_failed", message: err.message } };
     }
   }
+  if (method === "GET" && pathname === "/api/prs") {
+    const ctx = prService.getContext();
+    if (!ctx.repo || !ctx.auth.authenticated) {
+      return {
+        status: 200,
+        body: {
+          repo: ctx.repo,
+          authenticated: ctx.auth.authenticated,
+          authSource: ctx.auth.source,
+          prs: []
+        }
+      };
+    }
+    const rawState = searchParams?.get("state") ?? "open";
+    const state = rawState === "closed" || rawState === "all" ? rawState : "open";
+    const rawLimit = searchParams?.get("limit");
+    const limit2 = rawLimit ? parsePositiveInt(rawLimit) ?? 30 : 30;
+    try {
+      const prs = await prService.listPullRequests({ state, limit: limit2 });
+      return {
+        status: 200,
+        body: {
+          repo: ctx.repo,
+          authenticated: true,
+          authSource: ctx.auth.source,
+          prs
+        }
+      };
+    } catch (err) {
+      return {
+        status: errorStatusForPr(err),
+        body: { error: "prs_list_failed", message: err.message }
+      };
+    }
+  }
+  const prDetailMatch = pathname.match(/^\/api\/prs\/([^/]+)$/);
+  if (method === "GET" && prDetailMatch) {
+    const pullNumber = parsePositiveInt(prDetailMatch[1]);
+    if (!pullNumber) {
+      return { status: 400, body: { error: "invalid_pr_number", message: "Invalid PR number." } };
+    }
+    try {
+      const detail = await prService.getPullRequestDetail(pullNumber);
+      return { status: 200, body: detail };
+    } catch (err) {
+      return {
+        status: errorStatusForPr(err),
+        body: { error: "pr_detail_failed", message: err.message }
+      };
+    }
+  }
+  const prReviewMatch = pathname.match(/^\/api\/prs\/([^/]+)\/review$/);
+  if (method === "POST" && prReviewMatch) {
+    const pullNumber = parsePositiveInt(prReviewMatch[1]);
+    if (!pullNumber) {
+      return { status: 400, body: { error: "invalid_pr_number", message: "Invalid PR number." } };
+    }
+    const parsed = prReviewBody.safeParse(body ?? {});
+    if (!parsed.success) {
+      return { status: 400, body: { error: "invalid_request", detail: parsed.error.issues } };
+    }
+    const reviewOpts = {
+      ...parsed.data.model !== void 0 ? { model: parsed.data.model } : {},
+      ...parsed.data.provider !== void 0 ? { provider: parsed.data.provider } : {},
+      ...parsed.data.ollamaHost !== void 0 ? { ollamaHost: parsed.data.ollamaHost } : {},
+      ...parsed.data.maxTurns !== void 0 ? { maxTurns: parsed.data.maxTurns } : {}
+    };
+    if (parsed.data.async) {
+      const id = (0, import_node_crypto11.randomUUID)();
+      const startedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const logs = [];
+      recordJob(jobs, {
+        id,
+        kind: "pr",
+        target: `#${pullNumber}`,
+        status: "running",
+        startedAt,
+        logs
+      });
+      void prService.runPrReview(pullNumber, {
+        ...reviewOpts,
+        onLog: (entry) => logs.push(entry)
+      }).then((result) => {
+        recordJob(jobs, {
+          id,
+          kind: "pr",
+          target: `#${pullNumber}`,
+          status: "done",
+          startedAt,
+          finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          logs,
+          result
+        });
+      }).catch((err) => {
+        recordJob(jobs, {
+          id,
+          kind: "pr",
+          target: `#${pullNumber}`,
+          status: "error",
+          startedAt,
+          finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
+          logs,
+          error: err.message,
+          code: err instanceof ReviewSkippedError ? "no_api_key" : "review_failed"
+        });
+      });
+      return { status: 202, body: { jobId: id } };
+    }
+    try {
+      const result = await prService.runPrReview(pullNumber, reviewOpts);
+      return { status: 200, body: result };
+    } catch (err) {
+      if (err instanceof ReviewSkippedError) {
+        return { status: 400, body: { error: "no_api_key", message: err.message } };
+      }
+      return {
+        status: errorStatusForPr(err),
+        body: { error: "review_failed", message: err.message }
+      };
+    }
+  }
+  const prSubmitMatch = pathname.match(/^\/api\/prs\/([^/]+)\/submit$/);
+  if (method === "POST" && prSubmitMatch) {
+    const pullNumber = parsePositiveInt(prSubmitMatch[1]);
+    if (!pullNumber) {
+      return { status: 400, body: { error: "invalid_pr_number", message: "Invalid PR number." } };
+    }
+    const parsed = submitBody.safeParse(body ?? {});
+    if (!parsed.success) {
+      return { status: 400, body: { error: "invalid_request", detail: parsed.error.issues } };
+    }
+    try {
+      const result = await prService.submitPrReview({
+        pullNumber,
+        commitId: parsed.data.commitId,
+        event: parsed.data.event,
+        body: parsed.data.body,
+        comments: parsed.data.comments
+      });
+      return { status: 200, body: result };
+    } catch (err) {
+      return {
+        status: 400,
+        body: { error: "submit_failed", message: err.message }
+      };
+    }
+  }
+  const prReplyMatch = pathname.match(/^\/api\/prs\/([^/]+)\/threads\/([^/]+)\/reply$/);
+  if (method === "POST" && prReplyMatch) {
+    const pullNumber = parsePositiveInt(prReplyMatch[1]);
+    const commentId = parsePositiveInt(prReplyMatch[2]);
+    if (!pullNumber || !commentId) {
+      return {
+        status: 400,
+        body: { error: "invalid_id", message: "Invalid PR number or thread comment id." }
+      };
+    }
+    const parsed = commentBody.safeParse(body ?? {});
+    if (!parsed.success) {
+      return { status: 400, body: { error: "invalid_request", detail: parsed.error.issues } };
+    }
+    try {
+      const reply = await prService.replyToReviewThread({
+        pullNumber,
+        commentId,
+        body: parsed.data.body
+      });
+      return { status: 200, body: reply };
+    } catch (err) {
+      return {
+        status: errorStatusForPr(err),
+        body: { error: "reply_failed", message: err.message }
+      };
+    }
+  }
+  const prCommentMatch = pathname.match(/^\/api\/prs\/([^/]+)\/comments$/);
+  if (method === "POST" && prCommentMatch) {
+    const pullNumber = parsePositiveInt(prCommentMatch[1]);
+    if (!pullNumber) {
+      return { status: 400, body: { error: "invalid_pr_number", message: "Invalid PR number." } };
+    }
+    const parsed = commentBody.safeParse(body ?? {});
+    if (!parsed.success) {
+      return { status: 400, body: { error: "invalid_request", detail: parsed.error.issues } };
+    }
+    try {
+      const comment = await prService.postIssueComment({
+        pullNumber,
+        body: parsed.data.body
+      });
+      return { status: 200, body: comment };
+    } catch (err) {
+      return {
+        status: errorStatusForPr(err),
+        body: { error: "comment_failed", message: err.message }
+      };
+    }
+  }
   return notFound();
 }
 
 // src/dashboard/static.ts
-var import_node_fs18 = require("node:fs");
 var import_node_fs19 = require("node:fs");
-var import_node_path35 = require("node:path");
+var import_node_fs20 = require("node:fs");
+var import_node_path36 = require("node:path");
 var import_node_url2 = require("node:url");
 function thisDir() {
   if (typeof require !== "undefined") return __dirname;
@@ -118996,15 +119995,27 @@ function contentTypeFor(path29) {
 }
 function findPackagedAssets() {
   const candidates = [
-    (0, import_node_path35.join)(moduleDir, "dashboard"),
+    (0, import_node_path36.join)(moduleDir, "dashboard"),
     // bundled: dist/cli.js → dist/dashboard
-    (0, import_node_path35.resolve)(moduleDir, "..", "..", "dist", "dashboard")
+    (0, import_node_path36.resolve)(moduleDir, "..", "..", "dist", "dashboard")
     // tsx dev: src/dashboard → dist/dashboard
   ];
   for (const dir of candidates) {
-    if ((0, import_node_fs18.existsSync)((0, import_node_path35.join)(dir, "index.html"))) return dir;
+    if ((0, import_node_fs19.existsSync)((0, import_node_path36.join)(dir, "index.html"))) return dir;
   }
   return null;
+}
+function syncDashboardAssets(packaged, target) {
+  const srcIndex = (0, import_node_path36.join)(packaged, "index.html");
+  const dstIndex = (0, import_node_path36.join)(target, "index.html");
+  const needsCopy = !(0, import_node_fs19.existsSync)(dstIndex) || (0, import_node_fs19.readFileSync)(srcIndex, "utf-8") !== (0, import_node_fs19.readFileSync)(dstIndex, "utf-8");
+  if (needsCopy) {
+    (0, import_node_fs19.rmSync)(target, { recursive: true, force: true });
+    (0, import_node_fs20.mkdirSync)(target, { recursive: true });
+    (0, import_node_fs19.cpSync)(packaged, target, { recursive: true });
+    return true;
+  }
+  return false;
 }
 function materializeDashboard(version2) {
   const packaged = findPackagedAssets();
@@ -119013,25 +120024,22 @@ function materializeDashboard(version2) {
       "Dashboard assets not found. Build them with `npm run build:dashboard` (or reinstall the published package)."
     );
   }
-  const target = (0, import_node_path35.join)(vorHome(), "dashboard", version2);
-  if (!(0, import_node_fs18.existsSync)((0, import_node_path35.join)(target, "index.html"))) {
-    (0, import_node_fs19.mkdirSync)(target, { recursive: true });
-    (0, import_node_fs18.cpSync)(packaged, target, { recursive: true });
-  }
+  const target = (0, import_node_path36.join)(vorHome(), "dashboard", version2);
+  syncDashboardAssets(packaged, target);
   return target;
 }
 function serveStatic(res, rootDir, urlPath) {
   const rel = urlPath === "/" || urlPath === "" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const resolved = (0, import_node_path35.normalize)((0, import_node_path35.join)(rootDir, rel));
-  const root = (0, import_node_path35.normalize)(rootDir);
+  const resolved = (0, import_node_path36.normalize)((0, import_node_path36.join)(rootDir, rel));
+  const root = (0, import_node_path36.normalize)(rootDir);
   let filePath = resolved;
-  if (!resolved.startsWith(root + import_node_path35.sep) && resolved !== root) {
-    filePath = (0, import_node_path35.join)(rootDir, "index.html");
-  } else if (!(0, import_node_fs18.existsSync)(resolved) || !(0, import_node_fs18.statSync)(resolved).isFile()) {
-    filePath = (0, import_node_path35.join)(rootDir, "index.html");
+  if (!resolved.startsWith(root + import_node_path36.sep) && resolved !== root) {
+    filePath = (0, import_node_path36.join)(rootDir, "index.html");
+  } else if (!(0, import_node_fs19.existsSync)(resolved) || !(0, import_node_fs19.statSync)(resolved).isFile()) {
+    filePath = (0, import_node_path36.join)(rootDir, "index.html");
   }
   try {
-    const data = (0, import_node_fs18.readFileSync)(filePath);
+    const data = (0, import_node_fs19.readFileSync)(filePath);
     res.writeHead(200, { "Content-Type": contentTypeFor(filePath) });
     res.end(data);
   } catch {
@@ -119096,7 +120104,9 @@ async function startDashboard(opts) {
   const host = opts.host ?? "127.0.0.1";
   assertLoopbackBind(host);
   const authority = `${hostForUrl(host)}:${opts.port}`;
-  const deps = opts.deps ?? defaultDashboardDeps(repoRoot(process.cwd()));
+  const deps = opts.deps ?? defaultDashboardDeps(repoRoot(process.cwd()), {
+    ...opts.repo !== void 0 ? { repo: opts.repo } : {}
+  });
   const assetDir = materializeDashboard(packageVersion());
   const server = (0, import_node_http.createServer)((req, res) => {
     void (async () => {
@@ -119130,7 +120140,7 @@ async function startDashboard(opts) {
           }
           body = parsed.kind === "json" ? parsed.value : void 0;
         }
-        const result = await handleApi(method, url2.pathname, body, deps);
+        const result = await handleApi(method, url2.pathname, body, deps, url2.searchParams);
         res.writeHead(result.status, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify(result.body));
         return;
@@ -119163,14 +120173,19 @@ function openBrowser(url2) {
 
 // src/cli/commands/dashboard.ts
 function registerDashboard(program2) {
-  program2.command("dashboard").description("Start the local VOR dashboard (web UI for browsing and running reviews)").option("--port <n>", "Port to listen on", "4310").option("--host <host>", "Host to bind to (loopback only)", "127.0.0.1").option("--no-open", "Do not open a browser window").action(async (flags) => {
+  program2.command("dashboard").description("Start the local VOR dashboard (web UI for PRs, diffs, and running reviews)").option("--port <n>", "Port to listen on", "4310").option("--host <host>", "Host to bind to (loopback only)", "127.0.0.1").option("--repo <owner/repo>", "Override GitHub repository (defaults to origin remote)").option("--no-open", "Do not open a browser window").action(async (flags) => {
     const port = Number.parseInt(flags.port, 10) || 4310;
-    await startDashboard({ port, host: flags.host, open: flags.open });
+    await startDashboard({
+      port,
+      host: flags.host,
+      open: flags.open,
+      ...flags.repo !== void 0 ? { repo: flags.repo } : {}
+    });
   });
 }
 
 // src/mcp/http-security.ts
-var import_node_crypto11 = require("node:crypto");
+var import_node_crypto12 = require("node:crypto");
 var import_node_net2 = require("node:net");
 var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "::1", "localhost"]);
 var WILDCARD_HOSTS = /* @__PURE__ */ new Set(["0.0.0.0", "::", "*"]);
@@ -119289,13 +120304,13 @@ function isAuthorizedBearer(authHeader, expectedToken) {
   if (!authHeader) return false;
   const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
   if (!match?.[1]) return false;
-  const providedDigest = (0, import_node_crypto11.createHash)("sha256").update(match[1], "utf-8").digest();
-  const expectedDigest = (0, import_node_crypto11.createHash)("sha256").update(expectedToken, "utf-8").digest();
-  return (0, import_node_crypto11.timingSafeEqual)(providedDigest, expectedDigest);
+  const providedDigest = (0, import_node_crypto12.createHash)("sha256").update(match[1], "utf-8").digest();
+  const expectedDigest = (0, import_node_crypto12.createHash)("sha256").update(expectedToken, "utf-8").digest();
+  return (0, import_node_crypto12.timingSafeEqual)(providedDigest, expectedDigest);
 }
 
 // src/mcp/http-server.ts
-var import_node_crypto12 = require("node:crypto");
+var import_node_crypto13 = require("node:crypto");
 var import_node_http2 = require("node:http");
 
 // node_modules/@hono/node-server/dist/index.mjs
@@ -130528,29 +131543,29 @@ var StdioServerTransport = class {
 };
 
 // src/mcp/tools.ts
-var import_node_fs21 = require("node:fs");
-var import_node_os5 = require("node:os");
-var import_node_path37 = require("node:path");
+var import_node_fs22 = require("node:fs");
+var import_node_os6 = require("node:os");
+var import_node_path38 = require("node:path");
 
 // src/mcp/workspaces.ts
-var import_node_fs20 = require("node:fs");
-var import_node_path36 = require("node:path");
+var import_node_fs21 = require("node:fs");
+var import_node_path37 = require("node:path");
 function parseListEnv(raw) {
   if (!raw) return [];
   return raw.split(",").map((s2) => s2.trim()).filter((s2) => s2.length > 0);
 }
 function canonicalPath(path29) {
-  const abs = (0, import_node_path36.resolve)(path29);
+  const abs = (0, import_node_path37.resolve)(path29);
   try {
-    return (0, import_node_fs20.realpathSync)(abs);
+    return (0, import_node_fs21.realpathSync)(abs);
   } catch {
     return abs;
   }
 }
 function isContained(root, target) {
   if (target === root) return true;
-  const rel = (0, import_node_path36.relative)(root, target);
-  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path36.isAbsolute)(rel);
+  const rel = (0, import_node_path37.relative)(root, target);
+  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path37.isAbsolute)(rel);
 }
 function createWorkspaceRegistry(opts = {}) {
   const dedupedRoots = [];
@@ -130586,7 +131601,7 @@ function createWorkspaceRegistry(opts = {}) {
     if (requested === void 0 || requested.trim() === "") {
       return defaultWorkspace;
     }
-    const rawTarget = (0, import_node_path36.isAbsolute)(requested) ? requested : (0, import_node_path36.resolve)(defaultWorkspace, requested);
+    const rawTarget = (0, import_node_path37.isAbsolute)(requested) ? requested : (0, import_node_path37.resolve)(defaultWorkspace, requested);
     const canonicalTarget = canonicalPath(rawTarget);
     if (!allowedRoots.some((root) => isContained(root, canonicalTarget))) {
       throw new Error(
@@ -130616,7 +131631,7 @@ function defaultDeps() {
     runOrchestrator
   };
 }
-var providerSchema2 = external_exports.enum(["anthropic", "openai", "ollama"]);
+var providerSchema3 = external_exports.enum(["anthropic", "openai", "ollama"]);
 var githubNameSchema = external_exports.string().min(1).regex(/^[A-Za-z0-9._-]+$/, "Invalid GitHub owner or repository name");
 var listWorkspacesInput = {};
 var reviewInput = {
@@ -130625,7 +131640,7 @@ var reviewInput = {
   base: external_exports.string().optional(),
   head: external_exports.string().optional(),
   model: external_exports.string().optional(),
-  provider: providerSchema2.optional(),
+  provider: providerSchema3.optional(),
   ollama_host: external_exports.string().min(1).optional(),
   save: external_exports.boolean().optional()
 };
@@ -130670,7 +131685,7 @@ var reviewPrInput = {
   pull_number: external_exports.number().int().positive(),
   dry_run: external_exports.boolean().optional(),
   model: external_exports.string().min(1).optional(),
-  provider: providerSchema2.optional(),
+  provider: providerSchema3.optional(),
   ollama_host: external_exports.string().min(1).optional(),
   max_turns: external_exports.number().int().positive().max(100).optional(),
   config_path: external_exports.string().min(1).optional()
@@ -130683,7 +131698,7 @@ var reviewDiffInput = {
   author: external_exports.string().optional(),
   config_yaml: external_exports.string().optional(),
   model: external_exports.string().min(1).optional(),
-  provider: providerSchema2.optional(),
+  provider: providerSchema3.optional(),
   ollama_host: external_exports.string().min(1).optional(),
   max_turns: external_exports.number().int().positive().max(100).optional()
 };
@@ -130710,7 +131725,7 @@ function formatFindings(comments) {
     ...c2.remediation !== void 0 ? { remediation: c2.remediation } : {}
   }));
 }
-function missingKeyEnvVar(provider) {
+function missingKeyEnvVar2(provider) {
   if (provider === "openai") return "OPENAI_API_KEY";
   if (provider === "ollama") return "OLLAMA_API_KEY";
   return "ANTHROPIC_API_KEY";
@@ -130743,11 +131758,11 @@ function createHandlers(deps) {
     return { githubToken, anthropicApiKey, openaiApiKey, ollamaApiKey, ollamaHost };
   };
   const readWorkspaceConfig = (workspace2, configPath) => {
-    const root = (0, import_node_path37.resolve)(workspace2);
+    const root = (0, import_node_path38.resolve)(workspace2);
     const relArg = configPath ?? ".vor.yml";
-    const path29 = (0, import_node_path37.resolve)(root, relArg);
-    const rel = (0, import_node_path37.relative)(root, path29);
-    const inside = rel !== "" && !rel.startsWith("..") && !(0, import_node_path37.isAbsolute)(rel);
+    const path29 = (0, import_node_path38.resolve)(root, relArg);
+    const rel = (0, import_node_path38.relative)(root, path29);
+    const inside = rel !== "" && !rel.startsWith("..") && !(0, import_node_path38.isAbsolute)(rel);
     if (!inside) {
       return DEFAULT_CONFIG;
     }
@@ -130954,7 +131969,7 @@ function createHandlers(deps) {
         return fail(`Invalid config_path "${configPath}". Must be a safe relative path.`);
       }
       const ollamaHost = args.ollama_host ?? creds.ollamaHost;
-      const tempDir = (0, import_node_fs21.mkdtempSync)((0, import_node_path37.join)((0, import_node_os5.tmpdir)(), "vor-mcp-pr-"));
+      const tempDir = (0, import_node_fs22.mkdtempSync)((0, import_node_path38.join)((0, import_node_os6.tmpdir)(), "vor-mcp-pr-"));
       try {
         const result = await runOrchestratorImpl({
           owner: args.owner,
@@ -130975,7 +131990,7 @@ function createHandlers(deps) {
         if (result.ended.startsWith("skipped_no_key_")) {
           const provider = result.ended.slice("skipped_no_key_".length);
           return fail(
-            `Review skipped: the resolved provider (${provider}) has no API key. Set ${missingKeyEnvVar(provider)} and retry.`
+            `Review skipped: the resolved provider (${provider}) has no API key. Set ${missingKeyEnvVar2(provider)} and retry.`
           );
         }
         return ok({
@@ -130992,7 +132007,7 @@ function createHandlers(deps) {
       } catch (err) {
         return fail(`PR review failed: ${err.message}`);
       } finally {
-        (0, import_node_fs21.rmSync)(tempDir, { recursive: true, force: true });
+        (0, import_node_fs22.rmSync)(tempDir, { recursive: true, force: true });
       }
     },
     review_diff: async (args) => {
@@ -131033,16 +132048,16 @@ function createHandlers(deps) {
       const ollamaHost = args.ollama_host ?? creds.ollamaHost;
       const additions = parsedFiles.reduce((sum, f2) => sum + f2.additions, 0);
       const deletions = parsedFiles.reduce((sum, f2) => sum + f2.deletions, 0);
-      const tempDir = (0, import_node_fs21.mkdtempSync)((0, import_node_path37.join)((0, import_node_os5.tmpdir)(), "vor-mcp-diff-"));
+      const tempDir = (0, import_node_fs22.mkdtempSync)((0, import_node_path38.join)((0, import_node_os6.tmpdir)(), "vor-mcp-diff-"));
       try {
         for (const [relPath, content] of contentMap) {
-          const dest = (0, import_node_path37.resolve)(tempDir, relPath);
-          const rel = (0, import_node_path37.relative)(tempDir, dest);
-          if (!rel || rel.startsWith("..") || (0, import_node_path37.isAbsolute)(rel)) {
+          const dest = (0, import_node_path38.resolve)(tempDir, relPath);
+          const rel = (0, import_node_path38.relative)(tempDir, dest);
+          if (!rel || rel.startsWith("..") || (0, import_node_path38.isAbsolute)(rel)) {
             return fail(`Invalid file path "${relPath}". Path escapes temporary workspace.`);
           }
-          (0, import_node_fs21.mkdirSync)((0, import_node_path37.dirname)(dest), { recursive: true });
-          (0, import_node_fs21.writeFileSync)(dest, content, "utf-8");
+          (0, import_node_fs22.mkdirSync)((0, import_node_path38.dirname)(dest), { recursive: true });
+          (0, import_node_fs22.writeFileSync)(dest, content, "utf-8");
         }
         const octokit = buildLocalOctokit({
           owner: "remote",
@@ -131092,7 +132107,7 @@ function createHandlers(deps) {
         if (result.ended.startsWith("skipped_no_key_")) {
           const provider = result.ended.slice("skipped_no_key_".length);
           return fail(
-            `Review skipped: the resolved provider (${provider}) has no API key. Set ${missingKeyEnvVar(provider)} and retry.`
+            `Review skipped: the resolved provider (${provider}) has no API key. Set ${missingKeyEnvVar2(provider)} and retry.`
           );
         }
         return ok({
@@ -131108,7 +132123,7 @@ function createHandlers(deps) {
       } catch (err) {
         return fail(`Diff review failed: ${err.message}`);
       } finally {
-        (0, import_node_fs21.rmSync)(tempDir, { recursive: true, force: true });
+        (0, import_node_fs22.rmSync)(tempDir, { recursive: true, force: true });
       }
     }
   };
@@ -131428,7 +132443,7 @@ async function startHttpMcpServer(opts = {}) {
         }
         const mcpServer = buildMcpServer(deps);
         const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => (0, import_node_crypto12.randomUUID)(),
+          sessionIdGenerator: () => (0, import_node_crypto13.randomUUID)(),
           onsessioninitialized: (sid) => {
             sessions.set(sid, {
               server: mcpServer,
@@ -131612,8 +132627,8 @@ function registerMcp(program2) {
 }
 
 // src/cli/commands/refs.ts
-var import_node_fs22 = require("node:fs");
-var import_node_path38 = require("node:path");
+var import_node_fs23 = require("node:fs");
+var import_node_path39 = require("node:path");
 function loadWorkspaceReviewConfigOrExit(ws, configPath) {
   if (!isSafeRelativePath(ws, configPath)) {
     status(color("red", `Config path '${configPath}' escapes workspace root.`));
@@ -131621,7 +132636,7 @@ function loadWorkspaceReviewConfigOrExit(ws, configPath) {
   }
   let raw = null;
   try {
-    raw = (0, import_node_fs22.readFileSync)((0, import_node_path38.resolve)(ws, configPath), "utf-8");
+    raw = (0, import_node_fs23.readFileSync)((0, import_node_path39.resolve)(ws, configPath), "utf-8");
   } catch {
     return DEFAULT_CONFIG;
   }
@@ -132081,8 +133096,8 @@ function registerRefs(program2) {
         parsedMaxAge = n2;
       }
       const staleFlag = flags.stale ?? (flags.orphans || parsedMaxAge !== void 0 ? false : true);
-      const relCache = (0, import_node_path38.relative)((0, import_node_path38.resolve)(ws), (0, import_node_path38.resolve)(cacheDir));
-      const cacheInsideWs = relCache !== "" && !relCache.startsWith("..") && !(0, import_node_path38.isAbsolute)(relCache);
+      const relCache = (0, import_node_path39.relative)((0, import_node_path39.resolve)(ws), (0, import_node_path39.resolve)(cacheDir));
+      const cacheInsideWs = relCache !== "" && !relCache.startsWith("..") && !(0, import_node_path39.isAbsolute)(relCache);
       const res = cache.prune({
         stale: staleFlag,
         ...parsedMaxAge !== void 0 ? { maxAgeSeconds: parsedMaxAge } : {},
@@ -132251,10 +133266,61 @@ function registerRuns(program2) {
   });
 }
 
+// src/cli/commands/tui.ts
+var import_node_path40 = require("node:path");
+var import_node_url3 = require("node:url");
+var VALID_STATES = /* @__PURE__ */ new Set(["open", "closed", "all"]);
+async function loadLaunchTui() {
+  if (typeof require !== "undefined") {
+    const tuiUrl = (0, import_node_url3.pathToFileURL)((0, import_node_path40.join)(__dirname, "tui.mjs")).href;
+    const mod2 = await import(tuiUrl);
+    return mod2.launchTui;
+  }
+  const mod = await import("../../tui/launch.js");
+  return mod.launchTui;
+}
+async function runTuiCommand(flags) {
+  let prNumber;
+  if (flags.pr !== void 0) {
+    const parsed = Number.parseInt(flags.pr, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0 || String(parsed) !== flags.pr.trim()) {
+      status(`Invalid --pr value "${flags.pr}". Expected a positive integer.`);
+      process.exitCode = 1;
+      return;
+    }
+    prNumber = parsed;
+  }
+  let state;
+  if (flags.state !== void 0) {
+    if (!VALID_STATES.has(flags.state)) {
+      status(`Invalid --state value "${flags.state}". Expected open, closed, or all.`);
+      process.exitCode = 1;
+      return;
+    }
+    state = flags.state;
+  }
+  const launchTui = await loadLaunchTui();
+  await launchTui({
+    workspace: workspace(),
+    ...flags.repo !== void 0 ? { repo: flags.repo } : {},
+    ...prNumber !== void 0 ? { pr: prNumber } : {},
+    ...state !== void 0 ? { state } : {},
+    ...flags.model !== void 0 ? { model: flags.model } : {},
+    ...flags.provider !== void 0 ? { provider: flags.provider } : {},
+    ...flags.ollamaHost !== void 0 ? { ollamaHost: flags.ollamaHost } : {},
+    ...flags.config !== void 0 ? { configPath: flags.config } : {}
+  });
+}
+function registerTui(program2) {
+  program2.command("tui").description("Open the full-screen interactive terminal dashboard for PRs and local reviews").option("--repo <owner/repo>", "Override GitHub repository (defaults to origin remote)").option("--pr <number>", "Open directly to a specific pull request number").option("--state <state>", "Initial PR state filter (open | closed | all)", "open").option("--model <id>", "Override the review model").option("--provider <id>", "Override the LLM provider (anthropic | openai | ollama)").option("--ollama-host <url>", "Override the Ollama base URL").option("--config <path>", "Path to .vor.yml (default: .vor.yml)").action(async (flags) => {
+    await runTuiCommand(flags);
+  });
+}
+
 // src/cli/index.ts
 function buildProgram() {
   const program2 = new Command();
-  program2.name("vor").description("VOR \u2014 local AI code review: review, dashboard, and MCP for your working tree").version(packageVersion(), "-v, --version");
+  program2.name("vor").description("VOR \u2014 local AI code review: interactive PR dashboard, review, and MCP").version(packageVersion(), "-v, --version");
   registerArch(program2);
   registerReview(program2);
   registerRuns(program2);
@@ -132262,6 +133328,14 @@ function buildProgram() {
   registerDashboard(program2);
   registerMcp(program2);
   registerRefs(program2);
+  registerTui(program2);
+  program2.action(async () => {
+    if (process.stdout.isTTY && process.stdin.isTTY) {
+      await runTuiCommand({});
+      return;
+    }
+    program2.outputHelp();
+  });
   return program2;
 }
 async function main() {
@@ -132276,7 +133350,7 @@ function invokedDirectly() {
   const entry = process.argv[1];
   if (!entry) return false;
   try {
-    return import_meta_url === (0, import_node_url3.pathToFileURL)(entry).href;
+    return import_meta_url === (0, import_node_url4.pathToFileURL)(entry).href;
   } catch {
     return false;
   }

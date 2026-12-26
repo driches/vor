@@ -1,0 +1,495 @@
+import { Box, Text } from 'ink';
+import type { PrDetail, PrReviewResult, ReviewLogEntry } from '../../local/pr-service.js';
+import {
+  SEVERITY_ORDER,
+  computeViewportWindow,
+  findingKey,
+  formatRelativeTime,
+  formatShortTime,
+  renderDiffBar,
+  selectedFindings,
+  severityBadgeColor,
+  truncateText,
+  type PrSubTab,
+} from '../state.js';
+import { TUI_THEME } from '../theme.js';
+import { DiffView } from './DiffView.js';
+import { VorBannerLogo } from './VorLogo.js';
+
+export interface PrDetailPaneProps {
+  pr: PrDetail | null;
+  loading: boolean;
+  error: string | null;
+  focused: boolean;
+  width: number;
+  height: number;
+  subTab: PrSubTab;
+  scrollOffset: number;
+  fileIndex: number;
+  threadIndex: number;
+  findingIndex: number;
+  reviewRunning: boolean;
+  reviewLogs: readonly ReviewLogEntry[];
+  reviewResult: PrReviewResult | null;
+  triageSelection: Record<string, boolean>;
+}
+
+export function PrDetailPane({
+  pr,
+  loading,
+  error,
+  focused,
+  width,
+  height,
+  subTab,
+  scrollOffset,
+  fileIndex,
+  threadIndex,
+  findingIndex,
+  reviewRunning,
+  reviewLogs,
+  reviewResult,
+  triageSelection,
+}: PrDetailPaneProps) {
+  const innerWidth = Math.max(20, width - 4);
+  const bannerRows = pr ? 2 : 0;
+  const bodyHeight = Math.max(4, height - 4 - bannerRows);
+
+  const subTabs: Array<{ id: PrSubTab; label: string }> = [
+    { id: 'overview', label: '[o] Overview' },
+    { id: 'diff', label: `[f] Diff (${pr?.files.length ?? 0})` },
+    { id: 'threads', label: `[t] Threads (${pr?.threads.length ?? 0})` },
+    { id: 'review', label: `[v] Vor Review (${reviewResult?.findings.length ?? 0})` },
+  ];
+
+  const bar = pr ? renderDiffBar(pr.additions, pr.deletions, 10) : null;
+
+  return (
+    <Box
+      width={width}
+      height={height}
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={focused ? TUI_THEME.brand : TUI_THEME.borderDim}
+      paddingX={1}
+    >
+      {pr && bar ? (
+        <Box flexDirection="column" marginBottom={0}>
+          <Box justifyContent="space-between">
+            <Text bold color={TUI_THEME.text} wrap="truncate-end">
+              {truncateText(`#${pr.number} ${pr.title}`, Math.max(16, innerWidth - 22))}
+            </Text>
+            <Box gap={1}>
+              <Text color={TUI_THEME.green}>{`+${pr.additions}`}</Text>
+              <Text color={TUI_THEME.red}>{`-${pr.deletions}`}</Text>
+              <Box>
+                <Text color={TUI_THEME.green}>{bar.plus}</Text>
+                <Text color={TUI_THEME.red}>{bar.minus}</Text>
+                <Text color={TUI_THEME.dim}>{bar.empty}</Text>
+              </Box>
+            </Box>
+          </Box>
+          <Box gap={1}>
+            <Text color={pr.merged ? TUI_THEME.brand : pr.draft ? TUI_THEME.dim : TUI_THEME.green}>
+              {pr.merged
+                ? '● merged'
+                : pr.draft
+                  ? '○ draft'
+                  : pr.state === 'closed'
+                    ? '● closed'
+                    : '● open'}
+            </Text>
+            <Text color={TUI_THEME.dim}>·</Text>
+            <Text color={TUI_THEME.muted}>{`@${pr.author}`}</Text>
+            <Text color={TUI_THEME.dim}>·</Text>
+            <Text color={TUI_THEME.brandBright}>{`${pr.baseRef} ← ${pr.headRef}`}</Text>
+          </Box>
+        </Box>
+      ) : null}
+
+      <Box gap={2}>
+        {subTabs.map((tab) => (
+          <Text
+            key={tab.id}
+            bold={subTab === tab.id}
+            color={subTab === tab.id ? TUI_THEME.brandBright : TUI_THEME.dim}
+            underline={subTab === tab.id}
+          >
+            {tab.label}
+          </Text>
+        ))}
+      </Box>
+
+      {error ? (
+        <Box marginTop={1}>
+          <Text color={TUI_THEME.red} wrap="wrap">
+            {error}
+          </Text>
+        </Box>
+      ) : loading ? (
+        <Box marginTop={1}>
+          <Text color={TUI_THEME.muted}>Loading PR details…</Text>
+        </Box>
+      ) : !pr ? (
+        <Box marginTop={1}>
+          <Text color={TUI_THEME.muted}>Select a pull request on the left.</Text>
+        </Box>
+      ) : subTab === 'overview' ? (
+        <OverviewTab pr={pr} width={innerWidth} height={bodyHeight} scrollOffset={scrollOffset} />
+      ) : subTab === 'diff' ? (
+        <DiffView
+          files={pr.files}
+          fileIndex={fileIndex}
+          scrollOffset={scrollOffset}
+          width={innerWidth}
+          height={bodyHeight}
+          findings={reviewResult?.findings ?? []}
+          threads={pr.threads}
+        />
+      ) : subTab === 'threads' ? (
+        <ThreadsTab pr={pr} width={innerWidth} height={bodyHeight} threadIndex={threadIndex} />
+      ) : (
+        <VorReviewTab
+          pr={pr}
+          width={innerWidth}
+          height={bodyHeight}
+          running={reviewRunning}
+          logs={reviewLogs}
+          result={reviewResult}
+          findingIndex={findingIndex}
+          triageSelection={triageSelection}
+        />
+      )}
+    </Box>
+  );
+}
+
+function OverviewTab({
+  pr,
+  width,
+  height,
+  scrollOffset,
+}: {
+  pr: PrDetail;
+  width: number;
+  height: number;
+  scrollOffset: number;
+}) {
+  const lines: Array<{ text: string; color?: string; bold?: boolean }> = [];
+  if (pr.labels.length > 0) {
+    lines.push({ text: `Labels: ${pr.labels.join(' · ')}`, color: TUI_THEME.coral });
+    lines.push({ text: '' });
+  }
+  lines.push({ text: 'DESCRIPTION', bold: true, color: TUI_THEME.brand });
+  const descLines = (pr.body || '(no description)').split('\n');
+  for (const dl of descLines) {
+    const trimmed = dl.trim();
+    if (/^#{1,3}\s+/.test(trimmed)) {
+      lines.push({
+        text: truncateText(trimmed.replace(/^#{1,3}\s+/, ''), width),
+        bold: true,
+        color: TUI_THEME.brandBright,
+      });
+    } else if (/^[-*]\s+\[[xX]\]\s+/.test(trimmed)) {
+      lines.push({
+        text: truncateText(`  ✓ ${trimmed.replace(/^[-*]\s+\[[xX]\]\s+/, '')}`, width),
+        color: TUI_THEME.green,
+      });
+    } else if (/^[-*]\s+\[\s\]\s+/.test(trimmed)) {
+      lines.push({
+        text: truncateText(`  ○ ${trimmed.replace(/^[-*]\s+\[\s\]\s+/, '')}`, width),
+        color: TUI_THEME.muted,
+      });
+    } else {
+      lines.push({ text: truncateText(dl, width), color: TUI_THEME.text });
+    }
+  }
+  if (pr.reviews.length > 0) {
+    lines.push({ text: '' });
+    lines.push({ text: `REVIEWS (${pr.reviews.length})`, bold: true, color: TUI_THEME.brand });
+    for (const r of pr.reviews) {
+      lines.push({
+        text: `${r.isVor ? '[VOR] ' : ''}@${r.author} · ${r.state} · ${formatShortTime(r.submittedAt)}`,
+        color:
+          r.state === 'APPROVED'
+            ? TUI_THEME.green
+            : r.state === 'CHANGES_REQUESTED'
+              ? TUI_THEME.red
+              : TUI_THEME.muted,
+      });
+    }
+  }
+  if (pr.issueComments.length > 0) {
+    lines.push({ text: '' });
+    lines.push({
+      text: `CONVERSATION (${pr.issueComments.length})`,
+      bold: true,
+      color: TUI_THEME.brand,
+    });
+    for (const c of pr.issueComments) {
+      lines.push({
+        text: `@${c.author} · ${formatRelativeTime(c.createdAt)}`,
+        color: TUI_THEME.coral,
+      });
+      for (const bl of c.body.split('\n').slice(0, 4)) {
+        lines.push({
+          text: `  ${truncateText(bl, Math.max(10, width - 2))}`,
+          color: TUI_THEME.text,
+        });
+      }
+    }
+  }
+
+  const maxScroll = Math.max(0, lines.length - height);
+  const clamped = Math.min(Math.max(scrollOffset, 0), maxScroll);
+  const visible = lines.slice(clamped, clamped + height);
+
+  return (
+    <Box flexDirection="column" marginTop={1} height={height}>
+      {visible.map((l, idx) => (
+        <Text key={idx} bold={l.bold} color={l.color} wrap="truncate-end">
+          {l.text}
+        </Text>
+      ))}
+    </Box>
+  );
+}
+
+function ThreadsTab({
+  pr,
+  width,
+  height,
+  threadIndex,
+}: {
+  pr: PrDetail;
+  width: number;
+  height: number;
+  threadIndex: number;
+}) {
+  if (pr.threads.length === 0) {
+    return (
+      <Box marginTop={1}>
+        <Text color={TUI_THEME.muted}>No inline review threads on this pull request.</Text>
+      </Box>
+    );
+  }
+
+  const safeIdx = Math.min(Math.max(threadIndex, 0), pr.threads.length - 1);
+  const listHeight = Math.max(4, Math.floor(height * 0.45));
+  const win = computeViewportWindow(pr.threads.length, safeIdx, listHeight);
+  const selected = pr.threads[safeIdx]!;
+
+  return (
+    <Box flexDirection="column" marginTop={1} height={height}>
+      <Box flexDirection="column" height={listHeight}>
+        {pr.threads.slice(win.start, win.end).map((t, idx) => {
+          const actual = win.start + idx;
+          const isSel = actual === safeIdx;
+          const first = t.comments[0];
+          const label = `${t.path}:${t.line ?? '?'}${t.outdated ? ' [outdated]' : ''}`;
+          return (
+            <Box
+              key={t.id}
+              gap={1}
+              {...(isSel ? { backgroundColor: TUI_THEME.rowHighlightBg } : {})}
+            >
+              <Text color={isSel ? TUI_THEME.brand : TUI_THEME.dim}>{isSel ? '▸' : ' '}</Text>
+              <Text color={t.isVorFinding ? TUI_THEME.brand : TUI_THEME.coral}>
+                {t.isVorFinding ? 'VOR' : 'USR'}
+              </Text>
+              <Text
+                bold={isSel}
+                color={isSel ? TUI_THEME.text : TUI_THEME.muted}
+                wrap="truncate-end"
+              >
+                {truncateText(
+                  `${label} (${t.comments.length}) — @${first?.author ?? '?'}`,
+                  width - 8,
+                )}
+              </Text>
+            </Box>
+          );
+        })}
+      </Box>
+
+      <Box
+        flexDirection="column"
+        borderStyle="single"
+        borderBottom={false}
+        borderLeft={false}
+        borderRight={false}
+        borderColor={TUI_THEME.borderDim}
+      >
+        <Text bold color={TUI_THEME.brandBright}>
+          {`${selected.path}:${selected.line ?? '?'} · press c to reply`}
+        </Text>
+        {selected.comments.slice(0, 6).map((c) => (
+          <Box key={c.id} flexDirection="column">
+            <Text color={TUI_THEME.coral}>
+              {`@${c.author} · ${formatRelativeTime(c.createdAt)}`}
+            </Text>
+            <Text color={TUI_THEME.text} wrap="truncate-end">
+              {truncateText(c.body.replace(/\n+/g, ' '), Math.max(10, width - 2))}
+            </Text>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+function VorReviewTab({
+  pr,
+  width,
+  height,
+  running,
+  logs,
+  result,
+  findingIndex,
+  triageSelection,
+}: {
+  pr: PrDetail;
+  width: number;
+  height: number;
+  running: boolean;
+  logs: readonly ReviewLogEntry[];
+  result: PrReviewResult | null;
+  findingIndex: number;
+  triageSelection: Record<string, boolean>;
+}) {
+  if (running) {
+    const tail = logs.slice(-Math.max(1, height - 4));
+    return (
+      <Box flexDirection="column" marginTop={1} height={height}>
+        <Text bold color={TUI_THEME.coral}>
+          {`● Running Vor review on ${pr.owner}/${pr.repo}#${pr.number}…`}
+        </Text>
+        <Text color={TUI_THEME.dim}>Live orchestrator logs (redacted):</Text>
+        <Box flexDirection="column" marginTop={1}>
+          {tail.length === 0 ? (
+            <Text color={TUI_THEME.muted}>Waiting for first log line…</Text>
+          ) : (
+            tail.map((entry, idx) => (
+              <Text
+                key={idx}
+                color={entry.level === 'debug' ? TUI_THEME.dim : TUI_THEME.muted}
+                wrap="truncate-end"
+              >
+                {truncateText(`[${entry.level}] ${entry.message}`, width)}
+              </Text>
+            ))
+          )}
+        </Box>
+      </Box>
+    );
+  }
+
+  if (!result) {
+    return (
+      <Box flexDirection="column" marginTop={1} height={height} gap={1}>
+        <VorBannerLogo />
+        <Text color={TUI_THEME.text}>
+          {`Press R to run deterministic scanners + LLM review on PR #${pr.number}.`}
+        </Text>
+        <Text color={TUI_THEME.muted}>
+          Runs in dry-run mode — nothing posts to GitHub until you triage and submit (S).
+        </Text>
+      </Box>
+    );
+  }
+
+  const findings = result.findings;
+  const chosen = selectedFindings(findings, triageSelection);
+  const countBySev = SEVERITY_ORDER.map((s) => ({
+    s,
+    n: findings.filter((f) => f.severity === s).length,
+  })).filter((x) => x.n > 0);
+
+  if (findings.length === 0) {
+    return (
+      <Box flexDirection="column" marginTop={1} height={height}>
+        <Text color={TUI_THEME.green} bold>
+          ✓ No findings reported.
+        </Text>
+        <Text color={TUI_THEME.muted}>
+          {`${result.turns} turns · $${result.costUsd.toFixed(4)} · ${result.ended}`}
+        </Text>
+        <Text color={TUI_THEME.dim}>
+          Press R to re-run or S to submit an approval/comment review.
+        </Text>
+      </Box>
+    );
+  }
+
+  const safeIdx = Math.min(Math.max(findingIndex, 0), findings.length - 1);
+  const listHeight = Math.max(4, Math.floor(height * 0.45));
+  const win = computeViewportWindow(findings.length, safeIdx, listHeight);
+  const active = findings[safeIdx]!;
+
+  return (
+    <Box flexDirection="column" marginTop={1} height={height}>
+      <Box justifyContent="space-between">
+        <Text color={TUI_THEME.text}>
+          {`${findings.length} finding(s) · ${chosen.length} selected · ${result.turns} turns · $${result.costUsd.toFixed(4)}`}
+        </Text>
+        <Box gap={1}>
+          {countBySev.map(({ s, n }) => (
+            <Text key={s} bold color={severityBadgeColor(s)}>
+              {`${n}${s[0]}`}
+            </Text>
+          ))}
+        </Box>
+      </Box>
+
+      <Box flexDirection="column" height={listHeight}>
+        {findings.slice(win.start, win.end).map((f, idx) => {
+          const actual = win.start + idx;
+          const isSel = actual === safeIdx;
+          const checked = triageSelection[findingKey(f, actual)] ?? true;
+          return (
+            <Box
+              key={findingKey(f, actual)}
+              gap={1}
+              {...(isSel ? { backgroundColor: TUI_THEME.rowHighlightBg } : {})}
+            >
+              <Text color={isSel ? TUI_THEME.brand : TUI_THEME.dim}>{isSel ? '▸' : ' '}</Text>
+              <Text color={checked ? TUI_THEME.green : TUI_THEME.dim}>
+                {checked ? '[✓]' : '[ ]'}
+              </Text>
+              <Text bold color={severityBadgeColor(f.severity)}>
+                {f.severity.slice(0, 4)}
+              </Text>
+              <Text bold={isSel} color={TUI_THEME.text} wrap="truncate-end">
+                {truncateText(`${f.title} (${f.file_path}:${f.line})`, Math.max(10, width - 16))}
+              </Text>
+            </Box>
+          );
+        })}
+      </Box>
+
+      <Box
+        flexDirection="column"
+        borderStyle="single"
+        borderBottom={false}
+        borderLeft={false}
+        borderRight={false}
+        borderColor={TUI_THEME.borderDim}
+      >
+        <Text bold color={severityBadgeColor(active.severity)}>
+          {`[${active.severity} · ${active.category}] ${active.title}`}
+        </Text>
+        <Text color={TUI_THEME.dim}>
+          {`${active.file_path}:${active.line} · d:jump · Space:toggle · a:all · x:none · S:submit`}
+        </Text>
+        <Text color={TUI_THEME.text} wrap="wrap">
+          {truncateText(active.why_it_matters, width * 2)}
+        </Text>
+        {active.remediation ? (
+          <Text color={TUI_THEME.brandBright} wrap="truncate-end">
+            {`Refactor: ${truncateText(active.remediation, Math.max(10, width - 12))}`}
+          </Text>
+        ) : null}
+      </Box>
+    </Box>
+  );
+}

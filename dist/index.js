@@ -63609,6 +63609,16 @@ function redact(input2) {
 // src/util/logger.ts
 var coreImpl = null;
 var stderrOnly = false;
+var customSink = null;
+var logListeners = /* @__PURE__ */ new Set();
+function notifyListeners(level, safeMessage) {
+  for (const listener of logListeners) {
+    try {
+      listener(level, safeMessage);
+    } catch {
+    }
+  }
+}
 async function getCore() {
   if (coreImpl) return coreImpl;
   try {
@@ -63643,6 +63653,11 @@ async function getCore() {
 }
 async function log(level, message) {
   const safe = redact(message);
+  notifyListeners(level, safe);
+  if (customSink !== null) {
+    customSink(level, safe);
+    return;
+  }
   if (stderrOnly) {
     process.stderr.write(`${level === "info" ? "" : `[${level}] `}${safe}
 `);
@@ -63659,24 +63674,30 @@ var logger = {
   error: (m2) => log("error", m2),
   /** Tells GitHub Actions to mask this string in all subsequent logs. */
   setSecret: async (s2) => {
-    if (stderrOnly) return;
+    if (stderrOnly || customSink !== null) return;
     const core = await getCore();
     core.setSecret(s2);
   },
   setOutput: async (k2, v2) => {
-    if (stderrOnly) return;
+    if (stderrOnly || customSink !== null) return;
     const core = await getCore();
     core.setOutput(k2, v2);
   },
   setFailed: async (m2) => {
+    const safe = redact(m2);
+    notifyListeners("error", safe);
+    if (customSink !== null) {
+      customSink("error", safe);
+      return;
+    }
     if (stderrOnly) {
-      process.stderr.write(`[error] ${redact(m2)}
+      process.stderr.write(`[error] ${safe}
 `);
       process.exitCode = 1;
       return;
     }
     const core = await getCore();
-    core.setFailed(redact(m2));
+    core.setFailed(safe);
   }
 };
 
@@ -75000,6 +75021,7 @@ function isUndiciDispatcherVersionMismatchError(error63) {
 var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
 var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
 var DEFAULT_OLLAMA_TIMEOUT_MS = 3e5;
+var OLLAMA_MAX_PER_REQUEST_TOKENS = 32768;
 function normalizeOllamaBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -75172,7 +75194,7 @@ var OllamaProvider = class {
         model: opts.model,
         messages: chatMessages,
         ...chatTools.length > 0 ? { tools: chatTools } : {},
-        max_tokens: opts.maxOutputTokens,
+        max_tokens: Math.min(opts.maxOutputTokens, OLLAMA_MAX_PER_REQUEST_TOKENS),
         temperature: opts.temperature ?? 0.5
       },
       opts.abortSignal ? { signal: opts.abortSignal } : void 0
@@ -84860,6 +84882,10 @@ var DEFAULT_CONFIG = {
     // at a cost cut; needs A/B data per repo before flipping on.
     scanner_findings_in_user_prompt: false
   }
+};
+var OLLAMA_DEFAULT_BUDGET = {
+  max_input_tokens: 15e5,
+  max_output_tokens: 25e4
 };
 
 // src/config/schema.ts
@@ -100283,8 +100309,11 @@ ${base}` : base;
     userPrompt: finalUserPrompt,
     model: config2.model,
     maxTurns: config2.max_turns,
-    maxInputTokens: config2.budget.max_input_tokens,
-    maxOutputTokens: config2.budget.max_output_tokens,
+    // Reasoning/thinking Ollama models emit substantially more output tokens
+    // per turn than paid-API defaults, so raise the cumulative cap unless
+    // the operator explicitly configured a budget override in `.vor.yml`.
+    maxInputTokens: resolvedProvider === "ollama" && config2.budget.max_input_tokens === DEFAULT_CONFIG.budget.max_input_tokens ? OLLAMA_DEFAULT_BUDGET.max_input_tokens : config2.budget.max_input_tokens,
+    maxOutputTokens: resolvedProvider === "ollama" && config2.budget.max_output_tokens === DEFAULT_CONFIG.budget.max_output_tokens ? OLLAMA_DEFAULT_BUDGET.max_output_tokens : config2.budget.max_output_tokens,
     apiKey,
     openai: effectiveOpenAI,
     ...effectiveAnthropic ? { anthropic: effectiveAnthropic } : {},

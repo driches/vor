@@ -1,0 +1,122 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import {
+  detectGitHubRepo,
+  parseGitHubRemoteUrl,
+  parseRepoSlug,
+  resolveGitHubToken,
+} from './github-auth.js';
+
+describe('parseGitHubRemoteUrl', () => {
+  it('parses SSH, ssh://, HTTPS, and enterprise URLs', () => {
+    expect(parseGitHubRemoteUrl('git@github.com:driches/vor.git')).toEqual({
+      owner: 'driches',
+      repo: 'vor',
+    });
+    expect(parseGitHubRemoteUrl('ssh://git@github.com/driches/vor.git')).toEqual({
+      owner: 'driches',
+      repo: 'vor',
+    });
+    expect(parseGitHubRemoteUrl('https://github.com/driches/vor.git')).toEqual({
+      owner: 'driches',
+      repo: 'vor',
+    });
+    expect(parseGitHubRemoteUrl('https://github.com/driches/vor')).toEqual({
+      owner: 'driches',
+      repo: 'vor',
+    });
+    expect(parseGitHubRemoteUrl('https://ghe.internal.example/org/service.git')).toEqual({
+      owner: 'org',
+      repo: 'service',
+    });
+  });
+
+  it('returns null for invalid or unsupported remotes', () => {
+    expect(parseGitHubRemoteUrl('')).toBeNull();
+    expect(parseGitHubRemoteUrl('file:///tmp/repo.git')).toBeNull();
+    expect(parseGitHubRemoteUrl('not a url')).toBeNull();
+  });
+});
+
+describe('parseRepoSlug', () => {
+  it('parses valid owner/repo slugs and rejects invalid shapes', () => {
+    expect(parseRepoSlug('driches/vor')).toEqual({ owner: 'driches', repo: 'vor' });
+    expect(parseRepoSlug('driches/vor.git')).toEqual({ owner: 'driches', repo: 'vor' });
+    expect(() => parseRepoSlug('vor')).toThrow(/owner\/repo/);
+    expect(() => parseRepoSlug('a/b/c')).toThrow(/owner\/repo/);
+    expect(() => parseRepoSlug('../evil')).toThrow(/owner\/repo/);
+  });
+});
+
+describe('detectGitHubRepo', () => {
+  it('prefers explicit override', () => {
+    expect(detectGitHubRepo('/nonexistent', 'acme/widget')).toEqual({
+      owner: 'acme',
+      repo: 'widget',
+    });
+  });
+
+  it('reads origin remote from git workspace and returns null when absent', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-gh-auth-'));
+    try {
+      execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+      expect(detectGitHubRepo(dir)).toBeNull();
+      execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:driches/vor.git'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      expect(detectGitHubRepo(dir)).toEqual({ owner: 'driches', repo: 'vor' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('resolveGitHubToken', () => {
+  const origGithub = process.env.GITHUB_TOKEN;
+  const origGh = process.env.GH_TOKEN;
+
+  afterEach(() => {
+    if (origGithub === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = origGithub;
+    if (origGh === undefined) delete process.env.GH_TOKEN;
+    else process.env.GH_TOKEN = origGh;
+  });
+
+  it('follows precedence option > GITHUB_TOKEN > GH_TOKEN > gh-cli', () => {
+    process.env.GITHUB_TOKEN = 'env-github';
+    process.env.GH_TOKEN = 'env-gh';
+    const ghSpy = vi.fn(() => 'cli-token');
+
+    expect(resolveGitHubToken({ token: 'opt-token', execGhToken: ghSpy })).toEqual({
+      token: 'opt-token',
+      source: 'option',
+    });
+    expect(resolveGitHubToken({ execGhToken: ghSpy })).toEqual({
+      token: 'env-github',
+      source: 'GITHUB_TOKEN',
+    });
+
+    delete process.env.GITHUB_TOKEN;
+    expect(resolveGitHubToken({ execGhToken: ghSpy })).toEqual({
+      token: 'env-gh',
+      source: 'GH_TOKEN',
+    });
+
+    delete process.env.GH_TOKEN;
+    expect(resolveGitHubToken({ execGhToken: ghSpy })).toEqual({
+      token: 'cli-token',
+      source: 'gh-cli',
+    });
+    expect(ghSpy).toHaveBeenCalledOnce();
+  });
+
+  it('returns null when no token source is available', () => {
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.GH_TOKEN;
+    expect(resolveGitHubToken({ execGhToken: () => null })).toBeNull();
+  });
+});

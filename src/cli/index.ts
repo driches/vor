@@ -16,12 +16,13 @@ import { registerMcp } from './commands/mcp.js';
 import { registerRefs } from './commands/refs.js';
 import { registerReview } from './commands/review.js';
 import { registerRuns } from './commands/runs.js';
+import { registerTui, runTuiCommand } from './commands/tui.js';
 
 export function buildProgram(): Command {
   const program = new Command();
   program
     .name('vor')
-    .description('VOR — local AI code review: review, dashboard, and MCP for your working tree')
+    .description('VOR — local AI code review: interactive PR dashboard, review, and MCP')
     .version(packageVersion(), '-v, --version');
 
   registerArch(program);
@@ -31,6 +32,15 @@ export function buildProgram(): Command {
   registerDashboard(program);
   registerMcp(program);
   registerRefs(program);
+  registerTui(program);
+
+  program.action(async () => {
+    if (process.stdout.isTTY && process.stdin.isTTY) {
+      await runTuiCommand({});
+      return;
+    }
+    program.outputHelp();
+  });
 
   return program;
 }

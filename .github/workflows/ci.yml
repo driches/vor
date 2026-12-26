@@ -55,7 +55,7 @@ jobs:
             const { execFileSync } = require("node:child_process");
             const out = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json"], { encoding: "utf8" }));
             const files = new Set(out[0].files.map((f) => f.path));
-            for (const req of ["dist/cli.js", "dist/index.js", "dist/dashboard/index.html", "assets/ocr/tesseract-worker.cjs"]) {
+            for (const req of ["dist/cli.js", "dist/index.js", "dist/tui.mjs", "dist/dashboard/index.html", "assets/ocr/tesseract-worker.cjs"]) {
               if (!files.has(req)) {
                 console.error("Missing required tarball file:", req);
                 process.exit(1);

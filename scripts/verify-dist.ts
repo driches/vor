@@ -7,7 +7,7 @@
  * GitHub Action runtime.
  */
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,6 +16,12 @@ const rootDir = resolve(__dirname, '..');
 
 console.log('Running build...');
 execSync('npm run build', { stdio: 'inherit', cwd: rootDir });
+
+const tuiBundlePath = resolve(rootDir, 'dist/tui.mjs');
+if (!existsSync(tuiBundlePath)) {
+  console.error('Missing expected TUI bundle: dist/tui.mjs');
+  process.exit(1);
+}
 
 console.log('Checking dist/ and the OCR worker bundle are clean...');
 // The OCR worker bundle (assets/ocr/tesseract-worker.js) is build output too —
@@ -43,8 +49,8 @@ try {
 }
 
 // Guard: modules that belong only to local-only / CLI surfaces must not appear
-// in the action bundle. eval/* is local-only; cli/dashboard/mcp/local power the
-// `vor` CLI (dist/cli.js) and must never bloat the GitHub Action runtime.
+// in the action bundle. eval/* is local-only; cli/dashboard/mcp/local/tui power
+// the `vor` CLI (dist/cli.js + dist/tui.mjs) and must never bloat the GitHub Action runtime.
 console.log('Checking dist/index.js does not include local-only modules...');
 const bundlePath = resolve(rootDir, 'dist/index.js');
 const bundle = readFileSync(bundlePath, 'utf-8');
@@ -58,6 +64,9 @@ const FORBIDDEN_MARKERS = [
   'src/dashboard/',
   'src/mcp/',
   'src/local/',
+  'src/tui/',
+  'node_modules/ink/',
+  'node_modules/react/',
 ];
 const leaked = FORBIDDEN_MARKERS.filter((m) => bundle.includes(m));
 if (leaked.length > 0) {

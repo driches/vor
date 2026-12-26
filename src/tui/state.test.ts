@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import type { PrListItem } from '../local/pr-service.js';
+import type { PostedComment } from '../types.js';
+import {
+  clampIndex,
+  clearAllFindings,
+  computeViewportWindow,
+  filterPrs,
+  initTriageSelection,
+  renderDiffBar,
+  selectAllFindings,
+  selectedFindings,
+  toggleFindingSelection,
+} from './state.js';
+
+const sampleFindings: PostedComment[] = [
+  {
+    severity: 'critical',
+    file_path: 'src/a.ts',
+    line: 10,
+    side: 'RIGHT',
+    category: 'security',
+    title: 'Injection risk',
+    why_it_matters: 'Unsanitized input.',
+    confidence: 'high',
+  },
+  {
+    severity: 'minor',
+    file_path: 'src/b.ts',
+    line: 20,
+    side: 'RIGHT',
+    category: 'readability',
+    title: 'Long function',
+    why_it_matters: 'Hard to read.',
+    confidence: 'medium',
+  },
+];
+
+describe('TUI triage selection', () => {
+  it('selects all by default and toggles individual items', () => {
+    let sel = initTriageSelection(sampleFindings);
+    expect(selectedFindings(sampleFindings, sel)).toHaveLength(2);
+
+    sel = toggleFindingSelection(sel, sampleFindings[0]!, 0);
+    expect(selectedFindings(sampleFindings, sel).map((f) => f.title)).toEqual(['Long function']);
+
+    sel = clearAllFindings(sampleFindings);
+    expect(selectedFindings(sampleFindings, sel)).toHaveLength(0);
+
+    sel = selectAllFindings(sampleFindings);
+    expect(selectedFindings(sampleFindings, sel)).toHaveLength(2);
+  });
+});
+
+describe('TUI filtering and viewport helpers', () => {
+  const prs: PrListItem[] = [
+    {
+      number: 12,
+      title: 'Fix auth timeout',
+      state: 'open',
+      merged: false,
+      draft: false,
+      author: 'alice',
+      headRef: 'fix/auth',
+      baseRef: 'main',
+      updatedAt: '2026-06-01T00:00:00Z',
+      createdAt: '2026-06-01T00:00:00Z',
+      labels: ['bug'],
+      commentsCount: 0,
+      reviewCommentsCount: 0,
+      htmlUrl: 'https://github.com/o/r/pull/12',
+    },
+    {
+      number: 34,
+      title: 'Add TUI dashboard',
+      state: 'open',
+      merged: false,
+      draft: true,
+      author: 'bob',
+      headRef: 'feat/tui',
+      baseRef: 'main',
+      updatedAt: '2026-06-02T00:00:00Z',
+      createdAt: '2026-06-02T00:00:00Z',
+      labels: ['ui'],
+      commentsCount: 0,
+      reviewCommentsCount: 0,
+      htmlUrl: 'https://github.com/o/r/pull/34',
+    },
+  ];
+
+  it('filters PRs by number, title, author, branch, and label', () => {
+    expect(filterPrs(prs, '')).toHaveLength(2);
+    expect(filterPrs(prs, '34').map((p) => p.number)).toEqual([34]);
+    expect(filterPrs(prs, 'alice').map((p) => p.number)).toEqual([12]);
+    expect(filterPrs(prs, 'feat/tui').map((p) => p.number)).toEqual([34]);
+    expect(filterPrs(prs, 'bug').map((p) => p.number)).toEqual([12]);
+  });
+
+  it('clamps indexes and computes bounded viewport windows', () => {
+    expect(clampIndex(-5, 3)).toBe(0);
+    expect(clampIndex(10, 3)).toBe(2);
+    expect(clampIndex(0, 0)).toBe(0);
+
+    expect(computeViewportWindow(3, 1, 10)).toEqual({ start: 0, end: 3 });
+    expect(computeViewportWindow(20, 0, 6)).toEqual({ start: 0, end: 6 });
+    expect(computeViewportWindow(20, 19, 6)).toEqual({ start: 14, end: 20 });
+    expect(computeViewportWindow(20, 10, 6)).toEqual({ start: 7, end: 13 });
+  });
+
+  it('computes proportional diff bars within the requested width', () => {
+    expect(renderDiffBar(0, 0, 6)).toEqual({ plus: '', minus: '', empty: '░░░░░░' });
+    const mixed = renderDiffBar(75, 25, 8);
+    expect(mixed.plus.length).toBe(6);
+    expect(mixed.minus.length).toBe(2);
+    expect(mixed.empty.length).toBe(0);
+    const tinyDel = renderDiffBar(1000, 1, 8);
+    expect(tinyDel.minus.length).toBe(1);
+    expect(tinyDel.plus.length + tinyDel.minus.length + tinyDel.empty.length).toBe(8);
+  });
+});

@@ -18,6 +18,7 @@ TypeScript, ESM (`"type": "module"`), Node `>=20` (`.nvmrc` present). Built with
 - **Diff/parsing**: `parse-diff`, `semver`, `yaml`.
 - **Schemas**: `zod` (^4.6.7) validates tool and configuration inputs and emits JSON Schemas via Zod 4's built-in JSON Schema conversion.
 - **CLI**: `commander` (^12.1.0).
+- **TUI**: `ink` (^6.8.0) and `react` (^19.1.0), bundled separately into ESM `dist/tui.mjs`.
 
 ## Optional dependencies
 

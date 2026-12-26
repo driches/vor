@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+- **Interactive terminal PR dashboard & web PR workbench** Updated [architecture](architecture.md) and [tech-stack](tech-stack.md) for `src/tui/` (Ink 6 + React 19 bundled to `dist/tui.mjs`), the shared `src/local/pr-service.ts` + `github-auth.ts` workbench, logger live sinks/listeners, and the upgraded `vor dashboard` PR UI.
 - **Docs broadened beyond GitHub Actions** Updated [overview](overview.md) to reflect all four surfaces (local CLI, web dashboard, stdio + Streamable HTTP/Tailscale MCP server, GitHub Action) and all three providers (Anthropic, OpenAI, Ollama).
 - **Streamable HTTP MCP server & Tailscale hosting** Updated [overview](overview.md), [architecture](architecture.md), and [tech-stack](tech-stack.md) for `vor mcp --transport http`, Tailscale Serve / Bearer-auth guards, multi-workspace allowlisting (`list_workspaces`), and remote review tools (`review_pr`, `review_diff`).
 

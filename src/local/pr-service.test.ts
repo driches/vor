@@ -1,0 +1,447 @@
+import { describe, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Octokit } from '@octokit/rest';
+import { AGENT_REVIEW_MARKER } from '../github/prior-reviews.js';
+import type { OrchestratorOutput } from '../orchestrator.js';
+import { logger } from '../util/logger.js';
+import { createPrService, splitUnifiedDiffByFile } from './pr-service.js';
+import { ReviewSkippedError } from './review.js';
+import type { LocalRunRecord } from './types.js';
+
+function mockOctokit() {
+  const createReview = vi.fn(async (_args: { body: string; comments?: unknown[] }) => ({
+    data: { id: 901 },
+  }));
+  const createReplyForReviewComment = vi.fn(async () => ({
+    data: {
+      id: 77,
+      body: 'Thanks, fixed',
+      user: { login: 'octocat' },
+      created_at: '2026-06-01T00:00:00Z',
+      updated_at: '2026-06-01T00:00:00Z',
+      in_reply_to_id: 10,
+      html_url: 'https://github.com/driches/vor/pull/1#discussion_r77',
+    },
+  }));
+  const createIssueComment = vi.fn(async () => ({
+    data: {
+      id: 88,
+      body: 'Looks good',
+      user: { login: 'octocat' },
+      created_at: '2026-06-01T00:00:00Z',
+      updated_at: '2026-06-01T00:00:00Z',
+      html_url: 'https://github.com/driches/vor/pull/1#issuecomment-88',
+    },
+  }));
+
+  const diffText = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    'index 1111111..2222222 100644',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1,2 +1,3 @@',
+    ' export const a = 1;',
+    '+export const b = 2;',
+    ' export const c = 3;',
+  ].join('\n');
+
+  const octokit = {
+    rest: {
+      pulls: {
+        list: vi.fn(async () => ({
+          data: [
+            {
+              number: 42,
+              title: 'Add interactive dashboard',
+              state: 'open',
+              merged_at: null,
+              draft: false,
+              user: { login: 'driches' },
+              head: { ref: 'feat/tui' },
+              base: { ref: 'main' },
+              updated_at: '2026-06-01T12:00:00Z',
+              created_at: '2026-06-01T10:00:00Z',
+              labels: [{ name: 'enhancement' }],
+              html_url: 'https://github.com/driches/vor/pull/42',
+            },
+          ],
+        })),
+        get: vi.fn(async (args: { mediaType?: { format?: string } }) => {
+          if (args.mediaType?.format === 'diff') {
+            return { data: diffText };
+          }
+          return {
+            data: {
+              number: 42,
+              title: 'Add interactive dashboard',
+              body: 'PR body',
+              state: 'open',
+              merged_at: null,
+              draft: false,
+              user: { login: 'driches' },
+              base: { sha: 'base-sha', ref: 'main' },
+              head: { sha: 'head-sha', ref: 'feat/tui' },
+              labels: [{ name: 'enhancement' }],
+              changed_files: 1,
+              additions: 1,
+              deletions: 0,
+              html_url: 'https://github.com/driches/vor/pull/42',
+              mergeable_state: 'clean',
+            },
+          };
+        }),
+        listFiles: vi.fn(async () => ({
+          data: [
+            {
+              filename: 'src/a.ts',
+              changes: 1,
+              status: 'modified',
+              patch:
+                '@@ -1,2 +1,3 @@\n export const a = 1;\n+export const b = 2;\n export const c = 3;',
+            },
+          ],
+        })),
+        listReviews: vi.fn(async () => ({
+          data: [
+            {
+              id: 500,
+              user: { login: 'vor-bot' },
+              state: 'COMMENTED',
+              body: `${AGENT_REVIEW_MARKER}\n\nSummary`,
+              submitted_at: '2026-06-01T11:00:00Z',
+            },
+            {
+              id: 501,
+              user: { login: 'alice' },
+              state: 'APPROVED',
+              body: 'LGTM',
+              submitted_at: '2026-06-01T11:30:00Z',
+            },
+          ],
+        })),
+        listReviewComments: vi.fn(async () => ({
+          data: [
+            {
+              id: 10,
+              path: 'src/a.ts',
+              line: 2,
+              side: 'RIGHT',
+              body: 'Vor finding body',
+              user: { login: 'vor-bot' },
+              created_at: '2026-06-01T11:00:00Z',
+              updated_at: '2026-06-01T11:00:00Z',
+              pull_request_review_id: 500,
+            },
+            {
+              id: 11,
+              path: 'src/a.ts',
+              line: 2,
+              side: 'RIGHT',
+              body: 'Acknowledged',
+              user: { login: 'driches' },
+              created_at: '2026-06-01T11:10:00Z',
+              updated_at: '2026-06-01T11:10:00Z',
+              in_reply_to_id: 10,
+            },
+          ],
+        })),
+        createReview,
+        createReplyForReviewComment,
+      },
+      issues: {
+        listComments: vi.fn(async () => ({
+          data: [
+            {
+              id: 1,
+              body: 'General comment',
+              user: { login: 'bob' },
+              created_at: '2026-06-01T10:30:00Z',
+              updated_at: '2026-06-01T10:30:00Z',
+              html_url: 'https://github.com/driches/vor/pull/42#issuecomment-1',
+            },
+          ],
+        })),
+        createComment: createIssueComment,
+      },
+    },
+  } as unknown as Octokit;
+
+  return { octokit, createReview, createReplyForReviewComment, createIssueComment };
+}
+
+describe('splitUnifiedDiffByFile', () => {
+  it('splits multi-file diffs including deleted files', () => {
+    const diff = [
+      'diff --git a/src/foo.ts b/src/foo.ts',
+      '--- a/src/foo.ts',
+      '+++ b/src/foo.ts',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      'diff --git a/src/deleted.ts b/src/deleted.ts',
+      'deleted file mode 100644',
+      '--- a/src/deleted.ts',
+      '+++ /dev/null',
+      '@@ -1 +0,0 @@',
+      '-gone',
+    ].join('\n');
+
+    const map = splitUnifiedDiffByFile(diff);
+    expect(map.get('src/foo.ts')).toContain('+new');
+    expect(map.get('src/deleted.ts')).toContain('-gone');
+  });
+});
+
+describe('createPrService', () => {
+  it('lists PRs and builds PR details with Vor thread detection and per-file patches', async () => {
+    const { octokit } = mockOctokit();
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+
+    const prs = await service.listPullRequests({ state: 'open' });
+    expect(prs).toHaveLength(1);
+    expect(prs[0]?.number).toBe(42);
+
+    const detail = await service.getPullRequestDetail(42);
+    expect(detail.files[0]?.patch).toContain('+export const b = 2;');
+    expect(detail.threads).toHaveLength(1);
+    expect(detail.threads[0]?.isVorFinding).toBe(true);
+    expect(detail.threads[0]?.comments).toHaveLength(2);
+    expect(detail.reviews.map((r) => r.isVor)).toEqual([true, false]);
+    expect(detail.issueComments).toHaveLength(1);
+  });
+
+  it('submits reviews with marker when inline comments exist and without marker otherwise', async () => {
+    const { octokit, createReview } = mockOctokit();
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+
+    await expect(
+      service.submitPrReview({
+        pullNumber: 42,
+        commitId: 'head-sha',
+        event: 'COMMENT',
+        body: '   ',
+        comments: [],
+      }),
+    ).rejects.toThrow(/requires either a body/);
+
+    await service.submitPrReview({
+      pullNumber: 42,
+      commitId: 'head-sha',
+      event: 'APPROVE',
+      body: 'Looks great',
+      comments: [],
+    });
+    expect(createReview).toHaveBeenCalledTimes(1);
+    const approveCall = createReview.mock.calls[0]![0];
+    expect(approveCall.body).not.toContain(AGENT_REVIEW_MARKER);
+
+    await service.submitPrReview({
+      pullNumber: 42,
+      commitId: 'head-sha',
+      event: 'COMMENT',
+      body: 'Selected findings',
+      comments: [
+        {
+          severity: 'important',
+          file_path: 'src/a.ts',
+          line: 2,
+          side: 'RIGHT',
+          category: 'bug',
+          title: 'Example issue',
+          why_it_matters: 'Because reasons.',
+          confidence: 'high',
+        },
+      ],
+    });
+    const inlineCall = createReview.mock.calls[1]![0];
+    expect(inlineCall.body).toContain(AGENT_REVIEW_MARKER);
+    expect(inlineCall.comments).toHaveLength(1);
+  });
+
+  it('replies to review threads and posts issue comments', async () => {
+    const { octokit, createReplyForReviewComment, createIssueComment } = mockOctokit();
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+
+    const reply = await service.replyToReviewThread({
+      pullNumber: 42,
+      commentId: 10,
+      body: 'Thanks, fixed',
+    });
+    expect(reply.id).toBe(77);
+    expect(createReplyForReviewComment).toHaveBeenCalledOnce();
+
+    const comment = await service.postIssueComment({ pullNumber: 42, body: 'Looks good' });
+    expect(comment.id).toBe(88);
+    expect(createIssueComment).toHaveBeenCalledOnce();
+  });
+
+  it('runs PR review in dry-run mode and surfaces skipped_no_key as ReviewSkippedError', async () => {
+    const { octokit } = mockOctokit();
+    const output: OrchestratorOutput = {
+      comment_count: 1,
+      ended: 'summary_posted',
+      turns: 3,
+      cost_usd: 0.05,
+      dry_run: true,
+      kept_comments: [
+        {
+          severity: 'minor',
+          file_path: 'src/a.ts',
+          line: 2,
+          side: 'RIGHT',
+          category: 'readability',
+          title: 'Consider renaming',
+          why_it_matters: 'Short name.',
+          confidence: 'medium',
+        },
+      ],
+    };
+
+    const runOrchestratorImpl = vi.fn(async () => output);
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+      runOrchestratorImpl,
+    });
+
+    const result = await service.runPrReview(42);
+    expect(result.findings).toHaveLength(1);
+    expect(result.headSha).toBe('head-sha');
+    expect(runOrchestratorImpl).toHaveBeenCalledWith(expect.objectContaining({ dry_run: true }));
+
+    const skippedService = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+      runOrchestratorImpl: async () => ({
+        comment_count: 0,
+        ended: 'skipped_no_key_anthropic',
+        turns: 0,
+        cost_usd: 0,
+        dry_run: true,
+        kept_comments: [],
+      }),
+    });
+    await expect(skippedService.runPrReview(42)).rejects.toThrow(ReviewSkippedError);
+  });
+
+  it('reports unconfigured context and throws clearly when repo or token is absent', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-pr-no-gh-'));
+    const origGithub = process.env.GITHUB_TOKEN;
+    const origGh = process.env.GH_TOKEN;
+    try {
+      execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+      delete process.env.GITHUB_TOKEN;
+      delete process.env.GH_TOKEN;
+
+      const service = createPrService({ workspace: dir, execGhToken: () => null });
+      expect(service.getContext()).toEqual({
+        workspace: expect.any(String),
+        repo: null,
+        auth: { authenticated: false, source: null },
+      });
+      await expect(service.listPullRequests()).rejects.toThrow(/No GitHub repository/);
+    } finally {
+      if (origGithub === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = origGithub;
+      if (origGh === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = origGh;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects whitespace-only replies and issue comments', async () => {
+    const { octokit } = mockOctokit();
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+    await expect(
+      service.replyToReviewThread({ pullNumber: 42, commentId: 10, body: '   ' }),
+    ).rejects.toThrow(/cannot be empty/);
+    await expect(service.postIssueComment({ pullNumber: 42, body: '\n\t' })).rejects.toThrow(
+      /cannot be empty/,
+    );
+  });
+
+  it('reads dirty local workspace status and streams logs when running local review', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-pr-local-'));
+    try {
+      execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' });
+      writeFileSync(join(dir, 'file.ts'), 'export const x = 1;\n');
+      execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+      writeFileSync(join(dir, 'file.ts'), 'export const x = 2;\n');
+
+      const fakeRecord: LocalRunRecord = {
+        id: 'run-1',
+        timestamp: '2026-06-01T00:00:00Z',
+        target: 'working-tree',
+        base: { ref: 'HEAD', sha: 'a' },
+        head: { ref: 'working-tree', sha: null },
+        workspace: dir,
+        project_slug: 'test-1234',
+        config_path: '.vor.yml',
+        files: 1,
+        additions: 1,
+        deletions: 1,
+        result: {
+          comment_count: 0,
+          ended: 'summary_posted',
+          turns: 1,
+          cost_usd: 0,
+          dry_run: true,
+          kept_comments: [],
+        },
+      };
+
+      const saveRunImpl = vi.fn(() => '/tmp/run-1.json');
+      const runLocalReviewImpl = vi.fn(async () => {
+        await logger.info('local review progress');
+        return fakeRecord;
+      });
+      const service = createPrService({
+        workspace: dir,
+        runLocalReviewImpl,
+        saveRunImpl,
+      });
+
+      const status = service.getLocalWorkspaceStatus();
+      expect(status.dirty).toBe(true);
+      expect(status.files.map((f) => f.path)).toEqual(['file.ts']);
+      expect(status.files[0]?.patch).toContain('+export const x = 2;');
+
+      const seenLogs: string[] = [];
+      const rec = await service.runLocalWorkspaceReview({
+        onLog: (entry) => seenLogs.push(entry.message),
+      });
+      expect(rec.id).toBe('run-1');
+      expect(saveRunImpl).toHaveBeenCalledOnce();
+      expect(seenLogs).toContain('local review progress');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

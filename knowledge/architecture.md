@@ -28,13 +28,14 @@ Before accepting an inline finding, `post_inline_comment` validates `(file_path,
 
 ## Source layout
 
-`src/` modules (top-level per the digest): `orchestrator.ts`, `types.ts`, `index.ts`, plus directories `agent`, `architecture`, `cli`, `config`, `context`, `dashboard`, `eval`, `github`, `llm`, `local`, `mcp`, `ocr`, `output`, `references`, `scanners`, `tools`, `util`, `vision`. Tests sit alongside source (`src/orchestrator.test.ts`) with fixtures in `tests/fixtures`.
+`src/` modules (top-level per the digest): `orchestrator.ts`, `types.ts`, `index.ts`, plus directories `agent`, `architecture`, `cli`, `config`, `context`, `dashboard`, `eval`, `github`, `llm`, `local`, `mcp`, `ocr`, `output`, `references`, `scanners`, `tools`, `tui`, `util`, `vision`. Tests sit alongside source (`src/orchestrator.test.ts`) with fixtures in `tests/fixtures`.
 
 Notable support modules:
 
 - `src/architecture/` loads and resolves architecture specs (`.vor.yml` or `.vor/architecture.yml`), extracts multi-language imports, evaluates layer/context/custom rules, renders prompt guidance, and runs whole-repo boundary scans.
 - `src/references/` loads repo, HTTP/HTTPS URL, and cross-repo `github:` docs with two-layer caching (content-addressed disk/ETag store plus deterministic system-prompt packing) and full-text snippet search.
-- `src/local/` builds git-backed PR context, runs the production orchestrator against a range or working tree, and persists local run history for the CLI, dashboard, and MCP server.
+- `src/local/` builds git-backed PR context, runs the production orchestrator against a range or working tree, persists local run history, and provides the shared GitHub auth/PR workbench service (`github-auth.ts`, `pr-service.ts`) used by both `vor tui` and `vor dashboard`.
+- `src/tui/` provides the full-screen Ink 6 + React 19 interactive terminal PR dashboard (bundled separately to ESM `dist/tui.mjs`, loaded dynamically by `vor` / `vor tui`).
 - `src/mcp/` exposes local review, remote PR review (`review_pr`), submitted-diff review (`review_diff`), multi-workspace discovery (`list_workspaces`), run history, configuration, architecture checks (`check_architecture`), and cached references (`list_references`, `read_reference`) over both stdio and Streamable HTTP (local loopback / Tailscale Serve or Bearer-authenticated bind).
 - `src/ocr/` provides offline Tesseract text extraction for the image scanner and image-reading agent tool.
 - `src/vision/` provides the optional model-backed visual description used by `describe_image_at_ref`.

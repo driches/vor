@@ -1,0 +1,207 @@
+import { Box, Text } from 'ink';
+import type { PrFileDiff, PrReviewThread } from '../../local/pr-service.js';
+import type { PostedComment } from '../../types.js';
+import { parseDiffLines } from '../diff-lines.js';
+import { severityBadgeColor, truncateText } from '../state.js';
+import { TUI_THEME } from '../theme.js';
+
+export interface DiffViewProps {
+  files: readonly PrFileDiff[];
+  fileIndex: number;
+  scrollOffset: number;
+  width: number;
+  height: number;
+  findings?: readonly PostedComment[];
+  threads?: readonly PrReviewThread[];
+}
+
+function statusLetter(status: PrFileDiff['status']): { ch: string; color: string } {
+  switch (status) {
+    case 'added':
+      return { ch: 'A', color: TUI_THEME.green };
+    case 'removed':
+      return { ch: 'D', color: TUI_THEME.red };
+    case 'renamed':
+      return { ch: 'R', color: TUI_THEME.blue };
+    default:
+      return { ch: 'M', color: TUI_THEME.amber };
+  }
+}
+
+export function DiffView({
+  files,
+  fileIndex,
+  scrollOffset,
+  width,
+  height,
+  findings = [],
+  threads = [],
+}: DiffViewProps) {
+  if (files.length === 0) {
+    return (
+      <Box padding={1}>
+        <Text color={TUI_THEME.muted}>No changed files to display.</Text>
+      </Box>
+    );
+  }
+
+  const safeIdx = Math.min(Math.max(fileIndex, 0), files.length - 1);
+  const file = files[safeIdx]!;
+  const badge = statusLetter(file.status);
+  const maxTextWidth = Math.max(20, width - 16);
+  const lines = parseDiffLines(file.patch);
+
+  const findingsByLine = new Map<number, PostedComment[]>();
+  for (const f of findings) {
+    if (f.file_path !== file.path) continue;
+    const arr = findingsByLine.get(f.line) ?? [];
+    arr.push(f);
+    findingsByLine.set(f.line, arr);
+  }
+
+  const threadsByLine = new Map<number, PrReviewThread[]>();
+  for (const t of threads) {
+    if (t.path !== file.path || t.line === null) continue;
+    const arr = threadsByLine.get(t.line) ?? [];
+    arr.push(t);
+    threadsByLine.set(t.line, arr);
+  }
+
+  const rows: Array<{
+    key: string;
+    oldNum: string;
+    newNum: string;
+    prefix: string;
+    text: string;
+    color: string;
+    bg?: string;
+    gutterColor: string;
+  }> = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const l = lines[i]!;
+    const oldNum = l.oldLine !== null ? String(l.oldLine).padStart(4, ' ') : '    ';
+    const newNum = l.newLine !== null ? String(l.newLine).padStart(4, ' ') : '    ';
+    const prefix = l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' ';
+    const color =
+      l.kind === 'add'
+        ? '#b7f5c4'
+        : l.kind === 'del'
+          ? '#ffc1be'
+          : l.kind === 'hunk'
+            ? TUI_THEME.brandBright
+            : l.kind === 'header'
+              ? TUI_THEME.dim
+              : TUI_THEME.muted;
+    const bg =
+      l.kind === 'add'
+        ? TUI_THEME.addBg
+        : l.kind === 'del'
+          ? TUI_THEME.delBg
+          : l.kind === 'hunk'
+            ? TUI_THEME.hunkBg
+            : undefined;
+
+    rows.push({
+      key: `l-${i}`,
+      oldNum,
+      newNum,
+      prefix,
+      text: truncateText(l.text, maxTextWidth),
+      color,
+      ...(bg ? { bg } : {}),
+      gutterColor:
+        l.kind === 'add' ? TUI_THEME.green : l.kind === 'del' ? TUI_THEME.red : TUI_THEME.dim,
+    });
+
+    if (l.newLine !== null) {
+      const lineFindings = findingsByLine.get(l.newLine) ?? [];
+      for (let fi = 0; fi < lineFindings.length; fi += 1) {
+        const f = lineFindings[fi]!;
+        rows.push({
+          key: `f-${i}-${fi}`,
+          oldNum: '    ',
+          newNum: '    ',
+          prefix: '◈',
+          text: truncateText(`VOR [${f.severity}] ${f.title}`, maxTextWidth),
+          color: severityBadgeColor(f.severity),
+          bg: TUI_THEME.rowHighlightBg,
+          gutterColor: severityBadgeColor(f.severity),
+        });
+      }
+      const lineThreads = threadsByLine.get(l.newLine) ?? [];
+      for (let ti = 0; ti < lineThreads.length; ti += 1) {
+        const t = lineThreads[ti]!;
+        const first = t.comments[0];
+        rows.push({
+          key: `t-${i}-${ti}`,
+          oldNum: '    ',
+          newNum: '    ',
+          prefix: '◈',
+          text: truncateText(
+            `${t.isVorFinding ? 'VOR thread' : 'thread'} @${first?.author ?? 'unknown'}: ${first?.body.split('\n')[0] ?? ''}`,
+            maxTextWidth,
+          ),
+          color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
+          bg: TUI_THEME.rowHighlightBg,
+          gutterColor: TUI_THEME.brand,
+        });
+      }
+    }
+  }
+
+  const viewportRows = Math.max(1, height - 3);
+  const maxScroll = Math.max(0, rows.length - viewportRows);
+  const clampedScroll = Math.min(Math.max(scrollOffset, 0), maxScroll);
+  const visible = rows.slice(clampedScroll, clampedScroll + viewportRows);
+
+  return (
+    <Box flexDirection="column" height={height}>
+      <Box justifyContent="space-between" marginTop={0}>
+        <Box gap={1}>
+          <Text bold color={badge.color}>
+            {`[${badge.ch}]`}
+          </Text>
+          <Text bold color={TUI_THEME.text} wrap="truncate-end">
+            {file.path}
+          </Text>
+        </Box>
+        <Box gap={1}>
+          <Text color={TUI_THEME.green}>{`+${file.additions}`}</Text>
+          <Text color={TUI_THEME.red}>{`-${file.deletions}`}</Text>
+          <Text color={TUI_THEME.dim}>{`file ${safeIdx + 1}/${files.length}`}</Text>
+        </Box>
+      </Box>
+
+      {file.isBinary ? (
+        <Box marginTop={1}>
+          <Text color={TUI_THEME.muted}>Binary file — patch omitted.</Text>
+        </Box>
+      ) : rows.length === 0 ? (
+        <Box marginTop={1}>
+          <Text color={TUI_THEME.muted}>No textual diff available for this file.</Text>
+        </Box>
+      ) : (
+        <Box flexDirection="column">
+          {visible.map((row) => (
+            <Box key={row.key} {...(row.bg ? { backgroundColor: row.bg } : {})}>
+              <Text color={row.gutterColor}>{`${row.oldNum} ${row.newNum} │ `}</Text>
+              <Text color={row.color} wrap="truncate-end">
+                {`${row.prefix} ${row.text}`}
+              </Text>
+            </Box>
+          ))}
+        </Box>
+      )}
+
+      <Box justifyContent="space-between">
+        <Text color={TUI_THEME.dim}>n/p: file j/k: scroll PgUp/PgDn: page</Text>
+        {rows.length > viewportRows ? (
+          <Text color={TUI_THEME.dim}>
+            {`${clampedScroll + 1}-${Math.min(rows.length, clampedScroll + viewportRows)}/${rows.length}`}
+          </Text>
+        ) : null}
+      </Box>
+    </Box>
+  );
+}

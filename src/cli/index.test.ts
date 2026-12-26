@@ -6,7 +6,31 @@ describe('vor CLI program', () => {
     const names = buildProgram()
       .commands.map((c) => c.name())
       .sort();
-    expect(names).toEqual(['arch', 'config', 'dashboard', 'mcp', 'refs', 'review', 'runs'].sort());
+    expect(names).toEqual(
+      ['arch', 'config', 'dashboard', 'mcp', 'refs', 'review', 'runs', 'tui'].sort(),
+    );
+  });
+
+  it('registers PR and provider options on vor tui and --repo on vor dashboard', () => {
+    const program = buildProgram();
+    const tuiCmd = program.commands.find((c) => c.name() === 'tui');
+    expect(tuiCmd).toBeDefined();
+    const tuiLongs = tuiCmd!.options.map((o) => o.long).filter(Boolean);
+    expect(tuiLongs).toEqual(
+      expect.arrayContaining([
+        '--repo',
+        '--pr',
+        '--state',
+        '--model',
+        '--provider',
+        '--ollama-host',
+        '--config',
+      ]),
+    );
+
+    const dashCmd = program.commands.find((c) => c.name() === 'dashboard');
+    expect(dashCmd).toBeDefined();
+    expect(dashCmd!.options.map((o) => o.long)).toContain('--repo');
   });
 
   it('registers HTTP, Tailscale, and workspace options on vor mcp', () => {

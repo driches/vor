@@ -78,6 +78,7 @@ layers:
       - 'src/cli/**'
       - 'src/mcp/**'
       - 'src/dashboard/**'
+      - 'src/tui/**'
     can_import: [local_surfaces, agent_runtime, domain_engines, config, adapters, types, util]
     description: Local CLI, git-backed FakeOctokit, dashboard server, and stdio MCP server (excluded from dist/index.js).
   dashboard_ui:
