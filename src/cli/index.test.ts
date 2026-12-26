@@ -9,6 +9,25 @@ describe('vor CLI program', () => {
     expect(names).toEqual(['arch', 'config', 'dashboard', 'mcp', 'refs', 'review', 'runs'].sort());
   });
 
+  it('registers HTTP, Tailscale, and workspace options on vor mcp', () => {
+    const mcpCmd = buildProgram().commands.find((c) => c.name() === 'mcp');
+    expect(mcpCmd).toBeDefined();
+    const longs = mcpCmd!.options.map((o) => o.long).filter(Boolean);
+    expect(longs).toEqual(
+      expect.arrayContaining([
+        '--transport',
+        '--host',
+        '--port',
+        '--path',
+        '--token',
+        '--allow-unauthenticated',
+        '--allowed-host',
+        '--workspace',
+        '--stateless',
+      ]),
+    );
+  });
+
   it('exposes a version', () => {
     expect(buildProgram().version()).toMatch(/^\d+\.\d+\.\d+/);
   });

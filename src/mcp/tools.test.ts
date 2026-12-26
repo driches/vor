@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveArchBaseline } from '../architecture/loader.js';
 import { repoRoot } from '../local/git.js';
 import type { LocalRunRecord } from '../local/types.js';
+import type { OrchestratorInput, OrchestratorOutput } from '../orchestrator.js';
 import { createHandlers, type VorToolDeps } from './tools.js';
 
 function record(id: string): LocalRunRecord {
@@ -312,5 +313,245 @@ describe('MCP tool handlers', () => {
       rmSync(cacheDir, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+
+  it('list_workspaces returns default and allowlisted roots and enforces isolation', async () => {
+    const repoA = mkdtempSync(join(tmpdir(), 'vor-mcp-multi-a-'));
+    const repoB = mkdtempSync(join(tmpdir(), 'vor-mcp-multi-b-'));
+    const outside = mkdtempSync(join(tmpdir(), 'vor-mcp-multi-out-'));
+    execFileSync('git', ['init', '-q'], { cwd: repoA });
+    execFileSync('git', ['init', '-q'], { cwd: repoB });
+    writeFileSync(join(repoA, '.vor.yml'), 'max_turns: 11\n');
+    writeFileSync(join(repoB, '.vor.yml'), 'max_turns: 22\n');
+
+    try {
+      const h = createHandlers(deps({ workspace: repoA, allowedWorkspaces: [repoA, repoB] }));
+      const realA = realpathSync(repoA);
+      const realB = realpathSync(repoB);
+
+      const ws = parse(await h.list_workspaces({})) as {
+        default_workspace: string;
+        allowed_roots: string[];
+      };
+      expect(ws.default_workspace).toBe(realA);
+      expect(ws.allowed_roots).toEqual([realA, realB]);
+
+      const cfgA = parse(await h.get_config({})) as { max_turns: number };
+      const cfgB = parse(await h.get_config({ workspace: repoB })) as { max_turns: number };
+      expect(cfgA.max_turns).toBe(11);
+      expect(cfgB.max_turns).toBe(22);
+
+      const denied = await h.get_config({ workspace: outside });
+      expect(denied.isError).toBe(true);
+      expect(denied.content[0]!.text).toContain('outside the allowed workspace roots');
+    } finally {
+      rmSync(repoA, { recursive: true, force: true });
+      rmSync(repoB, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('review_local_changes forwards provider and ollama_host overrides', async () => {
+    const d = deps();
+    const h = createHandlers(d);
+    await h.review_local_changes({
+      target: 'working-tree',
+      provider: 'ollama',
+      ollama_host: 'http://localhost:11434/v1',
+    });
+    expect(d.runLocalReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'ollama',
+        ollamaHost: 'http://localhost:11434/v1',
+      }),
+    );
+  });
+
+  it('review_pr validates token/config, isolates temp dir, and defaults to dry_run: true', async () => {
+    const captured: OrchestratorInput[] = [];
+    const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
+      captured.push(input);
+      return {
+        comment_count: 1,
+        ended: 'summary_posted',
+        turns: 3,
+        cost_usd: 0.02,
+        dry_run: input.dry_run,
+        kept_comments: [
+          {
+            severity: 'important',
+            file_path: 'src/x.ts',
+            line: 5,
+            side: 'RIGHT',
+            category: 'security',
+            title: 'SQL injection',
+            why_it_matters: 'Unparameterized query.',
+            confidence: 'high',
+          },
+        ],
+      };
+    });
+
+    const missingToken = await createHandlers(
+      deps({ githubToken: '', runOrchestrator }),
+    ).review_pr({ owner: 'acme', repo: 'app', pull_number: 7 });
+    expect(missingToken.isError).toBe(true);
+    expect(missingToken.content[0]!.text).toContain('GITHUB_TOKEN');
+
+    const h = createHandlers(
+      deps({
+        githubToken: 'ghp_testtoken123456',
+        anthropicApiKey: 'sk-ant-test',
+        runOrchestrator,
+      }),
+    );
+
+    const badCfg = await h.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 7,
+      config_path: '../escape.yml',
+    });
+    expect(badCfg.isError).toBe(true);
+
+    const res = await h.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 7,
+      provider: 'anthropic',
+    });
+    expect(res.isError).toBeUndefined();
+    const body = parse(res) as {
+      owner: string;
+      repo: string;
+      pull_number: number;
+      dry_run: boolean;
+      findings: { title: string }[];
+    };
+    expect(body).toMatchObject({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 7,
+      dry_run: true,
+    });
+    expect(body.findings[0]!.title).toBe('SQL injection');
+    expect(captured[0]!.dry_run).toBe(true);
+    expect(existsSync(captured[0]!.workspace_dir)).toBe(false);
+
+    await h.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 8,
+      dry_run: false,
+    });
+    expect(captured[1]!.dry_run).toBe(false);
+
+    const skippedHandler = createHandlers(
+      deps({
+        githubToken: 'ghp_testtoken123456',
+        runOrchestrator: vi.fn(async () => ({
+          comment_count: 0,
+          ended: 'skipped_no_key_openai',
+          turns: 0,
+          cost_usd: 0,
+          dry_run: true,
+          kept_comments: [],
+        })),
+      }),
+    );
+    const skipped = await skippedHandler.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 9,
+    });
+    expect(skipped.isError).toBe(true);
+    expect(skipped.content[0]!.text).toContain('OPENAI_API_KEY');
+  });
+
+  it('review_diff parses diff, serves files & config_yaml, validates paths, and cleans up', async () => {
+    const sampleDiff = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      'index 1111111..2222222 100644',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1,2 +1,3 @@',
+      ' export function add(a: number, b: number) {',
+      '+  console.log(a, b);',
+      '   return a + b;',
+      ' }',
+      '',
+    ].join('\n');
+
+    let capturedWorkspace = '';
+    let readFileText: string | null = null;
+    let readConfigText: string | null = null;
+
+    const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
+      capturedWorkspace = input.workspace_dir;
+      const octokit = input.octokitFactory!({ auth: 'x' });
+      const fileRes = (await octokit.rest.repos.getContent({
+        owner: input.owner,
+        repo: input.repo,
+        path: 'src/app.ts',
+        ref: 'remote-head',
+      })) as { data: { content: string } };
+      readFileText = Buffer.from(fileRes.data.content, 'base64').toString('utf-8');
+      const cfgRes = (await octokit.rest.repos.getContent({
+        owner: input.owner,
+        repo: input.repo,
+        path: '.vor.yml',
+        ref: 'remote-head',
+      })) as { data: { content: string } };
+      readConfigText = Buffer.from(cfgRes.data.content, 'base64').toString('utf-8');
+      return {
+        comment_count: 1,
+        ended: 'summary_posted',
+        turns: 2,
+        cost_usd: 0.01,
+        dry_run: true,
+        kept_comments: [],
+      };
+    });
+
+    const h = createHandlers(deps({ runOrchestrator }));
+
+    const noFiles = await h.review_diff({ diff: 'not a real unified diff' });
+    expect(noFiles.isError).toBe(true);
+
+    const traversal = await h.review_diff({
+      diff: sampleDiff,
+      files: { '../secret.txt': 'nope' },
+    });
+    expect(traversal.isError).toBe(true);
+    expect(traversal.content[0]!.text).toContain('Invalid file path');
+
+    const res = await h.review_diff({
+      diff: sampleDiff,
+      files: { 'src/app.ts': 'export function add(a: number, b: number) { return a + b; }\n' },
+      config_yaml: 'max_turns: 5\n',
+      title: 'Test diff',
+    });
+    expect(res.isError).toBeUndefined();
+    const body = parse(res) as { files: number; additions: number; deletions: number };
+    expect(body).toMatchObject({ files: 1, additions: 1, deletions: 0 });
+    expect(readFileText).toContain('export function add');
+    expect(readConfigText).toBe('max_turns: 5\n');
+    expect(existsSync(capturedWorkspace)).toBe(false);
+
+    const skippedHandler = createHandlers(
+      deps({
+        runOrchestrator: vi.fn(async () => ({
+          comment_count: 0,
+          ended: 'skipped_no_key_anthropic',
+          turns: 0,
+          cost_usd: 0,
+          dry_run: true,
+          kept_comments: [],
+        })),
+      }),
+    );
+    const skipped = await skippedHandler.review_diff({ diff: sampleDiff });
+    expect(skipped.isError).toBe(true);
+    expect(skipped.content[0]!.text).toContain('ANTHROPIC_API_KEY');
   });
 });
