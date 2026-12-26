@@ -5,6 +5,8 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { inferProviderFromModel } from '../../src/llm/index.js';
+import type { ProviderId } from '../../src/llm/types.js';
 import { runHfEvalSuite } from './hf-runner.js';
 
 function resolveGitHubToken(): string {
@@ -34,6 +36,17 @@ async function main(): Promise<void> {
   const limit = Number.parseInt(getArg(argv, '--limit', '8')!, 10);
   const circlNegatives = Number.parseInt(getArg(argv, '--circl-negatives', '4')!, 10);
   const model = getArg(argv, '--model', 'claude-sonnet-4-6')!;
+  const providerRaw = getArg(argv, '--provider');
+  if (
+    providerRaw !== undefined &&
+    providerRaw !== 'anthropic' &&
+    providerRaw !== 'openai' &&
+    providerRaw !== 'ollama'
+  ) {
+    throw new Error(`Invalid --provider "${providerRaw}" (expected anthropic|openai|ollama)`);
+  }
+  const provider = providerRaw as ProviderId | undefined;
+  const ollamaHost = getArg(argv, '--ollama-host');
   const maxTurns = Number.parseInt(getArg(argv, '--max-turns', '18')!, 10);
   const outputDir = resolve(getArg(argv, '--output-dir', join(process.cwd(), 'eval-reports'))!);
   const useJudge = !argv.includes('--no-judge');
@@ -43,8 +56,17 @@ async function main(): Promise<void> {
 
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() ?? '';
   const openaiApiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
-  if (!anthropicApiKey && !openaiApiKey) {
-    throw new Error('ANTHROPIC_API_KEY or OPENAI_API_KEY must be set');
+  const ollamaApiKey = process.env.OLLAMA_API_KEY?.trim() ?? '';
+  let usesOllama = provider === 'ollama';
+  if (!usesOllama) {
+    try {
+      usesOllama = inferProviderFromModel(model) === 'ollama';
+    } catch {
+      usesOllama = false;
+    }
+  }
+  if (!anthropicApiKey && !openaiApiKey && !usesOllama) {
+    throw new Error('ANTHROPIC_API_KEY or OPENAI_API_KEY must be set (or use --provider ollama)');
   }
   if (useJudge && !anthropicApiKey) {
     throw new Error(
@@ -58,10 +80,13 @@ async function main(): Promise<void> {
     limit,
     circlNegatives,
     model,
+    ...(provider !== undefined ? { provider } : {}),
     maxTurns,
     useJudge,
     anthropicApiKey,
     openaiApiKey,
+    ...(ollamaApiKey ? { ollamaApiKey } : {}),
+    ...(ollamaHost !== undefined ? { ollamaHost } : {}),
     githubToken,
     refreshCache,
     qodoCheckout,

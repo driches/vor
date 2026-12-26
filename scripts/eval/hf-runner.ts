@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import type { Octokit } from '@octokit/rest';
 import { stringify as stringifyYaml } from 'yaml';
 import { createOctokit } from '../../src/github/client.js';
+import type { ProviderId } from '../../src/llm/types.js';
 import { runOrchestrator } from '../../src/orchestrator.js';
 import type { PostedComment } from '../../src/types.js';
 import { buildCaseOctokit } from './deterministic-runner.js';
@@ -25,10 +26,13 @@ export interface HfEvalOptions {
   limit: number;
   circlNegatives: number;
   model: string;
+  provider?: ProviderId;
   maxTurns: number;
   useJudge: boolean;
   anthropicApiKey: string;
   openaiApiKey: string;
+  ollamaApiKey?: string;
+  ollamaHost?: string;
   githubToken: string;
   refreshCache?: boolean;
   qodoCheckout?: boolean;
@@ -271,8 +275,11 @@ async function runOneQodoCase(item: QodoBenchCase, opts: HfEvalOptions): Promise
       pull_number: item.pull_number,
       anthropic_api_key: opts.anthropicApiKey,
       openai_api_key: opts.openaiApiKey,
+      ...(opts.ollamaApiKey ? { ollama_api_key: opts.ollamaApiKey } : {}),
+      ...(opts.ollamaHost !== undefined ? { ollama_host: opts.ollamaHost } : {}),
       github_token: opts.githubToken,
       model_override: opts.model,
+      ...(opts.provider !== undefined ? { provider_override: opts.provider } : {}),
       max_turns_override: opts.maxTurns,
       config_path: '.vor.yml',
       dry_run: true,
@@ -360,8 +367,11 @@ async function runOneCirclCase(
       pull_number: 1,
       anthropic_api_key: opts.anthropicApiKey,
       openai_api_key: opts.openaiApiKey,
+      ...(opts.ollamaApiKey ? { ollama_api_key: opts.ollamaApiKey } : {}),
+      ...(opts.ollamaHost !== undefined ? { ollama_host: opts.ollamaHost } : {}),
       github_token: opts.githubToken || 'vor-hf-circl-placeholder',
       model_override: opts.model,
+      ...(opts.provider !== undefined ? { provider_override: opts.provider } : {}),
       max_turns_override: opts.maxTurns,
       config_path: '.vor.yml',
       dry_run: true,

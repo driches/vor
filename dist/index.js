@@ -63782,7 +63782,10 @@ function unsafeReasoningEffortWarning(model, value) {
 // src/llm/types.ts
 function inputTokensFullRateFor(providerId, usage) {
   if (providerId === "anthropic") return usage.input_tokens;
-  return usage.input_tokens - (usage.cache_read_tokens ?? 0) - (usage.cache_creation_tokens ?? 0);
+  return Math.max(
+    0,
+    usage.input_tokens - (usage.cache_read_tokens ?? 0) - (usage.cache_creation_tokens ?? 0)
+  );
 }
 
 // src/llm/anthropic-provider.ts
@@ -74993,6 +74996,194 @@ function isUndiciDispatcherVersionMismatchError(error63) {
   return false;
 }
 
+// src/llm/ollama-provider.ts
+var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
+var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
+var DEFAULT_OLLAMA_TIMEOUT_MS = 3e5;
+function normalizeOllamaBaseUrl(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error("Ollama base URL cannot be empty.");
+  }
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let parsed;
+  try {
+    parsed = new URL(withScheme);
+  } catch (err) {
+    throw new Error(`Invalid Ollama base URL "${raw}": ${err.message}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`
+    );
+  }
+  let pathname = parsed.pathname.replace(/\/+$/, "");
+  if (pathname.endsWith("/api")) {
+    pathname = `${pathname.slice(0, -4)}/v1`;
+  } else if (!pathname.endsWith("/v1")) {
+    pathname = `${pathname}/v1`;
+  }
+  parsed.pathname = pathname || "/v1";
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString().replace(/\/+$/, "");
+}
+function isOllamaCloudUrl(baseUrl) {
+  try {
+    const parsed = new URL(normalizeOllamaBaseUrl(baseUrl));
+    return parsed.protocol === "https:" && (parsed.hostname === "ollama.com" || parsed.hostname.endsWith(".ollama.com"));
+  } catch {
+    return false;
+  }
+}
+function resolveOllamaBaseUrl(opts) {
+  if (opts.baseUrl?.trim()) {
+    return normalizeOllamaBaseUrl(opts.baseUrl);
+  }
+  if (opts.cloud === true) {
+    return DEFAULT_OLLAMA_CLOUD_BASE_URL;
+  }
+  if (opts.envHost?.trim()) {
+    return normalizeOllamaBaseUrl(opts.envHost);
+  }
+  if (opts.cloud !== false && opts.apiKey?.trim()) {
+    return DEFAULT_OLLAMA_CLOUD_BASE_URL;
+  }
+  return DEFAULT_OLLAMA_LOCAL_BASE_URL;
+}
+function canonicalMessagesToChatMessages(messages, system) {
+  const out = [];
+  const systemText = typeof system === "string" ? system.trim() : system.map((b2) => b2.text).filter((t2) => t2.length > 0).join("\n\n").trim();
+  if (systemText.length > 0) {
+    out.push({ role: "system", content: systemText });
+  }
+  for (const msg of messages) {
+    if (msg.role === "user") {
+      out.push({ role: "user", content: msg.content });
+      continue;
+    }
+    if (msg.role === "assistant") {
+      const toolCalls = msg.tool_calls && msg.tool_calls.length > 0 ? msg.tool_calls.map((tc) => ({
+        id: tc.id,
+        type: "function",
+        function: {
+          name: tc.name,
+          arguments: JSON.stringify(tc.arguments)
+        }
+      })) : void 0;
+      out.push({
+        role: "assistant",
+        content: msg.text ?? (toolCalls ? null : ""),
+        ...toolCalls ? { tool_calls: toolCalls } : {}
+      });
+      continue;
+    }
+    out.push({
+      role: "tool",
+      tool_call_id: msg.tool_call_id,
+      content: msg.content
+    });
+  }
+  return out;
+}
+function canonicalToolsToChatTools(tools) {
+  return tools.map((t2) => ({
+    type: "function",
+    function: {
+      name: t2.name,
+      description: t2.description,
+      parameters: t2.input_schema
+    }
+  }));
+}
+function parseToolArguments(raw, toolName) {
+  if (!raw || raw.trim().length === 0) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+    void logger.warn(`ollama: tool "${toolName}" returned non-object arguments; defaulting to {}`);
+    return {};
+  } catch {
+    void logger.warn(
+      `ollama: failed to parse JSON tool arguments for "${toolName}"; defaulting to {}`
+    );
+    return {};
+  }
+}
+function chatCompletionToCanonical(completion) {
+  const choice = completion.choices[0];
+  const message = choice?.message;
+  const text = message?.content ?? "";
+  const toolCalls = [];
+  const rawToolCalls = message?.tool_calls ?? [];
+  for (let i2 = 0; i2 < rawToolCalls.length; i2 += 1) {
+    const tc = rawToolCalls[i2];
+    if (tc.type !== "function") continue;
+    toolCalls.push({
+      id: tc.id || `call_${i2}`,
+      name: tc.function.name,
+      arguments: parseToolArguments(tc.function.arguments, tc.function.name)
+    });
+  }
+  const finishReason = choice?.finish_reason;
+  let stopReason;
+  if (toolCalls.length > 0 || finishReason === "tool_calls") {
+    stopReason = "tool_calls";
+  } else if (finishReason === "length") {
+    stopReason = "max_tokens";
+  } else if (finishReason === "stop") {
+    stopReason = "end_turn";
+  } else {
+    stopReason = "other";
+  }
+  const cachedTokens = completion.usage?.prompt_tokens_details?.cached_tokens;
+  const usage = {
+    input_tokens: completion.usage?.prompt_tokens ?? 0,
+    output_tokens: completion.usage?.completion_tokens ?? 0,
+    ...typeof cachedTokens === "number" && cachedTokens > 0 ? { cache_read_tokens: cachedTokens } : {}
+  };
+  return {
+    text,
+    tool_calls: toolCalls,
+    stop_reason: stopReason,
+    usage
+  };
+}
+var OllamaProvider = class {
+  id = "ollama";
+  baseUrl;
+  client;
+  constructor(opts = {}) {
+    this.baseUrl = opts.baseUrl ?? DEFAULT_OLLAMA_LOCAL_BASE_URL;
+    const effectiveKey = opts.apiKey?.trim() || "ollama";
+    this.client = opts.client ?? new OpenAI({
+      baseURL: this.baseUrl,
+      apiKey: effectiveKey,
+      timeout: opts.timeoutMs ?? DEFAULT_OLLAMA_TIMEOUT_MS
+    });
+  }
+  async complete(messages, tools, opts) {
+    const chatMessages = canonicalMessagesToChatMessages(messages, opts.system);
+    const chatTools = canonicalToolsToChatTools(tools);
+    const completion = await this.client.chat.completions.create(
+      {
+        model: opts.model,
+        messages: chatMessages,
+        ...chatTools.length > 0 ? { tools: chatTools } : {},
+        max_tokens: opts.maxOutputTokens,
+        temperature: opts.temperature ?? 0.5
+      },
+      opts.abortSignal ? { signal: opts.abortSignal } : void 0
+    );
+    return chatCompletionToCanonical(completion);
+  }
+  inputTokensFullRate(usage) {
+    return inputTokensFullRateFor("ollama", usage);
+  }
+};
+
 // src/llm/openai-capabilities.ts
 var OPENAI_MODEL_CAPABILITIES = {
   "gpt-4.1": { reasoning: false, temperature: true, promptCacheRetention24h: true },
@@ -75266,6 +75457,7 @@ function responsesResponseToCanonical(response) {
 // src/llm/index.ts
 function inferProviderFromModel(model) {
   if (model.startsWith("claude-")) return "anthropic";
+  if (model.endsWith(":cloud") || model.endsWith("-cloud") || model.includes(":")) return "ollama";
   if (/^(gpt-|o\d|chatgpt-)/.test(model)) return "openai";
   throw new Error(
     `Cannot infer provider from model "${model}". Set 'provider:' explicitly in .vor.yml.`
@@ -75278,9 +75470,24 @@ function createProvider(input2) {
       return new AnthropicProvider(input2.apiKey);
     case "openai":
       return new OpenAIProvider(input2.apiKey);
+    case "ollama": {
+      const baseUrl = resolveOllamaBaseUrl({
+        baseUrl: input2.ollama?.base_url,
+        cloud: input2.ollama?.cloud,
+        envHost: process.env.OLLAMA_HOST?.trim() || void 0,
+        apiKey: input2.apiKey
+      });
+      return new OllamaProvider({
+        apiKey: input2.apiKey,
+        baseUrl,
+        ...input2.ollama?.timeout_ms !== void 0 ? { timeoutMs: input2.ollama.timeout_ms } : {}
+      });
+    }
     default: {
       const _exhaustive = id;
-      throw new Error(`Unknown provider "${String(_exhaustive)}". Valid: anthropic | openai.`);
+      throw new Error(
+        `Unknown provider "${String(_exhaustive)}". Valid: anthropic | openai | ollama.`
+      );
     }
   }
 }
@@ -83437,7 +83644,8 @@ async function runAgent(input2) {
   const provider = (input2.providerFactory ?? createProvider)({
     modelId: input2.model,
     apiKey: input2.apiKey,
-    ...input2.providerHint !== void 0 ? { providerHint: input2.providerHint } : {}
+    ...input2.providerHint !== void 0 ? { providerHint: input2.providerHint } : {},
+    ...input2.ollama !== void 0 ? { ollama: input2.ollama } : {}
   });
   const unsafeReasoningEffort = input2.openai?.unsafe_reasoning_effort_override;
   if (provider.id === "openai" && unsafeReasoningEffort !== void 0 && input2.openai?.reasoning_effort === void 0) {
@@ -83553,6 +83761,7 @@ async function runAgent(input2) {
         temperature,
         ...input2.anthropic !== void 0 ? { anthropic: input2.anthropic } : {},
         ...input2.openai !== void 0 ? { openai: input2.openai } : {},
+        ...input2.ollama !== void 0 ? { ollama: input2.ollama } : {},
         ...input2.abortController ? { abortSignal: input2.abortController.signal } : {}
       });
       try {
@@ -83645,20 +83854,23 @@ async function runAgent(input2) {
       throw new AgentError(`Agent run failed: ${lastError}`, { cause: err });
     }
   }
+  const isOllama = provider.id === "ollama";
   const perModelCost = budget.snapshotByModel().map(({ model, usage }) => ({
     model,
-    costUsd: costFromUsage(model, usage),
+    costUsd: isOllama ? 0 : costFromUsage(model, usage),
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
     cacheCreationTokens: usage.cacheCreationTokens,
     cacheCreation1hTokens: usage.cacheCreation1hTokens,
     cacheReadTokens: usage.cacheReadTokens
   }));
-  for (const m2 of perModelCost) {
-    if (pricingForModel(m2.model) === void 0) {
-      await logger.warn(
-        `No pricing entry for model "${m2.model}" \u2014 cost computed with Sonnet rates as a fallback. Update src/util/pricing.ts to include this model.`
-      );
+  if (!isOllama) {
+    for (const m2 of perModelCost) {
+      if (pricingForModel(m2.model) === void 0) {
+        await logger.warn(
+          `No pricing entry for model "${m2.model}" \u2014 cost computed with Sonnet rates as a fallback. Update src/util/pricing.ts to include this model.`
+        );
+      }
     }
   }
   const costUsd = perModelCost.reduce((sum, m2) => sum + m2.costUsd, 0);
@@ -84599,7 +84811,8 @@ var DEFAULT_CONFIG = {
     persistence: { enabled: false }
   },
   providers: {
-    openai: {}
+    openai: {},
+    ollama: {}
   },
   // Visual understanding of images via a cheap vision model. Off by default —
   // each call spends image-input tokens. Enable via
@@ -84653,7 +84866,7 @@ var DEFAULT_CONFIG = {
 var severitySchema2 = external_exports.enum(["critical", "important", "minor", "nit"]);
 var categorySchema2 = external_exports.enum(CATEGORIES);
 var eventSchema = external_exports.enum(["APPROVE", "REQUEST_CHANGES", "COMMENT"]);
-var providerSchema = external_exports.enum(["anthropic", "openai"]);
+var providerSchema = external_exports.enum(["anthropic", "openai", "ollama"]);
 var openaiReasoningEffortSchema = external_exports.enum([
   "none",
   "minimal",
@@ -84769,8 +84982,14 @@ var openaiProviderConfigSchema = external_exports.object({
     });
   }
 });
+var ollamaProviderConfigSchema = external_exports.object({
+  base_url: external_exports.string().min(1).optional(),
+  cloud: external_exports.boolean().optional(),
+  timeout_ms: external_exports.number().int().positive().max(18e5).optional()
+}).strict();
 var providerConfigSchema = external_exports.object({
-  openai: openaiProviderConfigSchema
+  openai: openaiProviderConfigSchema,
+  ollama: ollamaProviderConfigSchema.optional()
 }).strict();
 var architecturePresetSchema = external_exports.enum([
   "hexagonal",
@@ -99776,9 +99995,11 @@ function filterScannerFindingsForPrompt(findings, config2, changedFiles) {
   });
 }
 function assertValidProviderOverride(value) {
-  if (value === void 0 || value === "anthropic" || value === "openai") return;
+  if (value === void 0 || value === "anthropic" || value === "openai" || value === "ollama") {
+    return;
+  }
   throw new Error(
-    `Invalid provider_override "${value}". Must be "anthropic" or "openai" (or omit to infer from model id).`
+    `Invalid provider_override "${value}". Must be "anthropic", "openai", or "ollama" (or omit to infer from model id).`
   );
 }
 async function runOrchestrator(input2) {
@@ -99792,6 +100013,10 @@ async function runOrchestrator(input2) {
   if (input2.openai_api_key) {
     registerSecret(input2.openai_api_key);
     await logger.setSecret(input2.openai_api_key);
+  }
+  if (input2.ollama_api_key) {
+    registerSecret(input2.ollama_api_key);
+    await logger.setSecret(input2.ollama_api_key);
   }
   await logger.info(
     `Starting code review for ${input2.owner}/${input2.repo}#${input2.pull_number}` + (input2.dry_run ? " (DRY RUN)" : "")
@@ -99827,8 +100052,16 @@ async function runOrchestrator(input2) {
   if (input2.model_override) config2.model = input2.model_override;
   if (input2.max_turns_override) config2.max_turns = input2.max_turns_override;
   const resolvedProvider = input2.provider_override ?? config2.provider ?? inferProviderFromModel(config2.model);
-  const apiKey = resolvedProvider === "anthropic" ? input2.anthropic_api_key : input2.openai_api_key;
-  if (!apiKey) {
+  const ollamaApiKey = input2.ollama_api_key?.trim() ?? "";
+  const ollamaBaseUrl = resolvedProvider === "ollama" ? resolveOllamaBaseUrl({
+    baseUrl: input2.ollama_host ?? config2.providers.ollama?.base_url,
+    cloud: config2.providers.ollama?.cloud,
+    envHost: process.env.OLLAMA_HOST?.trim() || void 0,
+    apiKey: ollamaApiKey
+  }) : void 0;
+  const ollamaRequiresKey = resolvedProvider === "ollama" && (config2.providers.ollama?.cloud === true || ollamaBaseUrl !== void 0 && isOllamaCloudUrl(ollamaBaseUrl));
+  const apiKey = resolvedProvider === "anthropic" ? input2.anthropic_api_key : resolvedProvider === "openai" ? input2.openai_api_key : ollamaApiKey;
+  if (!apiKey && (resolvedProvider !== "ollama" || ollamaRequiresKey)) {
     await logger.notice(
       `No API key set for provider ${resolvedProvider} (model ${config2.model}). Skipping review (this is expected on PRs from forks unless you have configured pull_request_target with explicit security review).`
     );
@@ -99842,7 +100075,7 @@ async function runOrchestrator(input2) {
     };
   }
   await logger.info(
-    `Config: model=${config2.model}, provider=${resolvedProvider}, max_turns=${config2.max_turns}, severity_floor=${config2.severity.floor}, sticky=${config2.review.sticky}, event=${config2.review.event}`
+    `Config: model=${config2.model}, provider=${resolvedProvider}, max_turns=${config2.max_turns}, severity_floor=${config2.severity.floor}, sticky=${config2.review.sticky}, event=${config2.review.event}` + (ollamaBaseUrl !== void 0 ? `, ollama_url=${ollamaBaseUrl}` : "")
   );
   const effectiveArchConfig = await resolveEffectiveArchitectureConfig(config2.architecture, {
     fileReader,
@@ -100055,6 +100288,12 @@ ${base}` : base;
     apiKey,
     openai: effectiveOpenAI,
     ...effectiveAnthropic ? { anthropic: effectiveAnthropic } : {},
+    ...resolvedProvider === "ollama" && ollamaBaseUrl !== void 0 ? {
+      ollama: {
+        ...config2.providers.ollama,
+        base_url: ollamaBaseUrl
+      }
+    } : {},
     // Always pass the resolved provider — same string we already computed
     // above. Skips one redundant inferProviderFromModel() call inside the
     // runner and pins routing even for model ids that match no known prefix
@@ -100389,13 +100628,15 @@ function deriveOpenAIAutoPromptCacheKey(owner, repo) {
 async function main() {
   const anthropic_api_key = process.env.ANTHROPIC_API_KEY?.trim() ?? "";
   const openai_api_key = process.env.OPENAI_API_KEY?.trim() ?? "";
+  const ollama_api_key = process.env.OLLAMA_API_KEY?.trim() ?? "";
+  const ollama_host = process.env.INPUT_OLLAMA_HOST?.trim() || process.env.OLLAMA_HOST?.trim() || void 0;
   const github_token = process.env.GITHUB_TOKEN?.trim() ?? "";
   const dry_run = (process.env.INPUT_DRY_RUN ?? "false").toLowerCase() === "true";
   const model_override = process.env.INPUT_MODEL?.trim() || void 0;
   const raw_provider = process.env.INPUT_PROVIDER?.trim() || void 0;
-  if (raw_provider !== void 0 && raw_provider !== "anthropic" && raw_provider !== "openai") {
+  if (raw_provider !== void 0 && raw_provider !== "anthropic" && raw_provider !== "openai" && raw_provider !== "ollama") {
     await logger.error(
-      `Invalid INPUT_PROVIDER "${raw_provider}". Must be "anthropic" or "openai" (or omit to infer from model id).`
+      `Invalid INPUT_PROVIDER "${raw_provider}". Must be "anthropic", "openai", or "ollama" (or omit to infer from model id).`
     );
     process.exitCode = 1;
     return;
@@ -100467,6 +100708,8 @@ async function main() {
       pull_number,
       anthropic_api_key,
       openai_api_key,
+      ...ollama_api_key ? { ollama_api_key } : {},
+      ...ollama_host !== void 0 ? { ollama_host } : {},
       github_token,
       ...model_override !== void 0 ? { model_override } : {},
       ...provider_override !== void 0 ? { provider_override } : {},

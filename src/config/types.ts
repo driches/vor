@@ -227,8 +227,18 @@ export interface BlastRadiusConfig {
   max_refs_per_symbol: number;
 }
 
+export interface OllamaProviderConfig {
+  /** Override base URL (e.g. `http://localhost:11434/v1`, `https://ollama.com/v1`, or a self-hosted host). */
+  base_url?: string;
+  /** Route to Ollama Cloud (`https://ollama.com/v1`) and require `OLLAMA_API_KEY`. */
+  cloud?: boolean;
+  /** Request timeout in milliseconds for slow local models. */
+  timeout_ms?: number;
+}
+
 export interface ProviderConfig {
   openai: OpenAIProviderConfig;
+  ollama?: OllamaProviderConfig;
 }
 
 /**

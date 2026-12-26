@@ -555,4 +555,20 @@ security:
     expect(cfg.security.scanners.sast.semgrep?.auto_config).toBe(false);
     expect(cfg.security.scanners.sast.semgrep?.custom_rules_path).toBe('.vor/semgrep-rules');
   });
+
+  it('parses provider: ollama and providers.ollama settings cleanly', () => {
+    const cfg = loadConfigStrict(`
+model: glm-5.3:cloud
+provider: ollama
+providers:
+  ollama:
+    cloud: true
+    base_url: "https://ollama.com/v1"
+    timeout_ms: 180000
+`);
+    expect(cfg.provider).toBe('ollama');
+    expect(cfg.providers.ollama?.cloud).toBe(true);
+    expect(cfg.providers.ollama?.base_url).toBe('https://ollama.com/v1');
+    expect(cfg.providers.ollama?.timeout_ms).toBe(180_000);
+  });
 });

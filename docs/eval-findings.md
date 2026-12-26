@@ -208,3 +208,36 @@ Implemented offline local-rules `semgrep` mode (`security.scanners.sast.semgrep.
 ### Tier 3 `CIRCL/vulnerability-cwe-patch` & Negative Controls (`hf-2026-12-10T23-34-25-857Z.md`)
 - **`circl` (8 CVEs):** **8/8 TP, 0 FN, 0 Unlisted, 0 FP — 100% Recall / 100% Strict P / 100% Adj P (`$0.5976`, 89% cache hit, 5–8 turns/case)**.
 - **`circl-negative-control` (4 upstream fix patches):** Maintained **3/4 completely spotless (`0 findings`, `0 FP`)** (`GHSA-8jvr-397x-xqh9`, `CVE-2026-57158`, `GHSA-gpcg-h6x2-c26p`); only the 2 genuine incomplete-patch path traversal findings remained on `mlflow` (`CVE-2026-2614`).
+
+---
+
+## Local Ollama vs Cloud Benchmark (`qwen3.8:27b-mlx` & `north-mini-code-1.0:mlx-mxfp8` vs `claude-sonnet-4-6`)
+
+Added first-class Ollama support (`src/llm/ollama-provider.ts`) over OpenAI Chat Completions (`/v1/chat/completions`), supporting both local daemons (`http://localhost:11434/v1`) and Ollama Cloud (`https://ollama.com/v1` via `OLLAMA_API_KEY` or `providers.ollama.cloud: true`). Setting `providers.ollama.cloud: false` explicitly pins local Ollama even when `OLLAMA_API_KEY` is present in the environment.
+
+### Tier 2 Head-to-Head (Synthetic Multi-Domain Cases)
+
+| Model | Report | Cases | TP / FP / FN | Recall | Precision | F1 | Neg-Ctrl FP | Ref Citation Acc | Mean Turns | Mean Wall | Cache Hit | Cost |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `claude-sonnet-4-6` | `live-2026-12-10T15-36-55-490Z.md` / `live-2026-12-10T23-57-41-774Z.md` | 15 | 20 / 0 / 0 | 100% | 100% | 100% | 0 | 100% | — | — | — | $0.6574 |
+| `qwen3.8:27b-mlx` (local Ollama) | `live-2026-12-26T04-00-29-614Z.md` | 15 | 20 / 1 / 0 | 100% | 95% | 98% | 0 | 100% | 4.0 | 92.4s (1386.3s total) | 87% | $0.0000 |
+| `north-mini-code-1.0:mlx-mxfp8` (local Ollama) | `live-2026-12-26T04-16-33-171Z.md` | 9 | 5 / 0 / 9 | 36% | 100% | 53% | — | — | 5.1 | 105.9s (953.1s total) | 89% | $0.0000 |
+
+- **`qwen3.8:27b-mlx`:** Completed `15/15` cases cleanly via `summary_posted` across `security-semantic` (5 cases: `9/9` TP, `1` FP), `correctness` (4 cases: `5/5` TP, `0` FP), `references` (3 cases: `6/6` TP, `0` FP, `100%` Citation Acc, `100%` Ref Read P/R), and `negative-control` (3 cases: `0` FP). The sole FP was on `single-eval-user-input`, where it flagged the unused `result` variable alongside the critical `eval(userExpression)` RCE.
+- **`north-mini-code-1.0:mlx-mxfp8`:** Evaluated on the 9 `security-semantic` (`5/9` TP, `0` FP, `56%` R) and `correctness` (`0/5` TP, `0%` R) cases. Only `2/9` cases called `post_summary`; on `7/9` cases it emitted Markdown bug prose on `end_turn` instead of calling `post_inline_comment`/`post_summary`.
+
+### Tier 3 `CIRCL/vulnerability-cwe-patch` Comparison
+
+| Model | Report | Completed Cases | Truths | Judge TP / FN / FP / Unlisted | Recall | Strict P | Adj P | Turns | Cache Hit | Cost |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: |
+| `claude-sonnet-4-6` | `hf-2026-12-10T23-34-25-857Z.md` | 8 / 8 | 8 | 8 / 0 / 0 / 0 | 100% | 100% | 100% | 5–8 | 89% | $0.5976 |
+| `qwen3.8:27b-mlx` (local Ollama) | `hf-2026-12-26T09-59-49-415Z.md` | 3 / 6 | 3 | 3 / 0 / 0 / 0 | 100% | 100% | 100% | 5–7 | 85% | $0.0000 |
+
+- **`qwen3.8:27b-mlx` completed CVEs:** `GHSA-8jvr-397x-xqh9` (CWE-121, `6` turns, `232s`, `3` comments consolidated to 1/1 TP, 0 FP), `CVE-2026-57158` (CWE-125, `5` turns, `196s`, `1` comment), and `GHSA-gpcg-h6x2-c26p` (CWE-20, `7` turns, `2185s` including overnight host idle/sleep, `1` comment).
+- **Timeouts on overnight local run (`3/6` cases):** `circl-vuln:CVE-2026-2614` (turn 4), `circl-fix-ctrl:GHSA-8jvr-397x-xqh9` (turn 9), and `circl-fix-ctrl:CVE-2026-57158` (turn 5) exceeded the default `300_000ms` (`5m`) per-request timeout (`Agent run failed: Request timed out.`). Increase `providers.ollama.timeout_ms` in `.vor.yml` when running slower local reasoning models on large multi-file/multi-read reviews.
+
+### Ollama Local & Ollama Cloud Usage Notes
+
+- **Local CLI:** `vor review --provider ollama --model qwen3.8:27b-mlx` (defaults to `http://localhost:11434/v1`; override with `--ollama-host <url>` or `OLLAMA_HOST`).
+- **Ollama Cloud:** Set `OLLAMA_API_KEY` and either `providers.ollama.cloud: true` in `.vor.yml` or a cloud model tag (e.g. `*:cloud` / `*-cloud`), routing to `https://ollama.com/v1`.
+- **Verification caveat:** `OLLAMA_API_KEY` is unset in the local benchmark environment, so Ollama Cloud routing and missing-key gating (`skipped_no_key_ollama`) are verified via unit and orchestrator tests rather than live cloud credentials.

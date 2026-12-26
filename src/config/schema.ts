@@ -4,7 +4,7 @@ import { CATEGORIES } from '../types.js';
 const severitySchema = z.enum(['critical', 'important', 'minor', 'nit']);
 const categorySchema = z.enum(CATEGORIES);
 const eventSchema = z.enum(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']);
-const providerSchema = z.enum(['anthropic', 'openai']);
+const providerSchema = z.enum(['anthropic', 'openai', 'ollama']);
 const openaiReasoningEffortSchema = z.enum([
   'none',
   'minimal',
@@ -151,9 +151,18 @@ const openaiProviderConfigSchema = z
     }
   });
 
+const ollamaProviderConfigSchema = z
+  .object({
+    base_url: z.string().min(1).optional(),
+    cloud: z.boolean().optional(),
+    timeout_ms: z.number().int().positive().max(1_800_000).optional(),
+  })
+  .strict();
+
 const providerConfigSchema = z
   .object({
     openai: openaiProviderConfigSchema,
+    ollama: ollamaProviderConfigSchema.optional(),
   })
   .strict();
 

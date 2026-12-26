@@ -43,6 +43,7 @@ import {
   type CanonicalMessage,
   type CanonicalTool,
   type LLMProvider,
+  type OllamaCompleteOptions,
   type OpenAICompleteOptions,
   type ProviderId,
   type SystemPromptBlock,
@@ -111,6 +112,8 @@ export interface RunAgentInput {
   anthropic?: AnthropicCompleteOptions;
   /** OpenAI-only Responses API request controls. Ignored by other providers. */
   openai?: OpenAICompleteOptions;
+  /** Ollama (local & Ollama Cloud) request controls. Ignored by other providers. */
+  ollama?: OllamaCompleteOptions;
   abortController?: AbortController;
   /**
    * Optional override for provider instantiation. Production omits this and
@@ -122,6 +125,7 @@ export interface RunAgentInput {
     modelId: string;
     apiKey: string;
     providerHint?: ProviderId;
+    ollama?: OllamaCompleteOptions;
   }) => LLMProvider;
 }
 
@@ -146,6 +150,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     modelId: input.model,
     apiKey: input.apiKey,
     ...(input.providerHint !== undefined ? { providerHint: input.providerHint } : {}),
+    ...(input.ollama !== undefined ? { ollama: input.ollama } : {}),
   });
 
   const unsafeReasoningEffort = input.openai?.unsafe_reasoning_effort_override;
@@ -317,6 +322,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
         temperature,
         ...(input.anthropic !== undefined ? { anthropic: input.anthropic } : {}),
         ...(input.openai !== undefined ? { openai: input.openai } : {}),
+        ...(input.ollama !== undefined ? { ollama: input.ollama } : {}),
         ...(input.abortController ? { abortSignal: input.abortController.signal } : {}),
       });
 
@@ -456,13 +462,12 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     }
   }
 
-  // Compute cost per model. Models the pricing table doesn't recognize
-  // (operator overrides, experimental aliases) fall back to Sonnet rates
-  // inside costFromUsage — cost_usd stays populated rather than failing
-  // hard, because the API spend has already happened.
+  // Compute cost per model. Local/Ollama runs incur $0 API spend and skip the
+  // vendor pricing table fallback warning.
+  const isOllama = provider.id === 'ollama';
   const perModelCost = budget.snapshotByModel().map(({ model, usage }) => ({
     model,
-    costUsd: costFromUsage(model, usage),
+    costUsd: isOllama ? 0 : costFromUsage(model, usage),
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
     cacheCreationTokens: usage.cacheCreationTokens,
@@ -470,11 +475,13 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     cacheReadTokens: usage.cacheReadTokens,
   }));
 
-  for (const m of perModelCost) {
-    if (pricingForModel(m.model) === undefined) {
-      await logger.warn(
-        `No pricing entry for model "${m.model}" — cost computed with Sonnet rates as a fallback. Update src/util/pricing.ts to include this model.`,
-      );
+  if (!isOllama) {
+    for (const m of perModelCost) {
+      if (pricingForModel(m.model) === undefined) {
+        await logger.warn(
+          `No pricing entry for model "${m.model}" — cost computed with Sonnet rates as a fallback. Update src/util/pricing.ts to include this model.`,
+        );
+      }
     }
   }
 

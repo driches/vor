@@ -132,6 +132,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
 
   providers: {
     openai: {},
+    ollama: {},
   },
 
   // Visual understanding of images via a cheap vision model. Off by default —

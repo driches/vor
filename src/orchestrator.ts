@@ -24,7 +24,13 @@ import { fetchPRContext } from './github/pr-context.js';
 import { dismissPriorAgentReviews } from './github/prior-reviews.js';
 import { fetchPriorReviewThreads, type PriorReviewThread } from './github/prior-review-threads.js';
 import { postReview } from './github/review-poster.js';
-import { inferProviderFromModel, type LLMProvider, type ProviderId } from './llm/index.js';
+import {
+  inferProviderFromModel,
+  type LLMProvider,
+  type OllamaCompleteOptions,
+  type ProviderId,
+} from './llm/index.js';
+import { isOllamaCloudUrl, resolveOllamaBaseUrl } from './llm/ollama-provider.js';
 import { ReviewAggregator } from './output/aggregator.js';
 import { logDryRunReview } from './output/dry-run-logger.js';
 import { filterComments } from './output/filter.js';
@@ -134,6 +140,10 @@ export interface OrchestratorInput {
   anthropic_api_key: string;
   /** OpenAI API key. Empty string when not configured (fork-PR / Claude-only setups). */
   openai_api_key: string;
+  /** Ollama Cloud API key. Empty string for local Ollama daemons or unconfigured setups. */
+  ollama_api_key?: string;
+  /** Optional Ollama host / base URL override (local or cloud). */
+  ollama_host?: string;
   github_token: string;
   model_override?: string;
   /**
@@ -157,6 +167,7 @@ export interface OrchestratorInput {
     modelId: string;
     apiKey: string;
     providerHint?: ProviderId;
+    ollama?: OllamaCompleteOptions;
   }) => LLMProvider;
   /**
    * Optional override for Octokit instantiation. Production omits this and
@@ -210,9 +221,11 @@ export interface OrchestratorOutput {
 function assertValidProviderOverride(
   value: string | undefined,
 ): asserts value is ProviderId | undefined {
-  if (value === undefined || value === 'anthropic' || value === 'openai') return;
+  if (value === undefined || value === 'anthropic' || value === 'openai' || value === 'ollama') {
+    return;
+  }
   throw new Error(
-    `Invalid provider_override "${value}". Must be "anthropic" or "openai" (or omit to infer from model id).`,
+    `Invalid provider_override "${value}". Must be "anthropic", "openai", or "ollama" (or omit to infer from model id).`,
   );
 }
 
@@ -237,6 +250,10 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   if (input.openai_api_key) {
     registerSecret(input.openai_api_key);
     await logger.setSecret(input.openai_api_key);
+  }
+  if (input.ollama_api_key) {
+    registerSecret(input.ollama_api_key);
+    await logger.setSecret(input.ollama_api_key);
   }
 
   await logger.info(
@@ -293,14 +310,31 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // that surfaces as an orchestrator failure, which is the right loud signal.
   const resolvedProvider: ProviderId =
     input.provider_override ?? config.provider ?? inferProviderFromModel(config.model);
-  const apiKey = resolvedProvider === 'anthropic' ? input.anthropic_api_key : input.openai_api_key;
+  const ollamaApiKey = input.ollama_api_key?.trim() ?? '';
+  const ollamaBaseUrl =
+    resolvedProvider === 'ollama'
+      ? resolveOllamaBaseUrl({
+          baseUrl: input.ollama_host ?? config.providers.ollama?.base_url,
+          cloud: config.providers.ollama?.cloud,
+          envHost: process.env.OLLAMA_HOST?.trim() || undefined,
+          apiKey: ollamaApiKey,
+        })
+      : undefined;
+  const ollamaRequiresKey =
+    resolvedProvider === 'ollama' &&
+    (config.providers.ollama?.cloud === true ||
+      (ollamaBaseUrl !== undefined && isOllamaCloudUrl(ollamaBaseUrl)));
+  const apiKey =
+    resolvedProvider === 'anthropic'
+      ? input.anthropic_api_key
+      : resolvedProvider === 'openai'
+        ? input.openai_api_key
+        : ollamaApiKey;
 
   // Fork-PR safety: a PR opened from a fork doesn't see the upstream secrets,
-  // so the resolved-provider's API key is empty. Exit cleanly (no failure)
-  // with a notice so reviewers see why no review appeared. Mirrors the
-  // 'skipped_draft' shape above; informative `ended` suffix lets telemetry
-  // distinguish the two missing-key paths.
-  if (!apiKey) {
+  // so the resolved-provider's API key is empty. Local Ollama requires no key;
+  // Ollama Cloud (`cloud: true` or `https://ollama.com`) requires `OLLAMA_API_KEY`.
+  if (!apiKey && (resolvedProvider !== 'ollama' || ollamaRequiresKey)) {
     await logger.notice(
       `No API key set for provider ${resolvedProvider} (model ${config.model}). ` +
         `Skipping review (this is expected on PRs from forks unless you have ` +
@@ -319,7 +353,8 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   await logger.info(
     `Config: model=${config.model}, provider=${resolvedProvider}, max_turns=${config.max_turns}, ` +
       `severity_floor=${config.severity.floor}, sticky=${config.review.sticky}, ` +
-      `event=${config.review.event}`,
+      `event=${config.review.event}` +
+      (ollamaBaseUrl !== undefined ? `, ollama_url=${ollamaBaseUrl}` : ''),
   );
 
   // Resolve optional external architecture config (.vor/architecture.yml) when enabled.
@@ -666,6 +701,14 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
           apiKey,
           openai: effectiveOpenAI,
           ...(effectiveAnthropic ? { anthropic: effectiveAnthropic } : {}),
+          ...(resolvedProvider === 'ollama' && ollamaBaseUrl !== undefined
+            ? {
+                ollama: {
+                  ...config.providers.ollama,
+                  base_url: ollamaBaseUrl,
+                },
+              }
+            : {}),
           // Always pass the resolved provider — same string we already computed
           // above. Skips one redundant inferProviderFromModel() call inside the
           // runner and pins routing even for model ids that match no known prefix

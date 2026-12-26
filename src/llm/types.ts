@@ -5,7 +5,7 @@
  */
 
 /** Stable id for routing config + selecting an adapter at runtime. */
-export type ProviderId = 'anthropic' | 'openai';
+export type ProviderId = 'anthropic' | 'openai' | 'ollama';
 
 /**
  * One message in the conversation transcript. The shape varies by role
@@ -74,6 +74,14 @@ export interface CompleteOptions {
   anthropic?: AnthropicCompleteOptions;
   /** OpenAI Responses API controls. Ignored by non-OpenAI providers. */
   openai?: OpenAICompleteOptions;
+  /** Ollama (local & Ollama Cloud) Chat Completions controls. Ignored by non-Ollama providers. */
+  ollama?: OllamaCompleteOptions;
+}
+
+export interface OllamaCompleteOptions {
+  base_url?: string;
+  cloud?: boolean;
+  timeout_ms?: number;
 }
 
 export interface AnthropicCompleteOptions {
@@ -180,8 +188,11 @@ export interface CompleteResponse {
  */
 export function inputTokensFullRateFor(providerId: ProviderId, usage: CanonicalUsage): number {
   if (providerId === 'anthropic') return usage.input_tokens;
-  // openai
-  return usage.input_tokens - (usage.cache_read_tokens ?? 0) - (usage.cache_creation_tokens ?? 0);
+  // OpenAI and OpenAI-compatible (Ollama) report cached tokens inside prompt/input_tokens.
+  return Math.max(
+    0,
+    usage.input_tokens - (usage.cache_read_tokens ?? 0) - (usage.cache_creation_tokens ?? 0),
+  );
 }
 
 export interface LLMProvider {

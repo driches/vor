@@ -164,12 +164,20 @@ interface OpenAIScriptResponse {
   status: 'completed' | 'incomplete' | 'failed';
 }
 
+interface OllamaChatScriptResponse {
+  content?: string | null;
+  tool_calls?: Array<{ id: string; name: string; arguments: string }>;
+  finish_reason?: 'stop' | 'tool_calls' | 'length';
+}
+
 const openaiScript: OpenAIScriptResponse[] = [];
-// Captured constructor arg per `new OpenAI({ apiKey })`. The OpenAI no-key
+const ollamaChatScript: OllamaChatScriptResponse[] = [];
+// Captured constructor arg per `new OpenAI({ apiKey, baseURL })`. The OpenAI no-key
 // test asserts this NEVER got called (orchestrator short-circuited before
 // instantiating the provider).
-const openaiCtorCalls: Array<{ apiKey: string }> = [];
+const openaiCtorCalls: Array<{ apiKey: string; baseURL?: string }> = [];
 const openaiCreateCalls: Array<Record<string, unknown>> = [];
+const ollamaChatCreateCalls: Array<Record<string, unknown>> = [];
 
 vi.mock('openai', () => {
   class FakeOpenAI {
@@ -206,8 +214,50 @@ vi.mock('openai', () => {
         };
       }),
     };
-    constructor(opts: { apiKey: string }) {
-      openaiCtorCalls.push({ apiKey: opts.apiKey });
+    public chat = {
+      completions: {
+        create: vi.fn(async (args: Record<string, unknown>) => {
+          ollamaChatCreateCalls.push(args);
+          const next = ollamaChatScript.shift();
+          if (!next) {
+            throw new Error('ollamaChatScript exhausted — test did not script enough turns');
+          }
+          return {
+            id: 'chatcmpl_test',
+            object: 'chat.completion',
+            created: 0,
+            model: String(args.model ?? 'qwen3.8:27b-mlx'),
+            choices: [
+              {
+                index: 0,
+                finish_reason: next.finish_reason ?? (next.tool_calls ? 'tool_calls' : 'stop'),
+                logprobs: null,
+                message: {
+                  role: 'assistant',
+                  content: next.content ?? null,
+                  refusal: null,
+                  ...(next.tool_calls
+                    ? {
+                        tool_calls: next.tool_calls.map((tc) => ({
+                          id: tc.id,
+                          type: 'function',
+                          function: { name: tc.name, arguments: tc.arguments },
+                        })),
+                      }
+                    : {}),
+                },
+              },
+            ],
+            usage: { prompt_tokens: 120, completion_tokens: 40, total_tokens: 160 },
+          };
+        }),
+      },
+    };
+    constructor(opts: { apiKey: string; baseURL?: string }) {
+      openaiCtorCalls.push({
+        apiKey: opts.apiKey,
+        ...(opts.baseURL !== undefined ? { baseURL: opts.baseURL } : {}),
+      });
     }
   }
   return { default: FakeOpenAI };
@@ -502,8 +552,10 @@ beforeEach(() => {
   agentScript.length = 0;
   anthropicCreateCalls.length = 0;
   openaiScript.length = 0;
+  ollamaChatScript.length = 0;
   openaiCtorCalls.length = 0;
   openaiCreateCalls.length = 0;
+  ollamaChatCreateCalls.length = 0;
   octokitState.diff = '';
   octokitState.filesApi = [];
   octokitState.pullData = makePullData();
@@ -2000,6 +2052,106 @@ describe('runOrchestrator — Scenario 9: provider_override runtime validation',
     });
     const result2 = await runOrchestrator(input2);
     expect(result2.ended).toBe('skipped_no_key_openai');
+
+    const input3 = baseInput({
+      provider_override: 'ollama',
+      anthropic_api_key: '',
+      openai_api_key: '',
+      ollama_host: 'https://ollama.com/v1',
+    });
+    const result3 = await runOrchestrator(input3);
+    expect(result3.ended).toBe('skipped_no_key_ollama');
+  });
+});
+
+describe('runOrchestrator — Scenario 9b: Ollama local & Ollama Cloud routing', () => {
+  it('runs local Ollama without an API key against http://localhost:11434/v1 at $0 cost', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      ['model: qwen3.8:27b-mlx', 'security:', '  enabled: false'].join('\n'),
+    );
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_ollama_1',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Local Ollama completed review without API spend.'],
+            assessment: 'comment',
+            assessment_reasoning: 'Small observations; nothing blocking the merge here.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    const result = await runOrchestrator(
+      baseInput({ anthropic_api_key: '', openai_api_key: '', ollama_api_key: '' }),
+    );
+
+    expect(openaiCtorCalls).toHaveLength(1);
+    expect(openaiCtorCalls[0]!.baseURL).toBe('http://localhost:11434/v1');
+    expect(openaiCtorCalls[0]!.apiKey).toBe('ollama');
+    expect(ollamaChatCreateCalls).toHaveLength(1);
+    expect(result.ended).toBe('summary_posted');
+    expect(result.cost_usd).toBe(0);
+  });
+
+  it('routes Ollama Cloud when providers.ollama.cloud is true and forwards OLLAMA_API_KEY', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'model: glm-5.3:cloud',
+        'provider: ollama',
+        'providers:',
+        '  ollama:',
+        '    cloud: true',
+        'security:',
+        '  enabled: false',
+      ].join('\n'),
+    );
+
+    const skipped = await runOrchestrator(
+      baseInput({ anthropic_api_key: '', openai_api_key: '', ollama_api_key: '' }),
+    );
+    expect(skipped.ended).toBe('skipped_no_key_ollama');
+    expect(openaiCtorCalls).toHaveLength(0);
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_ollama_cloud',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama Cloud review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    const result = await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-cloud-secret-1234',
+      }),
+    );
+
+    expect(openaiCtorCalls).toHaveLength(1);
+    expect(openaiCtorCalls[0]!.baseURL).toBe('https://ollama.com/v1');
+    expect(openaiCtorCalls[0]!.apiKey).toBe('ollama-cloud-secret-1234');
+    expect(result.ended).toBe('summary_posted');
+    expect(result.cost_usd).toBe(0);
   });
 });
 

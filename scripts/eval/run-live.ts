@@ -24,6 +24,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { ProviderId } from '../../src/llm/types.js';
+import { inferProviderFromModel } from '../../src/llm/index.js';
 import { runOrchestrator } from '../../src/orchestrator.js';
 import { runPlants } from '../plant/plant-runner.js';
 import { loadCase } from './case-loader.js';
@@ -44,6 +46,8 @@ interface LiveCliArgs {
   cases?: string[];
   modes?: EvalExecutionMode[];
   model?: string;
+  provider?: ProviderId;
+  ollamaHost?: string;
   maxTurns?: number;
   outputDir: string;
   scannerFindingsInUserPrompt: boolean;
@@ -69,6 +73,15 @@ function parseArgs(argv: readonly string[]): LiveCliArgs {
   const modes =
     modesRaw && !modesRaw.includes('all') ? (modesRaw as EvalExecutionMode[]) : undefined;
   const maxTurnsRaw = a('--max-turns');
+  const providerRaw = a('--provider');
+  if (
+    providerRaw !== undefined &&
+    providerRaw !== 'anthropic' &&
+    providerRaw !== 'openai' &&
+    providerRaw !== 'ollama'
+  ) {
+    throw new Error(`Invalid --provider "${providerRaw}" (expected anthropic|openai|ollama)`);
+  }
   const outputDir = resolve(a('--output-dir') ?? join(process.cwd(), 'eval-reports'));
 
   return {
@@ -77,6 +90,8 @@ function parseArgs(argv: readonly string[]): LiveCliArgs {
     ...(cases ? { cases } : {}),
     ...(modes ? { modes } : {}),
     ...(a('--model') !== undefined ? { model: a('--model') } : {}),
+    ...(providerRaw !== undefined ? { provider: providerRaw } : {}),
+    ...(a('--ollama-host') !== undefined ? { ollamaHost: a('--ollama-host') } : {}),
     ...(maxTurnsRaw !== undefined ? { maxTurns: Number.parseInt(maxTurnsRaw, 10) } : {}),
     outputDir,
     scannerFindingsInUserPrompt: argv.includes('--scanner-findings-in-user-prompt'),
@@ -164,8 +179,19 @@ async function runLiveCase(opts: {
 
     const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim() ?? '';
     const openaiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
-    if (!anthropicKey && !openaiKey) {
-      throw new Error('ANTHROPIC_API_KEY or OPENAI_API_KEY must be set for eval:live');
+    const ollamaKey = process.env.OLLAMA_API_KEY?.trim() ?? '';
+    let usesOllama = opts.args.provider === 'ollama';
+    if (!usesOllama && opts.args.model) {
+      try {
+        usesOllama = inferProviderFromModel(opts.args.model) === 'ollama';
+      } catch {
+        usesOllama = false;
+      }
+    }
+    if (!anthropicKey && !openaiKey && !usesOllama) {
+      throw new Error(
+        'ANTHROPIC_API_KEY or OPENAI_API_KEY must be set for eval:live (or use --provider ollama)',
+      );
     }
 
     process.stderr.write(
@@ -181,8 +207,11 @@ async function runLiveCase(opts: {
           pull_number: 1,
           anthropic_api_key: anthropicKey,
           openai_api_key: openaiKey,
+          ...(ollamaKey ? { ollama_api_key: ollamaKey } : {}),
+          ...(opts.args.ollamaHost !== undefined ? { ollama_host: opts.args.ollamaHost } : {}),
           github_token: 'vor-live-eval-placeholder',
           ...(opts.args.model !== undefined ? { model_override: opts.args.model } : {}),
+          ...(opts.args.provider !== undefined ? { provider_override: opts.args.provider } : {}),
           ...(opts.args.maxTurns !== undefined ? { max_turns_override: opts.args.maxTurns } : {}),
           config_path: '.vor.yml',
           dry_run: true,
