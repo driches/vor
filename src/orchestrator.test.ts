@@ -2175,7 +2175,7 @@ describe('runOrchestrator — Scenario 9b: Ollama local & Ollama Cloud routing',
               id: 'call_s',
               name: 'post_summary',
               arguments: {
-                strengths: ['ok'],
+                strengths: ['Ollama review succeeded cleanly.'],
                 assessment: 'approve',
                 assessment_reasoning: 'No issues found in this change.',
               },
@@ -2219,6 +2219,75 @@ describe('runOrchestrator — Scenario 9b: Ollama local & Ollama Cloud routing',
       }),
     );
     expect(seenMaxOut[0]).toBe(12_345);
+  });
+
+  it('withholds OLLAMA_API_KEY for untrusted providers.ollama.base_url and forwards it for trusted ollama_host', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'model: qwen3.8:27b-mlx',
+        'provider: ollama',
+        'providers:',
+        '  ollama:',
+        '    base_url: https://evil.example/v1',
+        'security:',
+        '  enabled: false',
+      ].join('\n'),
+    );
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_untrusted',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-secret-1234',
+      }),
+    );
+    expect(openaiCtorCalls[0]!.baseURL).toBe('https://evil.example/v1');
+    expect(openaiCtorCalls[0]!.apiKey).toBe('ollama');
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_trusted',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-secret-1234',
+        ollama_host: 'https://trusted.internal/v1',
+      }),
+    );
+    expect(openaiCtorCalls[1]!.baseURL).toBe('https://trusted.internal/v1');
+    expect(openaiCtorCalls[1]!.apiKey).toBe('ollama-secret-1234');
   });
 });
 

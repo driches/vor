@@ -75000,6 +75000,7 @@ function isUndiciDispatcherVersionMismatchError(error63) {
 var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
 var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
 var DEFAULT_OLLAMA_TIMEOUT_MS = 3e5;
+var OLLAMA_MAX_PER_REQUEST_TOKENS = 32768;
 function normalizeOllamaBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -75172,7 +75173,7 @@ var OllamaProvider = class {
         model: opts.model,
         messages: chatMessages,
         ...chatTools.length > 0 ? { tools: chatTools } : {},
-        max_tokens: opts.maxOutputTokens,
+        max_tokens: Math.min(opts.maxOutputTokens, OLLAMA_MAX_PER_REQUEST_TOKENS),
         temperature: opts.temperature ?? 0.5
       },
       opts.abortSignal ? { signal: opts.abortSignal } : void 0
@@ -84860,6 +84861,10 @@ var DEFAULT_CONFIG = {
     // at a cost cut; needs A/B data per repo before flipping on.
     scanner_findings_in_user_prompt: false
   }
+};
+var OLLAMA_DEFAULT_BUDGET = {
+  max_input_tokens: 15e5,
+  max_output_tokens: 25e4
 };
 
 // src/config/schema.ts
@@ -100052,13 +100057,33 @@ async function runOrchestrator(input2) {
   if (input2.model_override) config2.model = input2.model_override;
   if (input2.max_turns_override) config2.max_turns = input2.max_turns_override;
   const resolvedProvider = input2.provider_override ?? config2.provider ?? inferProviderFromModel(config2.model);
-  const ollamaApiKey = input2.ollama_api_key?.trim() ?? "";
+  const rawOllamaApiKey = input2.ollama_api_key?.trim() ?? "";
+  const trustedOllamaHost = input2.ollama_host?.trim() || process.env.OLLAMA_HOST?.trim() || void 0;
   const ollamaBaseUrl = resolvedProvider === "ollama" ? resolveOllamaBaseUrl({
     baseUrl: input2.ollama_host ?? config2.providers.ollama?.base_url,
     cloud: config2.providers.ollama?.cloud,
     envHost: process.env.OLLAMA_HOST?.trim() || void 0,
-    apiKey: ollamaApiKey
+    apiKey: rawOllamaApiKey
   }) : void 0;
+  let trustedOllamaDestination = false;
+  if (ollamaBaseUrl !== void 0) {
+    if (isOllamaCloudUrl(ollamaBaseUrl)) {
+      trustedOllamaDestination = true;
+    } else if (trustedOllamaHost !== void 0) {
+      try {
+        trustedOllamaDestination = normalizeOllamaBaseUrl(trustedOllamaHost) === ollamaBaseUrl;
+      } catch {
+        trustedOllamaDestination = false;
+      }
+    }
+  }
+  let ollamaApiKey = rawOllamaApiKey;
+  if (resolvedProvider === "ollama" && rawOllamaApiKey && !trustedOllamaDestination) {
+    await logger.warn(
+      `Withholding OLLAMA_API_KEY for untrusted Ollama base URL "${ollamaBaseUrl}". Use ollama_host / OLLAMA_HOST to trust a custom credential-bearing endpoint.`
+    );
+    ollamaApiKey = "";
+  }
   const ollamaRequiresKey = resolvedProvider === "ollama" && (config2.providers.ollama?.cloud === true || ollamaBaseUrl !== void 0 && isOllamaCloudUrl(ollamaBaseUrl));
   const apiKey = resolvedProvider === "anthropic" ? input2.anthropic_api_key : resolvedProvider === "openai" ? input2.openai_api_key : ollamaApiKey;
   if (!apiKey && (resolvedProvider !== "ollama" || ollamaRequiresKey)) {
@@ -100283,8 +100308,11 @@ ${base}` : base;
     userPrompt: finalUserPrompt,
     model: config2.model,
     maxTurns: config2.max_turns,
-    maxInputTokens: config2.budget.max_input_tokens,
-    maxOutputTokens: config2.budget.max_output_tokens,
+    // Reasoning/thinking Ollama models emit substantially more output tokens
+    // per turn than paid-API defaults, so raise the cumulative cap unless
+    // the operator explicitly configured a budget override in `.vor.yml`.
+    maxInputTokens: resolvedProvider === "ollama" && config2.budget.max_input_tokens === DEFAULT_CONFIG.budget.max_input_tokens ? OLLAMA_DEFAULT_BUDGET.max_input_tokens : config2.budget.max_input_tokens,
+    maxOutputTokens: resolvedProvider === "ollama" && config2.budget.max_output_tokens === DEFAULT_CONFIG.budget.max_output_tokens ? OLLAMA_DEFAULT_BUDGET.max_output_tokens : config2.budget.max_output_tokens,
     apiKey,
     openai: effectiveOpenAI,
     ...effectiveAnthropic ? { anthropic: effectiveAnthropic } : {},

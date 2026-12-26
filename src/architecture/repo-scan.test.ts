@@ -6,7 +6,11 @@ import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { ConfigError } from '../util/errors.js';
 import { saveArchBaseline } from './loader.js';
 import { resolveArchitectureSpec } from './presets.js';
-import { explainFileArchitecture, runRepoArchitectureCheck } from './repo-scan.js';
+import {
+  buildRepoArchitectureGraph,
+  explainFileArchitecture,
+  runRepoArchitectureCheck,
+} from './repo-scan.js';
 
 function setupSampleHexRepo(): string {
   const ws = mkdtempSync(join(tmpdir(), 'vor-repo-scan-'));
@@ -1254,6 +1258,93 @@ describe('explainFileArchitecture', () => {
       expect(launderRes.violations).toHaveLength(1);
       expect(launderRes.violations[0]?.rule_id).toBe('arch:context-boundary');
       expect(launderRes.violations[0]?.file_path).toBe('src/modules/orders/sneaky.ts');
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('reports unclassified_files_count, unclassified_dirs, and stale_baseline_count', async () => {
+    const ws = setupSampleHexRepo();
+    try {
+      mkdirSync(join(ws, 'src/misc'), { recursive: true });
+      mkdirSync(join(ws, 'scripts'), { recursive: true });
+      writeFileSync(
+        join(ws, 'src/domain/order.ts'),
+        "import { pgRepo } from '../adapters/out/pg_order_repo';\nexport const x = pgRepo;\n",
+      );
+      writeFileSync(join(ws, 'src/misc/helper.ts'), 'export const h = 1;\n');
+      writeFileSync(join(ws, 'src/misc/util.ts'), 'export const u = 2;\n');
+      writeFileSync(join(ws, 'scripts/task.ts'), 'export const t = 3;\n');
+
+      const spec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'hexagonal',
+      });
+
+      const initial = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      expect(initial.unclassified_files_count).toBe(3);
+      expect(initial.unclassified_dirs).toEqual([
+        { dir: 'src/misc', count: 2 },
+        { dir: 'scripts', count: 1 },
+      ]);
+      expect(initial.stale_baseline_count).toBe(0);
+
+      // Save baseline with 1 real fingerprint + 2 stale fingerprints that do not exist anymore
+      saveArchBaseline(ws, '.vor/arch-baseline.json', [
+        ...initial.all_fingerprints,
+        'stale-fp-1',
+        'stale-fp-2',
+      ]);
+      const withStale = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      expect(withStale.suppressed_by_baseline).toBe(1);
+      expect(withStale.stale_baseline_count).toBe(2);
+
+      // useBaseline: false skips baseline checking so stale_baseline_count is 0
+      const noBaseline = await runRepoArchitectureCheck({
+        workspaceDir: ws,
+        spec,
+        useBaseline: false,
+      });
+      expect(noBaseline.stale_baseline_count).toBe(0);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
+  it('builds aggregated layer and context dependency graph via buildRepoArchitectureGraph', async () => {
+    const ws = setupSampleHexRepo();
+    try {
+      mkdirSync(join(ws, 'src/extra'), { recursive: true });
+      writeFileSync(
+        join(ws, 'src/domain/order.ts'),
+        "import { pgRepo } from '../adapters/out/pg_order_repo';\nexport const x = pgRepo;\n",
+      );
+      writeFileSync(join(ws, 'src/extra/orphan.ts'), 'export const o = 1;\n');
+
+      const spec = resolveArchitectureSpec({
+        ...DEFAULT_CONFIG.architecture,
+        enabled: true,
+        preset: 'hexagonal',
+      });
+      const graph = await buildRepoArchitectureGraph({ workspaceDir: ws, spec });
+      expect(graph.layers).toContain('domain');
+      expect(graph.layers).toContain('adapters_out');
+      expect(graph.unclassified_files_count).toBe(1);
+      expect(graph.unclassified_dirs).toEqual([{ dir: 'src/extra', count: 1 }]);
+
+      const badEdge = graph.edges.find(
+        (e) => e.kind === 'layer' && e.from === 'domain' && e.to === 'adapters_out',
+      );
+      expect(badEdge).toBeDefined();
+      expect(badEdge!.violating_count).toBe(1);
+      expect(badEdge!.rule_ids).toContain('arch:layer:domain-to-adapters_out');
+
+      const okEdge = graph.edges.find(
+        (e) => e.kind === 'layer' && e.from === 'adapters_out' && e.to === 'ports',
+      );
+      expect(okEdge).toBeDefined();
+      expect(okEdge!.violating_count).toBe(0);
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }

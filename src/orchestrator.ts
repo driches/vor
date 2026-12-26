@@ -30,7 +30,11 @@ import {
   type OllamaCompleteOptions,
   type ProviderId,
 } from './llm/index.js';
-import { isOllamaCloudUrl, resolveOllamaBaseUrl } from './llm/ollama-provider.js';
+import {
+  isOllamaCloudUrl,
+  normalizeOllamaBaseUrl,
+  resolveOllamaBaseUrl,
+} from './llm/ollama-provider.js';
 import { ReviewAggregator } from './output/aggregator.js';
 import { logDryRunReview } from './output/dry-run-logger.js';
 import { filterComments } from './output/filter.js';
@@ -310,16 +314,41 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // that surfaces as an orchestrator failure, which is the right loud signal.
   const resolvedProvider: ProviderId =
     input.provider_override ?? config.provider ?? inferProviderFromModel(config.model);
-  const ollamaApiKey = input.ollama_api_key?.trim() ?? '';
+  const rawOllamaApiKey = input.ollama_api_key?.trim() ?? '';
+  const trustedOllamaHost =
+    input.ollama_host?.trim() || process.env.OLLAMA_HOST?.trim() || undefined;
   const ollamaBaseUrl =
     resolvedProvider === 'ollama'
       ? resolveOllamaBaseUrl({
           baseUrl: input.ollama_host ?? config.providers.ollama?.base_url,
           cloud: config.providers.ollama?.cloud,
           envHost: process.env.OLLAMA_HOST?.trim() || undefined,
-          apiKey: ollamaApiKey,
+          apiKey: rawOllamaApiKey,
         })
       : undefined;
+  // Never forward the operator's OLLAMA_API_KEY to an untrusted URL supplied
+  // via PR `.vor.yml` or MCP `config_yaml`. Only Ollama Cloud or an operator-
+  // supplied host (`input.ollama_host` / `OLLAMA_HOST`) may receive the key.
+  let trustedOllamaDestination = false;
+  if (ollamaBaseUrl !== undefined) {
+    if (isOllamaCloudUrl(ollamaBaseUrl)) {
+      trustedOllamaDestination = true;
+    } else if (trustedOllamaHost !== undefined) {
+      try {
+        trustedOllamaDestination = normalizeOllamaBaseUrl(trustedOllamaHost) === ollamaBaseUrl;
+      } catch {
+        trustedOllamaDestination = false;
+      }
+    }
+  }
+  let ollamaApiKey = rawOllamaApiKey;
+  if (resolvedProvider === 'ollama' && rawOllamaApiKey && !trustedOllamaDestination) {
+    await logger.warn(
+      `Withholding OLLAMA_API_KEY for untrusted Ollama base URL "${ollamaBaseUrl}". ` +
+        `Use ollama_host / OLLAMA_HOST to trust a custom credential-bearing endpoint.`,
+    );
+    ollamaApiKey = '';
+  }
   const ollamaRequiresKey =
     resolvedProvider === 'ollama' &&
     (config.providers.ollama?.cloud === true ||

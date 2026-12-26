@@ -21,6 +21,7 @@ import {
   checkArchitectureInput,
   createHandlers,
   defaultDeps,
+  explainArchitectureInput,
   getConfigInput,
   getRunInput,
   listReferencesInput,
@@ -122,6 +123,16 @@ export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
       inputSchema: checkArchitectureInput,
     },
     handlers.check_architecture,
+  );
+
+  server.registerTool(
+    'explain_architecture',
+    {
+      description:
+        'Explain which architecture layer and bounded context a file belongs to, and check each of its imports against configured architecture rules.',
+      inputSchema: explainArchitectureInput,
+    },
+    handlers.explain_architecture,
   );
 
   server.registerTool(
