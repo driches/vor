@@ -329,6 +329,67 @@ export function truncateText(text: string, maxLen: number): string {
   return `${clean.slice(0, maxLen - 1)}…`;
 }
 
+/**
+ * Sanitize untrusted text and wrap it to `width` columns at word boundaries
+ * without dropping characters (hard-splitting tokens longer than `width`).
+ * Used by scrollable TUI detail panes so full finding explanations stay readable.
+ * addressing #5063135290 (Codex review).
+ */
+export function wrapTerminalLines(text: string, width: number): string[] {
+  const safeWidth = Math.max(1, width);
+  const clean = sanitizeTerminalText(text);
+  if (!clean) return [];
+
+  const lines: string[] = [];
+  const words = clean.split(' ');
+  let current = '';
+
+  for (const word of words) {
+    if (!word) {
+      if (current && current.length + 1 <= safeWidth) {
+        current += ' ';
+      }
+      continue;
+    }
+
+    if (!current) {
+      if (word.length <= safeWidth) {
+        current = word;
+      } else {
+        let offset = 0;
+        while (offset < word.length) {
+          lines.push(word.slice(offset, offset + safeWidth));
+          offset += safeWidth;
+        }
+        const last = lines.pop();
+        if (last !== undefined) current = last;
+      }
+      continue;
+    }
+
+    if (current.length + 1 + word.length <= safeWidth) {
+      current += ` ${word}`;
+      continue;
+    }
+
+    lines.push(current);
+    if (word.length <= safeWidth) {
+      current = word;
+    } else {
+      let offset = 0;
+      while (offset < word.length) {
+        lines.push(word.slice(offset, offset + safeWidth));
+        offset += safeWidth;
+      }
+      const last = lines.pop();
+      current = last ?? '';
+    }
+  }
+
+  if (current) lines.push(current);
+  return lines;
+}
+
 export function formatShortTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;

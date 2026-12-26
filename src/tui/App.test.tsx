@@ -4,14 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PrService } from '../local/pr-service.js';
 import { App } from './App.js';
 
-function createMockStreams() {
+function createMockStreams({ columns = 120, rows = 30 } = {}) {
   const rawStdout = new PassThrough() as PassThrough & {
     columns: number;
     rows: number;
     isTTY: boolean;
   };
-  rawStdout.columns = 120;
-  rawStdout.rows = 30;
+  rawStdout.columns = columns;
+  rawStdout.rows = rows;
   rawStdout.isTTY = true;
 
   const rawStdin = new PassThrough() as PassThrough & {
@@ -705,6 +705,93 @@ describe('TUI App', () => {
     const afterReturn = getOutput().split('PR 2 failed').pop() ?? '';
     expect(afterReturn).toContain('Body of cached PR 1');
     expect(afterReturn).not.toContain('PR 2 failed');
+
+    instance.unmount();
+  });
+
+  it('scrolls long finding explanations in a narrow pane to reveal the end marker', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams({ columns: 60 });
+    const longExplanation = `${'explanation word '.repeat(20)}END_MARKER_VISIBLE`;
+    const runPrReview = vi.fn(async () => ({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 77,
+      headSha: 'head',
+      ranAt: '2026-06-01T00:00:00Z',
+      ended: 'summary_posted',
+      turns: 1,
+      costUsd: 0.01,
+      findings: [
+        {
+          severity: 'important' as const,
+          file_path: 'src/a.ts',
+          line: 10,
+          side: 'RIGHT' as const,
+          category: 'bug' as const,
+          title: 'Long finding explanation',
+          why_it_matters: longExplanation,
+          confidence: 'high' as const,
+        },
+      ],
+      summaryFindings: [],
+      logs: [],
+    }));
+    const service = mockService({ runPrReview });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 80));
+    expect(getOutput()).toContain('n/p:scroll');
+    expect(getOutput()).not.toContain('END_MARKER_VISIBLE');
+
+    for (let i = 0; i < 20; i += 1) {
+      writeInput('n');
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(getOutput()).toContain('END_MARKER_VISIBLE');
+
+    instance.unmount();
+  });
+
+  it('warns on incomplete PR review instead of claiming no findings reported', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const runPrReview = vi.fn(async () => ({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 77,
+      headSha: 'head',
+      ranAt: '2026-06-01T00:00:00Z',
+      ended: 'budget_exceeded',
+      turns: 3,
+      costUsd: 0.5,
+      findings: [],
+      summaryFindings: [],
+      logs: [],
+    }));
+    const service = mockService({ runPrReview });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 80));
+    const rendered = getOutput();
+    expect(rendered).toContain('ended early (budget_exceeded)');
+    expect(rendered).not.toContain('No findings reported');
 
     instance.unmount();
   });

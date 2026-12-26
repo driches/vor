@@ -90,6 +90,9 @@
   );
 
   const reviewResult = $derived(reviewStore.result);
+  const incompleteReview = $derived(
+    Boolean(reviewResult && reviewResult.ended !== 'summary_posted'),
+  );
   const summaryFindings = $derived(reviewResult?.summaryFindings ?? []);
   const selectedFindings = $derived(
     reviewResult
@@ -486,6 +489,16 @@
         <button class="btn-primary" onclick={runReview}>Run Vor Review</button>
       </div>
     {:else}
+      <!-- Warn on early termination (budget_exceeded, max_turns, output_truncated, etc.)
+           and surface summaryBody so partial reviews are not mistaken for clean runs.
+           addressing #5063135285 (Codex review). -->
+      {#if incompleteReview && reviewResult}
+        <div class="toast error" style="margin-bottom:0.75rem;">
+          Review ended early ({reviewResult.ended}). Coverage may be incomplete — verify carefully
+          before approving or submitting.
+        </div>
+      {/if}
+
       <div class="kpi-grid">
         {#each severityCounts as item (item.sev)}
           <div class={`kpi-card ${item.sev}`}>
@@ -504,9 +517,12 @@
       </div>
 
       <div class="card-head" style="margin-bottom:0;">
-        <span class="dim">
-          {totalSelectedCount} of {totalFindingsCount} finding(s) selected to post
-        </span>
+        <div style="display:flex;align-items:center;gap:0.5rem;">
+          <span class="dim">
+            {totalSelectedCount} of {totalFindingsCount} finding(s) selected to post
+          </span>
+          <span class={`badge ${incompleteReview ? 'coral' : 'vor'}`}>{reviewResult.ended}</span>
+        </div>
         <div style="display:flex;gap:0.4rem;">
           <button class="btn-pill" onclick={() => reviewStore.setAllFindings(true)}>
             Select All
@@ -514,6 +530,16 @@
           <button class="btn-pill" onclick={() => reviewStore.setAllFindings(false)}>Clear</button>
         </div>
       </div>
+
+      {#if reviewResult.summaryBody}
+        <details class="card" open={incompleteReview} style="margin-top:0.5rem;">
+          <summary style="cursor:pointer;font-weight:600;">Review Summary</summary>
+          <div class="md-prose" style="margin-top:0.5rem;">
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+            {@html renderMarkdown(reviewResult.summaryBody)}
+          </div>
+        </details>
+      {/if}
 
       {#each reviewResult.findings as f, idx (findingKey(f, idx))}
         <article class={`finding ${f.severity}`}>

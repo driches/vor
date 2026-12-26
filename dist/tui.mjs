@@ -139693,6 +139693,54 @@ function truncateText2(text, maxLen) {
   if (maxLen <= 1) return clean.slice(0, 1);
   return `${clean.slice(0, maxLen - 1)}\u2026`;
 }
+function wrapTerminalLines(text, width) {
+  const safeWidth = Math.max(1, width);
+  const clean = sanitizeTerminalText(text);
+  if (!clean) return [];
+  const lines = [];
+  const words = clean.split(" ");
+  let current = "";
+  for (const word of words) {
+    if (!word) {
+      if (current && current.length + 1 <= safeWidth) {
+        current += " ";
+      }
+      continue;
+    }
+    if (!current) {
+      if (word.length <= safeWidth) {
+        current = word;
+      } else {
+        let offset = 0;
+        while (offset < word.length) {
+          lines.push(word.slice(offset, offset + safeWidth));
+          offset += safeWidth;
+        }
+        const last = lines.pop();
+        if (last !== void 0) current = last;
+      }
+      continue;
+    }
+    if (current.length + 1 + word.length <= safeWidth) {
+      current += ` ${word}`;
+      continue;
+    }
+    lines.push(current);
+    if (word.length <= safeWidth) {
+      current = word;
+    } else {
+      let offset = 0;
+      while (offset < word.length) {
+        lines.push(word.slice(offset, offset + safeWidth));
+        offset += safeWidth;
+      }
+      const last = lines.pop();
+      current = last ?? "";
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
 function formatShortTime(iso) {
   const d2 = new Date(iso);
   if (Number.isNaN(d2.getTime())) return iso;
@@ -140234,7 +140282,7 @@ function HelpModal({ width }) {
     ["PgUp / PgDn", "Scroll by half page"],
     ["o / f / t / v", "PR tabs: Overview / Diff / Threads / Vor Review"],
     ["[ / ]", "Cycle PR sub-tabs"],
-    ["n / p", "Next / previous file in Diff, or scroll replies in Threads"],
+    ["n / p", "Next/prev Diff file, or scroll Thread replies & Finding details"],
     ["s", "Cycle PR state filter (open / closed / all)"],
     ["/", "Filter pull requests by number, title, author, branch"],
     ["R", "Run Vor review on selected PR or local workspace"],
@@ -140372,6 +140420,7 @@ function PrDetailPane({
             logs: reviewLogs,
             result: reviewResult,
             findingIndex,
+            scrollOffset,
             triageSelection,
             summaryTriageSelection,
             trustPrCode
@@ -140535,6 +140584,7 @@ function VorReviewTab({
   logs,
   result,
   findingIndex,
+  scrollOffset,
   triageSelection,
   summaryTriageSelection,
   trustPrCode
@@ -140578,6 +140628,7 @@ function VorReviewTab({
       location: `${f2.file_path}:${f2.line}`,
       detail: f2.why_it_matters,
       remediation: f2.remediation,
+      suggestion: f2.suggestion,
       tag: ""
     })),
     ...summaryFindings.map((f2, i2) => ({
@@ -140590,6 +140641,7 @@ function VorReviewTab({
       location: f2.file_path,
       detail: f2.description,
       remediation: void 0,
+      suggestion: void 0,
       tag: f2.kind === "binary" ? "[binary] " : "[rename] "
     }))
   ];
@@ -140597,9 +140649,10 @@ function VorReviewTab({
     s: s2,
     n: allItems.filter((item) => item.severity === s2).length
   })).filter((x2) => x2.n > 0);
+  const incompleteReview = result.ended !== "summary_posted";
   if (allItems.length === 0) {
     return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, height, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.green, bold: true, children: "\u2713 No findings reported." }),
+      incompleteReview ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.amber, bold: true, wrap: "wrap", children: `! Review ended early (${result.ended}) \u2014 coverage may be incomplete.` }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.green, bold: true, children: "\u2713 No findings reported." }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: `${result.turns} turns \xB7 $${result.costUsd.toFixed(4)} \xB7 ${result.ended}` }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: "Press R to re-run or S to submit an approval/comment review." })
     ] });
@@ -140609,7 +140662,21 @@ function VorReviewTab({
   const win = computeViewportWindow(allItems.length, safeIdx, listHeight);
   const active = allItems[safeIdx];
   const chosenCount = chosenInline.length + chosenSummary.length;
+  const detailLines = [
+    ...wrapTerminalLines(active.detail, width),
+    ...active.remediation ? wrapTerminalLines(`Refactor: ${active.remediation}`, width) : [],
+    ...active.suggestion ? wrapTerminalLines(`Suggestion: ${active.suggestion}`, width) : []
+  ];
+  const detailRows = Math.max(2, height - listHeight - (incompleteReview ? 5 : 4));
+  const maxDetailStart = Math.max(0, detailLines.length - detailRows);
+  const detailStart = Math.min(Math.max(0, scrollOffset), maxDetailStart);
+  const visibleDetail = detailLines.slice(detailStart, detailStart + detailRows);
+  const isScrollable = detailLines.length > detailRows;
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, height, children: [
+    incompleteReview ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.amber, bold: true, wrap: "truncate-end", children: truncateText2(
+      `! Review ended early (${result.ended}) \u2014 coverage may be incomplete.`,
+      width
+    ) }) : null,
     /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { justifyContent: "space-between", children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, children: `${allItems.length} finding(s) \xB7 ${chosenCount} selected \xB7 ${result.turns} turns \xB7 $${result.costUsd.toFixed(4)}` }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { gap: 1, children: countBySev.map(({ s: s2, n: n2 }) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(s2), children: `${n2}${s2[0]}` }, s2)) })
@@ -140647,8 +140714,8 @@ function VorReviewTab({
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(active.severity), children: `[${active.severity} \xB7 ${active.category}] ${active.tag}${sanitizeTerminalText(active.title)}` }),
           /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: active.kind === "inline" ? `${sanitizeTerminalText(active.location)} \xB7 d:jump \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` : `${sanitizeTerminalText(active.location)} \xB7 non-inline summary finding \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "wrap", children: truncateText2(active.detail, width * 2) }),
-          active.remediation ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.brandBright, wrap: "truncate-end", children: `Refactor: ${truncateText2(active.remediation, Math.max(10, width - 12))}` }) : null
+          visibleDetail.map((line, i2) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "truncate-end", children: line }, i2)),
+          isScrollable ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: `lines ${detailStart + 1}-${detailStart + visibleDetail.length}/${detailLines.length} \xB7 n/p:scroll` }) : null
         ]
       }
     )
@@ -141488,8 +141555,18 @@ function App2({
         const totalItems = findings.length + summaryFindings.length;
         if (input2 === "j" || key.downArrow) {
           setFindingIndex((i2) => clampIndex(i2 + 1, totalItems));
+          setDetailScroll(0);
         } else if (input2 === "k" || key.upArrow) {
           setFindingIndex((i2) => clampIndex(i2 - 1, totalItems));
+          setDetailScroll(0);
+        } else if (input2 === "n" || input2 === "J") {
+          setDetailScroll((s2) => s2 + 1);
+        } else if (input2 === "p" || input2 === "K") {
+          setDetailScroll((s2) => Math.max(0, s2 - 1));
+        } else if (key.pageDown) {
+          setDetailScroll((s2) => s2 + 3);
+        } else if (key.pageUp) {
+          setDetailScroll((s2) => Math.max(0, s2 - 3));
         } else if (input2 === " ") {
           const safeIdx = clampIndex(findingIndex, totalItems);
           if (safeIdx < findings.length) {

@@ -13,6 +13,7 @@ import {
   selectAllFindings,
   selectedFindings,
   toggleFindingSelection,
+  wrapTerminalLines,
 } from './state.js';
 
 const sampleFindings: PostedComment[] = [
@@ -148,5 +149,18 @@ describe('TUI filtering and viewport helpers', () => {
       commitId: 'pr-sha',
       shaMismatch: false,
     });
+  });
+
+  it('wraps terminal lines cleanly without dropping characters and sanitizes escapes', () => {
+    const wrapped = wrapTerminalLines(
+      'alpha beta \x1b[31mgamma\x1b[0m delta epsilon superlongtokenwithoutspaces',
+      12,
+    );
+    expect(wrapped.every((line) => line.length <= 12)).toBe(true);
+    expect(wrapped.join(' ')).toContain('alpha beta');
+    expect(wrapped.join(' ')).toContain('gamma');
+    expect(wrapped.join('')).not.toContain('\x1b');
+    expect(wrapped.join('')).toContain('superlongtokenwithoutspaces');
+    expect(wrapTerminalLines('', 10)).toEqual([]);
   });
 });

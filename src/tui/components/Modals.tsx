@@ -134,7 +134,7 @@ export function HelpModal({ width }: { width: number }) {
     ['PgUp / PgDn', 'Scroll by half page'],
     ['o / f / t / v', 'PR tabs: Overview / Diff / Threads / Vor Review'],
     ['[ / ]', 'Cycle PR sub-tabs'],
-    ['n / p', 'Next / previous file in Diff, or scroll replies in Threads'],
+    ['n / p', 'Next/prev Diff file, or scroll Thread replies & Finding details'],
     ['s', 'Cycle PR state filter (open / closed / all)'],
     ['/', 'Filter pull requests by number, title, author, branch'],
     ['R', 'Run Vor review on selected PR or local workspace'],

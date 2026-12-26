@@ -13,6 +13,7 @@ import {
   severityBadgeColor,
   summaryFindingKey,
   truncateText,
+  wrapTerminalLines,
   type PrSubTab,
 } from '../state.js';
 import { TUI_THEME } from '../theme.js';
@@ -174,6 +175,7 @@ export function PrDetailPane({
           logs={reviewLogs}
           result={reviewResult}
           findingIndex={findingIndex}
+          scrollOffset={scrollOffset}
           triageSelection={triageSelection}
           summaryTriageSelection={summaryTriageSelection}
           trustPrCode={trustPrCode}
@@ -380,6 +382,7 @@ function VorReviewTab({
   logs,
   result,
   findingIndex,
+  scrollOffset,
   triageSelection,
   summaryTriageSelection,
   trustPrCode,
@@ -391,6 +394,7 @@ function VorReviewTab({
   logs: readonly ReviewLogEntry[];
   result: PrReviewResult | null;
   findingIndex: number;
+  scrollOffset: number;
   triageSelection: Record<string, boolean>;
   summaryTriageSelection: Record<string, boolean>;
   trustPrCode: boolean;
@@ -456,6 +460,7 @@ function VorReviewTab({
       location: `${f.file_path}:${f.line}`,
       detail: f.why_it_matters,
       remediation: f.remediation,
+      suggestion: f.suggestion,
       tag: '',
     })),
     ...summaryFindings.map((f, i) => ({
@@ -468,6 +473,7 @@ function VorReviewTab({
       location: f.file_path,
       detail: f.description,
       remediation: undefined,
+      suggestion: undefined,
       tag: f.kind === 'binary' ? '[binary] ' : '[rename] ',
     })),
   ];
@@ -476,13 +482,20 @@ function VorReviewTab({
     s,
     n: allItems.filter((item) => item.severity === s).length,
   })).filter((x) => x.n > 0);
+  const incompleteReview = result.ended !== 'summary_posted';
 
   if (allItems.length === 0) {
     return (
       <Box flexDirection="column" marginTop={1} height={height}>
-        <Text color={TUI_THEME.green} bold>
-          ✓ No findings reported.
-        </Text>
+        {incompleteReview ? (
+          <Text color={TUI_THEME.amber} bold wrap="wrap">
+            {`! Review ended early (${result.ended}) — coverage may be incomplete.`}
+          </Text>
+        ) : (
+          <Text color={TUI_THEME.green} bold>
+            ✓ No findings reported.
+          </Text>
+        )}
         <Text color={TUI_THEME.muted}>
           {`${result.turns} turns · $${result.costUsd.toFixed(4)} · ${result.ended}`}
         </Text>
@@ -499,8 +512,30 @@ function VorReviewTab({
   const active = allItems[safeIdx]!;
   const chosenCount = chosenInline.length + chosenSummary.length;
 
+  // Wrap full finding explanation, remediation, and suggestion into a
+  // scrollable viewport instead of truncating at two terminal lines.
+  // addressing #5063135290 (Codex review).
+  const detailLines: string[] = [
+    ...wrapTerminalLines(active.detail, width),
+    ...(active.remediation ? wrapTerminalLines(`Refactor: ${active.remediation}`, width) : []),
+    ...(active.suggestion ? wrapTerminalLines(`Suggestion: ${active.suggestion}`, width) : []),
+  ];
+  const detailRows = Math.max(2, height - listHeight - (incompleteReview ? 5 : 4));
+  const maxDetailStart = Math.max(0, detailLines.length - detailRows);
+  const detailStart = Math.min(Math.max(0, scrollOffset), maxDetailStart);
+  const visibleDetail = detailLines.slice(detailStart, detailStart + detailRows);
+  const isScrollable = detailLines.length > detailRows;
+
   return (
     <Box flexDirection="column" marginTop={1} height={height}>
+      {incompleteReview ? (
+        <Text color={TUI_THEME.amber} bold wrap="truncate-end">
+          {truncateText(
+            `! Review ended early (${result.ended}) — coverage may be incomplete.`,
+            width,
+          )}
+        </Text>
+      ) : null}
       <Box justifyContent="space-between">
         <Text color={TUI_THEME.text}>
           {`${allItems.length} finding(s) · ${chosenCount} selected · ${result.turns} turns · $${result.costUsd.toFixed(4)}`}
@@ -558,12 +593,14 @@ function VorReviewTab({
             ? `${sanitizeTerminalText(active.location)} · d:jump · Space:toggle · a:all · x:none · S:submit`
             : `${sanitizeTerminalText(active.location)} · non-inline summary finding · Space:toggle · a:all · x:none · S:submit`}
         </Text>
-        <Text color={TUI_THEME.text} wrap="wrap">
-          {truncateText(active.detail, width * 2)}
-        </Text>
-        {active.remediation ? (
-          <Text color={TUI_THEME.brandBright} wrap="truncate-end">
-            {`Refactor: ${truncateText(active.remediation, Math.max(10, width - 12))}`}
+        {visibleDetail.map((line, i) => (
+          <Text key={i} color={TUI_THEME.text} wrap="truncate-end">
+            {line}
+          </Text>
+        ))}
+        {isScrollable ? (
+          <Text color={TUI_THEME.dim}>
+            {`lines ${detailStart + 1}-${detailStart + visibleDetail.length}/${detailLines.length} · n/p:scroll`}
           </Text>
         ) : null}
       </Box>

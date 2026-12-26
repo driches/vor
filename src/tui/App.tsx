@@ -765,8 +765,18 @@ export function App({
         const totalItems = findings.length + summaryFindings.length;
         if (input === 'j' || key.downArrow) {
           setFindingIndex((i) => clampIndex(i + 1, totalItems));
+          setDetailScroll(0);
         } else if (input === 'k' || key.upArrow) {
           setFindingIndex((i) => clampIndex(i - 1, totalItems));
+          setDetailScroll(0);
+        } else if (input === 'n' || input === 'J') {
+          setDetailScroll((s) => s + 1);
+        } else if (input === 'p' || input === 'K') {
+          setDetailScroll((s) => Math.max(0, s - 1));
+        } else if (key.pageDown) {
+          setDetailScroll((s) => s + 3);
+        } else if (key.pageUp) {
+          setDetailScroll((s) => Math.max(0, s - 3));
         } else if (input === ' ') {
           const safeIdx = clampIndex(findingIndex, totalItems);
           if (safeIdx < findings.length) {
