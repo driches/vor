@@ -194,7 +194,23 @@ for current provider behavior and rates.
 
 ### Ollama (local & cloud)
 
-Models matching `name:tag` (e.g. `qwen3.8:27b-mlx`), `*-cloud`, or `*:cloud` are automatically routed to the `ollama` provider. Local Ollama (`http://localhost:11434/v1`) requires no API key and tracks cost at `$0.0000`. Ollama Cloud (`https://ollama.com/v1`) uses `OLLAMA_API_KEY`. Setting `providers.ollama.cloud: false` explicitly keeps routing on the local daemon even if `OLLAMA_API_KEY` is present in the environment.
+Models matching `name:tag` (e.g. `qwen3.8:27b-mlx`), `*-cloud`, or `*:cloud` are automatically routed to the `ollama` provider. Bare Ollama Cloud model IDs (e.g. `kimi-k3.1-pro`, `nemotron-3.5-super`) should set `provider: ollama` explicitly. Local Ollama (`http://localhost:11434/v1`) requires no API key and tracks cost at `$0.0000`. Ollama Cloud (`https://ollama.com/v1`) uses `OLLAMA_API_KEY`. Setting `providers.ollama.cloud: false` explicitly keeps routing on the local daemon even if `OLLAMA_API_KEY` is present in the environment.
+
+When `provider` resolves to `ollama` and `budget.*` is not explicitly set in `.vor.yml`, Vor raises the default cumulative token budgets to `1,500,000` input / `250,000` output tokens (while clamping per-request `max_tokens` to `32,768`) so reasoning/thinking models do not hit the paid-API `50k` cap mid-review.
+
+### Recommended models
+
+Benchmark-backed recommendations across `Qodo/PR-Review-Bench` (8 multi-file PRs, 52 truths), `CIRCL` CVEs + fix negative controls, and synthetic multi-domain cases:
+
+| Use case | Model | Provider / Host | Key benchmark results | Notes |
+| --- | --- | --- | --- | --- |
+| Best overall quality & multi-file depth | `kimi-k3.1-pro` | `ollama` (Ollama Cloud) | `75%` Qodo recall, `100%` Adj. P (`0` FP), `4/4` CIRCL (`2/2` clean), `100%` hard cases | Set `provider: ollama` and `providers.ollama.cloud: true` |
+| Best paid-API default | `claude-sonnet-4-6` | `anthropic` | `65%` Qodo recall, `97%` Adj. P (`1` FP), `100%` Tier 2 F1, `8/8` CIRCL | Supports Anthropic-only `image_understanding` and `worker_delegation` |
+| Deep high-cache alternative | `deepseek-v4.1-flash:1214` | `ollama` (Ollama Cloud) | `58%` Qodo recall (`250k` cap), `100%` Adj. P (`0` FP), `93%` cache hit, `50%` on `tauri#1` | Benefits from Ollama's `250k` default output budget |
+| Fastest cloud reviewer | `nemotron-3.5-super` | `ollama` (Ollama Cloud) | `7s/PR` Tier 2 (`95%` F1), `10m` Qodo (`48%` recall, `0` FP), `2/2` clean CIRCL | Set `provider: ollama`; weaker on C#/Rust repos (`aspnetcore#1`, `tauri#1`) |
+| Best fully local / offline | `qwen3.8:27b-mlx` | `ollama` (local) | `98%` Tier 2 F1 (`100%` recall, `0` Neg-Ctrl FP), `3/3` completed CIRCL CVEs | Pass `--ollama-host http://localhost:11434` or `cloud: false` if `OLLAMA_API_KEY` is exported; raise `timeout_ms` for large PRs |
+
+Models to avoid for Vor: `north-mini-code-1.0:mlx-mxfp8` (dropped tool calls on `7/9` Tier 2 cases) and `glm-5.4` (noisy at `5` FP on Tier 2). Full methodology and per-PR breakdowns live in [eval-findings.md](eval-findings.md).
 
 ## GitHub Action inputs
 
