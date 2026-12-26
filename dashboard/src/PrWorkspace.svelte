@@ -28,10 +28,12 @@
 
   let {
     pr,
+    defaultTrustPrCode = false,
     onRefresh,
     reviewStore,
   }: {
     pr: PrDetail;
+    defaultTrustPrCode?: boolean;
     onRefresh: () => Promise<void>;
     reviewStore: PrReviewStoreSlice;
   } = $props();
@@ -44,7 +46,11 @@
   let submitting = $state(false);
   let newComment = $state('');
   let replyDrafts = $state<Record<number, string>>({});
-  let trustPrCode = $state(false);
+  // Derive from server-configured default until the user toggles it explicitly
+  // so `vor dashboard --trust-pr-code` is honored after async context loads.
+  // addressing #5062978365 (Codex review).
+  let trustPrCodeOverride = $state<boolean | null>(null);
+  const trustPrCode = $derived(trustPrCodeOverride ?? defaultTrustPrCode);
   let message = $state<{ text: string; tone: 'error' | 'success' } | null>(null);
 
   function findingKey(f: PostedFinding, idx: number): string {
@@ -470,7 +476,11 @@
           until you triage and submit your review.
         </p>
         <label class="triage-label" style="justify-content:center;margin-bottom:0.5rem;">
-          <input type="checkbox" bind:checked={trustPrCode} />
+          <input
+            type="checkbox"
+            checked={trustPrCode}
+            onchange={(e) => (trustPrCodeOverride = e.currentTarget.checked)}
+          />
           <span class="dim">Trust PR checkout (run local linters &amp; coverage tools)</span>
         </label>
         <button class="btn-primary" onclick={runReview}>Run Vor Review</button>

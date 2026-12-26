@@ -119713,6 +119713,7 @@ async function runLocalReview(opts = {}, deps = {}) {
 }
 
 // src/local/pr-service.ts
+var INTERACTIVE_REVIEW_MARKER = "<!-- vor-interactive-review -->";
 function unquoteGitPath(raw) {
   const trimmed = raw.trim();
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
@@ -119997,7 +119998,8 @@ function createPrService(opts = {}) {
         auth: {
           authenticated: auth2 !== null,
           source: auth2?.source ?? null
-        }
+        },
+        trustPrCodeDefault: Boolean(opts.trustPrCode)
       };
     },
     async listPullRequests(req) {
@@ -120052,13 +120054,14 @@ function createPrService(opts = {}) {
       const prData = prGetRes.data;
       const vorReviewIds = /* @__PURE__ */ new Set();
       const reviews = reviewsData.map((r2) => {
-        const isVor = (r2.body ?? "").includes(AGENT_REVIEW_MARKER);
+        const body = r2.body ?? "";
+        const isVor = body.includes(AGENT_REVIEW_MARKER) || body.includes(INTERACTIVE_REVIEW_MARKER);
         if (isVor) vorReviewIds.add(r2.id);
         return {
           id: r2.id,
           author: r2.user?.login ?? "unknown",
           state: r2.state,
-          body: r2.body ?? "",
+          body,
           submittedAt: r2.submitted_at ?? "",
           isVor
         };
@@ -120194,16 +120197,25 @@ function createPrService(opts = {}) {
         throw new Error("A COMMENT review requires either a body or at least one finding.");
       }
       if (input2.comments.length > 0 || summaryFindings.length > 0) {
-        const res2 = await postReview(octokit, {
+        const inlineComments = input2.comments.map((c2) => ({
+          path: c2.file_path,
+          line: c2.line,
+          side: c2.side,
+          body: renderCommentBody(c2),
+          ...c2.start_line !== void 0 ? { start_line: c2.start_line, start_side: c2.side } : {}
+        }));
+        const res2 = await octokit.rest.pulls.createReview({
           owner: repo.owner,
           repo: repo.repo,
           pull_number: input2.pullNumber,
           commit_id: input2.commitId,
           event: input2.event,
-          body: combinedBody || "VOR interactive review",
-          comments: input2.comments
+          body: `${INTERACTIVE_REVIEW_MARKER}
+
+${combinedBody || "VOR interactive review"}`,
+          comments: inlineComments
         });
-        return { reviewId: res2.review_id, commentCount: res2.comment_count };
+        return { reviewId: res2.data.id, commentCount: inlineComments.length };
       }
       const res = await octokit.rest.pulls.createReview({
         owner: repo.owner,
@@ -120525,10 +120537,12 @@ async function handleApi(method, pathname, body, deps, searchParams) {
   const prService = getOrCreatePrService(deps);
   const jobs = getOrCreateJobs(deps);
   if (method === "GET" && pathname === "/api/context") {
+    const context = prService.getContext();
     return {
       status: 200,
       body: {
-        ...prService.getContext(),
+        ...context,
+        trustPrCodeDefault: Boolean(deps.trustPrCode ?? context.trustPrCodeDefault),
         localStatus: prService.getLocalWorkspaceStatus()
       }
     };

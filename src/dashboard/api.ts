@@ -287,10 +287,12 @@ export async function handleApi(
   const jobs = getOrCreateJobs(deps);
 
   if (method === 'GET' && pathname === '/api/context') {
+    const context = prService.getContext();
     return {
       status: 200,
       body: {
-        ...prService.getContext(),
+        ...context,
+        trustPrCodeDefault: Boolean(deps.trustPrCode ?? context.trustPrCodeDefault),
         localStatus: prService.getLocalWorkspaceStatus(),
       },
     };

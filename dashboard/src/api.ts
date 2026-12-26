@@ -171,6 +171,7 @@ export interface DashboardContext {
   workspace: string;
   repo: { owner: string; repo: string } | null;
   auth: { authenticated: boolean; source: string | null };
+  trustPrCodeDefault?: boolean;
   localStatus: LocalWorkspaceStatus;
 }
 

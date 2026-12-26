@@ -57,6 +57,7 @@ function mockService(overrides: Partial<PrService> = {}): PrService {
       workspace: '/repo',
       repo: { owner: 'driches', repo: 'vor' },
       auth: { authenticated: true, source: 'GITHUB_TOKEN' },
+      trustPrCodeDefault: false,
     }),
     listPullRequests: vi.fn(async () => [
       {
@@ -149,6 +150,7 @@ describe('TUI App', () => {
         workspace: '/repo',
         repo: null,
         auth: { authenticated: false, source: null },
+        trustPrCodeDefault: false,
       }),
     });
 

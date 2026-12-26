@@ -147,6 +147,7 @@ describe('dashboard API', () => {
         workspace: '/ws',
         repo: null,
         auth: { authenticated: false, source: null },
+        trustPrCodeDefault: false,
       }),
       getLocalWorkspaceStatus: () => ({
         branch: 'main',
@@ -161,6 +162,15 @@ describe('dashboard API', () => {
     const ctxRes = await handleApi('GET', '/api/context', undefined, deps({ prService }));
     expect(ctxRes.status).toBe(200);
     expect((ctxRes.body as { localStatus: { branch: string } }).localStatus.branch).toBe('main');
+    expect((ctxRes.body as { trustPrCodeDefault: boolean }).trustPrCodeDefault).toBe(false);
+
+    const trustedCtxRes = await handleApi(
+      'GET',
+      '/api/context',
+      undefined,
+      deps({ prService, trustPrCode: true }),
+    );
+    expect((trustedCtxRes.body as { trustPrCodeDefault: boolean }).trustPrCodeDefault).toBe(true);
 
     const prsRes = await handleApi('GET', '/api/prs', undefined, deps({ prService }));
     expect(prsRes.status).toBe(200);

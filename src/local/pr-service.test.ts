@@ -7,7 +7,11 @@ import type { Octokit } from '@octokit/rest';
 import { AGENT_REVIEW_MARKER } from '../github/prior-reviews.js';
 import type { OrchestratorOutput } from '../orchestrator.js';
 import { logger } from '../util/logger.js';
-import { createPrService, splitUnifiedDiffByFile } from './pr-service.js';
+import {
+  INTERACTIVE_REVIEW_MARKER,
+  createPrService,
+  splitUnifiedDiffByFile,
+} from './pr-service.js';
 import { ReviewSkippedError } from './review.js';
 import type { LocalRunRecord } from './types.js';
 
@@ -281,7 +285,8 @@ describe('createPrService', () => {
       ],
     });
     const inlineCall = createReview.mock.calls[1]![0];
-    expect(inlineCall.body).toContain(AGENT_REVIEW_MARKER);
+    expect(inlineCall.body).toContain(INTERACTIVE_REVIEW_MARKER);
+    expect(inlineCall.body).not.toContain(AGENT_REVIEW_MARKER);
     expect(inlineCall.comments).toHaveLength(1);
   });
 
@@ -371,6 +376,7 @@ describe('createPrService', () => {
         workspace: expect.any(String),
         repo: null,
         auth: { authenticated: false, source: null },
+        trustPrCodeDefault: false,
       });
       await expect(service.listPullRequests()).rejects.toThrow(/No GitHub repository/);
     } finally {
@@ -785,5 +791,47 @@ describe('createPrService', () => {
       originalLine: 10,
       outdated: true,
     });
+  });
+
+  it('uses INTERACTIVE_REVIEW_MARKER instead of AGENT_REVIEW_MARKER on human submissions and exposes trustPrCodeDefault', async () => {
+    const { octokit, createReview } = mockOctokit();
+    const defaultService = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+    expect(defaultService.getContext().trustPrCodeDefault).toBe(false);
+
+    const trustedService = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      trustPrCode: true,
+      octokitFactory: () => octokit,
+    });
+    expect(trustedService.getContext().trustPrCodeDefault).toBe(true);
+
+    await defaultService.submitPrReview({
+      pullNumber: 42,
+      commitId: 'sha123',
+      event: 'REQUEST_CHANGES',
+      body: 'Please address this before merge.',
+      comments: [
+        {
+          severity: 'important',
+          file_path: 'src/a.ts',
+          line: 10,
+          side: 'RIGHT',
+          category: 'security',
+          title: 'Unsafe input',
+          why_it_matters: 'Allows injection.',
+          confidence: 'high',
+        },
+      ],
+    });
+
+    const call = createReview.mock.calls[0]?.[0] as { body: string; event: string };
+    expect(call.event).toBe('REQUEST_CHANGES');
+    expect(call.body).toContain('<!-- vor-interactive-review -->');
+    expect(call.body).not.toContain('<!-- driches/vor: agent-review v1 -->');
   });
 });

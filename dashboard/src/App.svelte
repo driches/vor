@@ -772,6 +772,7 @@
           {:else if selectedPr}
             <PrWorkspace
               pr={selectedPr}
+              defaultTrustPrCode={Boolean(ctx?.trustPrCodeDefault)}
               onRefresh={() => openPr(selectedPr!.number)}
               reviewStore={{
                 result: reviewResultsByPr[selectedPr.number] ?? null,

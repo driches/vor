@@ -13,7 +13,7 @@ import { createOctokit } from '../github/client.js';
 import { parseUnifiedDiff } from '../github/diff-parser.js';
 import { fetchPRContext } from '../github/pr-context.js';
 import { AGENT_REVIEW_MARKER } from '../github/prior-reviews.js';
-import { postReview } from '../github/review-poster.js';
+import { renderCommentBody } from '../github/review-poster.js';
 import type { ProviderId } from '../llm/types.js';
 import { runOrchestrator as defaultRunOrchestrator } from '../orchestrator.js';
 import type {
@@ -166,6 +166,8 @@ export interface LocalWorkspaceStatus {
   deletions: number;
 }
 
+export const INTERACTIVE_REVIEW_MARKER = '<!-- vor-interactive-review -->';
+
 export interface PrServiceContext {
   workspace: string;
   repo: GitHubRepoRef | null;
@@ -173,6 +175,7 @@ export interface PrServiceContext {
     authenticated: boolean;
     source: TokenSource | null;
   };
+  trustPrCodeDefault: boolean;
 }
 
 export interface PrService {
@@ -601,6 +604,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           authenticated: auth !== null,
           source: auth?.source ?? null,
         },
+        trustPrCodeDefault: Boolean(opts.trustPrCode),
       };
     },
 
@@ -667,13 +671,15 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
       const prData = prGetRes.data;
       const vorReviewIds = new Set<number>();
       const reviews: PrReviewSummaryItem[] = reviewsData.map((r) => {
-        const isVor = (r.body ?? '').includes(AGENT_REVIEW_MARKER);
+        const body = r.body ?? '';
+        const isVor =
+          body.includes(AGENT_REVIEW_MARKER) || body.includes(INTERACTIVE_REVIEW_MARKER);
         if (isVor) vorReviewIds.add(r.id);
         return {
           id: r.id,
           author: r.user?.login ?? 'unknown',
           state: r.state,
-          body: r.body ?? '',
+          body,
           submittedAt: r.submitted_at ?? '',
           isVor,
         };
@@ -834,16 +840,27 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
       }
 
       if (input.comments.length > 0 || summaryFindings.length > 0) {
-        const res = await postReview(octokit, {
+        // Use INTERACTIVE_REVIEW_MARKER instead of AGENT_REVIEW_MARKER so human
+        // APPROVE/REQUEST_CHANGES reviews submitted with Vor findings are never
+        // automatically dismissed by sticky agent runs.
+        // addressing #5062978357 (Codex review).
+        const inlineComments = input.comments.map((c) => ({
+          path: c.file_path,
+          line: c.line,
+          side: c.side,
+          body: renderCommentBody(c),
+          ...(c.start_line !== undefined ? { start_line: c.start_line, start_side: c.side } : {}),
+        }));
+        const res = await octokit.rest.pulls.createReview({
           owner: repo.owner,
           repo: repo.repo,
           pull_number: input.pullNumber,
           commit_id: input.commitId,
           event: input.event,
-          body: combinedBody || 'VOR interactive review',
-          comments: input.comments,
+          body: `${INTERACTIVE_REVIEW_MARKER}\n\n${combinedBody || 'VOR interactive review'}`,
+          comments: inlineComments,
         });
-        return { reviewId: res.review_id, commentCount: res.comment_count };
+        return { reviewId: res.data.id, commentCount: inlineComments.length };
       }
 
       // When posting no inline Vor findings, omit AGENT_REVIEW_MARKER so human
