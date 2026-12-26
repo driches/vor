@@ -84,6 +84,7 @@ export interface PrReviewThread {
   id: number;
   path: string;
   line: number | null;
+  originalLine?: number | null;
   side: 'LEFT' | 'RIGHT';
   outdated: boolean;
   isVorFinding: boolean;

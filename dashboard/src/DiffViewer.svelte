@@ -50,7 +50,8 @@
 
   function hasMarker(path: string): boolean {
     return (
-      findings.some((f) => f.file_path === path) || threads.some((t) => t.path === path)
+      findings.some((f) => f.file_path === path) ||
+      threads.some((t) => t.path === path && !t.outdated && t.line !== null)
     );
   }
 
@@ -113,7 +114,9 @@
     activeFile ? findings.filter((f) => f.file_path === activeFile.path) : [],
   );
   const threadsForFile = $derived(
-    activeFile ? threads.filter((t) => t.path === activeFile.path) : [],
+    activeFile
+      ? threads.filter((t) => t.path === activeFile.path && !t.outdated && t.line !== null)
+      : [],
   );
 </script>
 

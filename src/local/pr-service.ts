@@ -81,6 +81,7 @@ export interface PrReviewThread {
   id: number;
   path: string;
   line: number | null;
+  originalLine?: number | null;
   side: 'LEFT' | 'RIGHT';
   outdated: boolean;
   isVorFinding: boolean;
@@ -421,7 +422,11 @@ function buildReviewThreads(
       return {
         id: root.id,
         path: root.path,
-        line: root.line ?? root.original_line ?? null,
+        // Preserve null current line coordinates for outdated comments so diff
+        // viewers never attach historical discussions to unrelated current lines.
+        // addressing #5062951590 (Codex review).
+        line: root.line ?? null,
+        ...(root.original_line != null ? { originalLine: root.original_line } : {}),
         side: root.side === 'LEFT' ? 'LEFT' : 'RIGHT',
         outdated: root.line == null,
         isVorFinding:

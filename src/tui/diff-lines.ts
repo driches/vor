@@ -99,12 +99,11 @@ export function findDiffLineIndex(
  * side and line number of a parsed diff row.
  * addressing #5062752439 (Codex review).
  */
-export function annotationsForDiffLine<T extends { side: 'LEFT' | 'RIGHT'; line: number | null }>(
-  items: readonly T[],
-  diffLine: DiffLine,
-): T[] {
+export function annotationsForDiffLine<
+  T extends { side: 'LEFT' | 'RIGHT'; line: number | null; outdated?: boolean },
+>(items: readonly T[], diffLine: DiffLine): T[] {
   return items.filter((item) => {
-    if (item.line === null) return false;
+    if (item.outdated === true || item.line === null) return false;
     return item.side === 'LEFT' ? diffLine.oldLine === item.line : diffLine.newLine === item.line;
   });
 }

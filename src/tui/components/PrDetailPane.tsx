@@ -296,7 +296,7 @@ function ThreadsTab({
           const actual = win.start + idx;
           const isSel = actual === safeIdx;
           const first = t.comments[0];
-          const label = `${t.path}:${t.line ?? '?'}${t.outdated ? ' [outdated]' : ''}`;
+          const label = `${t.path}:${t.line ?? t.originalLine ?? '?'}${t.outdated ? ' [outdated]' : ''}`;
           return (
             <Box
               key={t.id}
@@ -331,7 +331,7 @@ function ThreadsTab({
         borderColor={TUI_THEME.borderDim}
       >
         <Text bold color={TUI_THEME.brandBright}>
-          {`${selected.path}:${selected.line ?? '?'} · press c to reply`}
+          {`${selected.path}:${selected.line ?? selected.originalLine ?? '?'} · press c to reply`}
         </Text>
         {selected.comments.slice(0, 6).map((c) => (
           <Box key={c.id} flexDirection="column">

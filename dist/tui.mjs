@@ -138915,7 +138915,11 @@ function buildReviewThreads(comments, vorReviewIds) {
     return {
       id: root.id,
       path: root.path,
-      line: root.line ?? root.original_line ?? null,
+      // Preserve null current line coordinates for outdated comments so diff
+      // viewers never attach historical discussions to unrelated current lines.
+      // addressing #5062951590 (Codex review).
+      line: root.line ?? null,
+      ...root.original_line != null ? { originalLine: root.original_line } : {},
       side: root.side === "LEFT" ? "LEFT" : "RIGHT",
       outdated: root.line == null,
       isVorFinding: root.pull_request_review_id != null && vorReviewIds.has(root.pull_request_review_id),
@@ -139751,7 +139755,7 @@ function findDiffLineIndex(lines, targetLine, side = "RIGHT") {
 }
 function annotationsForDiffLine(items, diffLine) {
   return items.filter((item) => {
-    if (item.line === null) return false;
+    if (item.outdated === true || item.line === null) return false;
     return item.side === "LEFT" ? diffLine.oldLine === item.line : diffLine.newLine === item.line;
   });
 }
@@ -140322,7 +140326,7 @@ function ThreadsTab({
       const actual = win.start + idx;
       const isSel = actual === safeIdx;
       const first = t2.comments[0];
-      const label = `${t2.path}:${t2.line ?? "?"}${t2.outdated ? " [outdated]" : ""}`;
+      const label = `${t2.path}:${t2.line ?? t2.originalLine ?? "?"}${t2.outdated ? " [outdated]" : ""}`;
       return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
         Box_default,
         {
@@ -140358,7 +140362,7 @@ function ThreadsTab({
         borderRight: false,
         borderColor: TUI_THEME.borderDim,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `${selected.path}:${selected.line ?? "?"} \xB7 press c to reply` }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `${selected.path}:${selected.line ?? selected.originalLine ?? "?"} \xB7 press c to reply` }),
           selected.comments.slice(0, 6).map((c2) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", children: [
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.coral, children: `@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}` }),
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "truncate-end", children: truncateText2(c2.body.replace(/\n+/g, " "), Math.max(10, width - 2)) })

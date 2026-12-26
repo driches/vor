@@ -739,4 +739,51 @@ describe('createPrService', () => {
       }),
     );
   });
+
+  it('preserves null current line and stores originalLine separately for outdated threads', async () => {
+    const { octokit } = mockOctokit();
+    const listReviewComments = vi.fn(async () => ({
+      data: [
+        {
+          id: 901,
+          path: 'src/a.ts',
+          line: null,
+          original_line: 10,
+          side: 'RIGHT',
+          body: 'Old comment on replaced code',
+          user: { login: 'reviewer' },
+          created_at: '2026-06-01T10:00:00Z',
+          updated_at: '2026-06-01T10:00:00Z',
+          html_url: 'https://github.com/driches/vor/pull/42#discussion_r901',
+        },
+      ],
+    }));
+    const outdatedOctokit = {
+      ...octokit,
+      rest: {
+        ...octokit.rest,
+        pulls: {
+          ...octokit.rest.pulls,
+          listReviewComments,
+        },
+      },
+      // Extends the minimal Octokit stub with an outdated review comment payload.
+    } as unknown as Octokit;
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => outdatedOctokit,
+    });
+
+    const detail = await service.getPullRequestDetail(42);
+    expect(detail.threads).toHaveLength(1);
+    expect(detail.threads[0]).toMatchObject({
+      id: 901,
+      path: 'src/a.ts',
+      line: null,
+      originalLine: 10,
+      outdated: true,
+    });
+  });
 });

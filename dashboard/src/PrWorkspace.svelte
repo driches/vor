@@ -406,7 +406,7 @@
         <div class="card">
           <div class="card-head">
             <button class="loc-btn" onclick={() => jumpToFile(t.path)}>
-              {t.path}:{t.line ?? '?'}
+              {t.path}:{t.line ?? t.originalLine ?? '?'}
             </button>
             <div style="display:flex;gap:0.35rem;">
               {#if t.isVorFinding}<span class="badge vor">VOR</span>{/if}

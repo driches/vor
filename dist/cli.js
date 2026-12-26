@@ -119852,7 +119852,11 @@ function buildReviewThreads(comments, vorReviewIds) {
     return {
       id: root.id,
       path: root.path,
-      line: root.line ?? root.original_line ?? null,
+      // Preserve null current line coordinates for outdated comments so diff
+      // viewers never attach historical discussions to unrelated current lines.
+      // addressing #5062951590 (Codex review).
+      line: root.line ?? null,
+      ...root.original_line != null ? { originalLine: root.original_line } : {},
       side: root.side === "LEFT" ? "LEFT" : "RIGHT",
       outdated: root.line == null,
       isVorFinding: root.pull_request_review_id != null && vorReviewIds.has(root.pull_request_review_id),

@@ -33,6 +33,8 @@ describe('parseDiffLines', () => {
     const items = [
       { id: 'left', side: 'LEFT' as const, line: 10 },
       { id: 'right', side: 'RIGHT' as const, line: 10 },
+      { id: 'outdated-null', side: 'RIGHT' as const, line: null, outdated: true },
+      { id: 'outdated-line', side: 'RIGHT' as const, line: 10, outdated: true },
     ];
     const delRow = { kind: 'del' as const, oldLine: 10, newLine: null, text: 'old' };
     const addRow = { kind: 'add' as const, oldLine: null, newLine: 10, text: 'new' };
