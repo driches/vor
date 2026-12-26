@@ -1,38 +1,34 @@
 <script lang="ts">
-  import {
-    getJob,
-    startLocalReviewAsync,
-    type LocalWorkspaceStatus,
-    type ReviewLogEntry,
-    type RunSummary,
-  } from './api';
+  import type { LocalWorkspaceStatus, ReviewLogEntry, RunSummary } from './api';
   import DiffViewer from './DiffViewer.svelte';
   import RunDetail from './RunDetail.svelte';
 
+  export interface LocalReviewStoreSlice {
+    running: boolean;
+    logs: ReviewLogEntry[];
+    lastRun: RunSummary | null;
+    error: string | null;
+    startReview: (target: 'auto' | 'working-tree' | 'range') => Promise<void>;
+  }
+
   let {
     status,
-    onRunSaved,
+    reviewStore,
   }: {
     status: LocalWorkspaceStatus | null;
-    onRunSaved: (run: RunSummary) => void;
+    reviewStore: LocalReviewStoreSlice;
   } = $props();
 
   let target = $state<'auto' | 'working-tree' | 'range'>('auto');
-  let reviewing = $state(false);
-  let logs = $state<ReviewLogEntry[]>([]);
-  let lastRun = $state<RunSummary | null>(null);
-  let error = $state<string | null>(null);
   let tab = $state<'diff' | 'review'>('diff');
   let selectedFilePath = $state('');
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
 
+  // Keep the review tab visible when returning while a persistent job is active.
+  // addressing #5062998791 (Codex review).
   $effect(() => {
-    return () => {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
-    };
+    if (reviewStore.running) {
+      tab = 'review';
+    }
   });
 
   const totalDiff = $derived(Math.max(1, (status?.additions ?? 0) + (status?.deletions ?? 0)));
@@ -40,40 +36,8 @@
   const minusPct = $derived(100 - plusPct);
 
   async function runReview() {
-    reviewing = true;
-    error = null;
-    logs = [];
     tab = 'review';
-    try {
-      const { jobId } = await startLocalReviewAsync({ target });
-      pollTimer = setInterval(async () => {
-        try {
-          const job = await getJob(jobId);
-          logs = job.logs;
-          if (job.status === 'done') {
-            if (pollTimer) clearInterval(pollTimer);
-            pollTimer = null;
-            reviewing = false;
-            const summary = job.result as RunSummary;
-            lastRun = summary;
-            onRunSaved(summary);
-          } else if (job.status === 'error') {
-            if (pollTimer) clearInterval(pollTimer);
-            pollTimer = null;
-            reviewing = false;
-            error = job.error ?? 'Local review failed.';
-          }
-        } catch (err) {
-          if (pollTimer) clearInterval(pollTimer);
-          pollTimer = null;
-          reviewing = false;
-          error = (err as Error).message;
-        }
-      }, 600);
-    } catch (err) {
-      reviewing = false;
-      error = (err as Error).message;
-    }
+    await reviewStore.startReview(target);
   }
 </script>
 
@@ -112,8 +76,8 @@
         </button>
         <button class:active={target === 'range'} onclick={() => (target = 'range')}>Range</button>
       </div>
-      <button class="btn-primary" onclick={runReview} disabled={reviewing}>
-        {reviewing ? 'Reviewing…' : 'Review now'}
+      <button class="btn-primary" onclick={runReview} disabled={reviewStore.running}>
+        {reviewStore.running ? 'Reviewing…' : 'Review now'}
       </button>
     </div>
   </div>
@@ -123,26 +87,26 @@
       Files & Diff <span class="tab-count">{status?.files.length ?? 0}</span>
     </button>
     <button class:active={tab === 'review'} onclick={() => (tab = 'review')}>
-      Vor Review <span class="tab-count">{lastRun?.findings.length ?? 0}</span>
+      Vor Review <span class="tab-count">{reviewStore.lastRun?.findings.length ?? 0}</span>
     </button>
   </div>
 
-  {#if error}
-    <div class="toast error">{error}</div>
+  {#if reviewStore.error}
+    <div class="toast error">{reviewStore.error}</div>
   {/if}
 
   {#if tab === 'diff'}
     <DiffViewer files={status?.files ?? []} bind:selectedFilePath />
-  {:else if reviewing}
+  {:else if reviewStore.running}
     <div class="card">
       <div class="card-head">
         <h3>Running Local Review…</h3>
         <span class="badge coral">live</span>
       </div>
-      <pre class="log-console">{logs.map((l) => `[${l.level}] ${l.message}`).join('\n') || 'Waiting for logs…'}</pre>
+      <pre class="log-console">{reviewStore.logs.map((l) => `[${l.level}] ${l.message}`).join('\n') || 'Waiting for logs…'}</pre>
     </div>
-  {:else if lastRun}
-    <RunDetail run={lastRun} />
+  {:else if reviewStore.lastRun}
+    <RunDetail run={reviewStore.lastRun} />
   {:else}
     <div class="empty-hero">
       <h3>Ready for local review</h3>

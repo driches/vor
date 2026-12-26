@@ -7,6 +7,7 @@ import {
   detectGitHubRepo,
   parseGitHubRemoteUrl,
   parseRepoSlug,
+  resolveGitHubApiBaseUrl,
   resolveGitHubToken,
 } from './github-auth.js';
 
@@ -31,7 +32,18 @@ describe('parseGitHubRemoteUrl', () => {
     expect(parseGitHubRemoteUrl('https://ghe.internal.example/org/service.git')).toEqual({
       owner: 'org',
       repo: 'service',
+      host: 'ghe.internal.example',
     });
+    expect(parseGitHubRemoteUrl('git@github.corp.example:acme/app.git')).toEqual({
+      owner: 'acme',
+      repo: 'app',
+      host: 'github.corp.example',
+    });
+    expect(resolveGitHubApiBaseUrl(undefined)).toBeUndefined();
+    expect(resolveGitHubApiBaseUrl('github.com')).toBeUndefined();
+    expect(resolveGitHubApiBaseUrl('ghe.internal.example')).toBe(
+      'https://ghe.internal.example/api/v3',
+    );
   });
 
   it('returns null for invalid or unsupported remotes', () => {

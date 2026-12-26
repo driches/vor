@@ -10,6 +10,8 @@ import { git } from './git.js';
 export interface GitHubRepoRef {
   owner: string;
   repo: string;
+  /** Lowercase hostname when the remote is not github.com (e.g. GitHub Enterprise). */
+  host?: string;
 }
 
 export type TokenSource = 'option' | 'GITHUB_TOKEN' | 'GH_TOKEN' | 'gh-cli';
@@ -21,7 +23,7 @@ export interface ResolvedGitHubToken {
 
 const VALID_SEGMENT = /^[A-Za-z0-9._-]+$/;
 
-function toRepoRef(owner: string, repo: string): GitHubRepoRef | null {
+function toRepoRef(owner: string, repo: string, host?: string): GitHubRepoRef | null {
   const cleanOwner = owner.trim();
   const cleanRepo = repo.trim().replace(/\.git$/i, '');
   if (!cleanOwner || !cleanRepo) return null;
@@ -29,7 +31,22 @@ function toRepoRef(owner: string, repo: string): GitHubRepoRef | null {
   if (cleanOwner === '.' || cleanOwner === '..' || cleanRepo === '.' || cleanRepo === '..') {
     return null;
   }
-  return { owner: cleanOwner, repo: cleanRepo };
+  const normalizedHost = host?.trim().toLowerCase();
+  return normalizedHost && normalizedHost !== 'github.com'
+    ? { owner: cleanOwner, repo: cleanRepo, host: normalizedHost }
+    : { owner: cleanOwner, repo: cleanRepo };
+}
+
+/**
+ * Resolve the GitHub REST API base URL for a repository host. Returns
+ * `undefined` for github.com (letting Octokit use its default endpoint) and
+ * `https://<host>/api/v3` for GitHub Enterprise hosts.
+ * addressing #5062998792 (Codex review).
+ */
+export function resolveGitHubApiBaseUrl(host?: string): string | undefined {
+  const normalized = host?.trim().toLowerCase();
+  if (!normalized || normalized === 'github.com') return undefined;
+  return `https://${normalized}/api/v3`;
 }
 
 /**
@@ -59,9 +76,9 @@ export function parseGitHubRemoteUrl(url: string): GitHubRepoRef | null {
   if (!trimmed) return null;
 
   // SCP-style SSH URL: git@github.com:owner/repo.git
-  const scpMatch = trimmed.match(/^(?:[^@/\s]+@)?[^:/\s]+:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  const scpMatch = trimmed.match(/^(?:[^@/\s]+@)?([^:/\s]+):([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
   if (scpMatch && !trimmed.includes('://')) {
-    return toRepoRef(scpMatch[1]!, scpMatch[2]!);
+    return toRepoRef(scpMatch[2]!, scpMatch[3]!, scpMatch[1]);
   }
 
   try {
@@ -72,7 +89,11 @@ export function parseGitHubRemoteUrl(url: string): GitHubRepoRef | null {
     const segments = parsed.pathname.split('/').filter((s) => s.length > 0);
     if (segments.length < 2) return null;
     // Use the trailing two segments so enterprise subpaths still resolve cleanly.
-    return toRepoRef(segments[segments.length - 2]!, segments[segments.length - 1]!);
+    return toRepoRef(
+      segments[segments.length - 2]!,
+      segments[segments.length - 1]!,
+      parsed.hostname,
+    );
   } catch {
     /* not a parseable URL */
     return null;
@@ -97,9 +118,14 @@ export function detectGitHubRepo(workspace: string, override?: string): GitHubRe
   }
 }
 
-function defaultExecGhToken(): string | null {
+function defaultExecGhToken(host?: string): string | null {
   try {
-    const token = execFileSync('gh', ['auth', 'token'], {
+    const normalizedHost = host?.trim().toLowerCase();
+    const args =
+      normalizedHost && normalizedHost !== 'github.com'
+        ? ['auth', 'token', '--hostname', normalizedHost]
+        : ['auth', 'token'];
+    const token = execFileSync('gh', args, {
       encoding: 'utf-8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -117,7 +143,8 @@ function defaultExecGhToken(): string | null {
  */
 export function resolveGitHubToken(opts?: {
   token?: string;
-  execGhToken?: () => string | null;
+  host?: string;
+  execGhToken?: (host?: string) => string | null;
 }): ResolvedGitHubToken | null {
   const fromOpt = opts?.token?.trim();
   if (fromOpt) {
@@ -137,7 +164,7 @@ export function resolveGitHubToken(opts?: {
     return { token: fromGhEnv, source: 'GH_TOKEN' };
   }
 
-  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)()?.trim();
+  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)(opts?.host)?.trim();
   if (fromCli) {
     registerSecret(fromCli);
     return { token: fromCli, source: 'gh-cli' };

@@ -834,4 +834,42 @@ describe('createPrService', () => {
     expect(call.body).toContain('<!-- vor-interactive-review -->');
     expect(call.body).not.toContain('<!-- driches/vor: agent-review v1 -->');
   });
+
+  it('passes Enterprise API baseUrl and hostname to octokitFactory and execGhToken', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-pr-ghe-'));
+    try {
+      execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['remote', 'add', 'origin', 'git@ghe.example.com:acme/widget.git'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      const { octokit } = mockOctokit();
+      const octokitFactory = vi.fn(() => octokit);
+      const execGhToken = vi.fn(() => 'ghe-token-123');
+      const prevGithub = process.env.GITHUB_TOKEN;
+      const prevGh = process.env.GH_TOKEN;
+      delete process.env.GITHUB_TOKEN;
+      delete process.env.GH_TOKEN;
+      try {
+        const service = createPrService({
+          workspace: dir,
+          octokitFactory,
+          execGhToken,
+        });
+        await service.listPullRequests();
+        expect(execGhToken).toHaveBeenCalledWith('ghe.example.com');
+        expect(octokitFactory).toHaveBeenCalledWith({
+          auth: 'ghe-token-123',
+          baseUrl: 'https://ghe.example.com/api/v3',
+        });
+      } finally {
+        if (prevGithub === undefined) delete process.env.GITHUB_TOKEN;
+        else process.env.GITHUB_TOKEN = prevGithub;
+        if (prevGh === undefined) delete process.env.GH_TOKEN;
+        else process.env.GH_TOKEN = prevGh;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

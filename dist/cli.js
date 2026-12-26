@@ -119299,7 +119299,7 @@ function deriveOpenAIAutoPromptCacheKey(owner, repo) {
 // src/local/github-auth.ts
 var import_node_child_process16 = require("node:child_process");
 var VALID_SEGMENT = /^[A-Za-z0-9._-]+$/;
-function toRepoRef(owner, repo) {
+function toRepoRef(owner, repo, host) {
   const cleanOwner = owner.trim();
   const cleanRepo = repo.trim().replace(/\.git$/i, "");
   if (!cleanOwner || !cleanRepo) return null;
@@ -119307,7 +119307,13 @@ function toRepoRef(owner, repo) {
   if (cleanOwner === "." || cleanOwner === ".." || cleanRepo === "." || cleanRepo === "..") {
     return null;
   }
-  return { owner: cleanOwner, repo: cleanRepo };
+  const normalizedHost = host?.trim().toLowerCase();
+  return normalizedHost && normalizedHost !== "github.com" ? { owner: cleanOwner, repo: cleanRepo, host: normalizedHost } : { owner: cleanOwner, repo: cleanRepo };
+}
+function resolveGitHubApiBaseUrl(host) {
+  const normalized = host?.trim().toLowerCase();
+  if (!normalized || normalized === "github.com") return void 0;
+  return `https://${normalized}/api/v3`;
 }
 function parseRepoSlug(slug) {
   const trimmed = slug.trim();
@@ -119324,9 +119330,9 @@ function parseRepoSlug(slug) {
 function parseGitHubRemoteUrl(url2) {
   const trimmed = url2.trim();
   if (!trimmed) return null;
-  const scpMatch = trimmed.match(/^(?:[^@/\s]+@)?[^:/\s]+:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  const scpMatch = trimmed.match(/^(?:[^@/\s]+@)?([^:/\s]+):([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
   if (scpMatch && !trimmed.includes("://")) {
-    return toRepoRef(scpMatch[1], scpMatch[2]);
+    return toRepoRef(scpMatch[2], scpMatch[3], scpMatch[1]);
   }
   try {
     const parsed = new URL(trimmed);
@@ -119335,7 +119341,11 @@ function parseGitHubRemoteUrl(url2) {
     }
     const segments = parsed.pathname.split("/").filter((s2) => s2.length > 0);
     if (segments.length < 2) return null;
-    return toRepoRef(segments[segments.length - 2], segments[segments.length - 1]);
+    return toRepoRef(
+      segments[segments.length - 2],
+      segments[segments.length - 1],
+      parsed.hostname
+    );
   } catch {
     return null;
   }
@@ -119351,9 +119361,11 @@ function detectGitHubRepo(workspace2, override) {
     return null;
   }
 }
-function defaultExecGhToken() {
+function defaultExecGhToken(host) {
   try {
-    const token = (0, import_node_child_process16.execFileSync)("gh", ["auth", "token"], {
+    const normalizedHost = host?.trim().toLowerCase();
+    const args = normalizedHost && normalizedHost !== "github.com" ? ["auth", "token", "--hostname", normalizedHost] : ["auth", "token"];
+    const token = (0, import_node_child_process16.execFileSync)("gh", args, {
       encoding: "utf-8",
       timeout: 3e3,
       stdio: ["ignore", "pipe", "ignore"]
@@ -119379,7 +119391,7 @@ function resolveGitHubToken(opts) {
     registerSecret(fromGhEnv);
     return { token: fromGhEnv, source: "GH_TOKEN" };
   }
-  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)()?.trim();
+  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)(opts?.host)?.trim();
   if (fromCli) {
     registerSecret(fromCli);
     return { token: fromCli, source: "gh-cli" };
@@ -119922,7 +119934,7 @@ async function preparePrReviewWorkspace(workspace2, repo, pullNumber, headSha, t
     `PR #${pullNumber}: explicit PR code trust enabled; preparing detached worktree at ${headSha.slice(0, 7)}.`
   );
   const localRepo = detectGitHubRepo(workspace2);
-  const sameRepo = localRepo !== null && localRepo.owner.toLowerCase() === repo.owner.toLowerCase() && localRepo.repo.toLowerCase() === repo.repo.toLowerCase();
+  const sameRepo = localRepo !== null && (localRepo.host ?? "github.com") === (repo.host ?? "github.com") && localRepo.owner.toLowerCase() === repo.owner.toLowerCase() && localRepo.repo.toLowerCase() === repo.repo.toLowerCase();
   if (sameRepo) {
     try {
       let hasCommit = false;
@@ -119963,8 +119975,9 @@ function createPrService(opts = {}) {
   const listRunsImpl = opts.listRunsImpl ?? listRuns;
   const getRunImpl = opts.getRunImpl ?? getRun;
   const saveRunImpl = opts.saveRunImpl ?? saveRun;
-  const resolveAuth = () => resolveGitHubToken({
+  const resolveAuth = (host) => resolveGitHubToken({
     ...opts.githubToken !== void 0 ? { token: opts.githubToken } : {},
+    ...host !== void 0 ? { host } : {},
     ...opts.execGhToken !== void 0 ? { execGhToken: opts.execGhToken } : {}
   });
   const resolveRepo = () => detectGitHubRepo(workspace2, opts.repoOverride);
@@ -119975,23 +119988,31 @@ function createPrService(opts = {}) {
         "No GitHub repository detected. Pass --repo owner/repo or configure a GitHub origin remote."
       );
     }
-    const auth2 = resolveAuth();
+    const auth2 = resolveAuth(repo.host);
     if (!auth2) {
       throw new Error(
         "No GitHub token found. Set GITHUB_TOKEN, GH_TOKEN, or sign in with `gh auth login`."
       );
     }
-    return { repo, token: auth2.token, octokit: octokitFactory({ auth: auth2.token }) };
+    const baseUrl = resolveGitHubApiBaseUrl(repo.host);
+    return {
+      repo,
+      token: auth2.token,
+      octokit: octokitFactory({
+        auth: auth2.token,
+        ...baseUrl !== void 0 ? { baseUrl } : {}
+      })
+    };
   };
   return {
     getContext() {
-      const auth2 = resolveAuth();
       let repo = null;
       try {
         repo = resolveRepo();
       } catch {
         repo = null;
       }
+      const auth2 = resolveAuth(repo?.host);
       return {
         workspace: workspace2,
         repo,

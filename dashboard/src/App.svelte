@@ -9,6 +9,7 @@
     getRun,
     listPrs,
     listRuns,
+    startLocalReviewAsync,
     startPrReview,
     type ArchitectureStatus,
     type DashboardContext,
@@ -193,9 +194,78 @@
     selectedSummaryMapsByPr = { ...selectedSummaryMapsByPr, [pullNumber]: nextSummary };
   }
 
+  // Lift local review job state and polling into App so navigating between
+  // dashboard modes never drops active jobs or stale run refreshes.
+  // addressing #5062998791 (Codex review).
+  let localJob = $state<{
+    jobId: string;
+    running: boolean;
+    logs: ReviewLogEntry[];
+    lastRun: RunSummary | null;
+    error: string | null;
+  }>({
+    jobId: '',
+    running: false,
+    logs: [],
+    lastRun: null,
+    error: null,
+  });
+  let localPollTimer: ReturnType<typeof setInterval> | null = null;
+
+  function stopLocalPoll() {
+    if (localPollTimer) {
+      clearInterval(localPollTimer);
+      localPollTimer = null;
+    }
+  }
+
+  async function runLocalReviewPersistent(target: 'auto' | 'working-tree' | 'range') {
+    if (localJob.running) return;
+    stopLocalPoll();
+    localJob = { ...localJob, jobId: '', running: true, logs: [], error: null };
+    try {
+      const { jobId } = await startLocalReviewAsync({ target });
+      localJob = { ...localJob, jobId, running: true, logs: [], error: null };
+      localPollTimer = setInterval(async () => {
+        try {
+          const job = await getJob(jobId);
+          if (job.status === 'done') {
+            stopLocalPoll();
+            const summary = job.result as RunSummary;
+            localJob = { jobId, running: false, logs: job.logs, lastRun: summary, error: null };
+            selectedRun = summary;
+            await refreshRuns();
+          } else if (job.status === 'error') {
+            stopLocalPoll();
+            localJob = {
+              ...localJob,
+              jobId,
+              running: false,
+              logs: job.logs,
+              error: job.error ?? 'Local review failed.',
+            };
+          } else {
+            localJob = { ...localJob, jobId, running: true, logs: job.logs };
+          }
+        } catch (err) {
+          stopLocalPoll();
+          localJob = {
+            ...localJob,
+            jobId,
+            running: false,
+            error: (err as Error).message,
+          };
+        }
+      }, 600);
+    } catch (err) {
+      localJob = { ...localJob, jobId: '', running: false, error: (err as Error).message };
+    }
+  }
+
   onDestroy(() => {
     for (const timer of prPollTimers.values()) clearInterval(timer);
     prPollTimers.clear();
+    stopLocalPoll();
   });
 
   const filteredPrs = $derived(
@@ -796,9 +866,12 @@
         {:else if mode === 'local'}
           <LocalWorkspace
             status={ctx?.localStatus ?? null}
-            onRunSaved={async (summary) => {
-              selectedRun = summary;
-              await refreshRuns();
+            reviewStore={{
+              running: localJob.running,
+              logs: localJob.logs,
+              lastRun: localJob.lastRun,
+              error: localJob.error,
+              startReview: runLocalReviewPersistent,
             }}
           />
         {:else if selectedRun}

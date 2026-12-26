@@ -36,6 +36,7 @@ import {
 } from './git.js';
 import {
   detectGitHubRepo,
+  resolveGitHubApiBaseUrl,
   resolveGitHubToken,
   type GitHubRepoRef,
   type TokenSource,
@@ -232,13 +233,13 @@ export interface CreatePrServiceOptions {
   ollamaHost?: string;
   configPath?: string;
   trustPrCode?: boolean;
-  octokitFactory?: (opts: { auth: string }) => Octokit;
+  octokitFactory?: (opts: { auth: string; baseUrl?: string }) => Octokit;
   runOrchestratorImpl?: typeof defaultRunOrchestrator;
   runLocalReviewImpl?: typeof defaultRunLocalReview;
   listRunsImpl?: typeof defaultListRuns;
   getRunImpl?: typeof defaultGetRun;
   saveRunImpl?: typeof defaultSaveRun;
-  execGhToken?: () => string | null;
+  execGhToken?: (host?: string) => string | null;
 }
 
 function unquoteGitPath(raw: string): string {
@@ -515,6 +516,7 @@ async function preparePrReviewWorkspace(
   const localRepo = detectGitHubRepo(workspace);
   const sameRepo =
     localRepo !== null &&
+    (localRepo.host ?? 'github.com') === (repo.host ?? 'github.com') &&
     localRepo.owner.toLowerCase() === repo.owner.toLowerCase() &&
     localRepo.repo.toLowerCase() === repo.repo.toLowerCase();
 
@@ -563,9 +565,10 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
   const getRunImpl = opts.getRunImpl ?? defaultGetRun;
   const saveRunImpl = opts.saveRunImpl ?? defaultSaveRun;
 
-  const resolveAuth = () =>
+  const resolveAuth = (host?: string) =>
     resolveGitHubToken({
       ...(opts.githubToken !== undefined ? { token: opts.githubToken } : {}),
+      ...(host !== undefined ? { host } : {}),
       ...(opts.execGhToken !== undefined ? { execGhToken: opts.execGhToken } : {}),
     });
 
@@ -578,18 +581,27 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         'No GitHub repository detected. Pass --repo owner/repo or configure a GitHub origin remote.',
       );
     }
-    const auth = resolveAuth();
+    const auth = resolveAuth(repo.host);
     if (!auth) {
       throw new Error(
         'No GitHub token found. Set GITHUB_TOKEN, GH_TOKEN, or sign in with `gh auth login`.',
       );
     }
-    return { repo, token: auth.token, octokit: octokitFactory({ auth: auth.token }) };
+    // Forward GitHub Enterprise base URL so API calls never hit github.com for
+    // an enterprise origin. addressing #5062998792 (Codex review).
+    const baseUrl = resolveGitHubApiBaseUrl(repo.host);
+    return {
+      repo,
+      token: auth.token,
+      octokit: octokitFactory({
+        auth: auth.token,
+        ...(baseUrl !== undefined ? { baseUrl } : {}),
+      }),
+    };
   };
 
   return {
     getContext(): PrServiceContext {
-      const auth = resolveAuth();
       let repo: GitHubRepoRef | null = null;
       try {
         repo = resolveRepo();
@@ -597,6 +609,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         /* invalid repo override surfaces when GitHub operations run */
         repo = null;
       }
+      const auth = resolveAuth(repo?.host);
       return {
         workspace,
         repo,
