@@ -1,6 +1,10 @@
 // driches/vor — TUI bundle (do not edit by hand)
 import { createRequire as __vorCreateRequire } from "node:module";
+import { dirname as __vorDirname } from "node:path";
+import { fileURLToPath as __vorFileURLToPath } from "node:url";
 const require = __vorCreateRequire(import.meta.url);
+const __filename = __vorFileURLToPath(import.meta.url);
+const __dirname = __vorDirname(__filename);
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;

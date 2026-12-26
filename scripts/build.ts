@@ -99,10 +99,17 @@ async function bundleTui(): Promise<number> {
     logLevel: 'info',
     plugins: [stubReactDevtools],
     banner: {
+      // Define CommonJS path globals alongside require because bundled CJS deps
+      // such as tesseract.js evaluate `__dirname` inside the ESM TUI bundle.
+      // addressing #5063104625 (Codex review).
       js:
         '// driches/vor — TUI bundle (do not edit by hand)\n' +
         'import { createRequire as __vorCreateRequire } from "node:module";\n' +
-        'const require = __vorCreateRequire(import.meta.url);',
+        'import { dirname as __vorDirname } from "node:path";\n' +
+        'import { fileURLToPath as __vorFileURLToPath } from "node:url";\n' +
+        'const require = __vorCreateRequire(import.meta.url);\n' +
+        'const __filename = __vorFileURLToPath(import.meta.url);\n' +
+        'const __dirname = __vorDirname(__filename);',
     },
   });
 
