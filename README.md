@@ -139,7 +139,21 @@ The provider is inferred from the model ID, or set explicitly with `provider` / 
 
 - **Anthropic Claude** — `claude-sonnet-4-6` (default), `claude-haiku-4-5`, `claude-opus-4-7` (`ANTHROPIC_API_KEY`)
 - **OpenAI (Responses API)** — `gpt-5.6-sol`, `gpt-4.1`, `gpt-4o-mini`, `o4-mini`, `gpt-5-codex` (`OPENAI_API_KEY`)
-- **Ollama (local & cloud)** — local models via `name:tag` (e.g. `qwen3.8:27b-mlx` at `http://localhost:11434/v1`, no API key required) or Ollama Cloud via `*:cloud` / `*-cloud` (`OLLAMA_API_KEY`, `OLLAMA_HOST`)
+- **Ollama (local & cloud)** — local models via `name:tag` (e.g. `qwen3.8:27b-mlx` at `http://localhost:11434/v1`, no API key required) or Ollama Cloud via `*:cloud` / `*-cloud` or explicit `provider: ollama` (`OLLAMA_API_KEY`, `OLLAMA_HOST`)
+
+### Recommended models
+
+Based on our multi-tier evals (real multi-file PRs in `Qodo/PR-Review-Bench`, `CIRCL` CVEs, and synthetic correctness/reference/negative-control suites):
+
+| Use case | Model | Provider / Host | Key results |
+| --- | --- | --- | --- |
+| Best overall quality & multi-file depth | `kimi-k3.1-pro` | `ollama` (Ollama Cloud) | `75%` Qodo recall, `100%` Adj. P (`0` FP), `4/4` CIRCL CVEs (`2/2` clean), `100%` hard cases |
+| Best paid-API default & Anthropic-only features | `claude-sonnet-4-6` | `anthropic` | `65%` Qodo recall, `97%` Adj. P (`1` FP), `100%` Tier 2 F1; supports `image_understanding` & `worker_delegation` |
+| Deep high-cache alternative | `deepseek-v4.1-flash:1214` | `ollama` (Ollama Cloud) | `58%` Qodo recall (`250k` cap), `100%` Adj. P (`0` FP), `93%` cache hit, `50%` on `tauri#1` |
+| Fastest cloud reviewer | `nemotron-3.5-super` | `ollama` (Ollama Cloud) | `7s/PR` Tier 2, `10m` Qodo (`48%` recall, `0` FP), `2/2` clean CIRCL controls |
+| Best fully local / offline | `qwen3.8:27b-mlx` | `ollama` (local) | `98%` Tier 2 F1 (`100%` recall, `0` Neg-Ctrl FP), `3/3` completed CIRCL CVEs at `$0` API cost |
+
+Avoid `north-mini-code-1.0:mlx-mxfp8` (dropped tool calls on `7/9` Tier 2 cases) and note that `glm-5.4` was noisier (`5` FP on Tier 2). See [docs/eval-findings.md](docs/eval-findings.md) for the full benchmark breakdown.
 
 ## Security & quality scanning
 
