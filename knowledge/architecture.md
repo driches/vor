@@ -3,7 +3,7 @@ type: Architecture
 title: Review Loop and Repo Structure
 description: An orchestrator-owned, provider-agnostic loop exposes nine constrained base tools plus conditional image-inspection, Anthropic worker-verification, and on-demand reference-doc tools, with no built-in filesystem or shell access.
 tags: [architecture, orchestrator, tool-use, agent]
-timestamp: 2026-11-25T00:00:00Z
+timestamp: 2026-12-26T00:00:00Z
 ---
 
 # Review Loop and Repo Structure
@@ -14,9 +14,11 @@ A custom tool-use loop gives the model nine base tools with **no built-in filesy
 
 Three configuration-gated tools can expand the active set up to twelve:
 
-- `describe_image_at_ref` is added when `image_understanding.enabled` is true. It returns OCR text and, when supported by the provider, a visual description of an image at HEAD or BASE.
-- `worker_check_usage_claim` is added only when experimental worker delegation is enabled and the resolved provider is Anthropic. OpenAI runs disable worker delegation, so this tool is not registered for them. It delegates focused unused-symbol, single-caller, or pattern-verification claims to a cheaper worker and returns a structured verdict.
+- `describe_image_at_ref` is added when `image_understanding.enabled` is true. It returns OCR text and, when supported by the provider (currently Anthropic), a visual description of an image at HEAD or BASE; OpenAI and Ollama runs fall back to OCR only.
+- `worker_check_usage_claim` is added only when experimental worker delegation is enabled and the resolved provider is Anthropic. OpenAI and Ollama runs disable worker delegation, so this tool is not registered for them. It delegates focused unused-symbol, single-caller, or pattern-verification claims to a cheaper worker and returns a structured verdict.
 - `read_reference_doc` is added when `references.enabled` is true and at least one configured reference document is loaded into the corpus (see [standards-and-references](standards-and-references.md)). It slices or searches on-demand and overflow reference docs by id or query.
+
+The loop also supports `post_inline_comments` batching (1–10 validated findings per call). When the resolved provider is `ollama` and no explicit `.vor.yml` `budget.*` override is configured, the orchestrator promotes default cumulative token budgets from `500k`/`50k` to `1.5M` input / `250k` output tokens (`OLLAMA_DEFAULT_BUDGET`), while `OllamaProvider` clamps per-request `max_tokens` to `32,768`.
 
 Before accepting an inline finding, `post_inline_comment` validates `(file_path, line)` against the actual diff — the agent cannot comment on lines that do not exist. On rejection it gets a structured hint listing the real reviewable lines so it can self-correct.
 

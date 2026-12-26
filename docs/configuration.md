@@ -210,7 +210,7 @@ Benchmark-backed recommendations across `Qodo/PR-Review-Bench` (8 multi-file PRs
 | Fastest cloud reviewer | `nemotron-3.5-super` | `ollama` (Ollama Cloud) | `7s/PR` Tier 2 (`95%` F1), `10m` Qodo (`48%` recall, `0` FP), `2/2` clean CIRCL | Set `provider: ollama`; weaker on C#/Rust repos (`aspnetcore#1`, `tauri#1`) |
 | Best fully local / offline | `qwen3.8:27b-mlx` | `ollama` (local) | `98%` Tier 2 F1 (`100%` recall, `0` Neg-Ctrl FP), `3/3` completed CIRCL CVEs | Pass `--ollama-host http://localhost:11434` or `cloud: false` if `OLLAMA_API_KEY` is exported; raise `timeout_ms` for large PRs |
 
-Models to avoid for Vor: `north-mini-code-1.0:mlx-mxfp8` (dropped tool calls on `7/9` Tier 2 cases) and `glm-5.4` (noisy at `5` FP on Tier 2). Full methodology and per-PR breakdowns live in [eval-findings.md](eval-findings.md).
+Models to avoid for Vor: `north-mini-code-1.0:mlx-mxfp8` (dropped tool calls on `7/9` Tier 2 cases) and `glm-5.4` (noisy at `5` FP on Tier 2). Full methodology and per-PR breakdowns live in [docs/eval-findings.md](https://github.com/driches/vor/blob/main/docs/eval-findings.md).
 
 ## GitHub Action inputs
 
