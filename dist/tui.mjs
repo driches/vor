@@ -141057,7 +141057,7 @@ function App2({
     null
   );
   const toastTimer = (0, import_react30.useRef)(null);
-  const activeReviewAbortRef = (0, import_react30.useRef)(null);
+  const activeReviewAbortsRef = (0, import_react30.useRef)(/* @__PURE__ */ new Set());
   const quitPendingRef = (0, import_react30.useRef)(false);
   const showToast = (0, import_react30.useCallback)((text, tone = "info") => {
     setToast({ text, tone });
@@ -141188,7 +141188,7 @@ function App2({
   const triggerPrReview = (0, import_react30.useCallback)(async () => {
     if (!activePrNumber || prReviewRunning !== null) return;
     const controller = new AbortController();
-    activeReviewAbortRef.current = controller;
+    activeReviewAbortsRef.current.add(controller);
     setPrSubTab("review");
     setFocus("detail");
     setPrReviewRunning(activePrNumber);
@@ -141227,9 +141227,9 @@ function App2({
         showToast(err.message, "error");
       }
     } finally {
-      if (activeReviewAbortRef.current === controller) activeReviewAbortRef.current = null;
+      activeReviewAbortsRef.current.delete(controller);
       setPrReviewRunning(null);
-      if (quitPendingRef.current) {
+      if (quitPendingRef.current && activeReviewAbortsRef.current.size === 0) {
         if (toastTimer.current) clearTimeout(toastTimer.current);
         onExit?.();
         exit();
@@ -141253,7 +141253,7 @@ function App2({
   const triggerLocalReview = (0, import_react30.useCallback)(async () => {
     if (localReviewRunning) return;
     const controller = new AbortController();
-    activeReviewAbortRef.current = controller;
+    activeReviewAbortsRef.current.add(controller);
     setLocalSubTab("review");
     setFocus("detail");
     setLocalReviewRunning(true);
@@ -141277,9 +141277,9 @@ function App2({
         showToast(err.message, "error");
       }
     } finally {
-      if (activeReviewAbortRef.current === controller) activeReviewAbortRef.current = null;
+      activeReviewAbortsRef.current.delete(controller);
       setLocalReviewRunning(false);
-      if (quitPendingRef.current) {
+      if (quitPendingRef.current && activeReviewAbortsRef.current.size === 0) {
         if (toastTimer.current) clearTimeout(toastTimer.current);
         onExit?.();
         exit();
@@ -141297,10 +141297,12 @@ function App2({
     showToast
   ]);
   const doQuit = (0, import_react30.useCallback)(() => {
-    if (activeReviewAbortRef.current !== null || prReviewRunning !== null || localReviewRunning) {
+    if (activeReviewAbortsRef.current.size > 0 || prReviewRunning !== null || localReviewRunning) {
       quitPendingRef.current = true;
-      activeReviewAbortRef.current?.abort();
-      showToast("Canceling active review before exit\u2026", "info");
+      for (const controller of activeReviewAbortsRef.current) {
+        controller.abort();
+      }
+      showToast("Canceling active review(s) before exit\u2026", "info");
       return;
     }
     if (toastTimer.current) clearTimeout(toastTimer.current);

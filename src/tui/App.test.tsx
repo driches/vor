@@ -1038,4 +1038,111 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('cancels both concurrent PR and local reviews and waits for both before exiting', async () => {
+    const { stdout, stdin, writeInput } = createMockStreams();
+    let prSignal: AbortSignal | undefined;
+    let localSignal: AbortSignal | undefined;
+    let resolvePr!: () => void;
+    let resolveLocal!: () => void;
+
+    const runPrReview = vi.fn(
+      (_pullNumber: number, opts?: { signal?: AbortSignal }) =>
+        new Promise<{
+          owner: string;
+          repo: string;
+          pullNumber: number;
+          headSha: string;
+          ranAt: string;
+          ended: string;
+          turns: number;
+          costUsd: number;
+          findings: [];
+          summaryFindings: [];
+          logs: [];
+        }>((resolve) => {
+          prSignal = opts?.signal;
+          resolvePr = () =>
+            resolve({
+              owner: 'driches',
+              repo: 'vor',
+              pullNumber: 77,
+              headSha: 'head',
+              ranAt: '2026-06-01T00:00:00Z',
+              ended: 'aborted',
+              turns: 0,
+              costUsd: 0,
+              findings: [],
+              summaryFindings: [],
+              logs: [],
+            });
+        }),
+    );
+
+    const runLocalWorkspaceReview = vi.fn(
+      (opts?: { signal?: AbortSignal }) =>
+        new Promise<import('../local/types.js').LocalRunRecord>((resolve) => {
+          localSignal = opts?.signal;
+          resolveLocal = () =>
+            resolve({
+              id: 'run-abort',
+              timestamp: '2026-06-01T00:00:00Z',
+              workspace: '/tmp/ws',
+              target: 'working-tree',
+              base: { ref: 'HEAD', sha: 'base' },
+              head: { ref: 'working-tree', sha: null },
+              project_slug: 'vor',
+              config_path: '.vor.yml',
+              files: 0,
+              additions: 0,
+              deletions: 0,
+              result: {
+                comment_count: 0,
+                ended: 'aborted',
+                turns: 0,
+                cost_usd: 0,
+                dry_run: true,
+                kept_comments: [],
+              },
+            });
+        }),
+    );
+
+    const onExit = vi.fn();
+    const service = mockService({ runPrReview, runLocalWorkspaceReview });
+
+    const instance = render(<App service={service} onExit={onExit} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 30));
+    writeInput('2');
+    await new Promise((r) => setTimeout(r, 30));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(prSignal?.aborted).toBe(false);
+    expect(localSignal?.aborted).toBe(false);
+
+    writeInput('q');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(prSignal?.aborted).toBe(true);
+    expect(localSignal?.aborted).toBe(true);
+    expect(onExit).not.toHaveBeenCalled();
+
+    resolveLocal();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(onExit).not.toHaveBeenCalled();
+
+    resolvePr();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(onExit).toHaveBeenCalledOnce();
+
+    instance.unmount();
+  });
 });
