@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Octokit } from '@octokit/rest';
@@ -192,6 +192,21 @@ describe('splitUnifiedDiffByFile', () => {
     const map = splitUnifiedDiffByFile(diff);
     expect(map.get('src/foo.ts')).toContain('+new');
     expect(map.get('src/deleted.ts')).toContain('-gone');
+  });
+
+  it('ignores +++ lines inside diff hunks so added C++ increments keep the real filename', () => {
+    const diff = [
+      'diff --git a/src/a.cpp b/src/a.cpp',
+      '--- a/src/a.cpp',
+      '+++ b/src/a.cpp',
+      '@@ -1,1 +1,2 @@',
+      ' int x = 0;',
+      '+++ x;',
+    ].join('\n');
+
+    const map = splitUnifiedDiffByFile(diff);
+    expect([...map.keys()]).toEqual(['src/a.cpp']);
+    expect(map.get('src/a.cpp')).toContain('+++ x;');
   });
 });
 
@@ -572,5 +587,68 @@ describe('createPrService', () => {
     const page2Thread = detail.threads.find((t) => t.id === 301);
     expect(page2Thread?.isVorFinding).toBe(true);
     expect(page2Thread?.comments.map((c) => c.id)).toEqual([301, 302]);
+  });
+
+  it('populates a detached worktree at headSha when the local repo matches the PR repo', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-pr-wt-'));
+    try {
+      execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:driches/vor.git'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      writeFileSync(join(dir, 'hello.ts'), 'export const hello = "world";\n');
+      execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+      const sha = execFileSync('git', ['rev-parse', 'HEAD'], {
+        cwd: dir,
+        encoding: 'utf-8',
+      }).trim();
+
+      const { octokit } = mockOctokit();
+      const origGet = octokit.rest.pulls.get;
+      (octokit.rest.pulls as unknown as { get: typeof origGet }).get = vi.fn(
+        async (args: { mediaType?: { format?: string } }) => {
+          if (args.mediaType?.format === 'diff') return origGet(args as never);
+          const base = (await origGet(args as never)) as { data: { head: { sha: string } } };
+          return { data: { ...base.data, head: { ...base.data.head, sha } } };
+        },
+      ) as unknown as typeof origGet;
+
+      let observedWorkspace = '';
+      let hadFileDuringReview = false;
+      const runOrchestratorImpl = vi.fn(async (input: { workspace_dir: string }) => {
+        observedWorkspace = input.workspace_dir;
+        hadFileDuringReview = existsSync(join(input.workspace_dir, 'hello.ts'));
+        return {
+          comment_count: 0,
+          ended: 'summary_posted',
+          turns: 1,
+          cost_usd: 0,
+          dry_run: true,
+          kept_comments: [],
+        };
+      });
+
+      const service = createPrService({
+        workspace: dir,
+        repoOverride: 'driches/vor',
+        githubToken: 'ghp_TestToken123456',
+        octokitFactory: () => octokit,
+        runOrchestratorImpl,
+      });
+
+      await service.runPrReview(42);
+      expect(hadFileDuringReview).toBe(true);
+      expect(observedWorkspace).not.toBe(dir);
+      expect(existsSync(observedWorkspace)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -138732,6 +138732,7 @@ function splitUnifiedDiffByFile(diff2) {
   let currentLines = [];
   let currentFrom = "";
   let currentTo = "";
+  let inHunk = false;
   const flush = () => {
     if (currentLines.length === 0) return;
     const text = currentLines.join("\n").trimEnd();
@@ -138740,6 +138741,7 @@ function splitUnifiedDiffByFile(diff2) {
     currentLines = [];
     currentFrom = "";
     currentTo = "";
+    inHunk = false;
   };
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
@@ -138753,12 +138755,16 @@ function splitUnifiedDiffByFile(diff2) {
       continue;
     }
     if (currentLines.length > 0) {
-      if (line.startsWith("--- ")) {
-        const fromPath = stripDiffPrefix(line.slice(4), "a/");
-        if (fromPath !== "/dev/null") currentFrom = fromPath;
-      } else if (line.startsWith("+++ ")) {
-        const toPath = stripDiffPrefix(line.slice(4), "b/");
-        if (toPath !== "/dev/null") currentTo = toPath;
+      if (/^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/.test(line)) {
+        inHunk = true;
+      } else if (!inHunk) {
+        if (line.startsWith("--- ")) {
+          const fromPath = stripDiffPrefix(line.slice(4), "a/");
+          if (fromPath !== "/dev/null") currentFrom = fromPath;
+        } else if (line.startsWith("+++ ")) {
+          const toPath = stripDiffPrefix(line.slice(4), "b/");
+          if (toPath !== "/dev/null") currentTo = toPath;
+        }
       }
       currentLines.push(line);
     }
@@ -138847,6 +138853,41 @@ async function paginateAll(fetchPage) {
     page += 1;
   }
   return out;
+}
+async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha) {
+  const localRepo = detectGitHubRepo(workspace);
+  const sameRepo = localRepo !== null && localRepo.owner.toLowerCase() === repo.owner.toLowerCase() && localRepo.repo.toLowerCase() === repo.repo.toLowerCase();
+  if (sameRepo) {
+    try {
+      let hasCommit = false;
+      try {
+        git(["cat-file", "-e", `${headSha}^{commit}`], workspace);
+        hasCommit = true;
+      } catch {
+      }
+      if (!hasCommit) {
+        try {
+          git(["fetch", "--no-tags", "origin", `refs/pull/${pullNumber}/head`], workspace);
+        } catch {
+          git(["fetch", "--no-tags", "origin", headSha], workspace);
+        }
+      }
+      const tree = addDetachedWorktree(workspace, headSha);
+      return {
+        dir: tree,
+        cleanup: () => removeWorktree(workspace, tree)
+      };
+    } catch (err) {
+      await logger.warn(
+        `Could not prepare detached worktree for ${repo.owner}/${repo.repo}#${pullNumber} (${err.message}); falling back to empty temp directory.`
+      );
+    }
+  }
+  const tempDir = mkdtempSync3(join8(tmpdir3(), "vor-pr-review-"));
+  return {
+    dir: tempDir,
+    cleanup: () => rmSync3(tempDir, { recursive: true, force: true })
+  };
 }
 function createPrService(opts = {}) {
   const workspace = repoRoot(opts.workspace ?? process.cwd());
@@ -139013,7 +139054,7 @@ function createPrService(opts = {}) {
         logs.push(entry);
         req?.onLog?.(entry);
       });
-      const tempDir = mkdtempSync3(join8(tmpdir3(), "vor-pr-review-"));
+      const prepared = await preparePrReviewWorkspace(workspace, repo, pullNumber, headSha);
       const ranAt = (/* @__PURE__ */ new Date()).toISOString();
       const model = req?.model ?? opts.model;
       const provider = req?.provider ?? opts.provider;
@@ -139034,7 +139075,7 @@ function createPrService(opts = {}) {
           ...req?.maxTurns !== void 0 ? { max_turns_override: req.maxTurns } : {},
           config_path: req?.configPath ?? opts.configPath ?? ".vor.yml",
           dry_run: true,
-          workspace_dir: tempDir,
+          workspace_dir: prepared.dir,
           octokitFactory: () => octokit
         });
         if (result.ended.startsWith("skipped_no_key_")) {
@@ -139057,7 +139098,7 @@ function createPrService(opts = {}) {
         };
       } finally {
         unsubscribe();
-        rmSync3(tempDir, { recursive: true, force: true });
+        prepared.cleanup();
       }
     },
     async submitPrReview(input2) {
@@ -139535,6 +139576,12 @@ function findDiffLineIndex(lines, targetLine, side = "RIGHT") {
   }
   return -1;
 }
+function annotationsForDiffLine(items, diffLine) {
+  return items.filter((item) => {
+    if (item.line === null) return false;
+    return item.side === "LEFT" ? diffLine.oldLine === item.line : diffLine.newLine === item.line;
+  });
+}
 
 // src/tui/components/DiffView.tsx
 var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
@@ -139567,20 +139614,8 @@ function DiffView({
   const badge = statusLetter(file2.status);
   const maxTextWidth = Math.max(20, width - 16);
   const lines = parseDiffLines(file2.patch);
-  const findingsByLine = /* @__PURE__ */ new Map();
-  for (const f2 of findings) {
-    if (f2.file_path !== file2.path) continue;
-    const arr = findingsByLine.get(f2.line) ?? [];
-    arr.push(f2);
-    findingsByLine.set(f2.line, arr);
-  }
-  const threadsByLine = /* @__PURE__ */ new Map();
-  for (const t2 of threads) {
-    if (t2.path !== file2.path || t2.line === null) continue;
-    const arr = threadsByLine.get(t2.line) ?? [];
-    arr.push(t2);
-    threadsByLine.set(t2.line, arr);
-  }
+  const fileFindings = findings.filter((f2) => f2.file_path === file2.path);
+  const fileThreads = threads.filter((t2) => t2.path === file2.path && t2.line !== null);
   const rows = [];
   for (let i2 = 0; i2 < lines.length; i2 += 1) {
     const l2 = lines[i2];
@@ -139599,39 +139634,37 @@ function DiffView({
       ...bg ? { bg } : {},
       gutterColor: l2.kind === "add" ? TUI_THEME.green : l2.kind === "del" ? TUI_THEME.red : TUI_THEME.dim
     });
-    if (l2.newLine !== null) {
-      const lineFindings = findingsByLine.get(l2.newLine) ?? [];
-      for (let fi = 0; fi < lineFindings.length; fi += 1) {
-        const f2 = lineFindings[fi];
-        rows.push({
-          key: `f-${i2}-${fi}`,
-          oldNum: "    ",
-          newNum: "    ",
-          prefix: "\u25C8",
-          text: truncateText2(`VOR [${f2.severity}] ${f2.title}`, maxTextWidth),
-          color: severityBadgeColor(f2.severity),
-          bg: TUI_THEME.rowHighlightBg,
-          gutterColor: severityBadgeColor(f2.severity)
-        });
-      }
-      const lineThreads = threadsByLine.get(l2.newLine) ?? [];
-      for (let ti = 0; ti < lineThreads.length; ti += 1) {
-        const t2 = lineThreads[ti];
-        const first = t2.comments[0];
-        rows.push({
-          key: `t-${i2}-${ti}`,
-          oldNum: "    ",
-          newNum: "    ",
-          prefix: "\u25C8",
-          text: truncateText2(
-            `${t2.isVorFinding ? "VOR thread" : "thread"} @${first?.author ?? "unknown"}: ${first?.body.split("\n")[0] ?? ""}`,
-            maxTextWidth
-          ),
-          color: t2.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
-          bg: TUI_THEME.rowHighlightBg,
-          gutterColor: TUI_THEME.brand
-        });
-      }
+    const lineFindings = annotationsForDiffLine(fileFindings, l2);
+    for (let fi = 0; fi < lineFindings.length; fi += 1) {
+      const f2 = lineFindings[fi];
+      rows.push({
+        key: `f-${i2}-${fi}`,
+        oldNum: "    ",
+        newNum: "    ",
+        prefix: "\u25C8",
+        text: truncateText2(`VOR [${f2.severity}] ${f2.title}`, maxTextWidth),
+        color: severityBadgeColor(f2.severity),
+        bg: TUI_THEME.rowHighlightBg,
+        gutterColor: severityBadgeColor(f2.severity)
+      });
+    }
+    const lineThreads = annotationsForDiffLine(fileThreads, l2);
+    for (let ti = 0; ti < lineThreads.length; ti += 1) {
+      const t2 = lineThreads[ti];
+      const first = t2.comments[0];
+      rows.push({
+        key: `t-${i2}-${ti}`,
+        oldNum: "    ",
+        newNum: "    ",
+        prefix: "\u25C8",
+        text: truncateText2(
+          `${t2.isVorFinding ? "VOR thread" : "thread"} @${first?.author ?? "unknown"}: ${first?.body.split("\n")[0] ?? ""}`,
+          maxTextWidth
+        ),
+        color: t2.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
+        bg: TUI_THEME.rowHighlightBg,
+        gutterColor: TUI_THEME.brand
+      });
     }
   }
   const viewportRows = Math.max(1, height - 3);
@@ -139823,7 +139856,7 @@ function SubmitReviewModal({
       children: [
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `\u25C8 Submit GitHub Review for PR #${prNumber}` }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { gap: 2, marginTop: 1, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, children: "Event (1/2/3 or \u2190/\u2192):" }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, children: "Event (Tab or \u2190/\u2192):" }),
           events2.map((ev) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             Text,
             {
@@ -140519,8 +140552,8 @@ function App2({
   const [searchActive, setSearchActive] = (0, import_react30.useState)(false);
   const [searchQuery, setSearchQuery] = (0, import_react30.useState)("");
   const [prListIndex, setPrListIndex] = (0, import_react30.useState)(0);
+  const [selectedPrNumber, setSelectedPrNumber] = (0, import_react30.useState)(initialPr);
   const filteredPrs = (0, import_react30.useMemo)(() => filterPrs(prs, searchQuery), [prs, searchQuery]);
-  const activePrItem = filteredPrs[clampIndex(prListIndex, filteredPrs.length)] ?? null;
   const [prSubTab, setPrSubTab] = (0, import_react30.useState)("overview");
   const [prDetailCache, setPrDetailCache] = (0, import_react30.useState)({});
   const [prDetailLoading, setPrDetailLoading] = (0, import_react30.useState)(false);
@@ -140552,11 +140585,14 @@ function App2({
       try {
         const list = await service.listPullRequests({ state, limit: 50 });
         setPrs(list);
-        if (initialPr !== void 0) {
-          const matchIdx = list.findIndex((p2) => p2.number === initialPr);
+        if (selectedPrNumber !== void 0) {
+          const matchIdx = list.findIndex((p2) => p2.number === selectedPrNumber);
           if (matchIdx >= 0) setPrListIndex(matchIdx);
+        } else if (list.length > 0) {
+          setPrListIndex(0);
+          setSelectedPrNumber(list[0].number);
         } else {
-          setPrListIndex((prev) => clampIndex(prev, list.length));
+          setPrListIndex(0);
         }
       } catch (err) {
         setPrsError(err.message);
@@ -140564,7 +140600,7 @@ function App2({
         setPrsLoading(false);
       }
     },
-    [configured, initialPr, service]
+    [configured, selectedPrNumber, service]
   );
   const loadPrDetail = (0, import_react30.useCallback)(
     async (pullNumber, force = false) => {
@@ -140618,7 +140654,7 @@ function App2({
     }
     return void 0;
   }, [loadLocal, localStatus, mode]);
-  const activePrNumber = activePrItem?.number ?? initialPr;
+  const activePrNumber = selectedPrNumber;
   (0, import_react30.useEffect)(() => {
     if (mode === "prs" && configured && activePrNumber !== void 0) {
       void loadPrDetail(activePrNumber);
@@ -140797,27 +140833,30 @@ function App2({
         void submitReview();
         return;
       }
-      if (key.leftArrow || key.rightArrow) {
-        const idx = EVENT_CYCLE.indexOf(modal.event);
-        const next = key.rightArrow ? EVENT_CYCLE[(idx + 1) % EVENT_CYCLE.length] : EVENT_CYCLE[(idx - 1 + EVENT_CYCLE.length) % EVENT_CYCLE.length];
-        setModal({ ...modal, event: next });
-        return;
-      }
-      if (input2 === "1" || input2 === "2" || input2 === "3") {
-        setModal({ ...modal, event: EVENT_CYCLE[Number(input2) - 1] });
+      if (key.tab || key.leftArrow || key.rightArrow) {
+        setModal((prev) => {
+          if (prev.kind !== "submit") return prev;
+          const idx = EVENT_CYCLE.indexOf(prev.event);
+          const next = key.leftArrow ? EVENT_CYCLE[(idx - 1 + EVENT_CYCLE.length) % EVENT_CYCLE.length] : EVENT_CYCLE[(idx + 1) % EVENT_CYCLE.length];
+          return { ...prev, event: next };
+        });
         return;
       }
       if (key.backspace || key.delete) {
-        setModal({ ...modal, body: modal.body.slice(0, -1) });
+        setModal(
+          (prev) => prev.kind === "submit" ? { ...prev, body: prev.body.slice(0, -1) } : prev
+        );
         return;
       }
       if (key.return) {
-        setModal({ ...modal, body: `${modal.body}
-` });
+        setModal((prev) => prev.kind === "submit" ? { ...prev, body: `${prev.body}
+` } : prev);
         return;
       }
       if (input2 && !key.ctrl && !key.meta) {
-        setModal({ ...modal, body: `${modal.body}${input2}` });
+        setModal(
+          (prev) => prev.kind === "submit" ? { ...prev, body: `${prev.body}${input2}` } : prev
+        );
       }
       return;
     }
@@ -140831,11 +140870,15 @@ function App2({
         return;
       }
       if (key.backspace || key.delete) {
-        setModal({ ...modal, value: modal.value.slice(0, -1) });
+        setModal(
+          (prev) => prev.kind === "reply" || prev.kind === "comment" ? { ...prev, value: prev.value.slice(0, -1) } : prev
+        );
         return;
       }
       if (input2 && !key.ctrl && !key.meta) {
-        setModal({ ...modal, value: `${modal.value}${input2}` });
+        setModal(
+          (prev) => prev.kind === "reply" || prev.kind === "comment" ? { ...prev, value: `${prev.value}${input2}` } : prev
+        );
       }
       return;
     }
@@ -140965,18 +141008,24 @@ function App2({
       }
       if (focus === "list") {
         if (input2 === "j" || key.downArrow) {
-          setPrListIndex((i2) => clampIndex(i2 + 1, filteredPrs.length));
+          const nextIdx = clampIndex(prListIndex + 1, filteredPrs.length);
+          setPrListIndex(nextIdx);
+          if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx].number);
           setPrFileIndex(0);
           setThreadIndex(0);
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (input2 === "k" || key.upArrow) {
-          setPrListIndex((i2) => clampIndex(i2 - 1, filteredPrs.length));
+          const nextIdx = clampIndex(prListIndex - 1, filteredPrs.length);
+          setPrListIndex(nextIdx);
+          if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx].number);
           setPrFileIndex(0);
           setThreadIndex(0);
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (key.return) {
+          const target = filteredPrs[clampIndex(prListIndex, filteredPrs.length)];
+          if (target) setSelectedPrNumber(target.number);
           setFocus("detail");
         }
         return;

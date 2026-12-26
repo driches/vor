@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findDiffLineIndex, parseDiffLines } from './diff-lines.js';
+import { annotationsForDiffLine, findDiffLineIndex, parseDiffLines } from './diff-lines.js';
 
 describe('parseDiffLines', () => {
   it('tracks old and new line numbers across hunks', () => {
@@ -27,6 +27,18 @@ describe('parseDiffLines', () => {
     expect(findDiffLineIndex(lines, 22, 'RIGHT')).toBe(7);
     expect(findDiffLineIndex(lines, 11, 'LEFT')).toBe(5);
     expect(findDiffLineIndex(lines, 999, 'RIGHT')).toBe(-1);
+  });
+
+  it('matches LEFT annotations to oldLine and RIGHT annotations to newLine', () => {
+    const items = [
+      { id: 'left', side: 'LEFT' as const, line: 10 },
+      { id: 'right', side: 'RIGHT' as const, line: 10 },
+    ];
+    const delRow = { kind: 'del' as const, oldLine: 10, newLine: null, text: 'old' };
+    const addRow = { kind: 'add' as const, oldLine: null, newLine: 10, text: 'new' };
+
+    expect(annotationsForDiffLine(items, delRow).map((x) => x.id)).toEqual(['left']);
+    expect(annotationsForDiffLine(items, addRow).map((x) => x.id)).toEqual(['right']);
   });
 
   it('handles empty patches cleanly', () => {

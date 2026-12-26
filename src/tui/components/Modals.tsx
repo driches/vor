@@ -34,7 +34,7 @@ export function SubmitReviewModal({
         {`◈ Submit GitHub Review for PR #${prNumber}`}
       </Text>
       <Box gap={2} marginTop={1}>
-        <Text color={TUI_THEME.muted}>Event (1/2/3 or ←/→):</Text>
+        <Text color={TUI_THEME.muted}>Event (Tab or ←/→):</Text>
         {events.map((ev) => (
           <Text
             key={ev}

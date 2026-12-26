@@ -119,9 +119,9 @@ export function App({
   const [searchActive, setSearchActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [prListIndex, setPrListIndex] = useState(0);
+  const [selectedPrNumber, setSelectedPrNumber] = useState<number | undefined>(initialPr);
 
   const filteredPrs = useMemo(() => filterPrs(prs, searchQuery), [prs, searchQuery]);
-  const activePrItem = filteredPrs[clampIndex(prListIndex, filteredPrs.length)] ?? null;
 
   const [prSubTab, setPrSubTab] = useState<PrSubTab>('overview');
   const [prDetailCache, setPrDetailCache] = useState<Record<number, PrDetail>>({});
@@ -161,11 +161,17 @@ export function App({
       try {
         const list = await service.listPullRequests({ state, limit: 50 });
         setPrs(list);
-        if (initialPr !== undefined) {
-          const matchIdx = list.findIndex((p) => p.number === initialPr);
+        if (selectedPrNumber !== undefined) {
+          // Keep an explicit --pr selection active even when absent from the
+          // fetched page (e.g. closed or older than the top 50 PRs).
+          // addressing #5062492450 (Codex review).
+          const matchIdx = list.findIndex((p) => p.number === selectedPrNumber);
           if (matchIdx >= 0) setPrListIndex(matchIdx);
+        } else if (list.length > 0) {
+          setPrListIndex(0);
+          setSelectedPrNumber(list[0]!.number);
         } else {
-          setPrListIndex((prev) => clampIndex(prev, list.length));
+          setPrListIndex(0);
         }
       } catch (err) {
         setPrsError((err as Error).message);
@@ -173,7 +179,7 @@ export function App({
         setPrsLoading(false);
       }
     },
-    [configured, initialPr, service],
+    [configured, selectedPrNumber, service],
   );
 
   const loadPrDetail = useCallback(
@@ -234,7 +240,7 @@ export function App({
     return undefined;
   }, [loadLocal, localStatus, mode]);
 
-  const activePrNumber = activePrItem?.number ?? initialPr;
+  const activePrNumber = selectedPrNumber;
   useEffect(() => {
     if (mode === 'prs' && configured && activePrNumber !== undefined) {
       void loadPrDetail(activePrNumber);
@@ -432,28 +438,33 @@ export function App({
         void submitReview();
         return;
       }
-      if (key.leftArrow || key.rightArrow) {
-        const idx = EVENT_CYCLE.indexOf(modal.event);
-        const next = key.rightArrow
-          ? EVENT_CYCLE[(idx + 1) % EVENT_CYCLE.length]!
-          : EVENT_CYCLE[(idx - 1 + EVENT_CYCLE.length) % EVENT_CYCLE.length]!;
-        setModal({ ...modal, event: next });
-        return;
-      }
-      if (input === '1' || input === '2' || input === '3') {
-        setModal({ ...modal, event: EVENT_CYCLE[Number(input) - 1]! });
+      if (key.tab || key.leftArrow || key.rightArrow) {
+        // Use Tab or arrows for event selection so digits `1`/`2`/`3` type
+        // normally into the review summary body. addressing #5062752433 (Codex review).
+        setModal((prev) => {
+          if (prev.kind !== 'submit') return prev;
+          const idx = EVENT_CYCLE.indexOf(prev.event);
+          const next = key.leftArrow
+            ? EVENT_CYCLE[(idx - 1 + EVENT_CYCLE.length) % EVENT_CYCLE.length]!
+            : EVENT_CYCLE[(idx + 1) % EVENT_CYCLE.length]!;
+          return { ...prev, event: next };
+        });
         return;
       }
       if (key.backspace || key.delete) {
-        setModal({ ...modal, body: modal.body.slice(0, -1) });
+        setModal((prev) =>
+          prev.kind === 'submit' ? { ...prev, body: prev.body.slice(0, -1) } : prev,
+        );
         return;
       }
       if (key.return) {
-        setModal({ ...modal, body: `${modal.body}\n` });
+        setModal((prev) => (prev.kind === 'submit' ? { ...prev, body: `${prev.body}\n` } : prev));
         return;
       }
       if (input && !key.ctrl && !key.meta) {
-        setModal({ ...modal, body: `${modal.body}${input}` });
+        setModal((prev) =>
+          prev.kind === 'submit' ? { ...prev, body: `${prev.body}${input}` } : prev,
+        );
       }
       return;
     }
@@ -468,11 +479,19 @@ export function App({
         return;
       }
       if (key.backspace || key.delete) {
-        setModal({ ...modal, value: modal.value.slice(0, -1) });
+        setModal((prev) =>
+          prev.kind === 'reply' || prev.kind === 'comment'
+            ? { ...prev, value: prev.value.slice(0, -1) }
+            : prev,
+        );
         return;
       }
       if (input && !key.ctrl && !key.meta) {
-        setModal({ ...modal, value: `${modal.value}${input}` });
+        setModal((prev) =>
+          prev.kind === 'reply' || prev.kind === 'comment'
+            ? { ...prev, value: `${prev.value}${input}` }
+            : prev,
+        );
       }
       return;
     }
@@ -616,18 +635,24 @@ export function App({
 
       if (focus === 'list') {
         if (input === 'j' || key.downArrow) {
-          setPrListIndex((i) => clampIndex(i + 1, filteredPrs.length));
+          const nextIdx = clampIndex(prListIndex + 1, filteredPrs.length);
+          setPrListIndex(nextIdx);
+          if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx]!.number);
           setPrFileIndex(0);
           setThreadIndex(0);
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (input === 'k' || key.upArrow) {
-          setPrListIndex((i) => clampIndex(i - 1, filteredPrs.length));
+          const nextIdx = clampIndex(prListIndex - 1, filteredPrs.length);
+          setPrListIndex(nextIdx);
+          if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx]!.number);
           setPrFileIndex(0);
           setThreadIndex(0);
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (key.return) {
+          const target = filteredPrs[clampIndex(prListIndex, filteredPrs.length)];
+          if (target) setSelectedPrNumber(target.number);
           setFocus('detail');
         }
         return;

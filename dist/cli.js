@@ -119048,6 +119048,7 @@ function splitUnifiedDiffByFile(diff) {
   let currentLines = [];
   let currentFrom = "";
   let currentTo = "";
+  let inHunk = false;
   const flush = () => {
     if (currentLines.length === 0) return;
     const text = currentLines.join("\n").trimEnd();
@@ -119056,6 +119057,7 @@ function splitUnifiedDiffByFile(diff) {
     currentLines = [];
     currentFrom = "";
     currentTo = "";
+    inHunk = false;
   };
   for (const line of lines) {
     if (line.startsWith("diff --git ")) {
@@ -119069,12 +119071,16 @@ function splitUnifiedDiffByFile(diff) {
       continue;
     }
     if (currentLines.length > 0) {
-      if (line.startsWith("--- ")) {
-        const fromPath = stripDiffPrefix(line.slice(4), "a/");
-        if (fromPath !== "/dev/null") currentFrom = fromPath;
-      } else if (line.startsWith("+++ ")) {
-        const toPath = stripDiffPrefix(line.slice(4), "b/");
-        if (toPath !== "/dev/null") currentTo = toPath;
+      if (/^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/.test(line)) {
+        inHunk = true;
+      } else if (!inHunk) {
+        if (line.startsWith("--- ")) {
+          const fromPath = stripDiffPrefix(line.slice(4), "a/");
+          if (fromPath !== "/dev/null") currentFrom = fromPath;
+        } else if (line.startsWith("+++ ")) {
+          const toPath = stripDiffPrefix(line.slice(4), "b/");
+          if (toPath !== "/dev/null") currentTo = toPath;
+        }
       }
       currentLines.push(line);
     }
@@ -119163,6 +119169,41 @@ async function paginateAll(fetchPage) {
     page += 1;
   }
   return out2;
+}
+async function preparePrReviewWorkspace(workspace2, repo, pullNumber, headSha) {
+  const localRepo = detectGitHubRepo(workspace2);
+  const sameRepo = localRepo !== null && localRepo.owner.toLowerCase() === repo.owner.toLowerCase() && localRepo.repo.toLowerCase() === repo.repo.toLowerCase();
+  if (sameRepo) {
+    try {
+      let hasCommit = false;
+      try {
+        git(["cat-file", "-e", `${headSha}^{commit}`], workspace2);
+        hasCommit = true;
+      } catch {
+      }
+      if (!hasCommit) {
+        try {
+          git(["fetch", "--no-tags", "origin", `refs/pull/${pullNumber}/head`], workspace2);
+        } catch {
+          git(["fetch", "--no-tags", "origin", headSha], workspace2);
+        }
+      }
+      const tree = addDetachedWorktree(workspace2, headSha);
+      return {
+        dir: tree,
+        cleanup: () => removeWorktree(workspace2, tree)
+      };
+    } catch (err) {
+      await logger.warn(
+        `Could not prepare detached worktree for ${repo.owner}/${repo.repo}#${pullNumber} (${err.message}); falling back to empty temp directory.`
+      );
+    }
+  }
+  const tempDir = (0, import_node_fs18.mkdtempSync)((0, import_node_path35.join)((0, import_node_os5.tmpdir)(), "vor-pr-review-"));
+  return {
+    dir: tempDir,
+    cleanup: () => (0, import_node_fs18.rmSync)(tempDir, { recursive: true, force: true })
+  };
 }
 function createPrService(opts = {}) {
   const workspace2 = repoRoot(opts.workspace ?? process.cwd());
@@ -119329,7 +119370,7 @@ function createPrService(opts = {}) {
         logs.push(entry);
         req?.onLog?.(entry);
       });
-      const tempDir = (0, import_node_fs18.mkdtempSync)((0, import_node_path35.join)((0, import_node_os5.tmpdir)(), "vor-pr-review-"));
+      const prepared = await preparePrReviewWorkspace(workspace2, repo, pullNumber, headSha);
       const ranAt = (/* @__PURE__ */ new Date()).toISOString();
       const model = req?.model ?? opts.model;
       const provider = req?.provider ?? opts.provider;
@@ -119350,7 +119391,7 @@ function createPrService(opts = {}) {
           ...req?.maxTurns !== void 0 ? { max_turns_override: req.maxTurns } : {},
           config_path: req?.configPath ?? opts.configPath ?? ".vor.yml",
           dry_run: true,
-          workspace_dir: tempDir,
+          workspace_dir: prepared.dir,
           octokitFactory: () => octokit
         });
         if (result.ended.startsWith("skipped_no_key_")) {
@@ -119373,7 +119414,7 @@ function createPrService(opts = {}) {
         };
       } finally {
         unsubscribe();
-        (0, import_node_fs18.rmSync)(tempDir, { recursive: true, force: true });
+        prepared.cleanup();
       }
     },
     async submitPrReview(input2) {

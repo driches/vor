@@ -191,4 +191,79 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('preserves an explicitly requested initialPr outside the fetched PR list', async () => {
+    const { stdout, stdin, getOutput } = createMockStreams();
+    const getPullRequestDetail = vi.fn(async (pullNumber: number) => ({
+      owner: 'driches',
+      repo: 'vor',
+      number: pullNumber,
+      title: `PR number ${pullNumber}`,
+      body: 'Details for explicit PR',
+      state: 'closed' as const,
+      merged: false,
+      draft: false,
+      author: 'driches',
+      baseRef: 'main',
+      headRef: 'fix/old',
+      baseSha: 'base',
+      headSha: 'head',
+      labels: [],
+      additions: 1,
+      deletions: 1,
+      changedFilesCount: 1,
+      htmlUrl: `https://github.com/driches/vor/pull/${pullNumber}`,
+      files: [],
+      threads: [],
+      reviews: [],
+      issueComments: [],
+    }));
+    const service = mockService({ getPullRequestDetail });
+
+    const instance = render(<App service={service} initialPr={88} />, {
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(getPullRequestDetail).toHaveBeenCalledWith(88);
+    expect(getPullRequestDetail).not.toHaveBeenCalledWith(77);
+    expect(getOutput()).toContain('PR number 88');
+
+    instance.unmount();
+  });
+
+  it('inserts digits 1-3 into the review summary body instead of changing event', async () => {
+    const { stdout, stdin } = createMockStreams();
+    const submitPrReview = vi.fn(async () => ({ reviewId: 500, commentCount: 0 }));
+    const service = mockService({ submitPrReview });
+
+    const instance = render(<App service={service} />, {
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      stdin: stdin as unknown as NodeJS.ReadStream,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 80));
+    stdin.write('S');
+    await new Promise((r) => setTimeout(r, 40));
+    for (const ch of 'Fix 2 bugs') {
+      stdin.write(ch);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    stdin.write('\x13'); // Ctrl+S
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(submitPrReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'COMMENT',
+        body: 'Fix 2 bugs',
+      }),
+    );
+
+    instance.unmount();
+  });
 });

@@ -217,37 +217,35 @@
                 <span class="sig">{l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '}</span>
                 <span class="code">{l.text}</span>
               </div>
-              {#if l.newLine !== null}
-                {#each findingsForFile.filter((f) => f.line === l.newLine) as f (f.title + f.line)}
-                  <div class={`inline-marker sev-${f.severity}`}>
-                    <div class="comment-head">
-                      <span class={`sev-tag ${f.severity}`}>{f.severity} · {f.category}</span>
-                      <strong>{f.title}</strong>
-                      <span class="badge vor">VOR</span>
-                    </div>
-                    <p style="margin:0.2rem 0 0;color:var(--text-secondary);">{f.why_it_matters}</p>
-                    {#if f.suggestion}
-                      <pre class="suggestion" style="margin-top:0.45rem;">{f.suggestion}</pre>
-                    {/if}
+              {#each findingsForFile.filter((f) => (f.side === 'LEFT' ? l.oldLine === f.line : l.newLine === f.line)) as f (f.side + ':' + f.title + ':' + f.line)}
+                <div class={`inline-marker sev-${f.severity}`}>
+                  <div class="comment-head">
+                    <span class={`sev-tag ${f.severity}`}>{f.severity} · {f.category}</span>
+                    <strong>{f.title}</strong>
+                    <span class="badge vor">VOR</span>
                   </div>
-                {/each}
-                {#each threadsForFile.filter((t) => t.line === l.newLine) as t (t.id)}
-                  <div class="inline-marker">
-                    <div class="comment-head">
-                      <span class={`avatar ${t.isVorFinding ? 'vor' : ''}`}>
-                        {(t.comments[0]?.author ?? '?').slice(0, 1)}
-                      </span>
-                      <strong>@{t.comments[0]?.author}</strong>
-                      {#if t.isVorFinding}<span class="badge vor">VOR</span>{/if}
-                      {#if t.outdated}<span class="badge">outdated</span>{/if}
-                    </div>
-                    <div class="md-prose">
-                      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-                      {@html renderMarkdown(t.comments[0]?.body ?? '')}
-                    </div>
+                  <p style="margin:0.2rem 0 0;color:var(--text-secondary);">{f.why_it_matters}</p>
+                  {#if f.suggestion}
+                    <pre class="suggestion" style="margin-top:0.45rem;">{f.suggestion}</pre>
+                  {/if}
+                </div>
+              {/each}
+              {#each threadsForFile.filter((t) => t.line !== null && (t.side === 'LEFT' ? l.oldLine === t.line : l.newLine === t.line)) as t (t.id)}
+                <div class="inline-marker">
+                  <div class="comment-head">
+                    <span class={`avatar ${t.isVorFinding ? 'vor' : ''}`}>
+                      {(t.comments[0]?.author ?? '?').slice(0, 1)}
+                    </span>
+                    <strong>@{t.comments[0]?.author}</strong>
+                    {#if t.isVorFinding}<span class="badge vor">VOR</span>{/if}
+                    {#if t.outdated}<span class="badge">outdated</span>{/if}
                   </div>
-                {/each}
-              {/if}
+                  <div class="md-prose">
+                    <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                    {@html renderMarkdown(t.comments[0]?.body ?? '')}
+                  </div>
+                </div>
+              {/each}
             {/each}
           </div>
         {/if}

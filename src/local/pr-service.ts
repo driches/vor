@@ -17,11 +17,13 @@ import { postReview } from '../github/review-poster.js';
 import type { ProviderId } from '../llm/types.js';
 import { runOrchestrator as defaultRunOrchestrator } from '../orchestrator.js';
 import type { ChangedFile, LineRange, PostedComment, ReviewEvent } from '../types.js';
-import { addLogListener } from '../util/logger.js';
+import { addLogListener, logger } from '../util/logger.js';
 import {
+  addDetachedWorktree,
   changedFiles,
   git,
   hasWorkingTreeChanges,
+  removeWorktree,
   repoRoot,
   unifiedDiff,
   workingTreeChanges,
@@ -268,6 +270,7 @@ export function splitUnifiedDiffByFile(diff: string): Map<string, string> {
   let currentLines: string[] = [];
   let currentFrom = '';
   let currentTo = '';
+  let inHunk = false;
 
   const flush = () => {
     if (currentLines.length === 0) return;
@@ -282,6 +285,7 @@ export function splitUnifiedDiffByFile(diff: string): Map<string, string> {
     currentLines = [];
     currentFrom = '';
     currentTo = '';
+    inHunk = false;
   };
 
   for (const line of lines) {
@@ -296,12 +300,19 @@ export function splitUnifiedDiffByFile(diff: string): Map<string, string> {
       continue;
     }
     if (currentLines.length > 0) {
-      if (line.startsWith('--- ')) {
-        const fromPath = stripDiffPrefix(line.slice(4), 'a/');
-        if (fromPath !== '/dev/null') currentFrom = fromPath;
-      } else if (line.startsWith('+++ ')) {
-        const toPath = stripDiffPrefix(line.slice(4), 'b/');
-        if (toPath !== '/dev/null') currentTo = toPath;
+      if (/^@@\s+-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?\s+@@/.test(line)) {
+        inHunk = true;
+      } else if (!inHunk) {
+        // Only treat `---` / `+++` as file headers before the first hunk so
+        // added lines starting with `++ ` (e.g. C++ `++ x;`) cannot overwrite
+        // the destination path. addressing #5062492454 (Codex review).
+        if (line.startsWith('--- ')) {
+          const fromPath = stripDiffPrefix(line.slice(4), 'a/');
+          if (fromPath !== '/dev/null') currentFrom = fromPath;
+        } else if (line.startsWith('+++ ')) {
+          const toPath = stripDiffPrefix(line.slice(4), 'b/');
+          if (toPath !== '/dev/null') currentTo = toPath;
+        }
       }
       currentLines.push(line);
     }
@@ -419,6 +430,58 @@ async function paginateAll<T>(fetchPage: (page: number) => Promise<{ data: T[] }
     page += 1;
   }
   return out;
+}
+
+async function preparePrReviewWorkspace(
+  workspace: string,
+  repo: GitHubRepoRef,
+  pullNumber: number,
+  headSha: string,
+): Promise<{ dir: string; cleanup: () => void }> {
+  // Materialize an isolated detached worktree at `headSha` when the local
+  // checkout matches the reviewed GitHub repo so disk-backed scanners (eslint,
+  // tsc) and `grep_repo_at_ref` run against real repo files and node_modules.
+  // addressing #5062492445 (Codex review).
+  const localRepo = detectGitHubRepo(workspace);
+  const sameRepo =
+    localRepo !== null &&
+    localRepo.owner.toLowerCase() === repo.owner.toLowerCase() &&
+    localRepo.repo.toLowerCase() === repo.repo.toLowerCase();
+
+  if (sameRepo) {
+    try {
+      let hasCommit = false;
+      try {
+        git(['cat-file', '-e', `${headSha}^{commit}`], workspace);
+        hasCommit = true;
+      } catch {
+        /* commit not present locally yet; attempt best-effort fetch */
+      }
+      if (!hasCommit) {
+        try {
+          git(['fetch', '--no-tags', 'origin', `refs/pull/${pullNumber}/head`], workspace);
+        } catch {
+          git(['fetch', '--no-tags', 'origin', headSha], workspace);
+        }
+      }
+      const tree = addDetachedWorktree(workspace, headSha);
+      return {
+        dir: tree,
+        cleanup: () => removeWorktree(workspace, tree),
+      };
+    } catch (err) {
+      await logger.warn(
+        `Could not prepare detached worktree for ${repo.owner}/${repo.repo}#${pullNumber} ` +
+          `(${(err as Error).message}); falling back to empty temp directory.`,
+      );
+    }
+  }
+
+  const tempDir = mkdtempSync(join(tmpdir(), 'vor-pr-review-'));
+  return {
+    dir: tempDir,
+    cleanup: () => rmSync(tempDir, { recursive: true, force: true }),
+  };
 }
 
 export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
@@ -613,7 +676,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         req?.onLog?.(entry);
       });
 
-      const tempDir = mkdtempSync(join(tmpdir(), 'vor-pr-review-'));
+      const prepared = await preparePrReviewWorkspace(workspace, repo, pullNumber, headSha);
       const ranAt = new Date().toISOString();
       const model = req?.model ?? opts.model;
       const provider = req?.provider ?? opts.provider;
@@ -638,7 +701,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           ...(req?.maxTurns !== undefined ? { max_turns_override: req.maxTurns } : {}),
           config_path: req?.configPath ?? opts.configPath ?? '.vor.yml',
           dry_run: true,
-          workspace_dir: tempDir,
+          workspace_dir: prepared.dir,
           octokitFactory: () => octokit,
         });
 
@@ -663,7 +726,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         };
       } finally {
         unsubscribe();
-        rmSync(tempDir, { recursive: true, force: true });
+        prepared.cleanup();
       }
     },
 

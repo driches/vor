@@ -1,7 +1,7 @@
 import { Box, Text } from 'ink';
 import type { PrFileDiff, PrReviewThread } from '../../local/pr-service.js';
 import type { PostedComment } from '../../types.js';
-import { parseDiffLines } from '../diff-lines.js';
+import { annotationsForDiffLine, parseDiffLines } from '../diff-lines.js';
 import { severityBadgeColor, truncateText } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 
@@ -51,21 +51,8 @@ export function DiffView({
   const maxTextWidth = Math.max(20, width - 16);
   const lines = parseDiffLines(file.patch);
 
-  const findingsByLine = new Map<number, PostedComment[]>();
-  for (const f of findings) {
-    if (f.file_path !== file.path) continue;
-    const arr = findingsByLine.get(f.line) ?? [];
-    arr.push(f);
-    findingsByLine.set(f.line, arr);
-  }
-
-  const threadsByLine = new Map<number, PrReviewThread[]>();
-  for (const t of threads) {
-    if (t.path !== file.path || t.line === null) continue;
-    const arr = threadsByLine.get(t.line) ?? [];
-    arr.push(t);
-    threadsByLine.set(t.line, arr);
-  }
+  const fileFindings = findings.filter((f) => f.file_path === file.path);
+  const fileThreads = threads.filter((t) => t.path === file.path && t.line !== null);
 
   const rows: Array<{
     key: string;
@@ -114,39 +101,39 @@ export function DiffView({
         l.kind === 'add' ? TUI_THEME.green : l.kind === 'del' ? TUI_THEME.red : TUI_THEME.dim,
     });
 
-    if (l.newLine !== null) {
-      const lineFindings = findingsByLine.get(l.newLine) ?? [];
-      for (let fi = 0; fi < lineFindings.length; fi += 1) {
-        const f = lineFindings[fi]!;
-        rows.push({
-          key: `f-${i}-${fi}`,
-          oldNum: '    ',
-          newNum: '    ',
-          prefix: '◈',
-          text: truncateText(`VOR [${f.severity}] ${f.title}`, maxTextWidth),
-          color: severityBadgeColor(f.severity),
-          bg: TUI_THEME.rowHighlightBg,
-          gutterColor: severityBadgeColor(f.severity),
-        });
-      }
-      const lineThreads = threadsByLine.get(l.newLine) ?? [];
-      for (let ti = 0; ti < lineThreads.length; ti += 1) {
-        const t = lineThreads[ti]!;
-        const first = t.comments[0];
-        rows.push({
-          key: `t-${i}-${ti}`,
-          oldNum: '    ',
-          newNum: '    ',
-          prefix: '◈',
-          text: truncateText(
-            `${t.isVorFinding ? 'VOR thread' : 'thread'} @${first?.author ?? 'unknown'}: ${first?.body.split('\n')[0] ?? ''}`,
-            maxTextWidth,
-          ),
-          color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
-          bg: TUI_THEME.rowHighlightBg,
-          gutterColor: TUI_THEME.brand,
-        });
-      }
+    // Match LEFT annotations against oldLine and RIGHT annotations against newLine.
+    // addressing #5062752439 (Codex review).
+    const lineFindings = annotationsForDiffLine(fileFindings, l);
+    for (let fi = 0; fi < lineFindings.length; fi += 1) {
+      const f = lineFindings[fi]!;
+      rows.push({
+        key: `f-${i}-${fi}`,
+        oldNum: '    ',
+        newNum: '    ',
+        prefix: '◈',
+        text: truncateText(`VOR [${f.severity}] ${f.title}`, maxTextWidth),
+        color: severityBadgeColor(f.severity),
+        bg: TUI_THEME.rowHighlightBg,
+        gutterColor: severityBadgeColor(f.severity),
+      });
+    }
+    const lineThreads = annotationsForDiffLine(fileThreads, l);
+    for (let ti = 0; ti < lineThreads.length; ti += 1) {
+      const t = lineThreads[ti]!;
+      const first = t.comments[0];
+      rows.push({
+        key: `t-${i}-${ti}`,
+        oldNum: '    ',
+        newNum: '    ',
+        prefix: '◈',
+        text: truncateText(
+          `${t.isVorFinding ? 'VOR thread' : 'thread'} @${first?.author ?? 'unknown'}: ${first?.body.split('\n')[0] ?? ''}`,
+          maxTextWidth,
+        ),
+        color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
+        bg: TUI_THEME.rowHighlightBg,
+        gutterColor: TUI_THEME.brand,
+      });
     }
   }
 
