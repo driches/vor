@@ -155,7 +155,9 @@ export function PrDetailPane({
           scrollOffset={scrollOffset}
           width={innerWidth}
           height={bodyHeight}
-          findings={reviewResult?.findings ?? []}
+          findings={
+            reviewResult && reviewResult.headSha === pr.headSha ? reviewResult.findings : []
+          }
           threads={pr.threads}
         />
       ) : subTab === 'threads' ? (

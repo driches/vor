@@ -1337,4 +1337,89 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('does not annotate PR diff with findings from a different reviewed commit SHA', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const runPrReview = vi.fn(async () => ({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 77,
+      headSha: 'OLD_REVIEWED_SHA',
+      ranAt: '2026-06-01T00:00:00Z',
+      ended: 'summary_posted',
+      turns: 1,
+      costUsd: 0.01,
+      findings: [
+        {
+          severity: 'critical' as const,
+          file_path: 'src/a.ts',
+          line: 1,
+          side: 'RIGHT' as const,
+          category: 'bug' as const,
+          title: 'STALE_PR_FINDING',
+          why_it_matters: 'Belongs to OLD_REVIEWED_SHA only.',
+          confidence: 'high' as const,
+        },
+      ],
+      summaryFindings: [],
+      logs: [],
+    }));
+    const service = mockService({
+      runPrReview,
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Moved head PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'NEW_PR_HEAD_SHA',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [
+          {
+            path: 'src/a.ts',
+            status: 'modified' as const,
+            additions: 1,
+            deletions: 0,
+            isBinary: false,
+            language: 'typescript',
+            isGenerated: false,
+            reviewableLines: [],
+            patch: '@@ -1,0 +1,1 @@\n+export const current = 1;',
+          },
+        ],
+        threads: [],
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 80));
+    writeInput('f');
+    await new Promise((r) => setTimeout(r, 60));
+    const afterDiffSwitch = getOutput().split('export const current = 1;').pop() ?? '';
+    expect(afterDiffSwitch).not.toContain('STALE_PR_FINDING');
+
+    instance.unmount();
+  });
 });

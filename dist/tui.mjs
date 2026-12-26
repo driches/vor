@@ -140628,7 +140628,7 @@ function PrDetailPane({
             scrollOffset,
             width: innerWidth,
             height: bodyHeight,
-            findings: reviewResult?.findings ?? [],
+            findings: reviewResult && reviewResult.headSha === pr2.headSha ? reviewResult.findings : [],
             threads: pr2.threads
           }
         ) : subTab === "threads" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
@@ -141932,7 +141932,7 @@ function App2({
               const targetFile = activePrDetail.files[targetFileIdx];
               setPrFileIndex(targetFileIdx);
               const parsedLines = parseDiffLines(targetFile.patch);
-              const fileFindings = findings.filter((item) => item.file_path === targetFile.path);
+              const fileFindings = activeReviewResult.headSha === activePrDetail.headSha ? findings.filter((item) => item.file_path === targetFile.path) : [];
               const fileThreads = activePrDetail.threads.filter(
                 (t2) => t2.path === targetFile.path && t2.line !== null
               );

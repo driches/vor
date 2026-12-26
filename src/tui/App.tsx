@@ -880,7 +880,10 @@ export function App({
               const targetFile = activePrDetail.files[targetFileIdx]!;
               setPrFileIndex(targetFileIdx);
               const parsedLines = parseDiffLines(targetFile.patch);
-              const fileFindings = findings.filter((item) => item.file_path === targetFile.path);
+              const fileFindings =
+                activeReviewResult.headSha === activePrDetail.headSha
+                  ? findings.filter((item) => item.file_path === targetFile.path)
+                  : [];
               const fileThreads = activePrDetail.threads.filter(
                 (t) => t.path === targetFile.path && t.line !== null,
               );

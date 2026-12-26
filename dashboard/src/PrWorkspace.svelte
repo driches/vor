@@ -378,10 +378,13 @@
       </aside>
     </div>
   {:else if tab === 'diff'}
+    <!-- Restrict inline diff annotations to the reviewed revision so refreshed
+         diffs never display stale findings on unrelated code.
+         addressing #5063473530 (Codex review). -->
     <DiffViewer
       files={pr.files}
       bind:selectedFilePath
-      findings={reviewResult?.findings ?? []}
+      findings={reviewResult && reviewResult.headSha === pr.headSha ? reviewResult.findings : []}
       threads={pr.threads}
     />
   {:else if tab === 'threads'}
