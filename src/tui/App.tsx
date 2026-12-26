@@ -111,6 +111,8 @@ export function App({
     null,
   );
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeReviewAbortRef = useRef<AbortController | null>(null);
+  const quitPendingRef = useRef(false);
 
   const showToast = useCallback((text: string, tone: 'info' | 'error' | 'success' = 'info') => {
     setToast({ text, tone });
@@ -273,6 +275,8 @@ export function App({
 
   const triggerPrReview = useCallback(async () => {
     if (!activePrNumber || prReviewRunning !== null) return;
+    const controller = new AbortController();
+    activeReviewAbortRef.current = controller;
     setPrSubTab('review');
     setFocus('detail');
     setPrReviewRunning(activePrNumber);
@@ -284,8 +288,10 @@ export function App({
         ...(defaultOllamaHost !== undefined ? { ollamaHost: defaultOllamaHost } : {}),
         ...(defaultConfigPath !== undefined ? { configPath: defaultConfigPath } : {}),
         trustPrCode,
+        signal: controller.signal,
         onLog: (entry) => setPrReviewLogs((prev) => [...prev.slice(-199), entry]),
       });
+      if (controller.signal.aborted || quitPendingRef.current) return;
       setPrReviews((prev) => ({ ...prev, [activePrNumber]: result }));
       setPrTriage((prev) => ({
         ...prev,
@@ -307,9 +313,17 @@ export function App({
         'success',
       );
     } catch (err) {
-      showToast((err as Error).message, 'error');
+      if (!controller.signal.aborted && !quitPendingRef.current) {
+        showToast((err as Error).message, 'error');
+      }
     } finally {
+      if (activeReviewAbortRef.current === controller) activeReviewAbortRef.current = null;
       setPrReviewRunning(null);
+      if (quitPendingRef.current) {
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        onExit?.();
+        exit();
+      }
     }
   }, [
     activePrDetail,
@@ -318,7 +332,9 @@ export function App({
     defaultModel,
     defaultOllamaHost,
     defaultProvider,
+    exit,
     loadPrDetail,
+    onExit,
     prReviewRunning,
     service,
     showToast,
@@ -327,6 +343,8 @@ export function App({
 
   const triggerLocalReview = useCallback(async () => {
     if (localReviewRunning) return;
+    const controller = new AbortController();
+    activeReviewAbortRef.current = controller;
     setLocalSubTab('review');
     setFocus('detail');
     setLocalReviewRunning(true);
@@ -338,31 +356,52 @@ export function App({
         ...(defaultProvider !== undefined ? { provider: defaultProvider } : {}),
         ...(defaultOllamaHost !== undefined ? { ollamaHost: defaultOllamaHost } : {}),
         save: true,
+        signal: controller.signal,
         onLog: (entry) => setLocalReviewLogs((prev) => [...prev.slice(-199), entry]),
       });
+      if (controller.signal.aborted || quitPendingRef.current) return;
       setLocalLastRun(rec);
       loadRuns();
       showToast(`Local review finished: ${rec.result.kept_comments.length} finding(s)`, 'success');
     } catch (err) {
-      showToast((err as Error).message, 'error');
+      if (!controller.signal.aborted && !quitPendingRef.current) {
+        showToast((err as Error).message, 'error');
+      }
     } finally {
+      if (activeReviewAbortRef.current === controller) activeReviewAbortRef.current = null;
       setLocalReviewRunning(false);
+      if (quitPendingRef.current) {
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        onExit?.();
+        exit();
+      }
     }
   }, [
     defaultModel,
     defaultOllamaHost,
     defaultProvider,
+    exit,
     loadRuns,
     localReviewRunning,
+    onExit,
     service,
     showToast,
   ]);
 
   const doQuit = useCallback(() => {
+    // Cancel active reviews and wait for them to settle before exiting so
+    // background API calls or scanners never outlive the terminal dashboard.
+    // addressing #5063266788 (Codex review).
+    if (activeReviewAbortRef.current !== null || prReviewRunning !== null || localReviewRunning) {
+      quitPendingRef.current = true;
+      activeReviewAbortRef.current?.abort();
+      showToast('Canceling active review before exit…', 'info');
+      return;
+    }
     if (toastTimer.current) clearTimeout(toastTimer.current);
     onExit?.();
     exit();
-  }, [exit, onExit]);
+  }, [exit, localReviewRunning, onExit, prReviewRunning, showToast]);
 
   const submitReview = useCallback(async () => {
     if (modal.kind !== 'submit' || !activePrDetail || modal.submitting) return;

@@ -12,7 +12,7 @@ import type { Octokit } from '@octokit/rest';
 import { createOctokit } from '../github/client.js';
 import { parseUnifiedDiff } from '../github/diff-parser.js';
 import { fetchPRContext } from '../github/pr-context.js';
-import { AGENT_REVIEW_MARKER } from '../github/prior-reviews.js';
+import { AGENT_REVIEW_MARKER, INTERACTIVE_REVIEW_MARKER } from '../github/prior-reviews.js';
 import { renderCommentBody } from '../github/review-poster.js';
 import type { ProviderId } from '../llm/types.js';
 import { runOrchestrator as defaultRunOrchestrator } from '../orchestrator.js';
@@ -167,7 +167,7 @@ export interface LocalWorkspaceStatus {
   deletions: number;
 }
 
-export const INTERACTIVE_REVIEW_MARKER = '<!-- vor-interactive-review -->';
+export { INTERACTIVE_REVIEW_MARKER };
 
 export interface PrServiceContext {
   workspace: string;
@@ -192,6 +192,7 @@ export interface PrService {
       maxTurns?: number;
       configPath?: string;
       trustPrCode?: boolean;
+      signal?: AbortSignal;
       onLog?: (entry: ReviewLogEntry) => void;
     },
   ): Promise<PrReviewResult>;
@@ -218,6 +219,7 @@ export interface PrService {
     provider?: ProviderId;
     ollamaHost?: string;
     save?: boolean;
+    signal?: AbortSignal;
     onLog?: (entry: ReviewLogEntry) => void;
   }): Promise<LocalRunRecord>;
   listLocalRuns(limit?: number): LocalRunRecord[];
@@ -767,6 +769,9 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         req?.onLog?.(entry);
       });
 
+      if (req?.signal?.aborted) {
+        throw new Error('Review canceled.');
+      }
       const trustPrCode = Boolean(req?.trustPrCode ?? opts.trustPrCode);
       const prepared = await preparePrReviewWorkspace(
         workspace,
@@ -802,6 +807,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           dry_run: true,
           workspace_dir: prepared.dir,
           allow_workspace_execution: trustPrCode,
+          ...(req?.signal !== undefined ? { signal: req.signal } : {}),
           octokitFactory: () => octokit,
         });
 
@@ -1025,8 +1031,9 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
               ? { ollamaHost: opts.ollamaHost }
               : {}),
           ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
+          ...(req?.signal !== undefined ? { signal: req.signal } : {}),
         });
-        if (req?.save !== false) saveRunImpl(record);
+        if (req?.save !== false && !req?.signal?.aborted) saveRunImpl(record);
         return record;
       } finally {
         unsubscribe();

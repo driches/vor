@@ -16,7 +16,7 @@
  */
 
 import type { Octokit } from '@octokit/rest';
-import { AGENT_REVIEW_MARKER } from './prior-reviews.js';
+import { AGENT_REVIEW_MARKER, INTERACTIVE_REVIEW_MARKER } from './prior-reviews.js';
 
 export interface PriorReviewReply {
   /** GitHub login of the reply author (PR author or another reviewer). */
@@ -174,13 +174,18 @@ export async function fetchPriorReviewThreads(
     // Classify on the full reply bodies (before excerpt truncation) so a
     // rejection phrase past the first ~200 chars still counts.
     const has_pushback = rawReplies.some((r) => isRejectionReply(r.body));
-    const state = agentReviewStates.get(c.pull_request_review_id!) ?? '';
+    const reviewMeta = agentReviewStates.get(c.pull_request_review_id!);
+    const state = reviewMeta?.state ?? '';
+    // Interactive reviews are skipped by dismissPriorAgentReviews, so their
+    // CHANGES_REQUESTED/APPROVED findings stay active across sticky reruns.
+    // addressing #5063266781 (Codex review).
     threads.push({
       file_path: c.path,
       line: c.line ?? c.original_line ?? null,
       outdated: c.line == null,
       finding_excerpt: excerpt(c.body),
-      from_dismissable_review: DISMISSABLE_STATES.has(state),
+      from_dismissable_review:
+        !(reviewMeta?.isInteractive ?? false) && DISMISSABLE_STATES.has(state),
       already_dismissed: state === 'DISMISSED',
       has_pushback,
       replies,
@@ -189,12 +194,17 @@ export async function fetchPriorReviewThreads(
   return threads;
 }
 
-/** Map each agent review id (body carries the marker) to its GitHub state. */
+/**
+ * Map each agent or interactive review id to its GitHub state and marker kind.
+ * Interactive reviews are included in read-only history so subsequent agent
+ * runs dedup findings and honor author replies without dismissing them.
+ * addressing #5063266781 (Codex review).
+ */
 async function collectAgentReviewStates(
   octokit: Octokit,
   ref: PriorThreadsRef,
-): Promise<Map<number, string>> {
-  const states = new Map<number, string>();
+): Promise<Map<number, { state: string; isInteractive: boolean }>> {
+  const states = new Map<number, { state: string; isInteractive: boolean }>();
   let page = 1;
   while (true) {
     const r = await octokit.rest.pulls.listReviews({
@@ -205,7 +215,12 @@ async function collectAgentReviewStates(
       page,
     });
     for (const review of r.data) {
-      if ((review.body ?? '').includes(AGENT_REVIEW_MARKER)) states.set(review.id, review.state);
+      const body = review.body ?? '';
+      const isAgent = body.includes(AGENT_REVIEW_MARKER);
+      const isInteractive = !isAgent && body.includes(INTERACTIVE_REVIEW_MARKER);
+      if (isAgent || isInteractive) {
+        states.set(review.id, { state: review.state, isInteractive });
+      }
     }
     if (r.data.length < 100) break;
     page += 1;

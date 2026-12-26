@@ -972,4 +972,70 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('cancels an active review and waits for it to settle before exiting', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    let capturedSignal: AbortSignal | undefined;
+    let resolveReview!: () => void;
+    const runPrReview = vi.fn(
+      (_pullNumber: number, opts?: { signal?: AbortSignal }) =>
+        new Promise<{
+          owner: string;
+          repo: string;
+          pullNumber: number;
+          headSha: string;
+          ranAt: string;
+          ended: string;
+          turns: number;
+          costUsd: number;
+          findings: [];
+          summaryFindings: [];
+          logs: [];
+        }>((resolve) => {
+          capturedSignal = opts?.signal;
+          resolveReview = () =>
+            resolve({
+              owner: 'driches',
+              repo: 'vor',
+              pullNumber: 77,
+              headSha: 'head',
+              ranAt: '2026-06-01T00:00:00Z',
+              ended: 'aborted',
+              turns: 0,
+              costUsd: 0,
+              findings: [],
+              summaryFindings: [],
+              logs: [],
+            });
+        }),
+    );
+    const onExit = vi.fn();
+    const service = mockService({ runPrReview });
+
+    const instance = render(<App service={service} onExit={onExit} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    writeInput('q');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(onExit).not.toHaveBeenCalled();
+    expect(getOutput()).toContain('Canceling active review');
+
+    resolveReview();
+    await new Promise((r) => setTimeout(r, 60));
+    expect(onExit).toHaveBeenCalledOnce();
+
+    instance.unmount();
+  });
 });

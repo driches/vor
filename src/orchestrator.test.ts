@@ -3420,4 +3420,22 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
       rmSync(fallbackDir, { recursive: true, force: true });
     }
   });
+
+  it('honors an aborted input.signal and ends with aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents = new Map();
+
+    const out = await runOrchestrator({
+      ...baseInput(),
+      signal: controller.signal,
+      dry_run: true,
+    });
+
+    expect(out.ended).toBe('aborted');
+  });
 });

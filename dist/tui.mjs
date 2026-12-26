@@ -81836,6 +81836,7 @@ async function fetchPRFiles(octokit, ref) {
 
 // src/github/prior-reviews.ts
 var AGENT_REVIEW_MARKER = "<!-- driches/vor: agent-review v1 -->";
+var INTERACTIVE_REVIEW_MARKER = "<!-- vor-interactive-review -->";
 async function dismissPriorAgentReviews(octokit, ref, newHeadSha) {
   let page = 1;
   let dismissed = 0;
@@ -127028,13 +127029,14 @@ async function fetchPriorReviewThreads(octokit, ref) {
       excerpt: excerpt(r2.body)
     }));
     const has_pushback = rawReplies.some((r2) => isRejectionReply(r2.body));
-    const state = agentReviewStates.get(c2.pull_request_review_id) ?? "";
+    const reviewMeta = agentReviewStates.get(c2.pull_request_review_id);
+    const state = reviewMeta?.state ?? "";
     threads.push({
       file_path: c2.path,
       line: c2.line ?? c2.original_line ?? null,
       outdated: c2.line == null,
       finding_excerpt: excerpt(c2.body),
-      from_dismissable_review: DISMISSABLE_STATES.has(state),
+      from_dismissable_review: !(reviewMeta?.isInteractive ?? false) && DISMISSABLE_STATES.has(state),
       already_dismissed: state === "DISMISSED",
       has_pushback,
       replies
@@ -127054,7 +127056,12 @@ async function collectAgentReviewStates(octokit, ref) {
       page
     });
     for (const review of r2.data) {
-      if ((review.body ?? "").includes(AGENT_REVIEW_MARKER)) states.set(review.id, review.state);
+      const body = review.body ?? "";
+      const isAgent = body.includes(AGENT_REVIEW_MARKER);
+      const isInteractive = !isAgent && body.includes(INTERACTIVE_REVIEW_MARKER);
+      if (isAgent || isInteractive) {
+        states.set(review.id, { state: review.state, isInteractive });
+      }
     }
     if (r2.data.length < 100) break;
     page += 1;
@@ -137738,6 +137745,14 @@ ${base}` : base;
   const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner = archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   const orchestratorAbort = new AbortController();
+  const onExternalAbort = () => {
+    orchestratorAbort.abort();
+  };
+  if (input2.signal?.aborted) {
+    orchestratorAbort.abort();
+  } else {
+    input2.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  }
   const scannerDeps = {
     octokit,
     owner: input2.owner,
@@ -137816,7 +137831,8 @@ ${base}` : base;
     providerHint: resolvedProvider,
     // Forward an optional providerFactory override. Production callers omit
     // this; the eval harness injects a scripted FakeProvider here.
-    ...input2.providerFactory !== void 0 ? { providerFactory: input2.providerFactory } : {}
+    ...input2.providerFactory !== void 0 ? { providerFactory: input2.providerFactory } : {},
+    abortController: orchestratorAbort
   });
   const injectFindings = config2.experimental.scanner_findings_in_user_prompt;
   let archPrepassResult = null;
@@ -137831,38 +137847,44 @@ ${base}` : base;
   }
   let agentOutcome;
   let scanOutcome;
-  if (injectFindings) {
-    await logger.info(
-      "Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent."
-    );
-    scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then((r2) => r2[0]);
-    const rawFindings = [
-      ...archPrepassResult?.findings ?? [],
-      ...scanOutcome.status === "fulfilled" ? scanOutcome.value.findings : []
-    ];
-    const findings = filterScannerFindingsForPrompt(rawFindings, config2, prContext.files);
-    await logger.info(
-      `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`
-    );
-    userPrompt = buildPrompt(findings);
-    agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r2) => r2[0]);
-  } else {
-    if (archPrepassResult && archPrepassResult.findings.length > 0) {
-      const archFindings = filterScannerFindingsForPrompt(
-        archPrepassResult.findings,
-        config2,
-        prContext.files
+  try {
+    if (injectFindings) {
+      await logger.info(
+        "Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent."
       );
-      if (archFindings.length > 0) {
-        userPrompt = buildPrompt(archFindings);
+      scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then(
+        (r2) => r2[0]
+      );
+      const rawFindings = [
+        ...archPrepassResult?.findings ?? [],
+        ...scanOutcome.status === "fulfilled" ? scanOutcome.value.findings : []
+      ];
+      const findings = filterScannerFindingsForPrompt(rawFindings, config2, prContext.files);
+      await logger.info(
+        `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`
+      );
+      userPrompt = buildPrompt(findings);
+      agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r2) => r2[0]);
+    } else {
+      if (archPrepassResult && archPrepassResult.findings.length > 0) {
+        const archFindings = filterScannerFindingsForPrompt(
+          archPrepassResult.findings,
+          config2,
+          prContext.files
+        );
+        if (archFindings.length > 0) {
+          userPrompt = buildPrompt(archFindings);
+        }
       }
+      const agentPromise = makeAgentPromise(userPrompt);
+      const scannerPromise = runScanners(scanners, scannerDeps);
+      agentPromise.catch(() => {
+        orchestratorAbort.abort();
+      });
+      [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
     }
-    const agentPromise = makeAgentPromise(userPrompt);
-    const scannerPromise = runScanners(scanners, scannerDeps);
-    agentPromise.catch(() => {
-      orchestratorAbort.abort();
-    });
-    [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
+  } finally {
+    input2.signal?.removeEventListener("abort", onExternalAbort);
   }
   if (agentOutcome.status === "rejected") {
     if (scanOutcome.status === "fulfilled") {
@@ -138778,6 +138800,7 @@ async function runLocalReview(opts = {}, deps = {}) {
       config_path: configPath,
       dry_run: true,
       workspace_dir: orchestratorWorkspace,
+      ...opts.signal !== void 0 ? { signal: opts.signal } : {},
       octokitFactory: () => octokit,
       referenceOctokitFactory: deps.referenceOctokitFactory ?? (realGithubToken ? createOctokit : () => null)
     });
@@ -138808,7 +138831,6 @@ async function runLocalReview(opts = {}, deps = {}) {
 }
 
 // src/local/pr-service.ts
-var INTERACTIVE_REVIEW_MARKER = "<!-- vor-interactive-review -->";
 function unquoteGitPath(raw) {
   const trimmed = raw.trim();
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
@@ -139231,6 +139253,9 @@ function createPrService(opts = {}) {
         logs.push(entry);
         req?.onLog?.(entry);
       });
+      if (req?.signal?.aborted) {
+        throw new Error("Review canceled.");
+      }
       const trustPrCode = Boolean(req?.trustPrCode ?? opts.trustPrCode);
       const prepared = await preparePrReviewWorkspace(
         workspace,
@@ -139262,6 +139287,7 @@ function createPrService(opts = {}) {
           dry_run: true,
           workspace_dir: prepared.dir,
           allow_workspace_execution: trustPrCode,
+          ...req?.signal !== void 0 ? { signal: req.signal } : {},
           octokitFactory: () => octokit
         });
         if (result.ended === "skipped_draft") {
@@ -139444,9 +139470,10 @@ ${combinedBody || "VOR interactive review"}`,
           ...req?.model !== void 0 ? { model: req.model } : opts.model !== void 0 ? { model: opts.model } : {},
           ...req?.provider !== void 0 ? { provider: req.provider } : opts.provider !== void 0 ? { provider: opts.provider } : {},
           ...req?.ollamaHost !== void 0 ? { ollamaHost: req.ollamaHost } : opts.ollamaHost !== void 0 ? { ollamaHost: opts.ollamaHost } : {},
-          ...opts.configPath !== void 0 ? { configPath: opts.configPath } : {}
+          ...opts.configPath !== void 0 ? { configPath: opts.configPath } : {},
+          ...req?.signal !== void 0 ? { signal: req.signal } : {}
         });
-        if (req?.save !== false) saveRunImpl(record2);
+        if (req?.save !== false && !req?.signal?.aborted) saveRunImpl(record2);
         return record2;
       } finally {
         unsubscribe();
@@ -141030,6 +141057,8 @@ function App2({
     null
   );
   const toastTimer = (0, import_react30.useRef)(null);
+  const activeReviewAbortRef = (0, import_react30.useRef)(null);
+  const quitPendingRef = (0, import_react30.useRef)(false);
   const showToast = (0, import_react30.useCallback)((text, tone = "info") => {
     setToast({ text, tone });
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -141158,6 +141187,8 @@ function App2({
   const activeSummaryTriage = activePrNumber !== void 0 ? prSummaryTriage[activePrNumber] ?? {} : {};
   const triggerPrReview = (0, import_react30.useCallback)(async () => {
     if (!activePrNumber || prReviewRunning !== null) return;
+    const controller = new AbortController();
+    activeReviewAbortRef.current = controller;
     setPrSubTab("review");
     setFocus("detail");
     setPrReviewRunning(activePrNumber);
@@ -141169,8 +141200,10 @@ function App2({
         ...defaultOllamaHost !== void 0 ? { ollamaHost: defaultOllamaHost } : {},
         ...defaultConfigPath !== void 0 ? { configPath: defaultConfigPath } : {},
         trustPrCode,
+        signal: controller.signal,
         onLog: (entry) => setPrReviewLogs((prev) => [...prev.slice(-199), entry])
       });
+      if (controller.signal.aborted || quitPendingRef.current) return;
       setPrReviews((prev) => ({ ...prev, [activePrNumber]: result }));
       setPrTriage((prev) => ({
         ...prev,
@@ -141190,9 +141223,17 @@ function App2({
         "success"
       );
     } catch (err) {
-      showToast(err.message, "error");
+      if (!controller.signal.aborted && !quitPendingRef.current) {
+        showToast(err.message, "error");
+      }
     } finally {
+      if (activeReviewAbortRef.current === controller) activeReviewAbortRef.current = null;
       setPrReviewRunning(null);
+      if (quitPendingRef.current) {
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        onExit?.();
+        exit();
+      }
     }
   }, [
     activePrDetail,
@@ -141201,7 +141242,9 @@ function App2({
     defaultModel,
     defaultOllamaHost,
     defaultProvider,
+    exit,
     loadPrDetail,
+    onExit,
     prReviewRunning,
     service,
     showToast,
@@ -141209,6 +141252,8 @@ function App2({
   ]);
   const triggerLocalReview = (0, import_react30.useCallback)(async () => {
     if (localReviewRunning) return;
+    const controller = new AbortController();
+    activeReviewAbortRef.current = controller;
     setLocalSubTab("review");
     setFocus("detail");
     setLocalReviewRunning(true);
@@ -141220,30 +141265,48 @@ function App2({
         ...defaultProvider !== void 0 ? { provider: defaultProvider } : {},
         ...defaultOllamaHost !== void 0 ? { ollamaHost: defaultOllamaHost } : {},
         save: true,
+        signal: controller.signal,
         onLog: (entry) => setLocalReviewLogs((prev) => [...prev.slice(-199), entry])
       });
+      if (controller.signal.aborted || quitPendingRef.current) return;
       setLocalLastRun(rec);
       loadRuns();
       showToast(`Local review finished: ${rec.result.kept_comments.length} finding(s)`, "success");
     } catch (err) {
-      showToast(err.message, "error");
+      if (!controller.signal.aborted && !quitPendingRef.current) {
+        showToast(err.message, "error");
+      }
     } finally {
+      if (activeReviewAbortRef.current === controller) activeReviewAbortRef.current = null;
       setLocalReviewRunning(false);
+      if (quitPendingRef.current) {
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        onExit?.();
+        exit();
+      }
     }
   }, [
     defaultModel,
     defaultOllamaHost,
     defaultProvider,
+    exit,
     loadRuns,
     localReviewRunning,
+    onExit,
     service,
     showToast
   ]);
   const doQuit = (0, import_react30.useCallback)(() => {
+    if (activeReviewAbortRef.current !== null || prReviewRunning !== null || localReviewRunning) {
+      quitPendingRef.current = true;
+      activeReviewAbortRef.current?.abort();
+      showToast("Canceling active review before exit\u2026", "info");
+      return;
+    }
     if (toastTimer.current) clearTimeout(toastTimer.current);
     onExit?.();
     exit();
-  }, [exit, onExit]);
+  }, [exit, localReviewRunning, onExit, prReviewRunning, showToast]);
   const submitReview = (0, import_react30.useCallback)(async () => {
     if (modal.kind !== "submit" || !activePrDetail || modal.submitting) return;
     const chosen = activeReviewResult ? selectedFindings(activeReviewResult.findings, activeTriage) : [];

@@ -170,6 +170,12 @@ export interface OrchestratorInput {
   dry_run: boolean;
   workspace_dir: string;
   /**
+   * Optional cancellation signal forwarded from interactive callers (such as
+   * `vor tui` shutdown) so in-flight agent turns and scanners abort cleanly.
+   * addressing #5063266788 (Codex review).
+   */
+  signal?: AbortSignal;
+  /**
    * Whether scanners that execute binaries or load contributor-controlled
    * configs from `workspace_dir` (`sast`, `coverage-delta`) may run. Defaults
    * to `true` for trusted environments (GitHub Actions, local working-tree
@@ -670,6 +676,14 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // Operators wanting a hard top-level deadline can wire one in by `abort()`-ing
   // this controller from a custom timer (v2 work).
   const orchestratorAbort = new AbortController();
+  const onExternalAbort = () => {
+    orchestratorAbort.abort();
+  };
+  if (input.signal?.aborted) {
+    orchestratorAbort.abort();
+  } else {
+    input.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const scannerDeps: ScannerDeps = {
     octokit,
     owner: input.owner,
@@ -816,6 +830,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
           ...(input.providerFactory !== undefined
             ? { providerFactory: input.providerFactory }
             : {}),
+          abortController: orchestratorAbort,
         });
 
   const injectFindings = config.experimental.scanner_findings_in_user_prompt;
@@ -836,56 +851,62 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   let agentOutcome: PromiseSettledResult<Awaited<ReturnType<typeof makeAgentPromise>>>;
   let scanOutcome: PromiseSettledResult<Awaited<ReturnType<typeof runScanners>>>;
 
-  if (injectFindings) {
-    // Sequential mode: scanners first, inject findings into user prompt,
-    // then run agent. Adds wall-clock latency (~scanner duration) but the
-    // agent sees what's already covered so it should skip redundant work
-    // and focus on what scanners can't catch. Opt-in via
-    // `experimental.scanner_findings_in_user_prompt: true`.
-    await logger.info(
-      'Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent.',
-    );
-    scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then((r) => r[0]!);
-    const rawFindings = [
-      ...(archPrepassResult?.findings ?? []),
-      ...(scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : []),
-    ];
-    const findings = filterScannerFindingsForPrompt(rawFindings, config, prContext.files);
-    await logger.info(
-      `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`,
-    );
-    userPrompt = buildPrompt(findings);
-    agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r) => r[0]!);
-  } else {
-    if (archPrepassResult && archPrepassResult.findings.length > 0) {
-      const archFindings = filterScannerFindingsForPrompt(
-        archPrepassResult.findings,
-        config,
-        prContext.files,
+  try {
+    if (injectFindings) {
+      // Sequential mode: scanners first, inject findings into user prompt,
+      // then run agent. Adds wall-clock latency (~scanner duration) but the
+      // agent sees what's already covered so it should skip redundant work
+      // and focus on what scanners can't catch. Opt-in via
+      // `experimental.scanner_findings_in_user_prompt: true`.
+      await logger.info(
+        'Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent.',
       );
-      if (archFindings.length > 0) {
-        userPrompt = buildPrompt(archFindings);
+      scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then(
+        (r) => r[0]!,
+      );
+      const rawFindings = [
+        ...(archPrepassResult?.findings ?? []),
+        ...(scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : []),
+      ];
+      const findings = filterScannerFindingsForPrompt(rawFindings, config, prContext.files);
+      await logger.info(
+        `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`,
+      );
+      userPrompt = buildPrompt(findings);
+      agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r) => r[0]!);
+    } else {
+      if (archPrepassResult && archPrepassResult.findings.length > 0) {
+        const archFindings = filterScannerFindingsForPrompt(
+          archPrepassResult.findings,
+          config,
+          prContext.files,
+        );
+        if (archFindings.length > 0) {
+          userPrompt = buildPrompt(archFindings);
+        }
       }
+      // Parallel mode (default): fire agent + scanners concurrently and let
+      // them settle independently. Lower wall-clock latency; agent never sees
+      // remaining scanner output. See above comments for the abort / Promise.allSettled
+      // pairing.
+      const agentPromise = makeAgentPromise(userPrompt);
+      const scannerPromise = runScanners(scanners, scannerDeps);
+
+      // Fire the abort the moment the agent rejects — synchronously, before we
+      // even reach `await Promise.allSettled(...)` below. Without this, the abort
+      // can ONLY fire after the await tuple resolves, which means the scanner
+      // branch has already settled (or hit its own per-scanner timeout) and the
+      // signal can no longer cancel anything in flight. Attaching the .catch
+      // here doesn't change rejection semantics — allSettled never propagates
+      // rejection — but it gives us the synchronous side-effect we need.
+      agentPromise.catch(() => {
+        orchestratorAbort.abort();
+      });
+
+      [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
     }
-    // Parallel mode (default): fire agent + scanners concurrently and let
-    // them settle independently. Lower wall-clock latency; agent never sees
-    // remaining scanner output. See above comments for the abort / Promise.allSettled
-    // pairing.
-    const agentPromise = makeAgentPromise(userPrompt);
-    const scannerPromise = runScanners(scanners, scannerDeps);
-
-    // Fire the abort the moment the agent rejects — synchronously, before we
-    // even reach `await Promise.allSettled(...)` below. Without this, the abort
-    // can ONLY fire after the await tuple resolves, which means the scanner
-    // branch has already settled (or hit its own per-scanner timeout) and the
-    // signal can no longer cancel anything in flight. Attaching the .catch
-    // here doesn't change rejection semantics — allSettled never propagates
-    // rejection — but it gives us the synchronous side-effect we need.
-    agentPromise.catch(() => {
-      orchestratorAbort.abort();
-    });
-
-    [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
+  } finally {
+    input.signal?.removeEventListener('abort', onExternalAbort);
   }
   if (agentOutcome.status === 'rejected') {
     if (scanOutcome.status === 'fulfilled') {

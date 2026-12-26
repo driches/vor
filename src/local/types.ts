@@ -55,4 +55,5 @@ export interface LocalReviewOptions {
   ollamaApiKey?: string;
   ollamaHost?: string;
   githubToken?: string;
+  signal?: AbortSignal;
 }

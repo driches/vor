@@ -235,6 +235,7 @@ export async function runLocalReview(
       config_path: configPath,
       dry_run: true,
       workspace_dir: orchestratorWorkspace,
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       octokitFactory: () => octokit,
       referenceOctokitFactory:
         deps.referenceOctokitFactory ?? (realGithubToken ? createOctokit : () => null),
