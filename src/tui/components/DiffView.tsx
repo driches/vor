@@ -1,8 +1,12 @@
 import { Box, Text } from 'ink';
 import type { PrFileDiff, PrReviewThread } from '../../local/pr-service.js';
 import type { PostedComment } from '../../types.js';
-import { buildAnnotatedDiffRows, parseDiffLines } from '../diff-lines.js';
-import { sanitizeTerminalText, severityBadgeColor, truncateText } from '../state.js';
+import {
+  buildWrappedAnnotatedDiffRows,
+  computeDiffTextWidth,
+  parseDiffLines,
+} from '../diff-lines.js';
+import { sanitizeTerminalText, severityBadgeColor } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 
 export interface DiffViewProps {
@@ -48,15 +52,16 @@ export function DiffView({
   const safeIdx = Math.min(Math.max(fileIndex, 0), files.length - 1);
   const file = files[safeIdx]!;
   const badge = statusLetter(file.status);
-  const maxTextWidth = Math.max(20, width - 16);
+  const maxTextWidth = computeDiffTextWidth(width);
   const lines = parseDiffLines(file.patch);
 
   const fileFindings = findings.filter((f) => f.file_path === file.path);
   const fileThreads = threads.filter((t) => t.path === file.path && t.line !== null);
 
-  // Reuse buildAnnotatedDiffRows so DiffView and finding jump navigation share
-  // the exact same row sequence. addressing #5063218855 (Codex review).
-  const annotatedRows = buildAnnotatedDiffRows(lines, fileFindings, fileThreads);
+  // Reuse buildWrappedAnnotatedDiffRows so DiffView wraps full source lines
+  // without dropping trailing characters and shares exact row indices with
+  // finding jump navigation. addressing #5063218855, #5063450446 (Codex review).
+  const wrappedRows = buildWrappedAnnotatedDiffRows(lines, fileFindings, fileThreads, maxTextWidth);
   const rows: Array<{
     key: string;
     oldNum: string;
@@ -66,12 +71,20 @@ export function DiffView({
     color: string;
     bg?: string;
     gutterColor: string;
-  }> = annotatedRows.map((entry) => {
+  }> = wrappedRows.map((entry) => {
     if (entry.kind === 'line') {
       const l = entry.line;
-      const oldNum = l.oldLine !== null ? String(l.oldLine).padStart(4, ' ') : '    ';
-      const newNum = l.newLine !== null ? String(l.newLine).padStart(4, ' ') : '    ';
-      const prefix = l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' ';
+      const oldNum =
+        !entry.isContinuation && l.oldLine !== null ? String(l.oldLine).padStart(4, ' ') : '    ';
+      const newNum =
+        !entry.isContinuation && l.newLine !== null ? String(l.newLine).padStart(4, ' ') : '    ';
+      const prefix = entry.isContinuation
+        ? '↳'
+        : l.kind === 'add'
+          ? '+'
+          : l.kind === 'del'
+            ? '-'
+            : ' ';
       const color =
         l.kind === 'add'
           ? '#b7f5c4'
@@ -91,26 +104,31 @@ export function DiffView({
               ? TUI_THEME.hunkBg
               : undefined;
       return {
-        key: `l-${entry.lineIndex}`,
+        key: `l-${entry.lineIndex}-${entry.chunkIndex}`,
         oldNum,
         newNum,
         prefix,
-        text: truncateText(l.text, maxTextWidth),
+        text: entry.text,
         color,
         ...(bg ? { bg } : {}),
-        gutterColor:
-          l.kind === 'add' ? TUI_THEME.green : l.kind === 'del' ? TUI_THEME.red : TUI_THEME.dim,
+        gutterColor: entry.isContinuation
+          ? TUI_THEME.dim
+          : l.kind === 'add'
+            ? TUI_THEME.green
+            : l.kind === 'del'
+              ? TUI_THEME.red
+              : TUI_THEME.dim,
       };
     }
 
     if (entry.kind === 'finding') {
       const f = entry.finding;
       return {
-        key: `f-${entry.lineIndex}-${entry.findingIndex}`,
+        key: `f-${entry.lineIndex}-${entry.findingIndex}-${entry.chunkIndex}`,
         oldNum: '    ',
         newNum: '    ',
-        prefix: '◈',
-        text: truncateText(`VOR [${f.severity}] ${f.title}`, maxTextWidth),
+        prefix: entry.isContinuation ? '↳' : '◈',
+        text: entry.text,
         color: severityBadgeColor(f.severity),
         bg: TUI_THEME.rowHighlightBg,
         gutterColor: severityBadgeColor(f.severity),
@@ -118,16 +136,12 @@ export function DiffView({
     }
 
     const t = entry.thread;
-    const first = t.comments[0];
     return {
-      key: `t-${entry.lineIndex}-${entry.threadIndex}`,
+      key: `t-${entry.lineIndex}-${entry.threadIndex}-${entry.chunkIndex}`,
       oldNum: '    ',
       newNum: '    ',
-      prefix: '◈',
-      text: truncateText(
-        `${t.isVorFinding ? 'VOR thread' : 'thread'} @${first?.author ?? 'unknown'}: ${first?.body.split('\n')[0] ?? ''}`,
-        maxTextWidth,
-      ),
+      prefix: entry.isContinuation ? '↳' : '◈',
+      text: entry.text,
       color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
       bg: TUI_THEME.rowHighlightBg,
       gutterColor: TUI_THEME.brand,

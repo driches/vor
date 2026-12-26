@@ -27,6 +27,7 @@ import { addLogListener, logger } from '../util/logger.js';
 import {
   addDetachedWorktree,
   changedFiles,
+  computeDiffFingerprint,
   git,
   hasWorkingTreeChanges,
   removeWorktree,
@@ -165,6 +166,7 @@ export interface LocalWorkspaceStatus {
   files: PrFileDiff[];
   additions: number;
   deletions: number;
+  diffFingerprint?: string;
 }
 
 export { INTERACTIVE_REVIEW_MARKER };
@@ -996,7 +998,15 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         dirty = hasWorkingTreeChanges(workspace);
       } catch {
         /* non-git directory */
-        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+        return {
+          branch,
+          headSha,
+          dirty: false,
+          files: [],
+          additions: 0,
+          deletions: 0,
+          diffFingerprint: computeDiffFingerprint(''),
+        };
       }
 
       if (dirty) {
@@ -1011,6 +1021,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           files: toPrFileDiffs(parsed, wt.diff),
           additions,
           deletions,
+          diffFingerprint: computeDiffFingerprint(wt.diff),
         };
       }
 
@@ -1028,10 +1039,19 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           files: toPrFileDiffs(parsed, diff),
           additions,
           deletions,
+          diffFingerprint: computeDiffFingerprint(diff),
         };
       } catch {
         /* origin/main may not exist locally */
-        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+        return {
+          branch,
+          headSha,
+          dirty: false,
+          files: [],
+          additions: 0,
+          deletions: 0,
+          diffFingerprint: computeDiffFingerprint(''),
+        };
       }
     },
 

@@ -26590,7 +26590,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash11 } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash12 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -27297,7 +27297,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash11("sha1").update(key + GUID).digest("base64");
+        const digest = createHash12("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -27682,7 +27682,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter4 = __require("events");
     var http3 = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash11 } = __require("crypto");
+    var { createHash: createHash12 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -27996,7 +27996,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash11("sha1").update(key + GUID).digest("base64");
+        const digest = createHash12("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -138202,6 +138202,7 @@ function deriveOpenAIAutoPromptCacheKey(owner, repo) {
 
 // src/local/git.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
+import { createHash as createHash10 } from "node:crypto";
 import { existsSync as existsSync11, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, realpathSync as realpathSync4, rmSync as rmSync2, symlinkSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { dirname as dirname5, isAbsolute as isAbsolute4, join as join6, relative as relative5, resolve as resolve8 } from "node:path";
@@ -138213,6 +138214,9 @@ function git(args, cwd2) {
     // 256 MB — large diffs / file contents
     stdio: ["ignore", "pipe", "pipe"]
   });
+}
+function computeDiffFingerprint(diff2) {
+  return createHash10("sha256").update(diff2).digest("hex");
 }
 function gitBytes(args, cwd2) {
   return execFileSync4("git", args, {
@@ -138626,7 +138630,7 @@ function newPathFromSection(section) {
 }
 
 // src/local/store.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 import { existsSync as existsSync12, mkdirSync as mkdirSync3, readdirSync as readdirSync5, readFileSync as readFileSync10, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { basename as basename6, join as join7, resolve as resolve9 } from "node:path";
@@ -138636,7 +138640,7 @@ function vorHome() {
 }
 function projectSlug(workspace) {
   const abs = resolve9(workspace);
-  const hash2 = createHash10("sha256").update(abs).digest("hex").slice(0, 8);
+  const hash2 = createHash11("sha256").update(abs).digest("hex").slice(0, 8);
   const name = basename6(abs).replace(/[^a-zA-Z0-9._-]/g, "-") || "repo";
   return `${name}-${hash2}`;
 }
@@ -138645,7 +138649,7 @@ function runsDir(workspace) {
 }
 function newRunId() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-  const rand = createHash10("sha256").update(`${ts}-${Math.random()}`).digest("hex").slice(0, 6);
+  const rand = createHash11("sha256").update(`${ts}-${Math.random()}`).digest("hex").slice(0, 6);
   return `${ts}-${rand}`;
 }
 function isValidRunId(id) {
@@ -138827,6 +138831,7 @@ async function runLocalReview(opts = {}, deps = {}) {
     files: files.length,
     additions,
     deletions,
+    diff_fingerprint: computeDiffFingerprint(diff2),
     result
   };
 }
@@ -139443,7 +139448,15 @@ ${combinedBody || "VOR interactive review"}`,
       try {
         dirty = hasWorkingTreeChanges(workspace);
       } catch {
-        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+        return {
+          branch,
+          headSha,
+          dirty: false,
+          files: [],
+          additions: 0,
+          deletions: 0,
+          diffFingerprint: computeDiffFingerprint("")
+        };
       }
       if (dirty) {
         const wt2 = workingTreeChanges(workspace);
@@ -139456,7 +139469,8 @@ ${combinedBody || "VOR interactive review"}`,
           dirty: true,
           files: toPrFileDiffs(parsed, wt2.diff),
           additions,
-          deletions
+          deletions,
+          diffFingerprint: computeDiffFingerprint(wt2.diff)
         };
       }
       try {
@@ -139472,10 +139486,19 @@ ${combinedBody || "VOR interactive review"}`,
           dirty: false,
           files: toPrFileDiffs(parsed, diff2),
           additions,
-          deletions
+          deletions,
+          diffFingerprint: computeDiffFingerprint(diff2)
         };
       } catch {
-        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+        return {
+          branch,
+          headSha,
+          dirty: false,
+          files: [],
+          additions: 0,
+          deletions: 0,
+          diffFingerprint: computeDiffFingerprint("")
+        };
       }
     },
     async runLocalWorkspaceReview(req) {
@@ -139763,6 +139786,16 @@ function truncateText2(text, maxLen) {
   if (maxLen <= 1) return clean.slice(0, 1);
   return `${clean.slice(0, maxLen - 1)}\u2026`;
 }
+function wrapCodeLine(text, width) {
+  const safeWidth = Math.max(1, width);
+  const clean = sanitizeTerminalText(text);
+  if (clean.length <= safeWidth) return [clean];
+  const chunks = [];
+  for (let offset = 0; offset < clean.length; offset += safeWidth) {
+    chunks.push(clean.slice(offset, offset + safeWidth));
+  }
+  return chunks;
+}
 function wrapTerminalLines(text, width) {
   const safeWidth = Math.max(1, width);
   const clean = sanitizeTerminalText(text);
@@ -139827,7 +139860,7 @@ function resolveSubmissionCommitSha(prHeadSha, reviewHeadSha) {
 }
 function doesLocalRunMatchWorkspace(run, status) {
   if (!run || !status) return false;
-  if (run.files !== status.files.length || run.additions !== status.additions || run.deletions !== status.deletions) {
+  if (!run.diff_fingerprint || !status.diffFingerprint || run.diff_fingerprint !== status.diffFingerprint) {
     return false;
   }
   if (status.dirty) {
@@ -140028,11 +140061,63 @@ function buildAnnotatedDiffRows(lines, fileFindings, fileThreads) {
   }
   return rows;
 }
-function findAnnotatedDiffRowIndex(rows, targetLine, side = "RIGHT") {
+function computeDiffTextWidth(paneWidth) {
+  return Math.max(12, paneWidth - 16);
+}
+function buildWrappedAnnotatedDiffRows(lines, fileFindings, fileThreads, maxTextWidth) {
+  const baseRows = buildAnnotatedDiffRows(lines, fileFindings, fileThreads);
+  const out = [];
+  for (const entry of baseRows) {
+    if (entry.kind === "line") {
+      const chunks = wrapCodeLine(entry.line.text, maxTextWidth);
+      for (let ci = 0; ci < chunks.length; ci += 1) {
+        out.push({
+          kind: "line",
+          lineIndex: entry.lineIndex,
+          chunkIndex: ci,
+          isContinuation: ci > 0,
+          line: entry.line,
+          text: chunks[ci]
+        });
+      }
+    } else if (entry.kind === "finding") {
+      const label = `VOR [${entry.finding.severity}] ${entry.finding.title}`;
+      const chunks = wrapCodeLine(label, maxTextWidth);
+      for (let ci = 0; ci < chunks.length; ci += 1) {
+        out.push({
+          kind: "finding",
+          lineIndex: entry.lineIndex,
+          findingIndex: entry.findingIndex,
+          chunkIndex: ci,
+          isContinuation: ci > 0,
+          finding: entry.finding,
+          text: chunks[ci]
+        });
+      }
+    } else {
+      const first = entry.thread.comments[0];
+      const label = `${entry.thread.isVorFinding ? "VOR thread" : "thread"} @${first?.author ?? "unknown"}: ${first?.body.split("\n")[0] ?? ""}`;
+      const chunks = wrapCodeLine(label, maxTextWidth);
+      for (let ci = 0; ci < chunks.length; ci += 1) {
+        out.push({
+          kind: "thread",
+          lineIndex: entry.lineIndex,
+          threadIndex: entry.threadIndex,
+          chunkIndex: ci,
+          isContinuation: ci > 0,
+          thread: entry.thread,
+          text: chunks[ci]
+        });
+      }
+    }
+  }
+  return out;
+}
+function findWrappedDiffRowIndex(rows, targetLine, side = "RIGHT") {
   if (targetLine === null) return -1;
   for (let i2 = 0; i2 < rows.length; i2 += 1) {
     const row = rows[i2];
-    if (row.kind !== "line") continue;
+    if (row.kind !== "line" || row.isContinuation) continue;
     if (side === "LEFT" && row.line.oldLine === targetLine) return i2;
     if (side === "RIGHT" && row.line.newLine === targetLine) return i2;
   }
@@ -140068,54 +140153,50 @@ function DiffView({
   const safeIdx = Math.min(Math.max(fileIndex, 0), files.length - 1);
   const file2 = files[safeIdx];
   const badge = statusLetter(file2.status);
-  const maxTextWidth = Math.max(20, width - 16);
+  const maxTextWidth = computeDiffTextWidth(width);
   const lines = parseDiffLines(file2.patch);
   const fileFindings = findings.filter((f2) => f2.file_path === file2.path);
   const fileThreads = threads.filter((t2) => t2.path === file2.path && t2.line !== null);
-  const annotatedRows = buildAnnotatedDiffRows(lines, fileFindings, fileThreads);
-  const rows = annotatedRows.map((entry) => {
+  const wrappedRows = buildWrappedAnnotatedDiffRows(lines, fileFindings, fileThreads, maxTextWidth);
+  const rows = wrappedRows.map((entry) => {
     if (entry.kind === "line") {
       const l2 = entry.line;
-      const oldNum = l2.oldLine !== null ? String(l2.oldLine).padStart(4, " ") : "    ";
-      const newNum = l2.newLine !== null ? String(l2.newLine).padStart(4, " ") : "    ";
-      const prefix = l2.kind === "add" ? "+" : l2.kind === "del" ? "-" : " ";
+      const oldNum = !entry.isContinuation && l2.oldLine !== null ? String(l2.oldLine).padStart(4, " ") : "    ";
+      const newNum = !entry.isContinuation && l2.newLine !== null ? String(l2.newLine).padStart(4, " ") : "    ";
+      const prefix = entry.isContinuation ? "\u21B3" : l2.kind === "add" ? "+" : l2.kind === "del" ? "-" : " ";
       const color = l2.kind === "add" ? "#b7f5c4" : l2.kind === "del" ? "#ffc1be" : l2.kind === "hunk" ? TUI_THEME.brandBright : l2.kind === "header" ? TUI_THEME.dim : TUI_THEME.muted;
       const bg = l2.kind === "add" ? TUI_THEME.addBg : l2.kind === "del" ? TUI_THEME.delBg : l2.kind === "hunk" ? TUI_THEME.hunkBg : void 0;
       return {
-        key: `l-${entry.lineIndex}`,
+        key: `l-${entry.lineIndex}-${entry.chunkIndex}`,
         oldNum,
         newNum,
         prefix,
-        text: truncateText2(l2.text, maxTextWidth),
+        text: entry.text,
         color,
         ...bg ? { bg } : {},
-        gutterColor: l2.kind === "add" ? TUI_THEME.green : l2.kind === "del" ? TUI_THEME.red : TUI_THEME.dim
+        gutterColor: entry.isContinuation ? TUI_THEME.dim : l2.kind === "add" ? TUI_THEME.green : l2.kind === "del" ? TUI_THEME.red : TUI_THEME.dim
       };
     }
     if (entry.kind === "finding") {
       const f2 = entry.finding;
       return {
-        key: `f-${entry.lineIndex}-${entry.findingIndex}`,
+        key: `f-${entry.lineIndex}-${entry.findingIndex}-${entry.chunkIndex}`,
         oldNum: "    ",
         newNum: "    ",
-        prefix: "\u25C8",
-        text: truncateText2(`VOR [${f2.severity}] ${f2.title}`, maxTextWidth),
+        prefix: entry.isContinuation ? "\u21B3" : "\u25C8",
+        text: entry.text,
         color: severityBadgeColor(f2.severity),
         bg: TUI_THEME.rowHighlightBg,
         gutterColor: severityBadgeColor(f2.severity)
       };
     }
     const t2 = entry.thread;
-    const first = t2.comments[0];
     return {
-      key: `t-${entry.lineIndex}-${entry.threadIndex}`,
+      key: `t-${entry.lineIndex}-${entry.threadIndex}-${entry.chunkIndex}`,
       oldNum: "    ",
       newNum: "    ",
-      prefix: "\u25C8",
-      text: truncateText2(
-        `${t2.isVorFinding ? "VOR thread" : "thread"} @${first?.author ?? "unknown"}: ${first?.body.split("\n")[0] ?? ""}`,
-        maxTextWidth
-      ),
+      prefix: entry.isContinuation ? "\u21B3" : "\u25C8",
+      text: entry.text,
       color: t2.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
       bg: TUI_THEME.rowHighlightBg,
       gutterColor: TUI_THEME.brand
@@ -141855,8 +141936,11 @@ function App2({
               const fileThreads = activePrDetail.threads.filter(
                 (t2) => t2.path === targetFile.path && t2.line !== null
               );
-              const rowIdx = findAnnotatedDiffRowIndex(
-                buildAnnotatedDiffRows(parsedLines, fileFindings, fileThreads),
+              const sidebarWidthForJump = Math.max(28, Math.min(44, Math.floor(columns * 0.32)));
+              const detailWidthForJump = Math.max(32, columns - sidebarWidthForJump);
+              const maxTextWidth = computeDiffTextWidth(Math.max(20, detailWidthForJump - 4));
+              const rowIdx = findWrappedDiffRowIndex(
+                buildWrappedAnnotatedDiffRows(parsedLines, fileFindings, fileThreads, maxTextWidth),
                 f2.line,
                 f2.side
               );

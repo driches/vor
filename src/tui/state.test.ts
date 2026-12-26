@@ -14,6 +14,7 @@ import {
   selectAllFindings,
   selectedFindings,
   toggleFindingSelection,
+  wrapCodeLine,
   wrapTerminalLines,
 } from './state.js';
 
@@ -169,6 +170,7 @@ describe('TUI filtering and viewport helpers', () => {
       files: [],
       additions: 10,
       deletions: 2,
+      diffFingerprint: 'fp-new',
     };
     const matchingWorktree = {
       id: 'run-1',
@@ -182,6 +184,7 @@ describe('TUI filtering and viewport helpers', () => {
       files: 0,
       additions: 10,
       deletions: 2,
+      diff_fingerprint: 'fp-new',
       result: {
         comment_count: 0,
         ended: 'summary_posted',
@@ -193,11 +196,17 @@ describe('TUI filtering and viewport helpers', () => {
     };
     expect(doesLocalRunMatchWorkspace(matchingWorktree, baseStatus)).toBe(true);
     expect(
+      doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, diffFingerprint: 'fp-other' }),
+    ).toBe(false);
+    expect(
+      doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, diffFingerprint: undefined }),
+    ).toBe(false);
+    expect(
+      doesLocalRunMatchWorkspace({ ...matchingWorktree, diff_fingerprint: undefined }, baseStatus),
+    ).toBe(false);
+    expect(
       doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, headSha: 'old-sha' }),
     ).toBe(false);
-    expect(doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, additions: 99 })).toBe(
-      false,
-    );
     expect(doesLocalRunMatchWorkspace(matchingWorktree, { ...baseStatus, dirty: false })).toBe(
       false,
     );
@@ -209,5 +218,12 @@ describe('TUI filtering and viewport helpers', () => {
     };
     expect(doesLocalRunMatchWorkspace(matchingRange, { ...baseStatus, dirty: false })).toBe(true);
     expect(doesLocalRunMatchWorkspace(null, baseStatus)).toBe(false);
+  });
+
+  it('wraps code lines in fixed chunks while preserving indentation and sanitizing escapes', () => {
+    expect(wrapCodeLine('', 10)).toEqual(['']);
+    const chunks = wrapCodeLine('  const x = \x1b[31mcall()\x1b[0m; trailingCall();', 12);
+    expect(chunks.every((c) => c.length <= 12)).toBe(true);
+    expect(chunks.join('')).toBe('  const x = call(); trailingCall();');
   });
 });

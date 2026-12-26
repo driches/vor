@@ -331,6 +331,23 @@ export function truncateText(text: string, maxLen: number): string {
 }
 
 /**
+ * Sanitize untrusted source code and split it into exact `width`-column chunks
+ * preserving leading indentation and every trailing character. Used by `DiffView`
+ * so long changed lines stay completely inspectable in narrow terminals.
+ * addressing #5063450446 (Codex review).
+ */
+export function wrapCodeLine(text: string, width: number): string[] {
+  const safeWidth = Math.max(1, width);
+  const clean = sanitizeTerminalText(text);
+  if (clean.length <= safeWidth) return [clean];
+  const chunks: string[] = [];
+  for (let offset = 0; offset < clean.length; offset += safeWidth) {
+    chunks.push(clean.slice(offset, offset + safeWidth));
+  }
+  return chunks;
+}
+
+/**
  * Sanitize untrusted text and wrap it to `width` columns at word boundaries
  * without dropping characters (hard-splitting tokens longer than `width`).
  * Used by scrollable TUI detail panes so full finding explanations stay readable.
@@ -418,8 +435,9 @@ export function resolveSubmissionCommitSha(
 
 /**
  * Check whether a saved local review run matches the current workspace
- * snapshot so stale findings from another branch or revision are never
- * attached to unrelated diff lines. addressing #5063423623 (Codex review).
+ * snapshot strictly by reviewed diff content fingerprint, target, and SHA so
+ * edits with identical aggregate totals never display stale findings.
+ * addressing #5063423623, #5063450440 (Codex review).
  */
 export function doesLocalRunMatchWorkspace(
   run: LocalRunRecord | null,
@@ -427,9 +445,9 @@ export function doesLocalRunMatchWorkspace(
 ): boolean {
   if (!run || !status) return false;
   if (
-    run.files !== status.files.length ||
-    run.additions !== status.additions ||
-    run.deletions !== status.deletions
+    !run.diff_fingerprint ||
+    !status.diffFingerprint ||
+    run.diff_fingerprint !== status.diffFingerprint
   ) {
     return false;
   }

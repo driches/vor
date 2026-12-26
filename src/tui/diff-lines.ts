@@ -4,6 +4,8 @@
  * and review threads can be anchored and jumped to directly.
  */
 
+import { wrapCodeLine } from './state.js';
+
 export type DiffLineKind = 'header' | 'hunk' | 'add' | 'del' | 'context';
 
 export interface DiffLine {
@@ -156,6 +158,129 @@ export function findAnnotatedDiffRowIndex<F, T>(
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]!;
     if (row.kind !== 'line') continue;
+    if (side === 'LEFT' && row.line.oldLine === targetLine) return i;
+    if (side === 'RIGHT' && row.line.newLine === targetLine) return i;
+  }
+  return -1;
+}
+
+export function computeDiffTextWidth(paneWidth: number): number {
+  return Math.max(12, paneWidth - 16);
+}
+
+export type WrappedDiffRow<F, T> =
+  | {
+      kind: 'line';
+      lineIndex: number;
+      chunkIndex: number;
+      isContinuation: boolean;
+      line: DiffLine;
+      text: string;
+    }
+  | {
+      kind: 'finding';
+      lineIndex: number;
+      findingIndex: number;
+      chunkIndex: number;
+      isContinuation: boolean;
+      finding: F;
+      text: string;
+    }
+  | {
+      kind: 'thread';
+      lineIndex: number;
+      threadIndex: number;
+      chunkIndex: number;
+      isContinuation: boolean;
+      thread: T;
+      text: string;
+    };
+
+/**
+ * Wrap each annotated diff line, finding, and thread into `maxTextWidth`
+ * chunks so full source lines remain accessible in narrow terminals and
+ * finding jump offsets match the exact rendered row indices.
+ * addressing #5063450446 (Codex review).
+ */
+export function buildWrappedAnnotatedDiffRows<
+  F extends {
+    side: 'LEFT' | 'RIGHT';
+    line: number | null;
+    outdated?: boolean;
+    severity: string;
+    title: string;
+  },
+  T extends {
+    side: 'LEFT' | 'RIGHT';
+    line: number | null;
+    outdated?: boolean;
+    isVorFinding?: boolean;
+    comments: ReadonlyArray<{ author: string; body: string }>;
+  },
+>(
+  lines: readonly DiffLine[],
+  fileFindings: readonly F[],
+  fileThreads: readonly T[],
+  maxTextWidth: number,
+): WrappedDiffRow<F, T>[] {
+  const baseRows = buildAnnotatedDiffRows(lines, fileFindings, fileThreads);
+  const out: WrappedDiffRow<F, T>[] = [];
+  for (const entry of baseRows) {
+    if (entry.kind === 'line') {
+      const chunks = wrapCodeLine(entry.line.text, maxTextWidth);
+      for (let ci = 0; ci < chunks.length; ci += 1) {
+        out.push({
+          kind: 'line',
+          lineIndex: entry.lineIndex,
+          chunkIndex: ci,
+          isContinuation: ci > 0,
+          line: entry.line,
+          text: chunks[ci]!,
+        });
+      }
+    } else if (entry.kind === 'finding') {
+      const label = `VOR [${entry.finding.severity}] ${entry.finding.title}`;
+      const chunks = wrapCodeLine(label, maxTextWidth);
+      for (let ci = 0; ci < chunks.length; ci += 1) {
+        out.push({
+          kind: 'finding',
+          lineIndex: entry.lineIndex,
+          findingIndex: entry.findingIndex,
+          chunkIndex: ci,
+          isContinuation: ci > 0,
+          finding: entry.finding,
+          text: chunks[ci]!,
+        });
+      }
+    } else {
+      const first = entry.thread.comments[0];
+      const label = `${entry.thread.isVorFinding ? 'VOR thread' : 'thread'} @${first?.author ?? 'unknown'}: ${first?.body.split('\n')[0] ?? ''}`;
+      const chunks = wrapCodeLine(label, maxTextWidth);
+      for (let ci = 0; ci < chunks.length; ci += 1) {
+        out.push({
+          kind: 'thread',
+          lineIndex: entry.lineIndex,
+          threadIndex: entry.threadIndex,
+          chunkIndex: ci,
+          isContinuation: ci > 0,
+          thread: entry.thread,
+          text: chunks[ci]!,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export function findWrappedDiffRowIndex<F, T>(
+  rows: readonly WrappedDiffRow<F, T>[],
+  targetLine: number | null,
+  side: 'LEFT' | 'RIGHT' = 'RIGHT',
+): number {
+  if (targetLine === null) return -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (row.kind !== 'line' || row.isContinuation) continue;
     if (side === 'LEFT' && row.line.oldLine === targetLine) return i;
     if (side === 'RIGHT' && row.line.newLine === targetLine) return i;
   }

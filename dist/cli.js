@@ -99695,6 +99695,7 @@ function createProvider(input2) {
 
 // src/local/git.ts
 var import_node_child_process2 = require("node:child_process");
+var import_node_crypto2 = require("node:crypto");
 var import_node_fs5 = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path5 = require("node:path");
@@ -99706,6 +99707,9 @@ function git(args, cwd) {
     // 256 MB — large diffs / file contents
     stdio: ["ignore", "pipe", "pipe"]
   });
+}
+function computeDiffFingerprint(diff) {
+  return (0, import_node_crypto2.createHash)("sha256").update(diff).digest("hex");
 }
 function gitBytes(args, cwd) {
   return (0, import_node_child_process2.execFileSync)("git", args, {
@@ -100630,7 +100634,7 @@ function registerConfig(program2) {
 var import_node_http = require("node:http");
 
 // src/dashboard/api.ts
-var import_node_crypto11 = require("node:crypto");
+var import_node_crypto12 = require("node:crypto");
 
 // node_modules/universal-user-agent/index.js
 function getUserAgent() {
@@ -109862,7 +109866,7 @@ function dedupKeptScannerComments(kept) {
 }
 
 // src/scanners/dependency-cve.ts
-var import_node_crypto2 = require("node:crypto");
+var import_node_crypto3 = require("node:crypto");
 var import_semver2 = __toESM(require_semver2(), 1);
 
 // src/scanners/parsers/npm-package-lock.ts
@@ -110505,7 +110509,7 @@ function findParser(file2, parsers) {
   return void 0;
 }
 function fingerprintOf2(rule_id, package_name, version2, file_path) {
-  return (0, import_node_crypto2.createHash)("sha1").update(`${rule_id}:${package_name}:${version2}:${file_path}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto3.createHash)("sha1").update(`${rule_id}:${package_name}:${version2}:${file_path}`).digest("hex").slice(0, 12);
 }
 function pickCveId(aliases) {
   if (!aliases) return void 0;
@@ -110936,7 +110940,7 @@ function buildFinding(r2, vuln) {
 }
 
 // src/scanners/secrets.ts
-var import_node_crypto3 = require("node:crypto");
+var import_node_crypto4 = require("node:crypto");
 var import_node_path17 = __toESM(require("node:path"), 1);
 
 // src/scanners/secrets-patterns.ts
@@ -111179,7 +111183,7 @@ function maskSecret(match) {
   return `${match.slice(0, 4)}...${match.slice(-4)}`;
 }
 function fingerprintOf3(rule_id, file_path, line, matchIndex) {
-  return (0, import_node_crypto3.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto4.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
 }
 function effectivePatterns(options, deps) {
   if (options.patterns !== void 0) return options.patterns;
@@ -113646,7 +113650,7 @@ function finalize2(started, findings, errors, files_examined) {
 }
 
 // src/scanners/debris.ts
-var import_node_crypto4 = require("node:crypto");
+var import_node_crypto5 = require("node:crypto");
 var import_node_path26 = __toESM(require("node:path"), 1);
 var SCANNER_ID5 = "debris";
 var JS_TS_EXT = /\.(?:m|c)?[jt]sx?$/i;
@@ -113734,7 +113738,7 @@ var DEFAULT_DEBRIS_RULES = [
   }
 ];
 function fingerprintOf4(rule_id, file_path, line, matchIndex) {
-  return (0, import_node_crypto4.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto5.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
 }
 function snippetOf(text) {
   const trimmed = text.trim();
@@ -113828,7 +113832,7 @@ function buildMetrics3(started, files_examined) {
 }
 
 // src/scanners/migration-safety.ts
-var import_node_crypto5 = require("node:crypto");
+var import_node_crypto6 = require("node:crypto");
 var import_node_path27 = __toESM(require("node:path"), 1);
 var SCANNER_ID6 = "migration-safety";
 var MIGRATION_PATH = /(?:^|\/)(?:migrations?|db\/migrate|alembic\/versions)\/|\.sql$/i;
@@ -113888,7 +113892,7 @@ var DEFAULT_MIGRATION_RULES = [
   }
 ];
 function fingerprintOf5(rule_id, file_path, line, matchIndex) {
-  return (0, import_node_crypto5.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto6.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
 }
 function statementOf(text) {
   const trimmed = text.trim();
@@ -113979,7 +113983,7 @@ function buildMetrics4(started, files_examined) {
 }
 
 // src/scanners/dependency-hygiene.ts
-var import_node_crypto6 = require("node:crypto");
+var import_node_crypto7 = require("node:crypto");
 var import_node_path28 = __toESM(require("node:path"), 1);
 var import_parse_diff2 = __toESM(require_parse_diff(), 1);
 var SCANNER_ID7 = "dependency-hygiene";
@@ -114088,7 +114092,7 @@ function parseDependencyMap(content) {
   return out2;
 }
 function fingerprintOf6(rule_id, file_path, discriminator) {
-  return (0, import_node_crypto6.createHash)("sha1").update(`${rule_id}:${file_path}:${discriminator}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto7.createHash)("sha1").update(`${rule_id}:${file_path}:${discriminator}`).digest("hex").slice(0, 12);
 }
 function createDependencyHygieneScanner(options = {}) {
   const log2 = options.logger ?? logger;
@@ -114235,14 +114239,14 @@ function buildMetrics5(started, files_examined) {
 }
 
 // src/scanners/conventions.ts
-var import_node_crypto7 = require("node:crypto");
+var import_node_crypto8 = require("node:crypto");
 var import_node_path29 = __toESM(require("node:path"), 1);
 var SCANNER_ID8 = "conventions";
 var URL_PATTERN = /https?:\/\//i;
 var MAX_TITLE_CHARS = 120;
 var MAX_SNIPPET_CHARS2 = 120;
 function fingerprintOf7(ruleId, filePath, line) {
-  return (0, import_node_crypto7.createHash)("sha1").update(`${ruleId}:${filePath}:${line}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto8.createHash)("sha1").update(`${ruleId}:${filePath}:${line}`).digest("hex").slice(0, 12);
 }
 function truncateText(text, maxChars) {
   return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text;
@@ -114454,7 +114458,7 @@ function createConventionsScanner(options = {}) {
 }
 
 // src/scanners/image-ocr.ts
-var import_node_crypto8 = require("node:crypto");
+var import_node_crypto9 = require("node:crypto");
 var import_node_path30 = __toESM(require("node:path"), 1);
 var SCANNER_ID9 = "image-ocr";
 var IMAGE_EXTENSIONS2 = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -114464,7 +114468,7 @@ function normalizeOcrConfusables(text) {
 }
 var OCR_SCANNER_TIMEOUT_MS = 12e4;
 function fingerprintOf8(rule_id, file_path, matchOrdinal) {
-  return (0, import_node_crypto8.createHash)("sha1").update(`${rule_id}:${file_path}:${matchOrdinal}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto9.createHash)("sha1").update(`${rule_id}:${file_path}:${matchOrdinal}`).digest("hex").slice(0, 12);
 }
 function buildDescription3(pattern) {
   return `OCR of this image found a string matching the ${pattern.display_name} format. If this is a real credential it should be revoked immediately and the image removed from version control \u2014 committed images are public history.`;
@@ -115881,7 +115885,7 @@ var import_node_path33 = require("node:path");
 var import_node_zlib = require("node:zlib");
 
 // src/references/cache.ts
-var import_node_crypto9 = require("node:crypto");
+var import_node_crypto10 = require("node:crypto");
 var import_node_fs16 = require("node:fs");
 var import_node_os3 = require("node:os");
 var import_node_path32 = require("node:path");
@@ -115903,7 +115907,7 @@ var cacheMetaSchema = external_exports.object({
   headings: external_exports.array(external_exports.string())
 });
 function sha256Hex(value) {
-  return (0, import_node_crypto9.createHash)("sha256").update(value, "utf-8").digest("hex");
+  return (0, import_node_crypto10.createHash)("sha256").update(value, "utf-8").digest("hex");
 }
 function defaultCacheDir() {
   const cacheOverride = process.env.VOR_CACHE_DIR?.trim();
@@ -116004,7 +116008,7 @@ function assertRegularOrMissingFile(filePath) {
 function writeFileAtomicNoFollow(filePath, data) {
   assertRegularOrMissingFile(filePath);
   const noFollowFlag = import_node_fs16.constants.O_NOFOLLOW ?? 0;
-  const tmpPath = `${filePath}.${process.pid}.${(0, import_node_crypto9.randomBytes)(6).toString("hex")}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${(0, import_node_crypto10.randomBytes)(6).toString("hex")}.tmp`;
   const fd = (0, import_node_fs16.openSync)(
     tmpPath,
     import_node_fs16.constants.O_WRONLY | import_node_fs16.constants.O_CREAT | import_node_fs16.constants.O_EXCL | noFollowFlag,
@@ -119559,7 +119563,7 @@ function newPathFromSection(section) {
 }
 
 // src/local/store.ts
-var import_node_crypto10 = require("node:crypto");
+var import_node_crypto11 = require("node:crypto");
 var import_node_fs18 = require("node:fs");
 var import_node_os4 = require("node:os");
 var import_node_path35 = require("node:path");
@@ -119569,7 +119573,7 @@ function vorHome() {
 }
 function projectSlug(workspace2) {
   const abs = (0, import_node_path35.resolve)(workspace2);
-  const hash2 = (0, import_node_crypto10.createHash)("sha256").update(abs).digest("hex").slice(0, 8);
+  const hash2 = (0, import_node_crypto11.createHash)("sha256").update(abs).digest("hex").slice(0, 8);
   const name = (0, import_node_path35.basename)(abs).replace(/[^a-zA-Z0-9._-]/g, "-") || "repo";
   return `${name}-${hash2}`;
 }
@@ -119578,7 +119582,7 @@ function runsDir(workspace2) {
 }
 function newRunId() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-  const rand = (0, import_node_crypto10.createHash)("sha256").update(`${ts}-${Math.random()}`).digest("hex").slice(0, 6);
+  const rand = (0, import_node_crypto11.createHash)("sha256").update(`${ts}-${Math.random()}`).digest("hex").slice(0, 6);
   return `${ts}-${rand}`;
 }
 function isValidRunId(id) {
@@ -119760,6 +119764,7 @@ async function runLocalReview(opts = {}, deps = {}) {
     files: files.length,
     additions,
     deletions,
+    diff_fingerprint: computeDiffFingerprint(diff),
     result
   };
 }
@@ -120376,7 +120381,15 @@ ${combinedBody || "VOR interactive review"}`,
       try {
         dirty = hasWorkingTreeChanges(workspace2);
       } catch {
-        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+        return {
+          branch,
+          headSha,
+          dirty: false,
+          files: [],
+          additions: 0,
+          deletions: 0,
+          diffFingerprint: computeDiffFingerprint("")
+        };
       }
       if (dirty) {
         const wt2 = workingTreeChanges(workspace2);
@@ -120389,7 +120402,8 @@ ${combinedBody || "VOR interactive review"}`,
           dirty: true,
           files: toPrFileDiffs(parsed, wt2.diff),
           additions,
-          deletions
+          deletions,
+          diffFingerprint: computeDiffFingerprint(wt2.diff)
         };
       }
       try {
@@ -120405,10 +120419,19 @@ ${combinedBody || "VOR interactive review"}`,
           dirty: false,
           files: toPrFileDiffs(parsed, diff),
           additions,
-          deletions
+          deletions,
+          diffFingerprint: computeDiffFingerprint(diff)
         };
       } catch {
-        return { branch, headSha, dirty: false, files: [], additions: 0, deletions: 0 };
+        return {
+          branch,
+          headSha,
+          dirty: false,
+          files: [],
+          additions: 0,
+          deletions: 0,
+          diffFingerprint: computeDiffFingerprint("")
+        };
       }
     },
     async runLocalWorkspaceReview(req) {
@@ -120736,7 +120759,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
       return { status: 400, body: { error: "invalid_request", detail: parsed.error.issues } };
     }
     if (parsed.data.async) {
-      const id = (0, import_node_crypto11.randomUUID)();
+      const id = (0, import_node_crypto12.randomUUID)();
       const startedAt = (/* @__PURE__ */ new Date()).toISOString();
       const logs = [];
       recordJob(jobs, {
@@ -120873,7 +120896,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
       ...parsed.data.trustPrCode !== void 0 ? { trustPrCode: parsed.data.trustPrCode } : deps.trustPrCode === true ? { trustPrCode: true } : {}
     };
     if (parsed.data.async) {
-      const id = (0, import_node_crypto11.randomUUID)();
+      const id = (0, import_node_crypto12.randomUUID)();
       const startedAt = (/* @__PURE__ */ new Date()).toISOString();
       const logs = [];
       recordJob(jobs, {
@@ -121231,7 +121254,7 @@ function registerDashboard(program2) {
 }
 
 // src/mcp/http-security.ts
-var import_node_crypto12 = require("node:crypto");
+var import_node_crypto13 = require("node:crypto");
 var import_node_net2 = require("node:net");
 var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "::1", "localhost"]);
 var WILDCARD_HOSTS = /* @__PURE__ */ new Set(["0.0.0.0", "::", "*"]);
@@ -121350,13 +121373,13 @@ function isAuthorizedBearer(authHeader, expectedToken) {
   if (!authHeader) return false;
   const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
   if (!match?.[1]) return false;
-  const providedDigest = (0, import_node_crypto12.createHash)("sha256").update(match[1], "utf-8").digest();
-  const expectedDigest = (0, import_node_crypto12.createHash)("sha256").update(expectedToken, "utf-8").digest();
-  return (0, import_node_crypto12.timingSafeEqual)(providedDigest, expectedDigest);
+  const providedDigest = (0, import_node_crypto13.createHash)("sha256").update(match[1], "utf-8").digest();
+  const expectedDigest = (0, import_node_crypto13.createHash)("sha256").update(expectedToken, "utf-8").digest();
+  return (0, import_node_crypto13.timingSafeEqual)(providedDigest, expectedDigest);
 }
 
 // src/mcp/http-server.ts
-var import_node_crypto13 = require("node:crypto");
+var import_node_crypto14 = require("node:crypto");
 var import_node_http2 = require("node:http");
 
 // node_modules/@hono/node-server/dist/index.mjs
@@ -133539,7 +133562,7 @@ async function startHttpMcpServer(opts = {}) {
         }
         const mcpServer = buildMcpServer(deps);
         const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: () => (0, import_node_crypto13.randomUUID)(),
+          sessionIdGenerator: () => (0, import_node_crypto14.randomUUID)(),
           onsessioninitialized: (sid) => {
             sessions.set(sid, {
               server: mcpServer,

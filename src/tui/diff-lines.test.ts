@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   annotationsForDiffLine,
   buildAnnotatedDiffRows,
+  buildWrappedAnnotatedDiffRows,
   findAnnotatedDiffRowIndex,
   findDiffLineIndex,
+  findWrappedDiffRowIndex,
   parseDiffLines,
 } from './diff-lines.js';
 
@@ -70,5 +72,21 @@ describe('parseDiffLines', () => {
     expect(annotatedIdx).toBe(rawIdx + 20);
     expect(findAnnotatedDiffRowIndex(rows, null, 'RIGHT')).toBe(-1);
     expect(findAnnotatedDiffRowIndex(rows, 999, 'RIGHT')).toBe(-1);
+  });
+
+  it('tracks exact jump indices when preceding diff lines wrap across multiple rows', () => {
+    const patch = [
+      '@@ -1,0 +1,2 @@',
+      '+const veryLongLine = someFunctionCall(argOne, argTwo, argThree);',
+      '+const target = true;',
+    ].join('\n');
+    const lines = parseDiffLines(patch);
+    const wrapped = buildWrappedAnnotatedDiffRows(lines, [], [], 20);
+    const targetIdx = findWrappedDiffRowIndex(wrapped, 2, 'RIGHT');
+    expect(targetIdx).toBeGreaterThan(2);
+    expect(wrapped[targetIdx]?.kind).toBe('line');
+    expect(wrapped[targetIdx]?.text).toContain('const target');
+    expect(wrapped.some((r) => r.isContinuation)).toBe(true);
+    expect(findWrappedDiffRowIndex(wrapped, null, 'RIGHT')).toBe(-1);
   });
 });

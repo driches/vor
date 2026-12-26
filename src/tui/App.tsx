@@ -19,7 +19,12 @@ import { HelpModal, SubmitReviewModal, TextInputModal } from './components/Modal
 import { PrDetailPane } from './components/PrDetailPane.js';
 import { PrListPane } from './components/PrListPane.js';
 import { RunsPane } from './components/RunsPane.js';
-import { buildAnnotatedDiffRows, findAnnotatedDiffRowIndex, parseDiffLines } from './diff-lines.js';
+import {
+  buildWrappedAnnotatedDiffRows,
+  computeDiffTextWidth,
+  findWrappedDiffRowIndex,
+  parseDiffLines,
+} from './diff-lines.js';
 import { useTerminalSize } from './hooks/useTerminalSize.js';
 import {
   PR_SUB_TABS,
@@ -879,8 +884,11 @@ export function App({
               const fileThreads = activePrDetail.threads.filter(
                 (t) => t.path === targetFile.path && t.line !== null,
               );
-              const rowIdx = findAnnotatedDiffRowIndex(
-                buildAnnotatedDiffRows(parsedLines, fileFindings, fileThreads),
+              const sidebarWidthForJump = Math.max(28, Math.min(44, Math.floor(columns * 0.32)));
+              const detailWidthForJump = Math.max(32, columns - sidebarWidthForJump);
+              const maxTextWidth = computeDiffTextWidth(Math.max(20, detailWidthForJump - 4));
+              const rowIdx = findWrappedDiffRowIndex(
+                buildWrappedAnnotatedDiffRows(parsedLines, fileFindings, fileThreads, maxTextWidth),
                 f.line,
                 f.side,
               );

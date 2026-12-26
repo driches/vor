@@ -19,6 +19,7 @@ import {
   authorFromHead,
   bodyFromHead,
   changedFiles,
+  computeDiffFingerprint,
   currentHeadSha,
   fileBytesAtRef,
   fileBytesOnDisk,
@@ -273,6 +274,7 @@ export async function runLocalReview(
     files: files.length,
     additions,
     deletions,
+    diff_fingerprint: computeDiffFingerprint(diff),
     result,
   };
 }
