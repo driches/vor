@@ -253,19 +253,21 @@ After configuring `OLLAMA_API_KEY` via macOS Keychain, benchmarked the newest Ol
 | Model | Report | TP / FN / Unlisted / FP | Recall | Strict P | Adj P | Cache Hit | Wall Time | Cost |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **`kimi-k3.1-pro`** (Ollama Cloud) | `hf-2026-12-26T16-48-31-560Z.md` | **39 / 13 / 12 / 0** | **75%** | 76% | **100%** | 90% | 18m04s | $0.0000 |
-| `claude-sonnet-4-6` (Anthropic) | `hf-2026-12-11T00-13-41-950Z.md` | 34 / 18 / 5 / 1 | 65% | 85% | 97% | **91%** | — | $3.1593 |
+| `claude-sonnet-4-6` (Anthropic) | `hf-2026-12-11T00-13-41-950Z.md` | 34 / 18 / 5 / 1 | 65% | 85% | 97% | 91% | — | $3.1593 |
+| `deepseek-v4.1-flash:1214` (Ollama Cloud, 250k cap) | `hf-2026-12-26T17-19-28-560Z.md` | 30 / 22 / 6 / 0 | 58% | 83% | **100%** | **93%** | 27m39s | $0.0000 |
 | `nemotron-3.5-super` (Ollama Cloud) | `hf-2026-12-26T16-09-21-756Z.md` | 25 / 27 / 4 / 0 | 48% | 86% | **100%** | 78% | **10m15s** | $0.0000 |
-| `deepseek-v4.1-flash:1214` (Ollama Cloud) | `hf-2026-12-26T16-30-20-902Z.md` | 17 / 35 / 1 / 0 | 33% | **94%** | **100%** | **91%** | 20m55s | $0.0000 |
+| `deepseek-v4.1-flash:1214` (Ollama Cloud, 50k cap) | `hf-2026-12-26T16-30-20-902Z.md` | 17 / 35 / 1 / 0 | 33% | **94%** | **100%** | 91% | 20m55s | $0.0000 |
 
 | Model | `Ghost#1` (4) | `aspnetcore#1` (7) | `cal.com#1` (8) | `dify#1` (5) | `firefox-ios#1` (12) | `prefect#1` (4) | `redis#1` (4) | `tauri#1` (8) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **`kimi-k3.1-pro`** | 75% (3/4) | **86% (6/7)** | **50% (4/8)** | **60% (3/5)** | **100% (12/12)** | **100% (4/4)** | **100% (4/4)** | **38% (3/8)** |
-| `claude-sonnet-4-6` | 75% (3/4) | **86% (6/7)** | 38% (3/8) | 40% (2/5) | 83% (10/12) | **100% (4/4)** | 75% (3/4) | **38% (3/8)** |
+| **`kimi-k3.1-pro`** | 75% (3/4) | **86% (6/7)** | **50% (4/8)** | **60% (3/5)** | **100% (12/12)** | **100% (4/4)** | **100% (4/4)** | 38% (3/8) |
+| `claude-sonnet-4-6` | 75% (3/4) | **86% (6/7)** | 38% (3/8) | 40% (2/5) | 83% (10/12) | **100% (4/4)** | 75% (3/4) | 38% (3/8) |
+| `deepseek-v4.1-flash:1214` (250k cap) | 75% (3/4) | 71% (5/7) | 38% (3/8) | 40% (2/5) | 42% (5/12) | **100% (4/4)** | **100% (4/4)** | **50% (4/8)** |
 | `nemotron-3.5-super` | 75% (3/4) | 14% (1/7) | 25% (2/8) | **60% (3/5)** | 75% (9/12) | 75% (3/4) | 75% (3/4) | 13% (1/8) |
-| `deepseek-v4.1-flash:1214` | **100% (4/4)** | **86% (6/7)** | 0% (0/8, cap) | **60% (3/5)** | 0% (0/12, cap) | **100% (4/4)** | 0% (0/4, cap) | 0% (0/8, cap) |
+| `deepseek-v4.1-flash:1214` (50k cap) | **100% (4/4)** | **86% (6/7)** | 0% (0/8, cap) | **60% (3/5)** | 0% (0/12, cap) | **100% (4/4)** | 0% (0/4, cap) | 0% (0/8, cap) |
 
 - **`kimi-k3.1-pro`:** Beat or tied `claude-sonnet-4-6` on all 8/8 repositories, hitting **`75%` Recall (`+10pp` over Sonnet)**, **`100%` Adjusted Precision (`0` FP)**, and **`12` real unlisted issues** (`100%` on `firefox-ios#1`, `prefect#1`, and `redis#1`).
-- **`deepseek-v4.1-flash:1214`:** Very strong when it stayed inside the output budget (`17/20` = **`85%` Recall, `0` FP** across `Ghost#1`, `aspnetcore#1`, `dify#1`, `prefect#1`), but hit the `50,000` `maxOutputTokens` cap (`51263 > 50000`) exploring before calling `post_inline_comments` on `cal.com#1`, `firefox-ios#1`, `redis#1`, and `tauri#1` (`0/32`).
+- **`deepseek-v4.1-flash:1214`:** Raising Ollama's default cumulative budgets from `50k`/`500k` to **`250k` output / `1.5M` input** (with a `32,768` per-request clamp in `src/llm/ollama-provider.ts`) eliminated all 4 empty capped-out PRs (`cal.com#1` finished at `105,484` output tokens) and lifted Qodo recall by **`+25pp`** (`33%` -> **`58%`**, `30/52` TP, `0` FP, `93%` cache hit), including **`50%` on `tauri#1`** (highest of all models tested).
 - **`nemotron-3.5-super`:** Fastest on Qodo (`10m15s`, `100%` Adj P, `0` FP), strong on `dify#1` (`60%`) and `Ghost#1`/`firefox-ios#1`/`prefect#1`/`redis#1` (`75%`), weaker on `aspnetcore#1` (`14%`) and `tauri#1` (`13%`).
 
 ### Hard Synthetic Cases (`multi-file-invariant-chain` & `adversarial-near-miss-negative-control`)

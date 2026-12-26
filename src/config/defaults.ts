@@ -185,3 +185,12 @@ export const DEFAULT_CONFIG: ReviewConfig = {
     scanner_findings_in_user_prompt: false,
   },
 };
+
+/**
+ * Higher cumulative token caps applied when the resolved provider is `ollama`
+ * and the operator has not explicitly overridden `budget.*` in `.vor.yml`.
+ */
+export const OLLAMA_DEFAULT_BUDGET = {
+  max_input_tokens: 1_500_000,
+  max_output_tokens: 250_000,
+} as const;

@@ -2153,6 +2153,73 @@ describe('runOrchestrator — Scenario 9b: Ollama local & Ollama Cloud routing',
     expect(result.ended).toBe('summary_posted');
     expect(result.cost_usd).toBe(0);
   });
+
+  it('uses higher default Ollama token budgets while honoring explicit overrides', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      ['model: qwen3.8:27b-mlx', 'provider: ollama', 'security:', '  enabled: false'].join('\n'),
+    );
+
+    const seenMaxOut: number[] = [];
+    const makeSpyFactory = () => () => ({
+      id: 'ollama' as const,
+      complete: async (_m: unknown, _t: unknown, opts: { maxOutputTokens: number }) => {
+        seenMaxOut.push(opts.maxOutputTokens);
+        return {
+          text: '',
+          tool_calls: [
+            {
+              id: 'call_s',
+              name: 'post_summary',
+              arguments: {
+                strengths: ['ok'],
+                assessment: 'approve',
+                assessment_reasoning: 'No issues found in this change.',
+              },
+            },
+          ],
+          stop_reason: 'tool_calls' as const,
+          usage: { input_tokens: 10, output_tokens: 5 },
+        };
+      },
+      inputTokensFullRate: (u: { input_tokens: number }) => u.input_tokens,
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: '',
+        providerFactory: makeSpyFactory(),
+      }),
+    );
+    expect(seenMaxOut[0]).toBe(250_000);
+
+    seenMaxOut.length = 0;
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'model: qwen3.8:27b-mlx',
+        'provider: ollama',
+        'budget:',
+        '  max_output_tokens: 12345',
+        'security:',
+        '  enabled: false',
+      ].join('\n'),
+    );
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: '',
+        providerFactory: makeSpyFactory(),
+      }),
+    );
+    expect(seenMaxOut[0]).toBe(12_345);
+  });
 });
 
 // -----------------------------------------------------------------

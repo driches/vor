@@ -3,6 +3,7 @@ import type OpenAI from 'openai';
 import {
   DEFAULT_OLLAMA_CLOUD_BASE_URL,
   DEFAULT_OLLAMA_LOCAL_BASE_URL,
+  OLLAMA_MAX_PER_REQUEST_TOKENS,
   OllamaProvider,
   canonicalMessagesToChatMessages,
   canonicalToolsToChatTools,
@@ -213,7 +214,7 @@ describe('chatCompletionToCanonical', () => {
 
 describe('OllamaProvider', () => {
   it('calls client.chat.completions.create and normalizes usage', async () => {
-    const createMock = vi.fn(async () => ({
+    const createMock = vi.fn(async (_params: Record<string, unknown>) => ({
       id: 'chatcmpl-ok',
       object: 'chat.completion',
       created: 1,
@@ -249,8 +250,18 @@ describe('OllamaProvider', () => {
     });
 
     expect(createMock).toHaveBeenCalledOnce();
+    expect(createMock.mock.calls[0]?.[0]).toMatchObject({ max_tokens: 1024 });
     expect(res.text).toBe('Review complete.');
     expect(res.stop_reason).toBe('end_turn');
     expect(provider.inputTokensFullRate(res.usage)).toBe(150);
+
+    await provider.complete([{ role: 'user', content: 'Hi' }], [], {
+      model: 'qwen3.8:27b-mlx',
+      maxOutputTokens: 250_000,
+      system: 'Be thorough.',
+    });
+    expect(createMock.mock.calls[1]?.[0]).toMatchObject({
+      max_tokens: OLLAMA_MAX_PER_REQUEST_TOKENS,
+    });
   });
 });

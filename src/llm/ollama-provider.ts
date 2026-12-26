@@ -24,6 +24,8 @@ import { inputTokensFullRateFor } from './types.js';
 export const DEFAULT_OLLAMA_LOCAL_BASE_URL = 'http://localhost:11434/v1';
 export const DEFAULT_OLLAMA_CLOUD_BASE_URL = 'https://ollama.com/v1';
 export const DEFAULT_OLLAMA_TIMEOUT_MS = 300_000;
+/** Per-request completion cap so high cumulative budgets don't exceed server limits. */
+export const OLLAMA_MAX_PER_REQUEST_TOKENS = 32_768;
 
 /**
  * Normalize an Ollama host or base URL to an OpenAI-compatible `/v1` base URL.
@@ -265,7 +267,7 @@ export class OllamaProvider implements LLMProvider {
         model: opts.model,
         messages: chatMessages,
         ...(chatTools.length > 0 ? { tools: chatTools } : {}),
-        max_tokens: opts.maxOutputTokens,
+        max_tokens: Math.min(opts.maxOutputTokens, OLLAMA_MAX_PER_REQUEST_TOKENS),
         temperature: opts.temperature ?? 0.5,
       },
       opts.abortSignal ? { signal: opts.abortSignal } : undefined,

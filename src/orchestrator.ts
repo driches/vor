@@ -15,7 +15,7 @@ import {
 } from './agent/system-prompt.js';
 import { buildUserPrompt } from './agent/user-prompt.js';
 import { loadConfigWithRawFromString, type LoadedConfigWithRaw } from './config/loader.js';
-import { DEFAULT_CONFIG } from './config/defaults.js';
+import { DEFAULT_CONFIG, OLLAMA_DEFAULT_BUDGET } from './config/defaults.js';
 import type { ReviewConfig } from './config/types.js';
 import type { Octokit } from '@octokit/rest';
 import { createOctokit } from './github/client.js';
@@ -696,8 +696,19 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
           userPrompt: finalUserPrompt,
           model: config.model,
           maxTurns: config.max_turns,
-          maxInputTokens: config.budget.max_input_tokens,
-          maxOutputTokens: config.budget.max_output_tokens,
+          // Reasoning/thinking Ollama models emit substantially more output tokens
+          // per turn than paid-API defaults, so raise the cumulative cap unless
+          // the operator explicitly configured a budget override in `.vor.yml`.
+          maxInputTokens:
+            resolvedProvider === 'ollama' &&
+            config.budget.max_input_tokens === DEFAULT_CONFIG.budget.max_input_tokens
+              ? OLLAMA_DEFAULT_BUDGET.max_input_tokens
+              : config.budget.max_input_tokens,
+          maxOutputTokens:
+            resolvedProvider === 'ollama' &&
+            config.budget.max_output_tokens === DEFAULT_CONFIG.budget.max_output_tokens
+              ? OLLAMA_DEFAULT_BUDGET.max_output_tokens
+              : config.budget.max_output_tokens,
           apiKey,
           openai: effectiveOpenAI,
           ...(effectiveAnthropic ? { anthropic: effectiveAnthropic } : {}),
