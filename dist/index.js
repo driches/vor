@@ -100640,6 +100640,7 @@ ${base}` : base;
       kept_comments: filtered.kept,
       summary_findings: summaryFindings,
       summary_body: summaryBody,
+      head_sha: prContext.metadata.head_sha,
       telemetry
     };
   }
@@ -100679,6 +100680,7 @@ ${base}` : base;
     kept_comments: filtered.kept,
     summary_findings: summaryFindings,
     summary_body: summaryBody,
+    head_sha: prContext.metadata.head_sha,
     telemetry
   };
 }

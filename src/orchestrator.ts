@@ -243,6 +243,13 @@ export interface OrchestratorOutput {
    */
   summary_body?: string;
   /**
+   * The exact PR head SHA fetched and reviewed by the orchestrator. Exposed so
+   * interactive callers anchor submitted comments to the reviewed revision
+   * even if a push landed between pre-flight metadata lookup and review start.
+   * addressing #5063349427 (Codex review).
+   */
+  head_sha?: string;
+  /**
    * Additive token, prompt-cache, cost, and tool-call telemetry populated on
    * completed review runs (both live post and dry run).
    */
@@ -1198,6 +1205,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       kept_comments: filtered.kept,
       summary_findings: summaryFindings,
       summary_body: summaryBody,
+      head_sha: prContext.metadata.head_sha,
       telemetry,
     };
   }
@@ -1243,6 +1251,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     kept_comments: filtered.kept,
     summary_findings: summaryFindings,
     summary_body: summaryBody,
+    head_sha: prContext.metadata.head_sha,
     telemetry,
   };
 }

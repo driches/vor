@@ -138083,6 +138083,7 @@ ${base}` : base;
       kept_comments: filtered.kept,
       summary_findings: summaryFindings,
       summary_body: summaryBody,
+      head_sha: prContext.metadata.head_sha,
       telemetry
     };
   }
@@ -138122,6 +138123,7 @@ ${base}` : base;
     kept_comments: filtered.kept,
     summary_findings: summaryFindings,
     summary_body: summaryBody,
+    head_sha: prContext.metadata.head_sha,
     telemetry
   };
 }
@@ -139257,70 +139259,90 @@ function createPrService(opts = {}) {
         throw new Error("Review canceled.");
       }
       const trustPrCode = Boolean(req?.trustPrCode ?? opts.trustPrCode);
-      const prepared = await preparePrReviewWorkspace(
-        workspace,
-        repo,
-        pullNumber,
-        headSha,
-        trustPrCode
-      );
       const ranAt = (/* @__PURE__ */ new Date()).toISOString();
       const model = req?.model ?? opts.model;
       const provider = req?.provider ?? opts.provider;
       const ollamaHost = req?.ollamaHost ?? opts.ollamaHost ?? (process.env.INPUT_OLLAMA_HOST ?? process.env.OLLAMA_HOST ?? "").trim();
       const ollamaApiKey = (process.env.OLLAMA_API_KEY ?? "").trim();
+      let activeHeadSha = headSha;
       try {
-        const result = await runOrchestratorImpl({
-          owner: repo.owner,
-          repo: repo.repo,
-          pull_number: pullNumber,
-          anthropic_api_key: (process.env.ANTHROPIC_API_KEY ?? "").trim(),
-          openai_api_key: (process.env.OPENAI_API_KEY ?? "").trim(),
-          ...ollamaApiKey ? { ollama_api_key: ollamaApiKey } : {},
-          ...ollamaHost ? { ollama_host: ollamaHost } : {},
-          github_token: token,
-          ...model !== void 0 ? { model_override: model } : {},
-          ...provider !== void 0 ? { provider_override: provider } : {},
-          ...req?.maxTurns !== void 0 ? { max_turns_override: req.maxTurns } : {},
-          config_path: req?.configPath ?? opts.configPath ?? ".vor.yml",
-          config_fallback_dir: workspace,
-          dry_run: true,
-          workspace_dir: prepared.dir,
-          allow_workspace_execution: trustPrCode,
-          ...req?.signal !== void 0 ? { signal: req.signal } : {},
-          octokitFactory: () => octokit
-        });
-        if (result.ended === "skipped_draft") {
-          throw new ReviewSkippedError(
-            `Review skipped: PR #${pullNumber} is a draft. Mark it ready for review before running Vor.`
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (req?.signal?.aborted) {
+            throw new Error("Review canceled.");
+          }
+          const prepared = await preparePrReviewWorkspace(
+            workspace,
+            repo,
+            pullNumber,
+            activeHeadSha,
+            trustPrCode
           );
+          try {
+            const result = await runOrchestratorImpl({
+              owner: repo.owner,
+              repo: repo.repo,
+              pull_number: pullNumber,
+              anthropic_api_key: (process.env.ANTHROPIC_API_KEY ?? "").trim(),
+              openai_api_key: (process.env.OPENAI_API_KEY ?? "").trim(),
+              ...ollamaApiKey ? { ollama_api_key: ollamaApiKey } : {},
+              ...ollamaHost ? { ollama_host: ollamaHost } : {},
+              github_token: token,
+              ...model !== void 0 ? { model_override: model } : {},
+              ...provider !== void 0 ? { provider_override: provider } : {},
+              ...req?.maxTurns !== void 0 ? { max_turns_override: req.maxTurns } : {},
+              config_path: req?.configPath ?? opts.configPath ?? ".vor.yml",
+              config_fallback_dir: workspace,
+              dry_run: true,
+              workspace_dir: prepared.dir,
+              allow_workspace_execution: trustPrCode,
+              ...req?.signal !== void 0 ? { signal: req.signal } : {},
+              octokitFactory: () => octokit
+            });
+            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha && attempt === 0) {
+              await logger.notice(
+                `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`
+              );
+              activeHeadSha = result.head_sha;
+              continue;
+            }
+            if (result.ended === "skipped_draft") {
+              throw new ReviewSkippedError(
+                `Review skipped: PR #${pullNumber} is a draft. Mark it ready for review before running Vor.`
+              );
+            }
+            if (result.ended.startsWith("skipped_no_key_")) {
+              const resolvedProvider = result.ended.slice("skipped_no_key_".length);
+              throw new ReviewSkippedError(
+                `Review skipped: the resolved provider (${resolvedProvider}) has no API key. Set ${missingKeyEnvVar(resolvedProvider)} and retry.`
+              );
+            }
+            if (result.ended.startsWith("skipped_")) {
+              throw new ReviewSkippedError(`Review skipped (${result.ended}).`);
+            }
+            return {
+              owner: repo.owner,
+              repo: repo.repo,
+              pullNumber,
+              // Prefer the exact head SHA fetched and reviewed by the orchestrator
+              // so findings anchor to the reviewed revision if a push landed mid-flight.
+              // addressing #5063349427 (Codex review).
+              headSha: result.head_sha ?? activeHeadSha,
+              ranAt,
+              ended: result.ended,
+              turns: result.turns,
+              costUsd: result.cost_usd,
+              findings: [...result.kept_comments],
+              summaryFindings: [...result.summary_findings ?? []],
+              ...result.summary_body !== void 0 ? { summaryBody: result.summary_body } : {},
+              logs
+            };
+          } finally {
+            prepared.cleanup();
+          }
         }
-        if (result.ended.startsWith("skipped_no_key_")) {
-          const resolvedProvider = result.ended.slice("skipped_no_key_".length);
-          throw new ReviewSkippedError(
-            `Review skipped: the resolved provider (${resolvedProvider}) has no API key. Set ${missingKeyEnvVar(resolvedProvider)} and retry.`
-          );
-        }
-        if (result.ended.startsWith("skipped_")) {
-          throw new ReviewSkippedError(`Review skipped (${result.ended}).`);
-        }
-        return {
-          owner: repo.owner,
-          repo: repo.repo,
-          pullNumber,
-          headSha,
-          ranAt,
-          ended: result.ended,
-          turns: result.turns,
-          costUsd: result.cost_usd,
-          findings: [...result.kept_comments],
-          summaryFindings: [...result.summary_findings ?? []],
-          ...result.summary_body !== void 0 ? { summaryBody: result.summary_body } : {},
-          logs
-        };
+        throw new Error(`PR #${pullNumber}: failed to stabilize review head SHA.`);
       } finally {
         unsubscribe();
-        prepared.cleanup();
       }
     },
     async submitPrReview(input2) {
