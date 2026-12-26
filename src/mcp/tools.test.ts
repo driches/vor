@@ -392,9 +392,9 @@ describe('MCP tool handlers', () => {
       };
     });
 
-    const missingToken = await createHandlers(
-      deps({ githubToken: '', runOrchestrator }),
-    ).review_pr({ owner: 'acme', repo: 'app', pull_number: 7 });
+    const missingToken = await createHandlers(deps({ githubToken: '', runOrchestrator })).review_pr(
+      { owner: 'acme', repo: 'app', pull_number: 7 },
+    );
     expect(missingToken.isError).toBe(true);
     expect(missingToken.content[0]!.text).toContain('GITHUB_TOKEN');
 

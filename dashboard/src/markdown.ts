@@ -40,6 +40,8 @@ function formatInline(escaped: string): string {
   return s.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => codeSpans[Number(idx)] ?? '');
 }
 
+const FENCE_OPEN_RE = /^(`{3,})([\w-]*)\s*$/;
+
 export function renderMarkdown(source: string): string {
   if (!source || !source.trim()) return '<p class="md-empty">(no description)</p>';
 
@@ -50,17 +52,20 @@ export function renderMarkdown(source: string): string {
   while (i < lines.length) {
     const line = lines[i]!;
 
-    // Fenced code blocks (```lang ... ```)
-    const fenceMatch = line.match(/^```([\w-]*)\s*$/);
+    // Fenced code blocks (3+ backticks, e.g. ``` or ```` wrapping nested ```).
+    // addressing #5062179363 (Codex review).
+    const fenceMatch = line.match(FENCE_OPEN_RE);
     if (fenceMatch) {
-      const lang = (fenceMatch[1] ?? '').toLowerCase();
+      const fenceLen = fenceMatch[1]!.length;
+      const closeRe = new RegExp(`^\`{${fenceLen},}\\s*$`);
+      const lang = (fenceMatch[2] ?? '').toLowerCase();
       const body: string[] = [];
       i += 1;
-      while (i < lines.length && !lines[i]!.match(/^```\s*$/)) {
+      while (i < lines.length && !closeRe.test(lines[i]!)) {
         body.push(lines[i]!);
         i += 1;
       }
-      i += 1; // skip closing fence
+      if (i < lines.length) i += 1; // skip closing fence
       const escapedCode = escapeHtml(body.join('\n'));
       if (lang === 'suggestion') {
         out.push(
@@ -144,12 +149,18 @@ export function renderMarkdown(source: string): string {
     while (
       i < lines.length &&
       lines[i]!.trim() !== '' &&
-      !/^```/.test(lines[i]!) &&
+      !FENCE_OPEN_RE.test(lines[i]!) &&
       !/^#{1,4}\s+/.test(lines[i]!) &&
       !/^\s*[-*]\s+/.test(lines[i]!) &&
       !/^\s*\d+\.\s+/.test(lines[i]!) &&
       !/^\s*>/.test(lines[i]!)
     ) {
+      para.push(lines[i]!);
+      i += 1;
+    }
+    // Defensive progress guard so unrecognized fence-like lines can never spin.
+    // addressing #5062179363 (Codex review).
+    if (para.length === 0) {
       para.push(lines[i]!);
       i += 1;
     }

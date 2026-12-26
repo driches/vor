@@ -119153,6 +119153,17 @@ function buildReviewThreads(comments, vorReviewIds) {
     };
   });
 }
+async function paginateAll(fetchPage) {
+  const out2 = [];
+  let page = 1;
+  while (true) {
+    const res = await fetchPage(page);
+    out2.push(...res.data);
+    if (res.data.length < 100) break;
+    page += 1;
+  }
+  return out2;
+}
 function createPrService(opts = {}) {
   const workspace2 = repoRoot(opts.workspace ?? process.cwd());
   const octokitFactory = opts.octokitFactory ?? createOctokit;
@@ -119231,21 +119242,26 @@ function createPrService(opts = {}) {
     async getPullRequestDetail(pullNumber) {
       const { repo, octokit } = requireGitHub();
       const ref = { owner: repo.owner, repo: repo.repo, pull_number: pullNumber };
-      const [prContext, prGetRes, reviewsRes, reviewCommentsRes, issueCommentsRes] = await Promise.all([
+      const [prContext, prGetRes, reviewsData, reviewCommentsData, issueCommentsData] = await Promise.all([
         fetchPRContext(octokit, ref),
         octokit.rest.pulls.get(ref),
-        octokit.rest.pulls.listReviews({ ...ref, per_page: 100 }),
-        octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100 }),
-        octokit.rest.issues.listComments({
-          owner: repo.owner,
-          repo: repo.repo,
-          issue_number: pullNumber,
-          per_page: 100
-        })
+        paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
+        paginateAll(
+          (page) => octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page })
+        ),
+        paginateAll(
+          (page) => octokit.rest.issues.listComments({
+            owner: repo.owner,
+            repo: repo.repo,
+            issue_number: pullNumber,
+            per_page: 100,
+            page
+          })
+        )
       ]);
       const prData = prGetRes.data;
       const vorReviewIds = /* @__PURE__ */ new Set();
-      const reviews = reviewsRes.data.map((r2) => {
+      const reviews = reviewsData.map((r2) => {
         const isVor = (r2.body ?? "").includes(AGENT_REVIEW_MARKER);
         if (isVor) vorReviewIds.add(r2.id);
         return {
@@ -119258,10 +119274,10 @@ function createPrService(opts = {}) {
         };
       });
       const threads = buildReviewThreads(
-        reviewCommentsRes.data,
+        reviewCommentsData,
         vorReviewIds
       );
-      const issueComments = issueCommentsRes.data.map((c2) => ({
+      const issueComments = issueCommentsData.map((c2) => ({
         id: c2.id,
         author: c2.user?.login ?? "unknown",
         body: c2.body ?? "",
@@ -132022,7 +132038,9 @@ function createHandlers(deps) {
       if (args.files) {
         const entries = Object.entries(args.files);
         if (entries.length > MAX_DIFF_FILE_COUNT) {
-          return fail(`Too many files supplied (${entries.length}); maximum is ${MAX_DIFF_FILE_COUNT}.`);
+          return fail(
+            `Too many files supplied (${entries.length}); maximum is ${MAX_DIFF_FILE_COUNT}.`
+          );
         }
         let totalBytes = 0;
         for (const [rawKey, content] of entries) {

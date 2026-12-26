@@ -409,6 +409,18 @@ function buildReviewThreads(
     });
 }
 
+async function paginateAll<T>(fetchPage: (page: number) => Promise<{ data: T[] }>): Promise<T[]> {
+  const out: T[] = [];
+  let page = 1;
+  while (true) {
+    const res = await fetchPage(page);
+    out.push(...res.data);
+    if (res.data.length < 100) break;
+    page += 1;
+  }
+  return out;
+}
+
 export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
   const workspace = repoRoot(opts.workspace ?? process.cwd());
   const octokitFactory = opts.octokitFactory ?? createOctokit;
@@ -500,23 +512,31 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
       // `fetchPRContext` returns the agent-oriented `PRMetadata`, which omits
       // `state`, `merged_at`, `html_url`, and `mergeable_state` needed by the
       // interactive PR workbench UI. Fetch `pulls.get` alongside it in parallel.
-      const [prContext, prGetRes, reviewsRes, reviewCommentsRes, issueCommentsRes] =
+      // Paginate reviews, review comments, and issue comments so PRs with >100
+      // items never truncate replies or page-2 Vor review markers.
+      // addressing #5062179376 (Codex review).
+      const [prContext, prGetRes, reviewsData, reviewCommentsData, issueCommentsData] =
         await Promise.all([
           fetchPRContext(octokit, ref),
           octokit.rest.pulls.get(ref),
-          octokit.rest.pulls.listReviews({ ...ref, per_page: 100 }),
-          octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100 }),
-          octokit.rest.issues.listComments({
-            owner: repo.owner,
-            repo: repo.repo,
-            issue_number: pullNumber,
-            per_page: 100,
-          }),
+          paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
+          paginateAll((page) =>
+            octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page }),
+          ),
+          paginateAll((page) =>
+            octokit.rest.issues.listComments({
+              owner: repo.owner,
+              repo: repo.repo,
+              issue_number: pullNumber,
+              per_page: 100,
+              page,
+            }),
+          ),
         ]);
 
       const prData = prGetRes.data;
       const vorReviewIds = new Set<number>();
-      const reviews: PrReviewSummaryItem[] = reviewsRes.data.map((r) => {
+      const reviews: PrReviewSummaryItem[] = reviewsData.map((r) => {
         const isVor = (r.body ?? '').includes(AGENT_REVIEW_MARKER);
         if (isVor) vorReviewIds.add(r.id);
         return {
@@ -531,11 +551,11 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
 
       // Narrow Octokit's full review-comment payload to the fields needed by thread grouping.
       const threads = buildReviewThreads(
-        reviewCommentsRes.data as unknown as ReviewCommentLike[],
+        reviewCommentsData as unknown as ReviewCommentLike[],
         vorReviewIds,
       );
 
-      const issueComments: PrReviewThreadComment[] = issueCommentsRes.data.map((c) => ({
+      const issueComments: PrReviewThreadComment[] = issueCommentsData.map((c) => ({
         id: c.id,
         author: c.user?.login ?? 'unknown',
         body: c.body ?? '',

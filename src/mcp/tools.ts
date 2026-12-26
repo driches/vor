@@ -223,12 +223,8 @@ export function createHandlers(deps: VorToolDeps) {
     const openaiApiKey = (deps.openaiApiKey ?? process.env.OPENAI_API_KEY ?? '').trim();
     const ollamaApiKey = (deps.ollamaApiKey ?? process.env.OLLAMA_API_KEY ?? '').trim();
     const ollamaHost =
-      (
-        deps.ollamaHost ??
-        process.env.INPUT_OLLAMA_HOST ??
-        process.env.OLLAMA_HOST ??
-        ''
-      ).trim() || undefined;
+      (deps.ollamaHost ?? process.env.INPUT_OLLAMA_HOST ?? process.env.OLLAMA_HOST ?? '').trim() ||
+      undefined;
     return { githubToken, anthropicApiKey, openaiApiKey, ollamaApiKey, ollamaHost };
   };
 
@@ -289,7 +285,9 @@ export function createHandlers(deps: VorToolDeps) {
     return corpus;
   };
 
-  const resolveWs = (requested?: string): { ok: true; ws: string } | { ok: false; res: ToolResult } => {
+  const resolveWs = (
+    requested?: string,
+  ): { ok: true; ws: string } | { ok: false; res: ToolResult } => {
     try {
       return { ok: true, ws: workspaces.resolveWorkspace(requested) };
     } catch (err) {
@@ -527,7 +525,9 @@ export function createHandlers(deps: VorToolDeps) {
       if (args.files) {
         const entries = Object.entries(args.files);
         if (entries.length > MAX_DIFF_FILE_COUNT) {
-          return fail(`Too many files supplied (${entries.length}); maximum is ${MAX_DIFF_FILE_COUNT}.`);
+          return fail(
+            `Too many files supplied (${entries.length}); maximum is ${MAX_DIFF_FILE_COUNT}.`,
+          );
         }
         let totalBytes = 0;
         for (const [rawKey, content] of entries) {

@@ -1,9 +1,7 @@
 <script lang="ts">
   import {
-    getJob,
     postPrComment,
     replyToThread,
-    startPrReview,
     submitPrReview,
     type PostedFinding,
     type PrDetail,
@@ -14,31 +12,36 @@
   import { formatRelativeTime, renderMarkdown } from './markdown';
   import VorLogo from './VorLogo.svelte';
 
+  export interface PrReviewStoreSlice {
+    result: PrReviewResult | null;
+    selectedMap: Record<string, boolean>;
+    reviewing: boolean;
+    logs: ReviewLogEntry[];
+    jobError: string | null;
+    startReview: () => Promise<void>;
+    toggleFinding: (key: string) => void;
+    setAllFindings: (value: boolean) => void;
+  }
+
   let {
     pr,
     onRefresh,
+    reviewStore,
   }: {
     pr: PrDetail;
     onRefresh: () => Promise<void>;
+    reviewStore: PrReviewStoreSlice;
   } = $props();
 
   let tab = $state<'overview' | 'diff' | 'threads' | 'review'>('overview');
   let selectedFilePath = $state('');
   let threadFilter = $state<'all' | 'vor' | 'human' | 'active' | 'outdated'>('all');
-  let reviewing = $state(false);
-  let logs = $state<ReviewLogEntry[]>([]);
-  let reviewResultsByPr = $state<Record<number, PrReviewResult>>({});
-  let selectedMapsByPr = $state<Record<number, Record<string, boolean>>>({});
   let reviewEvent = $state<'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES'>('COMMENT');
   let reviewBody = $state('');
   let submitting = $state(false);
   let newComment = $state('');
   let replyDrafts = $state<Record<number, string>>({});
   let message = $state<{ text: string; tone: 'error' | 'success' } | null>(null);
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-
-  const reviewResult = $derived(reviewResultsByPr[pr.number] ?? null);
-  const selectedMap = $derived(selectedMapsByPr[pr.number] ?? {});
 
   function findingKey(f: PostedFinding, idx: number): string {
     return `${idx}:${f.file_path}:${f.line}:${f.title}`;
@@ -49,16 +52,9 @@
     void _prNum;
     selectedFilePath = pr.files[0]?.path ?? '';
     message = null;
-    logs = [];
     newComment = '';
     reviewBody = '';
     reviewEvent = 'COMMENT';
-    return () => {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
-    };
   });
 
   const statusKind = $derived(
@@ -79,10 +75,20 @@
     }),
   );
 
+  const reviewResult = $derived(reviewStore.result);
   const selectedFindings = $derived(
     reviewResult
-      ? reviewResult.findings.filter((f, i) => selectedMap[findingKey(f, i)] ?? true)
+      ? reviewResult.findings.filter((f, i) => reviewStore.selectedMap[findingKey(f, i)] ?? true)
       : [],
+  );
+
+  // Anchor inline findings to the commit SHA actually reviewed.
+  // addressing #5062179370 (Codex review).
+  const submissionCommitSha = $derived(
+    selectedFindings.length > 0 && reviewResult?.headSha ? reviewResult.headSha : pr.headSha,
+  );
+  const shaMismatch = $derived(
+    Boolean(selectedFindings.length > 0 && reviewResult?.headSha && reviewResult.headSha !== pr.headSha),
   );
 
   const severityCounts = $derived(
@@ -93,64 +99,9 @@
   );
 
   async function runReview() {
-    reviewing = true;
     message = null;
-    logs = [];
     tab = 'review';
-    const activePrNum = pr.number;
-    try {
-      const { jobId } = await startPrReview(activePrNum);
-      pollTimer = setInterval(async () => {
-        try {
-          const job = await getJob(jobId);
-          logs = job.logs;
-          if (job.status === 'done') {
-            if (pollTimer) clearInterval(pollTimer);
-            pollTimer = null;
-            reviewing = false;
-            const res = job.result as PrReviewResult;
-            reviewResultsByPr = { ...reviewResultsByPr, [activePrNum]: res };
-            const nextMap: Record<string, boolean> = {};
-            res.findings.forEach((f, i) => {
-              nextMap[findingKey(f, i)] = true;
-            });
-            selectedMapsByPr = { ...selectedMapsByPr, [activePrNum]: nextMap };
-            if (pr.number === activePrNum) {
-              message = {
-                text: `Review complete: ${res.findings.length} finding(s), $${res.costUsd.toFixed(4)}`,
-                tone: 'success',
-              };
-            }
-          } else if (job.status === 'error') {
-            if (pollTimer) clearInterval(pollTimer);
-            pollTimer = null;
-            reviewing = false;
-            if (pr.number === activePrNum) {
-              message = { text: job.error ?? 'Review failed.', tone: 'error' };
-            }
-          }
-        } catch (err) {
-          if (pollTimer) clearInterval(pollTimer);
-          pollTimer = null;
-          reviewing = false;
-          if (pr.number === activePrNum) {
-            message = { text: (err as Error).message, tone: 'error' };
-          }
-        }
-      }, 600);
-    } catch (err) {
-      reviewing = false;
-      message = { text: (err as Error).message, tone: 'error' };
-    }
-  }
-
-  function setAll(val: boolean) {
-    if (!reviewResult) return;
-    const next: Record<string, boolean> = {};
-    reviewResult.findings.forEach((f, i) => {
-      next[findingKey(f, i)] = val;
-    });
-    selectedMapsByPr = { ...selectedMapsByPr, [pr.number]: next };
+    await reviewStore.startReview();
   }
 
   function jumpToFile(path: string) {
@@ -163,7 +114,7 @@
     message = null;
     try {
       const res = await submitPrReview(pr.number, {
-        commitId: pr.headSha,
+        commitId: submissionCommitSha,
         event: reviewEvent,
         body: reviewBody,
         comments: selectedFindings,
@@ -254,17 +205,11 @@
           <path d="M6 3h7v7M13 3 6.5 9.5" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </a>
-      <button class="btn-primary" onclick={runReview} disabled={reviewing}>
-        <svg
-          viewBox="0 0 16 16"
-          width="13"
-          height="13"
-          fill="currentColor"
-          aria-hidden="true"
-        >
+      <button class="btn-primary" onclick={runReview} disabled={reviewStore.reviewing}>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
           <path d="M4 2.5v11l9-5.5-9-5.5Z" />
         </svg>
-        {reviewing ? 'Reviewing…' : 'Run Vor Review'}
+        {reviewStore.reviewing ? 'Reviewing…' : 'Run Vor Review'}
       </button>
     </div>
   </div>
@@ -284,6 +229,8 @@
 
   {#if message}
     <div class={`toast ${message.tone}`}>{message.text}</div>
+  {:else if reviewStore.jobError && tab === 'review'}
+    <div class="toast error">{reviewStore.jobError}</div>
   {/if}
 
   {#if tab === 'overview'}
@@ -482,13 +429,13 @@
       {/each}
     {/if}
   {:else if tab === 'review'}
-    {#if reviewing}
+    {#if reviewStore.reviewing}
       <div class="card">
         <div class="card-head">
           <h3>Running Vor Review…</h3>
           <span class="badge coral">live</span>
         </div>
-        <pre class="log-console">{logs.map((l) => `[${l.level}] ${l.message}`).join('\n') || 'Waiting for orchestrator logs…'}</pre>
+        <pre class="log-console">{reviewStore.logs.map((l) => `[${l.level}] ${l.message}`).join('\n') || 'Waiting for orchestrator logs…'}</pre>
       </div>
     {:else if !reviewResult}
       <div class="empty-hero">
@@ -523,8 +470,10 @@
           {selectedFindings.length} of {reviewResult.findings.length} finding(s) selected to post
         </span>
         <div style="display:flex;gap:0.4rem;">
-          <button class="btn-pill" onclick={() => setAll(true)}>Select All</button>
-          <button class="btn-pill" onclick={() => setAll(false)}>Clear</button>
+          <button class="btn-pill" onclick={() => reviewStore.setAllFindings(true)}>
+            Select All
+          </button>
+          <button class="btn-pill" onclick={() => reviewStore.setAllFindings(false)}>Clear</button>
         </div>
       </div>
 
@@ -534,15 +483,8 @@
             <label class="triage-label">
               <input
                 type="checkbox"
-                checked={selectedMap[findingKey(f, idx)] ?? true}
-                onchange={() => {
-                  const k = findingKey(f, idx);
-                  const currentMap = selectedMapsByPr[pr.number] ?? {};
-                  selectedMapsByPr = {
-                    ...selectedMapsByPr,
-                    [pr.number]: { ...currentMap, [k]: !(currentMap[k] ?? true) },
-                  };
-                }}
+                checked={reviewStore.selectedMap[findingKey(f, idx)] ?? true}
+                onchange={() => reviewStore.toggleFinding(findingKey(f, idx))}
               />
               <span class={`sev-tag ${f.severity}`}>{f.severity} · {f.category}</span>
               <span class="finding-title">{f.title}</span>
@@ -566,6 +508,13 @@
           <h3>Submit Review to GitHub</h3>
           <span class="badge vor">{selectedFindings.length} inline selected</span>
         </div>
+        {#if shaMismatch}
+          <div class="toast error" style="margin-bottom:0.75rem;">
+            Reviewed commit {submissionCommitSha.slice(0, 7)} differs from displayed PR head
+            {pr.headSha.slice(0, 7)}. Inline findings will be anchored to
+            {submissionCommitSha.slice(0, 7)}.
+          </div>
+        {/if}
         <div class="segmented" style="margin-bottom:0.75rem;">
           <button class:active={reviewEvent === 'COMMENT'} onclick={() => (reviewEvent = 'COMMENT')}>
             Comment

@@ -138837,6 +138837,17 @@ function buildReviewThreads(comments, vorReviewIds) {
     };
   });
 }
+async function paginateAll(fetchPage) {
+  const out = [];
+  let page = 1;
+  while (true) {
+    const res = await fetchPage(page);
+    out.push(...res.data);
+    if (res.data.length < 100) break;
+    page += 1;
+  }
+  return out;
+}
 function createPrService(opts = {}) {
   const workspace = repoRoot(opts.workspace ?? process.cwd());
   const octokitFactory = opts.octokitFactory ?? createOctokit;
@@ -138915,21 +138926,26 @@ function createPrService(opts = {}) {
     async getPullRequestDetail(pullNumber) {
       const { repo, octokit } = requireGitHub();
       const ref = { owner: repo.owner, repo: repo.repo, pull_number: pullNumber };
-      const [prContext, prGetRes, reviewsRes, reviewCommentsRes, issueCommentsRes] = await Promise.all([
+      const [prContext, prGetRes, reviewsData, reviewCommentsData, issueCommentsData] = await Promise.all([
         fetchPRContext(octokit, ref),
         octokit.rest.pulls.get(ref),
-        octokit.rest.pulls.listReviews({ ...ref, per_page: 100 }),
-        octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100 }),
-        octokit.rest.issues.listComments({
-          owner: repo.owner,
-          repo: repo.repo,
-          issue_number: pullNumber,
-          per_page: 100
-        })
+        paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
+        paginateAll(
+          (page) => octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page })
+        ),
+        paginateAll(
+          (page) => octokit.rest.issues.listComments({
+            owner: repo.owner,
+            repo: repo.repo,
+            issue_number: pullNumber,
+            per_page: 100,
+            page
+          })
+        )
       ]);
       const prData = prGetRes.data;
       const vorReviewIds = /* @__PURE__ */ new Set();
-      const reviews = reviewsRes.data.map((r2) => {
+      const reviews = reviewsData.map((r2) => {
         const isVor = (r2.body ?? "").includes(AGENT_REVIEW_MARKER);
         if (isVor) vorReviewIds.add(r2.id);
         return {
@@ -138942,10 +138958,10 @@ function createPrService(opts = {}) {
         };
       });
       const threads = buildReviewThreads(
-        reviewCommentsRes.data,
+        reviewCommentsData,
         vorReviewIds
       );
-      const issueComments = issueCommentsRes.data.map((c2) => ({
+      const issueComments = issueCommentsData.map((c2) => ({
         id: c2.id,
         author: c2.user?.login ?? "unknown",
         body: c2.body ?? "",
@@ -139447,6 +139463,15 @@ function formatShortTime(iso) {
   if (Number.isNaN(d2.getTime())) return iso;
   return d2.toISOString().slice(0, 16).replace("T", " ");
 }
+function resolveSubmissionCommitSha(prHeadSha, reviewHeadSha, selectedFindingCount) {
+  if (selectedFindingCount > 0 && reviewHeadSha) {
+    return {
+      commitId: reviewHeadSha,
+      shaMismatch: reviewHeadSha !== prHeadSha
+    };
+  }
+  return { commitId: prHeadSha, shaMismatch: false };
+}
 
 // src/tui/diff-lines.ts
 var HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
@@ -139782,7 +139807,8 @@ function SubmitReviewModal({
   body,
   selectedCount,
   submitting,
-  width
+  width,
+  shaWarning
 }) {
   const events2 = ["COMMENT", "APPROVE", "REQUEST_CHANGES"];
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
@@ -139810,6 +139836,7 @@ function SubmitReviewModal({
           ))
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, children: `Attaching ${selectedCount} selected inline finding(s).` }) }),
+        shaWarning ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.amber, children: `Note: ${shaWarning}` }) }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
           Box_default,
           {
@@ -140620,6 +140647,9 @@ function App2({
         [activePrNumber]: initTriageSelection(result.findings)
       }));
       setFindingIndex(0);
+      if (activePrDetail && result.headSha !== activePrDetail.headSha) {
+        void loadPrDetail(activePrNumber, true);
+      }
       showToast(
         `Review finished: ${result.findings.length} finding(s), $${result.costUsd.toFixed(4)}`,
         "success"
@@ -140630,11 +140660,13 @@ function App2({
       setPrReviewRunning(null);
     }
   }, [
+    activePrDetail,
     activePrNumber,
     defaultConfigPath,
     defaultModel,
     defaultOllamaHost,
     defaultProvider,
+    loadPrDetail,
     prReviewRunning,
     service,
     showToast
@@ -140679,11 +140711,16 @@ function App2({
   const submitReview = (0, import_react30.useCallback)(async () => {
     if (modal.kind !== "submit" || !activePrDetail || modal.submitting) return;
     const chosen = activeReviewResult ? selectedFindings(activeReviewResult.findings, activeTriage) : [];
+    const { commitId } = resolveSubmissionCommitSha(
+      activePrDetail.headSha,
+      activeReviewResult?.headSha ?? null,
+      chosen.length
+    );
     setModal({ ...modal, submitting: true });
     try {
       const res = await service.submitPrReview({
         pullNumber: activePrDetail.number,
-        commitId: activePrDetail.headSha,
+        commitId,
         event: modal.event,
         body: modal.body,
         comments: chosen
@@ -141113,17 +141150,28 @@ function App2({
         justifyContent: "center",
         alignItems: "center",
         flexDirection: "column",
-        children: modal.kind === "help" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(HelpModal, { width: columns }) : modal.kind === "submit" && activePrDetail ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-          SubmitReviewModal,
-          {
-            prNumber: activePrDetail.number,
-            event: modal.event,
-            body: modal.body,
-            selectedCount: activeReviewResult ? selectedFindings(activeReviewResult.findings, activeTriage).length : 0,
-            submitting: modal.submitting,
-            width: columns
-          }
-        ) : modal.kind === "reply" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        children: modal.kind === "help" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(HelpModal, { width: columns }) : modal.kind === "submit" && activePrDetail ? (() => {
+          const chosen = activeReviewResult ? selectedFindings(activeReviewResult.findings, activeTriage) : [];
+          const { commitId, shaMismatch } = resolveSubmissionCommitSha(
+            activePrDetail.headSha,
+            activeReviewResult?.headSha ?? null,
+            chosen.length
+          );
+          return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+            SubmitReviewModal,
+            {
+              prNumber: activePrDetail.number,
+              event: modal.event,
+              body: modal.body,
+              selectedCount: chosen.length,
+              submitting: modal.submitting,
+              width: columns,
+              ...shaMismatch ? {
+                shaWarning: `Reviewed ${commitId.slice(0, 7)} (displayed detail is ${activePrDetail.headSha.slice(0, 7)}). Anchoring to ${commitId.slice(0, 7)}.`
+              } : {}
+            }
+          );
+        })() : modal.kind === "reply" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           TextInputModal,
           {
             title: "Reply to Review Thread",

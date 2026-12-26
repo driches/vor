@@ -170,3 +170,22 @@ export function formatShortTime(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toISOString().slice(0, 16).replace('T', ' ');
 }
+
+/**
+ * Anchor submitted inline findings to the commit SHA that was actually
+ * reviewed, flagging when the displayed PR detail is on a different SHA.
+ * addressing #5062179370 (Codex review).
+ */
+export function resolveSubmissionCommitSha(
+  prHeadSha: string,
+  reviewHeadSha: string | null,
+  selectedFindingCount: number,
+): { commitId: string; shaMismatch: boolean } {
+  if (selectedFindingCount > 0 && reviewHeadSha) {
+    return {
+      commitId: reviewHeadSha,
+      shaMismatch: reviewHeadSha !== prHeadSha,
+    };
+  }
+  return { commitId: prHeadSha, shaMismatch: false };
+}

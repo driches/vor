@@ -8,6 +8,7 @@ import {
   filterPrs,
   initTriageSelection,
   renderDiffBar,
+  resolveSubmissionCommitSha,
   selectAllFindings,
   selectedFindings,
   toggleFindingSelection,
@@ -116,5 +117,24 @@ describe('TUI filtering and viewport helpers', () => {
     const tinyDel = renderDiffBar(1000, 1, 8);
     expect(tinyDel.minus.length).toBe(1);
     expect(tinyDel.plus.length + tinyDel.minus.length + tinyDel.empty.length).toBe(8);
+  });
+
+  it('anchors submitted inline findings to the reviewed commit SHA', () => {
+    expect(resolveSubmissionCommitSha('old-sha', 'new-sha', 2)).toEqual({
+      commitId: 'new-sha',
+      shaMismatch: true,
+    });
+    expect(resolveSubmissionCommitSha('same-sha', 'same-sha', 1)).toEqual({
+      commitId: 'same-sha',
+      shaMismatch: false,
+    });
+    expect(resolveSubmissionCommitSha('pr-sha', 'review-sha', 0)).toEqual({
+      commitId: 'pr-sha',
+      shaMismatch: false,
+    });
+    expect(resolveSubmissionCommitSha('pr-sha', null, 1)).toEqual({
+      commitId: 'pr-sha',
+      shaMismatch: false,
+    });
   });
 });

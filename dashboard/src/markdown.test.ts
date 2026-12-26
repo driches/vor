@@ -59,6 +59,27 @@ describe('renderMarkdown', () => {
   it('renders an empty placeholder when source is blank', () => {
     expect(renderMarkdown('   ')).toContain('(no description)');
   });
+
+  it('handles four-backtick fences and unrecognized fence-like lines without looping', () => {
+    const html = renderMarkdown(
+      [
+        '````md',
+        '```ts',
+        'const nested = true;',
+        '```',
+        '````',
+        '',
+        '````not a valid lang',
+        'plain text after malformed fence',
+      ].join('\n'),
+    );
+
+    expect(html).toContain('<span class="md-lang">md</span>');
+    expect(html).toContain('```ts');
+    expect(html).toContain('const nested = true;');
+    expect(html).toContain('````not a valid lang');
+    expect(html).toContain('plain text after malformed fence');
+  });
 });
 
 describe('formatRelativeTime', () => {

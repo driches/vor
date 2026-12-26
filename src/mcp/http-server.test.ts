@@ -95,16 +95,17 @@ describe('startHttpMcpServer', () => {
       );
 
       const wsRes = await client.callTool({ name: 'list_workspaces', arguments: {} });
-      const wsBody = JSON.parse(
-        (wsRes.content as { type: string; text: string }[])[0]!.text,
-      ) as { default_workspace: string; allowed_roots: string[] };
+      const wsBody = JSON.parse((wsRes.content as { type: string; text: string }[])[0]!.text) as {
+        default_workspace: string;
+        allowed_roots: string[];
+      };
       expect(wsBody.default_workspace).toBe(repo);
       expect(wsBody.allowed_roots).toEqual([repo]);
 
       const cfgRes = await client.callTool({ name: 'get_config', arguments: {} });
-      const cfgBody = JSON.parse(
-        (cfgRes.content as { type: string; text: string }[])[0]!.text,
-      ) as { max_turns: number };
+      const cfgBody = JSON.parse((cfgRes.content as { type: string; text: string }[])[0]!.text) as {
+        max_turns: number;
+      };
       expect(cfgBody.max_turns).toBe(11);
     } finally {
       await transport.terminateSession();

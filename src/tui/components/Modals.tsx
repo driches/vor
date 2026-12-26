@@ -10,6 +10,7 @@ export function SubmitReviewModal({
   selectedCount,
   submitting,
   width,
+  shaWarning,
 }: {
   prNumber: number;
   event: ReviewEvent;
@@ -17,6 +18,7 @@ export function SubmitReviewModal({
   selectedCount: number;
   submitting: boolean;
   width: number;
+  shaWarning?: string;
 }) {
   const events: ReviewEvent[] = ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'];
   return (
@@ -55,6 +57,11 @@ export function SubmitReviewModal({
           {`Attaching ${selectedCount} selected inline finding(s).`}
         </Text>
       </Box>
+      {shaWarning ? (
+        <Box marginTop={0}>
+          <Text color={TUI_THEME.amber}>{`Note: ${shaWarning}`}</Text>
+        </Box>
+      ) : null}
       <Box
         flexDirection="column"
         marginTop={1}

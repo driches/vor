@@ -27,6 +27,7 @@ import {
   clearAllFindings,
   filterPrs,
   initTriageSelection,
+  resolveSubmissionCommitSha,
   selectAllFindings,
   selectedFindings,
   toggleFindingSelection,
@@ -266,6 +267,11 @@ export function App({
         [activePrNumber]: initTriageSelection(result.findings),
       }));
       setFindingIndex(0);
+      if (activePrDetail && result.headSha !== activePrDetail.headSha) {
+        // Refresh PR detail when a push landed between initial load and review.
+        // addressing #5062179370 (Codex review).
+        void loadPrDetail(activePrNumber, true);
+      }
       showToast(
         `Review finished: ${result.findings.length} finding(s), $${result.costUsd.toFixed(4)}`,
         'success',
@@ -276,11 +282,13 @@ export function App({
       setPrReviewRunning(null);
     }
   }, [
+    activePrDetail,
     activePrNumber,
     defaultConfigPath,
     defaultModel,
     defaultOllamaHost,
     defaultProvider,
+    loadPrDetail,
     prReviewRunning,
     service,
     showToast,
@@ -330,11 +338,18 @@ export function App({
     const chosen = activeReviewResult
       ? selectedFindings(activeReviewResult.findings, activeTriage)
       : [];
+    // Anchor inline findings to the commit SHA that was actually reviewed.
+    // addressing #5062179370 (Codex review).
+    const { commitId } = resolveSubmissionCommitSha(
+      activePrDetail.headSha,
+      activeReviewResult?.headSha ?? null,
+      chosen.length,
+    );
     setModal({ ...modal, submitting: true });
     try {
       const res = await service.submitPrReview({
         pullNumber: activePrDetail.number,
-        commitId: activePrDetail.headSha,
+        commitId,
         event: modal.event,
         body: modal.body,
         comments: chosen,
@@ -808,18 +823,31 @@ export function App({
           {modal.kind === 'help' ? (
             <HelpModal width={columns} />
           ) : modal.kind === 'submit' && activePrDetail ? (
-            <SubmitReviewModal
-              prNumber={activePrDetail.number}
-              event={modal.event}
-              body={modal.body}
-              selectedCount={
-                activeReviewResult
-                  ? selectedFindings(activeReviewResult.findings, activeTriage).length
-                  : 0
-              }
-              submitting={modal.submitting}
-              width={columns}
-            />
+            (() => {
+              const chosen = activeReviewResult
+                ? selectedFindings(activeReviewResult.findings, activeTriage)
+                : [];
+              const { commitId, shaMismatch } = resolveSubmissionCommitSha(
+                activePrDetail.headSha,
+                activeReviewResult?.headSha ?? null,
+                chosen.length,
+              );
+              return (
+                <SubmitReviewModal
+                  prNumber={activePrDetail.number}
+                  event={modal.event}
+                  body={modal.body}
+                  selectedCount={chosen.length}
+                  submitting={modal.submitting}
+                  width={columns}
+                  {...(shaMismatch
+                    ? {
+                        shaWarning: `Reviewed ${commitId.slice(0, 7)} (displayed detail is ${activePrDetail.headSha.slice(0, 7)}). Anchoring to ${commitId.slice(0, 7)}.`,
+                      }
+                    : {})}
+                />
+              );
+            })()
           ) : modal.kind === 'reply' ? (
             <TextInputModal
               title="Reply to Review Thread"

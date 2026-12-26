@@ -444,4 +444,133 @@ describe('createPrService', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('paginates reviews, review comments, and issue comments beyond 100 items', async () => {
+    const { octokit } = mockOctokit();
+    const listReviews = vi.fn(async ({ page }: { page?: number }) => {
+      if ((page ?? 1) === 1) {
+        return {
+          data: Array.from({ length: 100 }, (_, i) => ({
+            id: i + 1,
+            user: { login: 'reviewer' },
+            state: 'COMMENTED',
+            body: `Review ${i + 1}`,
+            submitted_at: '2026-06-01T10:00:00Z',
+          })),
+        };
+      }
+      return {
+        data: [
+          {
+            id: 201,
+            user: { login: 'vor-bot' },
+            state: 'COMMENTED',
+            body: `${AGENT_REVIEW_MARKER}\n\nPage 2 Vor review`,
+            submitted_at: '2026-06-01T12:00:00Z',
+          },
+        ],
+      };
+    });
+    const listReviewComments = vi.fn(async ({ page }: { page?: number }) => {
+      if ((page ?? 1) === 1) {
+        return {
+          data: Array.from({ length: 100 }, (_, i) => ({
+            id: i + 1,
+            path: 'src/a.ts',
+            line: 1,
+            side: 'RIGHT',
+            body: `Comment ${i + 1}`,
+            user: { login: 'alice' },
+            created_at: '2026-06-01T10:00:00Z',
+            updated_at: '2026-06-01T10:00:00Z',
+            pull_request_review_id: 1,
+          })),
+        };
+      }
+      return {
+        data: [
+          {
+            id: 301,
+            path: 'src/a.ts',
+            line: 2,
+            side: 'RIGHT',
+            body: 'Page 2 Vor finding',
+            user: { login: 'vor-bot' },
+            created_at: '2026-06-01T12:00:00Z',
+            updated_at: '2026-06-01T12:00:00Z',
+            pull_request_review_id: 201,
+          },
+          {
+            id: 302,
+            path: 'src/a.ts',
+            line: 2,
+            side: 'RIGHT',
+            body: 'Page 2 reply',
+            user: { login: 'driches' },
+            created_at: '2026-06-01T12:05:00Z',
+            updated_at: '2026-06-01T12:05:00Z',
+            in_reply_to_id: 301,
+          },
+        ],
+      };
+    });
+    const listIssueComments = vi.fn(async ({ page }: { page?: number }) => {
+      if ((page ?? 1) === 1) {
+        return {
+          data: Array.from({ length: 100 }, (_, i) => ({
+            id: i + 1,
+            body: `Issue comment ${i + 1}`,
+            user: { login: 'bob' },
+            created_at: '2026-06-01T10:00:00Z',
+            updated_at: '2026-06-01T10:00:00Z',
+            html_url: `https://github.com/driches/vor/pull/42#issuecomment-${i + 1}`,
+          })),
+        };
+      }
+      return {
+        data: [
+          {
+            id: 101,
+            body: 'Page 2 issue comment',
+            user: { login: 'driches' },
+            created_at: '2026-06-01T12:10:00Z',
+            updated_at: '2026-06-01T12:10:00Z',
+            html_url: 'https://github.com/driches/vor/pull/42#issuecomment-101',
+          },
+        ],
+      };
+    });
+
+    const paginatedOctokit = {
+      ...octokit,
+      rest: {
+        ...octokit.rest,
+        pulls: {
+          ...octokit.rest.pulls,
+          listReviews,
+          listReviewComments,
+        },
+        issues: {
+          ...octokit.rest.issues,
+          listComments: listIssueComments,
+        },
+      },
+    } as unknown as Octokit;
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => paginatedOctokit,
+    });
+
+    const detail = await service.getPullRequestDetail(42);
+    expect(listReviews).toHaveBeenCalledTimes(2);
+    expect(listReviewComments).toHaveBeenCalledTimes(2);
+    expect(listIssueComments).toHaveBeenCalledTimes(2);
+    expect(detail.reviews).toHaveLength(101);
+    expect(detail.issueComments).toHaveLength(101);
+    const page2Thread = detail.threads.find((t) => t.id === 301);
+    expect(page2Thread?.isVorFinding).toBe(true);
+    expect(page2Thread?.comments.map((c) => c.id)).toEqual([301, 302]);
+  });
 });

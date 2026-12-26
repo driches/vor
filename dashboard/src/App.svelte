@@ -1,14 +1,19 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import {
     getContext,
+    getJob,
     getPrDetail,
     getRun,
     listPrs,
     listRuns,
+    startPrReview,
     type DashboardContext,
+    type PostedFinding,
     type PrDetail,
     type PrListItem,
+    type PrReviewResult,
+    type ReviewLogEntry,
     type RunSummary,
   } from './api';
   import { formatRelativeTime } from './markdown';
@@ -36,6 +41,124 @@
   let selectedPr = $state<PrDetail | null>(null);
   let loadingPrDetail = $state(false);
   let prLoadSeq = 0;
+
+  // Lift PR review state and job polling into App so navigating between PRs or
+  // modes never discards completed findings, triage selections, or active jobs.
+  // addressing #5062179367 (Codex review).
+  let reviewResultsByPr = $state<Record<number, PrReviewResult>>({});
+  let selectedMapsByPr = $state<Record<number, Record<string, boolean>>>({});
+  let activeJobsByPr = $state<
+    Record<number, { jobId: string; running: boolean; logs: ReviewLogEntry[]; error?: string }>
+  >({});
+  const prPollTimers = new Map<number, ReturnType<typeof setInterval>>();
+
+  function findingKey(f: PostedFinding, idx: number): string {
+    return `${idx}:${f.file_path}:${f.line}:${f.title}`;
+  }
+
+  function stopPrPoll(pullNumber: number) {
+    const timer = prPollTimers.get(pullNumber);
+    if (timer) {
+      clearInterval(timer);
+      prPollTimers.delete(pullNumber);
+    }
+  }
+
+  async function runPrReviewPersistent(pullNumber: number) {
+    if (activeJobsByPr[pullNumber]?.running) return;
+    stopPrPoll(pullNumber);
+    activeJobsByPr = {
+      ...activeJobsByPr,
+      [pullNumber]: { jobId: '', running: true, logs: [] },
+    };
+    try {
+      const { jobId } = await startPrReview(pullNumber);
+      activeJobsByPr = {
+        ...activeJobsByPr,
+        [pullNumber]: { jobId, running: true, logs: [] },
+      };
+      const timer = setInterval(async () => {
+        try {
+          const job = await getJob(jobId);
+          if (job.status === 'done') {
+            stopPrPoll(pullNumber);
+            const res = job.result as PrReviewResult;
+            reviewResultsByPr = { ...reviewResultsByPr, [pullNumber]: res };
+            const nextMap: Record<string, boolean> = {};
+            res.findings.forEach((f, i) => {
+              nextMap[findingKey(f, i)] = true;
+            });
+            selectedMapsByPr = { ...selectedMapsByPr, [pullNumber]: nextMap };
+            activeJobsByPr = {
+              ...activeJobsByPr,
+              [pullNumber]: { jobId, running: false, logs: job.logs },
+            };
+            if (selectedPr?.number === pullNumber && res.headSha !== selectedPr.headSha) {
+              // Refresh PR detail when HEAD moved before review ran.
+              // addressing #5062179370 (Codex review).
+              await openPr(pullNumber);
+            }
+          } else if (job.status === 'error') {
+            stopPrPoll(pullNumber);
+            activeJobsByPr = {
+              ...activeJobsByPr,
+              [pullNumber]: {
+                jobId,
+                running: false,
+                logs: job.logs,
+                error: job.error ?? 'Review failed.',
+              },
+            };
+          } else {
+            activeJobsByPr = {
+              ...activeJobsByPr,
+              [pullNumber]: { jobId, running: true, logs: job.logs },
+            };
+          }
+        } catch (err) {
+          stopPrPoll(pullNumber);
+          activeJobsByPr = {
+            ...activeJobsByPr,
+            [pullNumber]: {
+              jobId,
+              running: false,
+              logs: activeJobsByPr[pullNumber]?.logs ?? [],
+              error: (err as Error).message,
+            },
+          };
+        }
+      }, 600);
+      prPollTimers.set(pullNumber, timer);
+    } catch (err) {
+      activeJobsByPr = {
+        ...activeJobsByPr,
+        [pullNumber]: { jobId: '', running: false, logs: [], error: (err as Error).message },
+      };
+    }
+  }
+
+  function togglePrFinding(pullNumber: number, key: string) {
+    const current = selectedMapsByPr[pullNumber] ?? {};
+    selectedMapsByPr = {
+      ...selectedMapsByPr,
+      [pullNumber]: { ...current, [key]: !(current[key] ?? true) },
+    };
+  }
+
+  function setAllPrFindings(pullNumber: number, value: boolean) {
+    const res = reviewResultsByPr[pullNumber];
+    if (!res) return;
+    const next: Record<string, boolean> = {};
+    res.findings.forEach((f, i) => {
+      next[findingKey(f, i)] = value;
+    });
+    selectedMapsByPr = { ...selectedMapsByPr, [pullNumber]: next };
+  }
+
+  onDestroy(() => {
+    for (const timer of prPollTimers.values()) clearInterval(timer);
+    prPollTimers.clear();
+  });
 
   const filteredPrs = $derived(
     prSearch.trim()
@@ -438,7 +561,20 @@
             <p>Fetching metadata, unified diff, and review threads from GitHub.</p>
           </div>
         {:else if selectedPr}
-          <PrWorkspace pr={selectedPr} onRefresh={() => openPr(selectedPr!.number)} />
+          <PrWorkspace
+            pr={selectedPr}
+            onRefresh={() => openPr(selectedPr!.number)}
+            reviewStore={{
+              result: reviewResultsByPr[selectedPr.number] ?? null,
+              selectedMap: selectedMapsByPr[selectedPr.number] ?? {},
+              reviewing: Boolean(activeJobsByPr[selectedPr.number]?.running),
+              logs: activeJobsByPr[selectedPr.number]?.logs ?? [],
+              jobError: activeJobsByPr[selectedPr.number]?.error ?? null,
+              startReview: () => runPrReviewPersistent(selectedPr!.number),
+              toggleFinding: (key) => togglePrFinding(selectedPr!.number, key),
+              setAllFindings: (val) => setAllPrFindings(selectedPr!.number, val),
+            }}
+          />
         {:else}
           <div class="empty-hero">
             <h3>Select a pull request</h3>
