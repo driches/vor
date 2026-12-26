@@ -629,3 +629,49 @@ describe('aggregateDomainMetrics & buildSuiteAccuracyReport', () => {
     expect(report.totals.precision).toBe(0.5);
   });
 });
+
+describe('bug subcategory compatibility', () => {
+  it('matches data-loss and error-handling findings against bug truths', () => {
+    const bugTruth = truth({ category: ['bug', 'api-design'] });
+    expect(
+      scoreRun({
+        case_id: 'c-data-loss',
+        config_name: 'cfg',
+        truths: [bugTruth],
+        findings: [finding({ category: 'data-loss' })],
+        cost,
+      }).tp,
+    ).toBe(1);
+    expect(
+      scoreRun({
+        case_id: 'c-error-handling',
+        config_name: 'cfg',
+        truths: [bugTruth],
+        findings: [finding({ category: 'error-handling' })],
+        cost,
+      }).tp,
+    ).toBe(1);
+  });
+
+  it('does not match data-loss or error-handling against architecture-only truths', () => {
+    const archTruth = truth({ category: ['architecture'] });
+    expect(
+      scoreRun({
+        case_id: 'c-arch-only',
+        config_name: 'cfg',
+        truths: [archTruth],
+        findings: [finding({ category: 'data-loss' })],
+        cost,
+      }).tp,
+    ).toBe(0);
+    expect(
+      scoreRun({
+        case_id: 'c-arch-only-2',
+        config_name: 'cfg',
+        truths: [archTruth],
+        findings: [finding({ category: 'error-handling' })],
+        cost,
+      }).tp,
+    ).toBe(0);
+  });
+});

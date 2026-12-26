@@ -44,6 +44,10 @@ const LINE_SLACK = 3;
 // when matching a finding's category against a truth's allow-list.
 const SECURITY_FAMILY: ReadonlySet<Category> = new Set<Category>(['security', 'vulnerability']);
 
+// `data-loss` and `error-handling` are valid narrower labels for `bug` truths
+// (e.g. missing idempotency key or swallowed/broken retry loop).
+const BUG_SUBCATEGORIES: ReadonlySet<Category> = new Set<Category>(['data-loss', 'error-handling']);
+
 export interface ScoreInput {
   case_id: string;
   config_name: string;
@@ -265,6 +269,9 @@ function categoryMatches(truth: TruthEntry, finding: PostedComment): boolean {
   // (a correctly-located SQLi labeled `vulnerability` scored as a full miss
   // against a `[security, bug]` truth).
   if (SECURITY_FAMILY.has(finding.category) && truth.category.some((c) => SECURITY_FAMILY.has(c))) {
+    return true;
+  }
+  if (BUG_SUBCATEGORIES.has(finding.category) && truth.category.includes('bug')) {
     return true;
   }
   // `Array.forEach(async ...)` is both async-control-flow and race behavior:

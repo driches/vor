@@ -241,3 +241,37 @@ Added first-class Ollama support (`src/llm/ollama-provider.ts`) over OpenAI Chat
 - **Local CLI:** `vor review --provider ollama --model qwen3.8:27b-mlx` (defaults to `http://localhost:11434/v1`; override with `--ollama-host <url>` or `OLLAMA_HOST`).
 - **Ollama Cloud:** Set `OLLAMA_API_KEY` and either `providers.ollama.cloud: true` in `.vor.yml` or a cloud model tag (e.g. `*:cloud` / `*-cloud`), routing to `https://ollama.com/v1`.
 - **Verification caveat:** `OLLAMA_API_KEY` is unset in the local benchmark environment, so Ollama Cloud routing and missing-key gating (`skipped_no_key_ollama`) are verified via unit and orchestrator tests rather than live cloud credentials.
+
+---
+
+## Non-Saturated Ollama Cloud Benchmark: `Qodo/PR-Review-Bench` (`--qodo-checkout`) & Hard Synthetic Cases
+
+After configuring `OLLAMA_API_KEY` via macOS Keychain, benchmarked the newest Ollama Cloud frontier models head-to-head against the `claude-sonnet-4-6` baseline on the 8-PR **Qodo/PR-Review-Bench** slice (`52` real-world multi-file truths across 8 languages, `--qodo-checkout --max-turns 18`, zero failures on all runs) plus two new hard synthetic cases (`multi-file-invariant-chain` and `adversarial-near-miss-negative-control`).
+
+### `Qodo/PR-Review-Bench` Leaderboard (8 PRs / 52 Truths)
+
+| Model | Report | TP / FN / Unlisted / FP | Recall | Strict P | Adj P | Cache Hit | Wall Time | Cost |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`kimi-k3.1-pro`** (Ollama Cloud) | `hf-2026-12-26T16-48-31-560Z.md` | **39 / 13 / 12 / 0** | **75%** | 76% | **100%** | 90% | 18m04s | $0.0000 |
+| `claude-sonnet-4-6` (Anthropic) | `hf-2026-12-11T00-13-41-950Z.md` | 34 / 18 / 5 / 1 | 65% | 85% | 97% | **91%** | — | $3.1593 |
+| `nemotron-3.5-super` (Ollama Cloud) | `hf-2026-12-26T16-09-21-756Z.md` | 25 / 27 / 4 / 0 | 48% | 86% | **100%** | 78% | **10m15s** | $0.0000 |
+| `deepseek-v4.1-flash:1214` (Ollama Cloud) | `hf-2026-12-26T16-30-20-902Z.md` | 17 / 35 / 1 / 0 | 33% | **94%** | **100%** | **91%** | 20m55s | $0.0000 |
+
+| Model | `Ghost#1` (4) | `aspnetcore#1` (7) | `cal.com#1` (8) | `dify#1` (5) | `firefox-ios#1` (12) | `prefect#1` (4) | `redis#1` (4) | `tauri#1` (8) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`kimi-k3.1-pro`** | 75% (3/4) | **86% (6/7)** | **50% (4/8)** | **60% (3/5)** | **100% (12/12)** | **100% (4/4)** | **100% (4/4)** | **38% (3/8)** |
+| `claude-sonnet-4-6` | 75% (3/4) | **86% (6/7)** | 38% (3/8) | 40% (2/5) | 83% (10/12) | **100% (4/4)** | 75% (3/4) | **38% (3/8)** |
+| `nemotron-3.5-super` | 75% (3/4) | 14% (1/7) | 25% (2/8) | **60% (3/5)** | 75% (9/12) | 75% (3/4) | 75% (3/4) | 13% (1/8) |
+| `deepseek-v4.1-flash:1214` | **100% (4/4)** | **86% (6/7)** | 0% (0/8, cap) | **60% (3/5)** | 0% (0/12, cap) | **100% (4/4)** | 0% (0/4, cap) | 0% (0/8, cap) |
+
+- **`kimi-k3.1-pro`:** Beat or tied `claude-sonnet-4-6` on all 8/8 repositories, hitting **`75%` Recall (`+10pp` over Sonnet)**, **`100%` Adjusted Precision (`0` FP)**, and **`12` real unlisted issues** (`100%` on `firefox-ios#1`, `prefect#1`, and `redis#1`).
+- **`deepseek-v4.1-flash:1214`:** Very strong when it stayed inside the output budget (`17/20` = **`85%` Recall, `0` FP** across `Ghost#1`, `aspnetcore#1`, `dify#1`, `prefect#1`), but hit the `50,000` `maxOutputTokens` cap (`51263 > 50000`) exploring before calling `post_inline_comments` on `cal.com#1`, `firefox-ios#1`, `redis#1`, and `tauri#1` (`0/32`).
+- **`nemotron-3.5-super`:** Fastest on Qodo (`10m15s`, `100%` Adj P, `0` FP), strong on `dify#1` (`60%`) and `Ghost#1`/`firefox-ios#1`/`prefect#1`/`redis#1` (`75%`), weaker on `aspnetcore#1` (`14%`) and `tauri#1` (`13%`).
+
+### Hard Synthetic Cases (`multi-file-invariant-chain` & `adversarial-near-miss-negative-control`)
+
+| Model | Report | `multi-file-invariant-chain` (2 truths) | `adversarial-near-miss-negative-control` (0 truths) | Cache Hit | Wall Time |
+| --- | --- | --- | --- | ---: | ---: |
+| **`kimi-k3.1-pro`** | `live-2026-12-26T16-01-42-533Z.md` | **2/2 TP, 0 FP (100% R / 100% P)** | **0 FP (100% clean)** | 80% | 51s |
+| `deepseek-v4.1-flash:1214` | `live-2026-12-26T16-00-48-161Z.md` | 2/2 TP, 1 FP (100% R / 67% P) | **0 FP (100% clean)** | **92%** | **39s** |
+| `nemotron-3.5-super` | `live-2026-12-26T16-01-13-814Z.md` | 2/2 TP, 0 FP (100% R / 100% P) | 1 FP (untouched `processEvent`) | 25% | 70s |

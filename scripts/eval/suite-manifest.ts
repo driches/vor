@@ -209,6 +209,13 @@ export const PUBLIC_SUITE_MANIFEST: readonly CaseManifestEntry[] = [
     description:
       'Cross-file breaking return-type change impacting untouched callers via blast radius.',
   },
+  {
+    case_id: 'multi-file-invariant-chain',
+    domain: 'correctness',
+    mode: 'semantic',
+    description:
+      'Two diff-invisible cross-file breaking changes (unit scale and null-vs-throw contract) affecting untouched callers.',
+  },
 
   // Performance
   {
@@ -271,6 +278,13 @@ export const PUBLIC_SUITE_MANIFEST: readonly CaseManifestEntry[] = [
     mode: 'negative-control',
     description:
       'Clean multi-file PR across TS, tests, SQL migration DEFAULT, and synced npm manifest/lockfile.',
+  },
+  {
+    case_id: 'adversarial-near-miss-negative-control',
+    domain: 'negative-control',
+    mode: 'negative-control',
+    description:
+      'Safe lookalike patterns: allowlisted dynamic SQL ORDER BY, realpath containment check, atomic conditional UPDATE, and non-swallowed 401 webhook catch.',
   },
 ];
 
