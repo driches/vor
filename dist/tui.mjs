@@ -138454,9 +138454,8 @@ function detectGitHubRepo(workspace, override) {
 }
 function defaultExecGhToken(host) {
   try {
-    const normalizedHost = host?.trim().toLowerCase();
-    const args = normalizedHost && normalizedHost !== "github.com" ? ["auth", "token", "--hostname", normalizedHost] : ["auth", "token"];
-    const token = execFileSync5("gh", args, {
+    const targetHost = host?.trim().toLowerCase() || "github.com";
+    const token = execFileSync5("gh", ["auth", "token", "--hostname", targetHost], {
       encoding: "utf-8",
       timeout: 3e3,
       stdio: ["ignore", "pipe", "ignore"]
@@ -138498,7 +138497,7 @@ function resolveGitHubToken(opts) {
     registerSecret(fromGhEnv);
     return { token: fromGhEnv, source: "GH_TOKEN" };
   }
-  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)(opts?.host)?.trim();
+  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)(normalizedHost || "github.com")?.trim();
   if (fromCli) {
     registerSecret(fromCli);
     return { token: fromCli, source: "gh-cli" };
@@ -139817,8 +139816,8 @@ function formatShortTime(iso) {
   if (Number.isNaN(d2.getTime())) return iso;
   return d2.toISOString().slice(0, 16).replace("T", " ");
 }
-function resolveSubmissionCommitSha(prHeadSha, reviewHeadSha, selectedFindingCount) {
-  if (selectedFindingCount > 0 && reviewHeadSha) {
+function resolveSubmissionCommitSha(prHeadSha, reviewHeadSha) {
+  if (reviewHeadSha) {
     return {
       commitId: reviewHeadSha,
       shaMismatch: reviewHeadSha !== prHeadSha
@@ -141337,8 +141336,7 @@ function App2({
     const chosenSummary = activeReviewResult ? selectedSummaryFindings(activeReviewResult.summaryFindings ?? [], activeSummaryTriage) : [];
     const { commitId } = resolveSubmissionCommitSha(
       activePrDetail.headSha,
-      activeReviewResult?.headSha ?? null,
-      chosen.length
+      activeReviewResult?.headSha ?? null
     );
     setModal({ ...modal, submitting: true });
     try {
@@ -141878,8 +141876,7 @@ function App2({
           ) : [];
           const { commitId, shaMismatch } = resolveSubmissionCommitSha(
             activePrDetail.headSha,
-            activeReviewResult?.headSha ?? null,
-            chosen.length
+            activeReviewResult?.headSha ?? null
           );
           return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             SubmitReviewModal,

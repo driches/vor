@@ -130,6 +130,7 @@ describe('resolveGitHubToken', () => {
       source: 'gh-cli',
     });
     expect(ghSpy).toHaveBeenCalledOnce();
+    expect(ghSpy).toHaveBeenCalledWith('github.com');
   });
 
   it('does not send GITHUB_TOKEN or GH_TOKEN to non-github.com hosts', () => {

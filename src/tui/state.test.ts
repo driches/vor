@@ -132,20 +132,16 @@ describe('TUI filtering and viewport helpers', () => {
     expect(sanitizeTerminalText('ok ✓ — café')).toBe('ok ✓ — café');
   });
 
-  it('anchors submitted inline findings to the reviewed commit SHA', () => {
-    expect(resolveSubmissionCommitSha('old-sha', 'new-sha', 2)).toEqual({
+  it('preserves the reviewed commit SHA even without inline findings', () => {
+    expect(resolveSubmissionCommitSha('old-sha', 'new-sha')).toEqual({
       commitId: 'new-sha',
       shaMismatch: true,
     });
-    expect(resolveSubmissionCommitSha('same-sha', 'same-sha', 1)).toEqual({
+    expect(resolveSubmissionCommitSha('same-sha', 'same-sha')).toEqual({
       commitId: 'same-sha',
       shaMismatch: false,
     });
-    expect(resolveSubmissionCommitSha('pr-sha', 'review-sha', 0)).toEqual({
-      commitId: 'pr-sha',
-      shaMismatch: false,
-    });
-    expect(resolveSubmissionCommitSha('pr-sha', null, 1)).toEqual({
+    expect(resolveSubmissionCommitSha('pr-sha', null)).toEqual({
       commitId: 'pr-sha',
       shaMismatch: false,
     });

@@ -418,7 +418,6 @@ export function App({
     const { commitId } = resolveSubmissionCommitSha(
       activePrDetail.headSha,
       activeReviewResult?.headSha ?? null,
-      chosen.length,
     );
     setModal({ ...modal, submitting: true });
     try {
@@ -1015,7 +1014,6 @@ export function App({
               const { commitId, shaMismatch } = resolveSubmissionCommitSha(
                 activePrDetail.headSha,
                 activeReviewResult?.headSha ?? null,
-                chosen.length,
               );
               return (
                 <SubmitReviewModal

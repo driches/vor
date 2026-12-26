@@ -119387,9 +119387,8 @@ function detectGitHubRepo(workspace2, override) {
 }
 function defaultExecGhToken(host) {
   try {
-    const normalizedHost = host?.trim().toLowerCase();
-    const args = normalizedHost && normalizedHost !== "github.com" ? ["auth", "token", "--hostname", normalizedHost] : ["auth", "token"];
-    const token = (0, import_node_child_process16.execFileSync)("gh", args, {
+    const targetHost = host?.trim().toLowerCase() || "github.com";
+    const token = (0, import_node_child_process16.execFileSync)("gh", ["auth", "token", "--hostname", targetHost], {
       encoding: "utf-8",
       timeout: 3e3,
       stdio: ["ignore", "pipe", "ignore"]
@@ -119431,7 +119430,7 @@ function resolveGitHubToken(opts) {
     registerSecret(fromGhEnv);
     return { token: fromGhEnv, source: "GH_TOKEN" };
   }
-  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)(opts?.host)?.trim();
+  const fromCli = (opts?.execGhToken ?? defaultExecGhToken)(normalizedHost || "github.com")?.trim();
   if (fromCli) {
     registerSecret(fromCli);
     return { token: fromCli, source: "gh-cli" };

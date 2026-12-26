@@ -397,16 +397,16 @@ export function formatShortTime(iso: string): string {
 }
 
 /**
- * Anchor submitted inline findings to the commit SHA that was actually
- * reviewed, flagging when the displayed PR detail is on a different SHA.
- * addressing #5062179370 (Codex review).
+ * Anchor submitted reviews (including approvals and summary-only reviews) to
+ * the commit SHA that was actually reviewed, flagging when the displayed PR
+ * detail has moved to a different SHA.
+ * addressing #5062179370, #5063380501 (Codex review).
  */
 export function resolveSubmissionCommitSha(
   prHeadSha: string,
   reviewHeadSha: string | null,
-  selectedFindingCount: number,
 ): { commitId: string; shaMismatch: boolean } {
-  if (selectedFindingCount > 0 && reviewHeadSha) {
+  if (reviewHeadSha) {
     return {
       commitId: reviewHeadSha,
       shaMismatch: reviewHeadSha !== prHeadSha,

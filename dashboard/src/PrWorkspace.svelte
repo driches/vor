@@ -105,13 +105,11 @@
   const totalFindingsCount = $derived((reviewResult?.findings.length ?? 0) + summaryFindings.length);
   const totalSelectedCount = $derived(selectedFindings.length + selectedSummaryFindings.length);
 
-  // Anchor inline findings to the commit SHA actually reviewed.
-  // addressing #5062179370 (Codex review).
-  const submissionCommitSha = $derived(
-    selectedFindings.length > 0 && reviewResult?.headSha ? reviewResult.headSha : pr.headSha,
-  );
+  // Anchor reviews (including approvals and summary-only reviews) to the commit
+  // SHA actually reviewed. addressing #5062179370, #5063380501 (Codex review).
+  const submissionCommitSha = $derived(reviewResult?.headSha ?? pr.headSha);
   const shaMismatch = $derived(
-    Boolean(selectedFindings.length > 0 && reviewResult?.headSha && reviewResult.headSha !== pr.headSha),
+    Boolean(reviewResult?.headSha && reviewResult.headSha !== pr.headSha),
   );
 
   const severityCounts = $derived(
@@ -604,8 +602,7 @@
         {#if shaMismatch}
           <div class="toast error" style="margin-bottom:0.75rem;">
             Reviewed commit {submissionCommitSha.slice(0, 7)} differs from displayed PR head
-            {pr.headSha.slice(0, 7)}. Inline findings will be anchored to
-            {submissionCommitSha.slice(0, 7)}.
+            {pr.headSha.slice(0, 7)}. Review will be anchored to {submissionCommitSha.slice(0, 7)}.
           </div>
         {/if}
         <div class="segmented" style="margin-bottom:0.75rem;">
