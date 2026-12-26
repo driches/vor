@@ -7,6 +7,7 @@ import {
   formatRelativeTime,
   formatShortTime,
   renderDiffBar,
+  sanitizeTerminalText,
   selectedFindings,
   selectedSummaryFindings,
   severityBadgeColor,
@@ -108,9 +109,11 @@ export function PrDetailPane({
                     : '● open'}
             </Text>
             <Text color={TUI_THEME.dim}>·</Text>
-            <Text color={TUI_THEME.muted}>{`@${pr.author}`}</Text>
+            <Text color={TUI_THEME.muted}>{`@${sanitizeTerminalText(pr.author)}`}</Text>
             <Text color={TUI_THEME.dim}>·</Text>
-            <Text color={TUI_THEME.brandBright}>{`${pr.baseRef} ← ${pr.headRef}`}</Text>
+            <Text color={TUI_THEME.brandBright}>
+              {`${sanitizeTerminalText(pr.baseRef)} ← ${sanitizeTerminalText(pr.headRef)}`}
+            </Text>
           </Box>
         </Box>
       ) : null}
@@ -131,7 +134,7 @@ export function PrDetailPane({
       {error ? (
         <Box marginTop={1}>
           <Text color={TUI_THEME.red} wrap="wrap">
-            {error}
+            {sanitizeTerminalText(error)}
           </Text>
         </Box>
       ) : loading ? (
@@ -155,7 +158,13 @@ export function PrDetailPane({
           threads={pr.threads}
         />
       ) : subTab === 'threads' ? (
-        <ThreadsTab pr={pr} width={innerWidth} height={bodyHeight} threadIndex={threadIndex} />
+        <ThreadsTab
+          pr={pr}
+          width={innerWidth}
+          height={bodyHeight}
+          threadIndex={threadIndex}
+          scrollOffset={scrollOffset}
+        />
       ) : (
         <VorReviewTab
           pr={pr}
@@ -187,11 +196,14 @@ function OverviewTab({
 }) {
   const lines: Array<{ text: string; color?: string; bold?: boolean }> = [];
   if (pr.labels.length > 0) {
-    lines.push({ text: `Labels: ${pr.labels.join(' · ')}`, color: TUI_THEME.coral });
+    lines.push({
+      text: truncateText(`Labels: ${pr.labels.join(' · ')}`, width),
+      color: TUI_THEME.coral,
+    });
     lines.push({ text: '' });
   }
   lines.push({ text: 'DESCRIPTION', bold: true, color: TUI_THEME.brand });
-  const descLines = (pr.body || '(no description)').split('\n');
+  const descLines = (pr.body || '(no description)').split(/\r?\n/);
   for (const dl of descLines) {
     const trimmed = dl.trim();
     if (/^#{1,3}\s+/.test(trimmed)) {
@@ -219,7 +231,10 @@ function OverviewTab({
     lines.push({ text: `REVIEWS (${pr.reviews.length})`, bold: true, color: TUI_THEME.brand });
     for (const r of pr.reviews) {
       lines.push({
-        text: `${r.isVor ? '[VOR] ' : ''}@${r.author} · ${r.state} · ${formatShortTime(r.submittedAt)}`,
+        text: truncateText(
+          `${r.isVor ? '[VOR] ' : ''}@${r.author} · ${r.state} · ${formatShortTime(r.submittedAt)}`,
+          width,
+        ),
         color:
           r.state === 'APPROVED'
             ? TUI_THEME.green
@@ -238,10 +253,10 @@ function OverviewTab({
     });
     for (const c of pr.issueComments) {
       lines.push({
-        text: `@${c.author} · ${formatRelativeTime(c.createdAt)}`,
+        text: truncateText(`@${c.author} · ${formatRelativeTime(c.createdAt)}`, width),
         color: TUI_THEME.coral,
       });
-      for (const bl of c.body.split('\n').slice(0, 4)) {
+      for (const bl of c.body.split(/\r?\n/).slice(0, 4)) {
         lines.push({
           text: `  ${truncateText(bl, Math.max(10, width - 2))}`,
           color: TUI_THEME.text,
@@ -270,11 +285,13 @@ function ThreadsTab({
   width,
   height,
   threadIndex,
+  scrollOffset,
 }: {
   pr: PrDetail;
   width: number;
   height: number;
   threadIndex: number;
+  scrollOffset: number;
 }) {
   if (pr.threads.length === 0) {
     return (
@@ -288,6 +305,13 @@ function ThreadsTab({
   const listHeight = Math.max(4, Math.floor(height * 0.45));
   const win = computeViewportWindow(pr.threads.length, safeIdx, listHeight);
   const selected = pr.threads[safeIdx]!;
+  // Make all replies reachable via scrolling instead of capping at the oldest 6.
+  // addressing #5063026085 (Codex review).
+  const replyAreaHeight = Math.max(2, height - listHeight - 2);
+  const commentsPerPage = Math.max(1, Math.floor(replyAreaHeight / 2));
+  const maxCommentStart = Math.max(0, selected.comments.length - commentsPerPage);
+  const commentStart = Math.min(Math.max(scrollOffset, 0), maxCommentStart);
+  const visibleComments = selected.comments.slice(commentStart, commentStart + commentsPerPage);
 
   return (
     <Box flexDirection="column" marginTop={1} height={height}>
@@ -331,12 +355,12 @@ function ThreadsTab({
         borderColor={TUI_THEME.borderDim}
       >
         <Text bold color={TUI_THEME.brandBright}>
-          {`${selected.path}:${selected.line ?? selected.originalLine ?? '?'} · press c to reply`}
+          {`${sanitizeTerminalText(selected.path)}:${selected.line ?? selected.originalLine ?? '?'} · replies ${commentStart + 1}-${commentStart + visibleComments.length}/${selected.comments.length} · n/p:scroll · c:reply`}
         </Text>
-        {selected.comments.slice(0, 6).map((c) => (
+        {visibleComments.map((c) => (
           <Box key={c.id} flexDirection="column">
             <Text color={TUI_THEME.coral}>
-              {`@${c.author} · ${formatRelativeTime(c.createdAt)}`}
+              {truncateText(`@${c.author} · ${formatRelativeTime(c.createdAt)}`, width)}
             </Text>
             <Text color={TUI_THEME.text} wrap="truncate-end">
               {truncateText(c.body.replace(/\n+/g, ' '), Math.max(10, width - 2))}
@@ -527,12 +551,12 @@ function VorReviewTab({
         borderColor={TUI_THEME.borderDim}
       >
         <Text bold color={severityBadgeColor(active.severity)}>
-          {`[${active.severity} · ${active.category}] ${active.tag}${active.title}`}
+          {`[${active.severity} · ${active.category}] ${active.tag}${sanitizeTerminalText(active.title)}`}
         </Text>
         <Text color={TUI_THEME.dim}>
           {active.kind === 'inline'
-            ? `${active.location} · d:jump · Space:toggle · a:all · x:none · S:submit`
-            : `${active.location} · non-inline summary finding · Space:toggle · a:all · x:none · S:submit`}
+            ? `${sanitizeTerminalText(active.location)} · d:jump · Space:toggle · a:all · x:none · S:submit`
+            : `${sanitizeTerminalText(active.location)} · non-inline summary finding · Space:toggle · a:all · x:none · S:submit`}
         </Text>
         <Text color={TUI_THEME.text} wrap="wrap">
           {truncateText(active.detail, width * 2)}

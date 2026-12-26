@@ -9,6 +9,7 @@ import {
   initTriageSelection,
   renderDiffBar,
   resolveSubmissionCommitSha,
+  sanitizeTerminalText,
   selectAllFindings,
   selectedFindings,
   toggleFindingSelection,
@@ -117,6 +118,17 @@ describe('TUI filtering and viewport helpers', () => {
     const tinyDel = renderDiffBar(1000, 1, 8);
     expect(tinyDel.minus.length).toBe(1);
     expect(tinyDel.plus.length + tinyDel.minus.length + tinyDel.empty.length).toBe(8);
+  });
+
+  it('strips ANSI/OSC/DCS/C1 terminal control sequences from untrusted text', () => {
+    expect(sanitizeTerminalText('a\x1b]52;c;SGVsbG8=\x07b')).toBe('ab');
+    expect(sanitizeTerminalText('a\x1b]52;c;SGVsbG8=\x1b\\b')).toBe('ab');
+    expect(sanitizeTerminalText('a\x1b]52;c;SGVsbG8=')).toBe('a');
+    expect(sanitizeTerminalText('a\x9d52;c;SGVsbG8=\x9cb')).toBe('ab');
+    expect(sanitizeTerminalText('\x1b[31mred\x1b[0m')).toBe('red');
+    expect(sanitizeTerminalText('x\x1bP1$q\x1b\\y')).toBe('xy');
+    expect(sanitizeTerminalText('line1\r\nline2\x07!')).toBe('line1  line2!');
+    expect(sanitizeTerminalText('ok ✓ — café')).toBe('ok ✓ — café');
   });
 
   it('anchors submitted inline findings to the reviewed commit SHA', () => {

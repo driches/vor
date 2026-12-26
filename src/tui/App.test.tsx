@@ -469,4 +469,154 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('strips OSC 52 escape sequences from untrusted PR descriptions, diffs, and threads', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const osc52 = '\x1b]52;c;SGVsbG8=\x07';
+    const service = mockService({
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: `Title ${osc52}`,
+        body: `Body ${osc52}`,
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [
+          {
+            path: 'src/evil.ts',
+            status: 'modified' as const,
+            additions: 1,
+            deletions: 0,
+            language: 'typescript',
+            isBinary: false,
+            isGenerated: false,
+            reviewableLines: [[1, 1]] as Array<[number, number]>,
+            patch: `@@ -1 +1 @@\n+const s = "${osc52}";`,
+          },
+        ],
+        threads: [
+          {
+            id: 1,
+            path: 'src/evil.ts',
+            line: 1,
+            side: 'RIGHT' as const,
+            outdated: false,
+            isVorFinding: false,
+            comments: [
+              {
+                id: 1,
+                author: 'attacker',
+                body: `Comment ${osc52}`,
+                createdAt: '2026-06-01T00:00:00Z',
+                updatedAt: '2026-06-01T00:00:00Z',
+              },
+            ],
+          },
+        ],
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('f');
+    await new Promise((r) => setTimeout(r, 50));
+    writeInput('t');
+    await new Promise((r) => setTimeout(r, 50));
+
+    const out = getOutput();
+    expect(out).not.toContain('\x1b]52');
+    expect(out).not.toContain('52;c;');
+
+    instance.unmount();
+  });
+
+  it('allows scrolling thread replies beyond the first six comments', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const comments = Array.from({ length: 10 }, (_, idx) => ({
+      id: idx + 1,
+      author: `user${idx + 1}`,
+      body: `Reply number ${idx + 1}`,
+      createdAt: '2026-06-01T00:00:00Z',
+      updatedAt: '2026-06-01T00:00:00Z',
+    }));
+    const service = mockService({
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Long thread PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [],
+        threads: [
+          {
+            id: 1,
+            path: 'src/a.ts',
+            line: 1,
+            side: 'RIGHT' as const,
+            outdated: false,
+            isVorFinding: false,
+            comments,
+          },
+        ],
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('t');
+    await new Promise((r) => setTimeout(r, 50));
+    for (let i = 0; i < 8; i += 1) {
+      writeInput('n');
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(getOutput()).toContain('Reply number 10');
+    expect(getOutput()).toContain('/10');
+
+    instance.unmount();
+  });
 });

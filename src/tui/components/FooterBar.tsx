@@ -1,4 +1,5 @@
 import { Box, Text } from 'ink';
+import { sanitizeTerminalText } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 
 export interface FooterBarProps {
@@ -48,7 +49,7 @@ export function FooterBar({ hints, toast }: FooterBarProps) {
       </Box>
       {toast ? (
         <Text color={toastColor} bold wrap="truncate-end">
-          {` ● ${toast.text}`}
+          {` ● ${sanitizeTerminalText(toast.text)}`}
         </Text>
       ) : null}
     </Box>

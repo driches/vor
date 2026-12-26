@@ -2,7 +2,7 @@ import { Box, Text } from 'ink';
 import type { PrFileDiff, PrReviewThread } from '../../local/pr-service.js';
 import type { PostedComment } from '../../types.js';
 import { annotationsForDiffLine, parseDiffLines } from '../diff-lines.js';
-import { severityBadgeColor, truncateText } from '../state.js';
+import { sanitizeTerminalText, severityBadgeColor, truncateText } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 
 export interface DiffViewProps {
@@ -150,7 +150,7 @@ export function DiffView({
             {`[${badge.ch}]`}
           </Text>
           <Text bold color={TUI_THEME.text} wrap="truncate-end">
-            {file.path}
+            {sanitizeTerminalText(file.path)}
           </Text>
         </Box>
         <Box gap={1}>

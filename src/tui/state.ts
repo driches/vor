@@ -204,11 +204,129 @@ export function computeViewportWindow(
   return { start, end: start + safePage };
 }
 
+/**
+ * Strip ANSI/VT/C1 terminal control sequences (including OSC 52 clipboard
+ * writes, OSC 8 hyperlinks, CSI, DCS/SOS/PM/APC — even when unterminated) and
+ * raw C0/C1 control characters from untrusted text before writing to Ink stdout.
+ * Linear character-code scan avoids control-regex lint rules and ReDoS.
+ * addressing #5063026078 (Codex review).
+ */
+export function sanitizeTerminalText(text: string): string {
+  let out = '';
+  const len = text.length;
+  let i = 0;
+
+  while (i < len) {
+    const code = text.charCodeAt(i);
+
+    if (code === 0x1b) {
+      if (i + 1 >= len) break;
+      const next = text.charCodeAt(i + 1);
+      if (next === 0x5b) {
+        // CSI: ESC [ params intermediates final(0x40..0x7e)
+        i += 2;
+        while (i < len) {
+          const c = text.charCodeAt(i);
+          i += 1;
+          if (c >= 0x40 && c <= 0x7e) break;
+        }
+        continue;
+      }
+      if (next === 0x5d) {
+        // OSC: ESC ] ... (BEL, ST ESC \, or EOS)
+        i += 2;
+        while (i < len) {
+          const c = text.charCodeAt(i);
+          if (c === 0x07) {
+            i += 1;
+            break;
+          }
+          if (c === 0x1b && i + 1 < len && text.charCodeAt(i + 1) === 0x5c) {
+            i += 2;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      if (next === 0x50 || next === 0x58 || next === 0x5e || next === 0x5f) {
+        // DCS / SOS / PM / APC: ESC (P|X|^|_) ... (ST ESC \ or EOS)
+        i += 2;
+        while (i < len) {
+          const c = text.charCodeAt(i);
+          if (c === 0x1b && i + 1 < len && text.charCodeAt(i + 1) === 0x5c) {
+            i += 2;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      // Other 2-byte / intermediate ESC sequences
+      i += 2;
+      while (i < len && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x2f) {
+        i += 1;
+      }
+      continue;
+    }
+
+    if (code === 0x9b) {
+      // 8-bit C1 CSI
+      i += 1;
+      while (i < len) {
+        const c = text.charCodeAt(i);
+        i += 1;
+        if (c >= 0x40 && c <= 0x7e) break;
+      }
+      continue;
+    }
+
+    if (code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
+      // 8-bit C1 OSC / DCS / SOS / PM / APC
+      i += 1;
+      while (i < len) {
+        const c = text.charCodeAt(i);
+        if (c === 0x07 || c === 0x9c) {
+          i += 1;
+          break;
+        }
+        if (c === 0x1b && i + 1 < len && text.charCodeAt(i + 1) === 0x5c) {
+          i += 2;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    if (code === 0x09) {
+      out += '  ';
+      i += 1;
+      continue;
+    }
+    if (code === 0x0a || code === 0x0d) {
+      out += ' ';
+      i += 1;
+      continue;
+    }
+    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
+      i += 1;
+      continue;
+    }
+
+    out += text[i]!;
+    i += 1;
+  }
+
+  return out;
+}
+
 export function truncateText(text: string, maxLen: number): string {
   if (maxLen <= 0) return '';
-  if (text.length <= maxLen) return text;
-  if (maxLen <= 1) return text.slice(0, 1);
-  return `${text.slice(0, maxLen - 1)}…`;
+  const clean = sanitizeTerminalText(text);
+  if (clean.length <= maxLen) return clean;
+  if (maxLen <= 1) return clean.slice(0, 1);
+  return `${clean.slice(0, maxLen - 1)}…`;
 }
 
 export function formatShortTime(iso: string): string {

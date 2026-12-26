@@ -734,8 +734,21 @@ export function App({
 
       if (prSubTab === 'threads') {
         const count = activePrDetail?.threads.length ?? 0;
-        if (input === 'j' || key.downArrow) setThreadIndex((i) => clampIndex(i + 1, count));
-        else if (input === 'k' || key.upArrow) setThreadIndex((i) => clampIndex(i - 1, count));
+        if (input === 'j' || key.downArrow) {
+          setThreadIndex((i) => clampIndex(i + 1, count));
+          setDetailScroll(0);
+        } else if (input === 'k' || key.upArrow) {
+          setThreadIndex((i) => clampIndex(i - 1, count));
+          setDetailScroll(0);
+        } else if (input === 'n' || input === 'J') {
+          setDetailScroll((s) => s + 1);
+        } else if (input === 'p' || input === 'K') {
+          setDetailScroll((s) => Math.max(0, s - 1));
+        } else if (key.pageDown) {
+          setDetailScroll((s) => s + 3);
+        } else if (key.pageUp) {
+          setDetailScroll((s) => Math.max(0, s - 3));
+        }
         return;
       }
 

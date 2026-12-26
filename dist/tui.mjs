@@ -139458,123 +139458,6 @@ var TUI_THEME = {
   hunkBg: "#141e33"
 };
 
-// src/tui/components/FooterBar.tsx
-var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
-function FooterBar({ hints, toast }) {
-  const toastColor = toast?.tone === "error" ? TUI_THEME.red : toast?.tone === "success" ? TUI_THEME.green : TUI_THEME.coral;
-  const pairs = hints.split(/\s{2,}/).map((chunk2) => {
-    const idx = chunk2.indexOf(":");
-    if (idx < 0) return { key: "", label: chunk2 };
-    return { key: chunk2.slice(0, idx), label: chunk2.slice(idx + 1) };
-  }).filter((p2) => p2.label.length > 0);
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
-    Box_default,
-    {
-      height: 2,
-      paddingX: 1,
-      justifyContent: "space-between",
-      borderStyle: "single",
-      borderBottom: false,
-      borderLeft: false,
-      borderRight: false,
-      borderColor: TUI_THEME.borderDim,
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Box_default, { gap: 2, children: pairs.map((p2, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Box_default, { gap: 0, children: [
-          p2.key ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { bold: true, color: TUI_THEME.brand, children: p2.key }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: TUI_THEME.muted, children: p2.key ? ` ${p2.label}` : p2.label })
-        ] }, `${p2.key}-${idx}`)) }),
-        toast ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: toastColor, bold: true, wrap: "truncate-end", children: ` \u25CF ${toast.text}` }) : null
-      ]
-    }
-  );
-}
-
-// src/tui/components/VorLogo.tsx
-var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
-function VorInlineMark() {
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: TUI_THEME.brand, children: "\u27E8" }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: TUI_THEME.coral, children: "\u2261" }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: TUI_THEME.brand, children: "\u27E9" }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: "#f3f4f6", children: " vor" })
-  ] });
-}
-function VorBannerLogo() {
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { flexDirection: "column", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Box_default, { children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: "   \u256D\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256E" }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u256D\u2500\u256F " }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: "#d1d5db", children: "\u2500\u2500\u2500\u2500\u2500" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u2570\u2500\u256E" })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: "\u27E8  " }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.coral, children: "\u2500\u2500\u2500\u2500\u2500\u2500\u2500" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: "  \u27E9" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: "#f3f4f6", children: "  vor" })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u2570\u2500\u256E " }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: "#d1d5db", children: "\u2500\u2500\u2500\u2500\u2500" }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u256D\u2500\u256F" })
-    ] })
-  ] });
-}
-
-// src/tui/components/HeaderBar.tsx
-var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
-function HeaderBar({
-  mode,
-  repoLabel,
-  authenticated,
-  authSource,
-  busyLabel
-}) {
-  const tabs = [
-    { id: "prs", key: "1", label: "PRs" },
-    { id: "local", key: "2", label: "Local" },
-    { id: "runs", key: "3", label: "Runs" }
-  ];
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
-    Box_default,
-    {
-      height: 2,
-      paddingX: 1,
-      justifyContent: "space-between",
-      borderStyle: "single",
-      borderTop: false,
-      borderLeft: false,
-      borderRight: false,
-      borderColor: TUI_THEME.borderDim,
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Box_default, { gap: 1, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(VorInlineMark, {}),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: TUI_THEME.coral, children: "\xB7" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: repoLabel ? TUI_THEME.text : TUI_THEME.muted, children: repoLabel ?? "local-only" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: TUI_THEME.dim, children: "\xB7" }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: authenticated ? TUI_THEME.green : TUI_THEME.amber, children: authenticated ? `\u25CF auth:${authSource ?? "ok"}` : "\u25CB no-token" })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Box_default, { gap: 1, children: [
-          tabs.map((tab2) => {
-            const active = mode === tab2.id;
-            return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-              Text,
-              {
-                bold: active,
-                color: active ? TUI_THEME.brandDark : TUI_THEME.muted,
-                ...active ? { backgroundColor: TUI_THEME.brand } : {},
-                children: ` ${tab2.key} ${tab2.label} `
-              },
-              tab2.id
-            );
-          }),
-          busyLabel ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { bold: true, color: TUI_THEME.coral, children: ` \u25CF ${busyLabel}` }) : null
-        ] })
-      ]
-    }
-  );
-}
-
 // src/tui/state.ts
 var SEVERITY_ORDER = ["critical", "important", "minor", "nit"];
 var PR_SUB_TABS = ["overview", "diff", "threads", "review"];
@@ -139703,11 +139586,108 @@ function computeViewportWindow(total, selected, pageSize) {
   if (start + safePage > total) start = total - safePage;
   return { start, end: start + safePage };
 }
+function sanitizeTerminalText(text) {
+  let out = "";
+  const len = text.length;
+  let i2 = 0;
+  while (i2 < len) {
+    const code = text.charCodeAt(i2);
+    if (code === 27) {
+      if (i2 + 1 >= len) break;
+      const next = text.charCodeAt(i2 + 1);
+      if (next === 91) {
+        i2 += 2;
+        while (i2 < len) {
+          const c2 = text.charCodeAt(i2);
+          i2 += 1;
+          if (c2 >= 64 && c2 <= 126) break;
+        }
+        continue;
+      }
+      if (next === 93) {
+        i2 += 2;
+        while (i2 < len) {
+          const c2 = text.charCodeAt(i2);
+          if (c2 === 7) {
+            i2 += 1;
+            break;
+          }
+          if (c2 === 27 && i2 + 1 < len && text.charCodeAt(i2 + 1) === 92) {
+            i2 += 2;
+            break;
+          }
+          i2 += 1;
+        }
+        continue;
+      }
+      if (next === 80 || next === 88 || next === 94 || next === 95) {
+        i2 += 2;
+        while (i2 < len) {
+          const c2 = text.charCodeAt(i2);
+          if (c2 === 27 && i2 + 1 < len && text.charCodeAt(i2 + 1) === 92) {
+            i2 += 2;
+            break;
+          }
+          i2 += 1;
+        }
+        continue;
+      }
+      i2 += 2;
+      while (i2 < len && text.charCodeAt(i2) >= 32 && text.charCodeAt(i2) <= 47) {
+        i2 += 1;
+      }
+      continue;
+    }
+    if (code === 155) {
+      i2 += 1;
+      while (i2 < len) {
+        const c2 = text.charCodeAt(i2);
+        i2 += 1;
+        if (c2 >= 64 && c2 <= 126) break;
+      }
+      continue;
+    }
+    if (code === 157 || code === 144 || code === 152 || code === 158 || code === 159) {
+      i2 += 1;
+      while (i2 < len) {
+        const c2 = text.charCodeAt(i2);
+        if (c2 === 7 || c2 === 156) {
+          i2 += 1;
+          break;
+        }
+        if (c2 === 27 && i2 + 1 < len && text.charCodeAt(i2 + 1) === 92) {
+          i2 += 2;
+          break;
+        }
+        i2 += 1;
+      }
+      continue;
+    }
+    if (code === 9) {
+      out += "  ";
+      i2 += 1;
+      continue;
+    }
+    if (code === 10 || code === 13) {
+      out += " ";
+      i2 += 1;
+      continue;
+    }
+    if (code < 32 || code === 127 || code >= 128 && code <= 159) {
+      i2 += 1;
+      continue;
+    }
+    out += text[i2];
+    i2 += 1;
+  }
+  return out;
+}
 function truncateText2(text, maxLen) {
   if (maxLen <= 0) return "";
-  if (text.length <= maxLen) return text;
-  if (maxLen <= 1) return text.slice(0, 1);
-  return `${text.slice(0, maxLen - 1)}\u2026`;
+  const clean = sanitizeTerminalText(text);
+  if (clean.length <= maxLen) return clean;
+  if (maxLen <= 1) return clean.slice(0, 1);
+  return `${clean.slice(0, maxLen - 1)}\u2026`;
 }
 function formatShortTime(iso) {
   const d2 = new Date(iso);
@@ -139722,6 +139702,123 @@ function resolveSubmissionCommitSha(prHeadSha, reviewHeadSha, selectedFindingCou
     };
   }
   return { commitId: prHeadSha, shaMismatch: false };
+}
+
+// src/tui/components/FooterBar.tsx
+var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
+function FooterBar({ hints, toast }) {
+  const toastColor = toast?.tone === "error" ? TUI_THEME.red : toast?.tone === "success" ? TUI_THEME.green : TUI_THEME.coral;
+  const pairs = hints.split(/\s{2,}/).map((chunk2) => {
+    const idx = chunk2.indexOf(":");
+    if (idx < 0) return { key: "", label: chunk2 };
+    return { key: chunk2.slice(0, idx), label: chunk2.slice(idx + 1) };
+  }).filter((p2) => p2.label.length > 0);
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+    Box_default,
+    {
+      height: 2,
+      paddingX: 1,
+      justifyContent: "space-between",
+      borderStyle: "single",
+      borderBottom: false,
+      borderLeft: false,
+      borderRight: false,
+      borderColor: TUI_THEME.borderDim,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Box_default, { gap: 2, children: pairs.map((p2, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Box_default, { gap: 0, children: [
+          p2.key ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { bold: true, color: TUI_THEME.brand, children: p2.key }) : null,
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: TUI_THEME.muted, children: p2.key ? ` ${p2.label}` : p2.label })
+        ] }, `${p2.key}-${idx}`)) }),
+        toast ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: toastColor, bold: true, wrap: "truncate-end", children: ` \u25CF ${sanitizeTerminalText(toast.text)}` }) : null
+      ]
+    }
+  );
+}
+
+// src/tui/components/VorLogo.tsx
+var import_jsx_runtime2 = __toESM(require_jsx_runtime(), 1);
+function VorInlineMark() {
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: TUI_THEME.brand, children: "\u27E8" }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: TUI_THEME.coral, children: "\u2261" }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: TUI_THEME.brand, children: "\u27E9" }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: "#f3f4f6", children: " vor" })
+  ] });
+}
+function VorBannerLogo() {
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { flexDirection: "column", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Box_default, { children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: "   \u256D\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256E" }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u256D\u2500\u256F " }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: "#d1d5db", children: "\u2500\u2500\u2500\u2500\u2500" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u2570\u2500\u256E" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: "\u27E8  " }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.coral, children: "\u2500\u2500\u2500\u2500\u2500\u2500\u2500" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: "  \u27E9" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { bold: true, color: "#f3f4f6", children: "  vor" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(Box_default, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u2570\u2500\u256E " }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: "#d1d5db", children: "\u2500\u2500\u2500\u2500\u2500" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Text, { color: TUI_THEME.brand, children: " \u256D\u2500\u256F" })
+    ] })
+  ] });
+}
+
+// src/tui/components/HeaderBar.tsx
+var import_jsx_runtime3 = __toESM(require_jsx_runtime(), 1);
+function HeaderBar({
+  mode,
+  repoLabel,
+  authenticated,
+  authSource,
+  busyLabel
+}) {
+  const tabs = [
+    { id: "prs", key: "1", label: "PRs" },
+    { id: "local", key: "2", label: "Local" },
+    { id: "runs", key: "3", label: "Runs" }
+  ];
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+    Box_default,
+    {
+      height: 2,
+      paddingX: 1,
+      justifyContent: "space-between",
+      borderStyle: "single",
+      borderTop: false,
+      borderLeft: false,
+      borderRight: false,
+      borderColor: TUI_THEME.borderDim,
+      children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Box_default, { gap: 1, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(VorInlineMark, {}),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: TUI_THEME.coral, children: "\xB7" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: repoLabel ? TUI_THEME.text : TUI_THEME.muted, children: repoLabel ? sanitizeTerminalText(repoLabel) : "local-only" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: TUI_THEME.dim, children: "\xB7" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { color: authenticated ? TUI_THEME.green : TUI_THEME.amber, children: authenticated ? `\u25CF auth:${authSource ?? "ok"}` : "\u25CB no-token" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Box_default, { gap: 1, children: [
+          tabs.map((tab2) => {
+            const active = mode === tab2.id;
+            return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+              Text,
+              {
+                bold: active,
+                color: active ? TUI_THEME.brandDark : TUI_THEME.muted,
+                ...active ? { backgroundColor: TUI_THEME.brand } : {},
+                children: ` ${tab2.key} ${tab2.label} `
+              },
+              tab2.id
+            );
+          }),
+          busyLabel ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { bold: true, color: TUI_THEME.coral, children: ` \u25CF ${busyLabel}` }) : null
+        ] })
+      ]
+    }
+  );
 }
 
 // src/tui/diff-lines.ts
@@ -139885,7 +139982,7 @@ function DiffView({
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Box_default, { justifyContent: "space-between", marginTop: 0, children: [
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Box_default, { gap: 1, children: [
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { bold: true, color: badge.color, children: `[${badge.ch}]` }),
-        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { bold: true, color: TUI_THEME.text, wrap: "truncate-end", children: file2.path })
+        /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { bold: true, color: TUI_THEME.text, wrap: "truncate-end", children: sanitizeTerminalText(file2.path) })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Box_default, { gap: 1, children: [
         /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: TUI_THEME.green, children: `+${file2.additions}` }),
@@ -139938,7 +140035,7 @@ function LocalPane({
           status && bar ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", children: [
             /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { gap: 1, children: [
               /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: status.dirty ? TUI_THEME.coral : TUI_THEME.green, children: status.dirty ? "\u25CF dirty" : "\u25CF clean" }),
-              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.brandBright, children: status.branch })
+              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.brandBright, children: sanitizeTerminalText(status.branch) })
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { gap: 1, children: [
               /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: TUI_THEME.green, children: `+${status.additions}` }),
@@ -140080,7 +140177,7 @@ function SubmitReviewModal({
           ))
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, children: selectedSummaryCount > 0 ? `Attaching ${selectedCount} inline + ${selectedSummaryCount} summary-only finding(s).` : `Attaching ${selectedCount} selected inline finding(s).` }) }),
-        shaWarning ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.amber, children: `Note: ${shaWarning}` }) }) : null,
+        shaWarning ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.amber, children: `Note: ${sanitizeTerminalText(shaWarning)}` }) }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
           Box_default,
           {
@@ -140091,7 +140188,7 @@ function SubmitReviewModal({
             paddingX: 1,
             children: [
               /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.dim, children: "Summary body:" }),
-              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.text, children: `${body || ""}_` })
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.text, children: `${sanitizeTerminalText(body || "")}_` })
             ]
           }
         ),
@@ -140118,8 +140215,8 @@ function TextInputModal({
       width: Math.min(76, Math.max(40, width - 8)),
       children: [
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `\u25C8 ${title}` }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, wrap: "truncate-end", children: context }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, borderStyle: "round", borderColor: TUI_THEME.borderDim, paddingX: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.text, children: `${value}_` }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, wrap: "truncate-end", children: sanitizeTerminalText(context) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, borderStyle: "round", borderColor: TUI_THEME.borderDim, paddingX: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.text, children: `${sanitizeTerminalText(value)}_` }) }),
         /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.dim, children: submitting ? "Sending\u2026" : "Enter / Ctrl+S: send  Esc: cancel  Backspace: delete" }) })
       ]
     }
@@ -140133,7 +140230,7 @@ function HelpModal({ width }) {
     ["PgUp / PgDn", "Scroll by half page"],
     ["o / f / t / v", "PR tabs: Overview / Diff / Threads / Vor Review"],
     ["[ / ]", "Cycle PR sub-tabs"],
-    ["n / p", "Next / previous file in Diff tab"],
+    ["n / p", "Next / previous file in Diff, or scroll replies in Threads"],
     ["s", "Cycle PR state filter (open / closed / all)"],
     ["/", "Filter pull requests by number, title, author, branch"],
     ["R", "Run Vor review on selected PR or local workspace"],
@@ -140226,9 +140323,9 @@ function PrDetailPane({
           /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { gap: 1, children: [
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: pr2.merged ? TUI_THEME.brand : pr2.draft ? TUI_THEME.dim : TUI_THEME.green, children: pr2.merged ? "\u25CF merged" : pr2.draft ? "\u25CB draft" : pr2.state === "closed" ? "\u25CF closed" : "\u25CF open" }),
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: "\xB7" }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: `@${pr2.author}` }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: `@${sanitizeTerminalText(pr2.author)}` }),
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: "\xB7" }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.brandBright, children: `${pr2.baseRef} \u2190 ${pr2.headRef}` })
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.brandBright, children: `${sanitizeTerminalText(pr2.baseRef)} \u2190 ${sanitizeTerminalText(pr2.headRef)}` })
           ] })
         ] }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { gap: 2, children: subTabs.map((tab2) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
@@ -140241,7 +140338,7 @@ function PrDetailPane({
           },
           tab2.id
         )) }),
-        error63 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.red, wrap: "wrap", children: error63 }) }) : loading ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: "Loading PR details\u2026" }) }) : !pr2 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: "Select a pull request on the left." }) }) : subTab === "overview" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(OverviewTab, { pr: pr2, width: innerWidth, height: bodyHeight, scrollOffset }) : subTab === "diff" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        error63 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.red, wrap: "wrap", children: sanitizeTerminalText(error63) }) }) : loading ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: "Loading PR details\u2026" }) }) : !pr2 ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: "Select a pull request on the left." }) }) : subTab === "overview" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(OverviewTab, { pr: pr2, width: innerWidth, height: bodyHeight, scrollOffset }) : subTab === "diff" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           DiffView,
           {
             files: pr2.files,
@@ -140252,7 +140349,16 @@ function PrDetailPane({
             findings: reviewResult?.findings ?? [],
             threads: pr2.threads
           }
-        ) : subTab === "threads" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(ThreadsTab, { pr: pr2, width: innerWidth, height: bodyHeight, threadIndex }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        ) : subTab === "threads" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          ThreadsTab,
+          {
+            pr: pr2,
+            width: innerWidth,
+            height: bodyHeight,
+            threadIndex,
+            scrollOffset
+          }
+        ) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
           VorReviewTab,
           {
             pr: pr2,
@@ -140279,11 +140385,14 @@ function OverviewTab({
 }) {
   const lines = [];
   if (pr2.labels.length > 0) {
-    lines.push({ text: `Labels: ${pr2.labels.join(" \xB7 ")}`, color: TUI_THEME.coral });
+    lines.push({
+      text: truncateText2(`Labels: ${pr2.labels.join(" \xB7 ")}`, width),
+      color: TUI_THEME.coral
+    });
     lines.push({ text: "" });
   }
   lines.push({ text: "DESCRIPTION", bold: true, color: TUI_THEME.brand });
-  const descLines = (pr2.body || "(no description)").split("\n");
+  const descLines = (pr2.body || "(no description)").split(/\r?\n/);
   for (const dl of descLines) {
     const trimmed = dl.trim();
     if (/^#{1,3}\s+/.test(trimmed)) {
@@ -140311,7 +140420,10 @@ function OverviewTab({
     lines.push({ text: `REVIEWS (${pr2.reviews.length})`, bold: true, color: TUI_THEME.brand });
     for (const r2 of pr2.reviews) {
       lines.push({
-        text: `${r2.isVor ? "[VOR] " : ""}@${r2.author} \xB7 ${r2.state} \xB7 ${formatShortTime(r2.submittedAt)}`,
+        text: truncateText2(
+          `${r2.isVor ? "[VOR] " : ""}@${r2.author} \xB7 ${r2.state} \xB7 ${formatShortTime(r2.submittedAt)}`,
+          width
+        ),
         color: r2.state === "APPROVED" ? TUI_THEME.green : r2.state === "CHANGES_REQUESTED" ? TUI_THEME.red : TUI_THEME.muted
       });
     }
@@ -140325,10 +140437,10 @@ function OverviewTab({
     });
     for (const c2 of pr2.issueComments) {
       lines.push({
-        text: `@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}`,
+        text: truncateText2(`@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}`, width),
         color: TUI_THEME.coral
       });
-      for (const bl of c2.body.split("\n").slice(0, 4)) {
+      for (const bl of c2.body.split(/\r?\n/).slice(0, 4)) {
         lines.push({
           text: `  ${truncateText2(bl, Math.max(10, width - 2))}`,
           color: TUI_THEME.text
@@ -140345,7 +140457,8 @@ function ThreadsTab({
   pr: pr2,
   width,
   height,
-  threadIndex
+  threadIndex,
+  scrollOffset
 }) {
   if (pr2.threads.length === 0) {
     return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: "No inline review threads on this pull request." }) });
@@ -140354,6 +140467,11 @@ function ThreadsTab({
   const listHeight = Math.max(4, Math.floor(height * 0.45));
   const win = computeViewportWindow(pr2.threads.length, safeIdx, listHeight);
   const selected = pr2.threads[safeIdx];
+  const replyAreaHeight = Math.max(2, height - listHeight - 2);
+  const commentsPerPage = Math.max(1, Math.floor(replyAreaHeight / 2));
+  const maxCommentStart = Math.max(0, selected.comments.length - commentsPerPage);
+  const commentStart = Math.min(Math.max(scrollOffset, 0), maxCommentStart);
+  const visibleComments = selected.comments.slice(commentStart, commentStart + commentsPerPage);
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { flexDirection: "column", height: listHeight, children: pr2.threads.slice(win.start, win.end).map((t2, idx) => {
       const actual = win.start + idx;
@@ -140395,9 +140513,9 @@ function ThreadsTab({
         borderRight: false,
         borderColor: TUI_THEME.borderDim,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `${selected.path}:${selected.line ?? selected.originalLine ?? "?"} \xB7 press c to reply` }),
-          selected.comments.slice(0, 6).map((c2) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.coral, children: `@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}` }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: TUI_THEME.brandBright, children: `${sanitizeTerminalText(selected.path)}:${selected.line ?? selected.originalLine ?? "?"} \xB7 replies ${commentStart + 1}-${commentStart + visibleComments.length}/${selected.comments.length} \xB7 n/p:scroll \xB7 c:reply` }),
+          visibleComments.map((c2) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.coral, children: truncateText2(`@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}`, width) }),
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "truncate-end", children: truncateText2(c2.body.replace(/\n+/g, " "), Math.max(10, width - 2)) })
           ] }, c2.id))
         ]
@@ -140523,8 +140641,8 @@ function VorReviewTab({
         borderRight: false,
         borderColor: TUI_THEME.borderDim,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(active.severity), children: `[${active.severity} \xB7 ${active.category}] ${active.tag}${active.title}` }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: active.kind === "inline" ? `${active.location} \xB7 d:jump \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` : `${active.location} \xB7 non-inline summary finding \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(active.severity), children: `[${active.severity} \xB7 ${active.category}] ${active.tag}${sanitizeTerminalText(active.title)}` }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: active.kind === "inline" ? `${sanitizeTerminalText(active.location)} \xB7 d:jump \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` : `${sanitizeTerminalText(active.location)} \xB7 non-inline summary finding \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` }),
           /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "wrap", children: truncateText2(active.detail, width * 2) }),
           active.remediation ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.brandBright, wrap: "truncate-end", children: `Refactor: ${truncateText2(active.remediation, Math.max(10, width - 12))}` }) : null
         ]
@@ -140566,7 +140684,7 @@ function PrListPane({
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, color: focused ? TUI_THEME.brandBright : TUI_THEME.text, children: `Pull Requests (${prs.length})` }),
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, color: TUI_THEME.coral, children: ` ${stateFilter.toUpperCase()} ` })
         ] }),
-        searchActive || searchQuery ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.brand, wrap: "truncate-end", children: `/${searchQuery}${searchActive ? "_" : ""}` }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.dim, children: "s:state /:filter g:refresh" }),
+        searchActive || searchQuery ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.brand, wrap: "truncate-end", children: `/${sanitizeTerminalText(searchQuery)}${searchActive ? "_" : ""}` }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.dim, children: "s:state /:filter g:refresh" }),
         !configured ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, children: [
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.amber, children: "GitHub PRs unavailable." }),
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.muted, children: "Set GITHUB_TOKEN / GH_TOKEN" }),
@@ -140574,7 +140692,7 @@ function PrListPane({
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.muted, children: "and check origin remote" }),
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.muted, children: "or pass --repo owner/repo." }),
           /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.brand, children: "Press 2 for Local or 3 for Runs." })
-        ] }) : error63 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.red, wrap: "wrap", children: error63 }) }) : loading ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.muted, children: "Loading pull requests\u2026" }) }) : prs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.muted, children: "No matching pull requests." }) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", children: [
+        ] }) : error63 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.red, wrap: "wrap", children: sanitizeTerminalText(error63) }) }) : loading ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.muted, children: "Loading pull requests\u2026" }) }) : prs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TUI_THEME.muted, children: "No matching pull requests." }) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", children: [
           visible.map((pr2, idx) => {
             const actualIndex = win.start + idx;
             const isSelected = actualIndex === selectedIndex;
@@ -141339,8 +141457,21 @@ function App2({
       }
       if (prSubTab === "threads") {
         const count = activePrDetail?.threads.length ?? 0;
-        if (input2 === "j" || key.downArrow) setThreadIndex((i2) => clampIndex(i2 + 1, count));
-        else if (input2 === "k" || key.upArrow) setThreadIndex((i2) => clampIndex(i2 - 1, count));
+        if (input2 === "j" || key.downArrow) {
+          setThreadIndex((i2) => clampIndex(i2 + 1, count));
+          setDetailScroll(0);
+        } else if (input2 === "k" || key.upArrow) {
+          setThreadIndex((i2) => clampIndex(i2 - 1, count));
+          setDetailScroll(0);
+        } else if (input2 === "n" || input2 === "J") {
+          setDetailScroll((s2) => s2 + 1);
+        } else if (input2 === "p" || input2 === "K") {
+          setDetailScroll((s2) => Math.max(0, s2 - 1));
+        } else if (key.pageDown) {
+          setDetailScroll((s2) => s2 + 3);
+        } else if (key.pageUp) {
+          setDetailScroll((s2) => Math.max(0, s2 - 3));
+        }
         return;
       }
       if (prSubTab === "review" && activeReviewResult && activePrNumber !== void 0) {

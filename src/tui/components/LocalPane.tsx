@@ -4,6 +4,7 @@ import type { LocalRunRecord } from '../../local/types.js';
 import {
   computeViewportWindow,
   renderDiffBar,
+  sanitizeTerminalText,
   severityBadgeColor,
   truncateText,
   type LocalSubTab,
@@ -62,7 +63,7 @@ export function LocalPane({
               <Text color={status.dirty ? TUI_THEME.coral : TUI_THEME.green}>
                 {status.dirty ? '● dirty' : '● clean'}
               </Text>
-              <Text color={TUI_THEME.brandBright}>{status.branch}</Text>
+              <Text color={TUI_THEME.brandBright}>{sanitizeTerminalText(status.branch)}</Text>
             </Box>
             <Box gap={1}>
               <Text color={TUI_THEME.green}>{`+${status.additions}`}</Text>

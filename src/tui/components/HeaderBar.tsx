@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink';
 import type { TokenSource } from '../../local/github-auth.js';
-import type { TuiMode } from '../state.js';
+import { sanitizeTerminalText, type TuiMode } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 import { VorInlineMark } from './VorLogo.js';
 
@@ -40,7 +40,7 @@ export function HeaderBar({
         <VorInlineMark />
         <Text color={TUI_THEME.coral}>·</Text>
         <Text color={repoLabel ? TUI_THEME.text : TUI_THEME.muted}>
-          {repoLabel ?? 'local-only'}
+          {repoLabel ? sanitizeTerminalText(repoLabel) : 'local-only'}
         </Text>
         <Text color={TUI_THEME.dim}>·</Text>
         <Text color={authenticated ? TUI_THEME.green : TUI_THEME.amber}>

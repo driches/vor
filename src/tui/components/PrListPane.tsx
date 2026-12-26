@@ -1,6 +1,11 @@
 import { Box, Text } from 'ink';
 import type { PrListItem, PrStateFilter } from '../../local/pr-service.js';
-import { computeViewportWindow, formatRelativeTime, truncateText } from '../state.js';
+import {
+  computeViewportWindow,
+  formatRelativeTime,
+  sanitizeTerminalText,
+  truncateText,
+} from '../state.js';
 import { TUI_THEME } from '../theme.js';
 
 export interface PrListPaneProps {
@@ -56,7 +61,7 @@ export function PrListPane({
 
       {searchActive || searchQuery ? (
         <Text color={TUI_THEME.brand} wrap="truncate-end">
-          {`/${searchQuery}${searchActive ? '_' : ''}`}
+          {`/${sanitizeTerminalText(searchQuery)}${searchActive ? '_' : ''}`}
         </Text>
       ) : (
         <Text color={TUI_THEME.dim}>s:state /:filter g:refresh</Text>
@@ -74,7 +79,7 @@ export function PrListPane({
       ) : error ? (
         <Box marginTop={1}>
           <Text color={TUI_THEME.red} wrap="wrap">
-            {error}
+            {sanitizeTerminalText(error)}
           </Text>
         </Box>
       ) : loading ? (
