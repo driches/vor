@@ -383,4 +383,88 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('keeps PR selection index relative to filtered list without refetching on selection', async () => {
+    const { stdout, stdin, writeInput } = createMockStreams();
+    const mkPr = (num: number, title: string) => ({
+      number: num,
+      title,
+      state: 'open' as const,
+      merged: false,
+      draft: false,
+      author: 'driches',
+      headRef: `feat/pr-${num}`,
+      baseRef: 'main',
+      updatedAt: '2026-06-01T00:00:00Z',
+      createdAt: '2026-06-01T00:00:00Z',
+      labels: [] as string[],
+      commentsCount: 0,
+      reviewCommentsCount: 0,
+      htmlUrl: `https://github.com/driches/vor/pull/${num}`,
+    });
+    const listPullRequests = vi.fn(async () => [
+      mkPr(1, 'Unrelated one'),
+      mkPr(2, 'Unrelated two'),
+      mkPr(3, 'Unrelated three'),
+      mkPr(4, 'Match first'),
+      mkPr(5, 'Match second'),
+      mkPr(6, 'Match third'),
+    ]);
+    const getPullRequestDetail = vi.fn(async (pullNumber: number) => ({
+      owner: 'driches',
+      repo: 'vor',
+      number: pullNumber,
+      title: `PR ${pullNumber}`,
+      body: '',
+      state: 'open' as const,
+      merged: false,
+      draft: false,
+      author: 'driches',
+      baseRef: 'main',
+      headRef: `feat/pr-${pullNumber}`,
+      baseSha: 'base',
+      headSha: 'head',
+      labels: [],
+      additions: 1,
+      deletions: 0,
+      changedFilesCount: 1,
+      htmlUrl: `https://github.com/driches/vor/pull/${pullNumber}`,
+      files: [],
+      threads: [],
+      reviews: [],
+      issueComments: [],
+    }));
+    const service = mockService({ listPullRequests, getPullRequestDetail });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('/');
+    await new Promise((r) => setTimeout(r, 20));
+    for (const ch of 'match') {
+      writeInput(ch);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    writeInput('\r'); // Exit search input
+    await new Promise((r) => setTimeout(r, 30));
+    writeInput('\r'); // Select first match (#4)
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getPullRequestDetail).toHaveBeenCalledWith(4);
+
+    writeInput('h'); // Back to list
+    await new Promise((r) => setTimeout(r, 30));
+    writeInput('j'); // Move to second match (#5, not #6)
+    await new Promise((r) => setTimeout(r, 60));
+
+    expect(listPullRequests).toHaveBeenCalledTimes(1);
+    expect(getPullRequestDetail).toHaveBeenLastCalledWith(5);
+
+    instance.unmount();
+  });
 });

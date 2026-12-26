@@ -129,6 +129,12 @@ export function App({
   const [selectedPrNumber, setSelectedPrNumber] = useState<number | undefined>(initialPr);
 
   const filteredPrs = useMemo(() => filterPrs(prs, searchQuery), [prs, searchQuery]);
+  const matchedFilteredIndex =
+    selectedPrNumber !== undefined
+      ? filteredPrs.findIndex((p) => p.number === selectedPrNumber)
+      : -1;
+  const activePrListIndex =
+    matchedFilteredIndex >= 0 ? matchedFilteredIndex : clampIndex(prListIndex, filteredPrs.length);
 
   const [prSubTab, setPrSubTab] = useState<PrSubTab>('overview');
   const [prDetailCache, setPrDetailCache] = useState<Record<number, PrDetail>>({});
@@ -172,25 +178,17 @@ export function App({
       try {
         const list = await service.listPullRequests({ state, limit: 50 });
         setPrs(list);
-        if (selectedPrNumber !== undefined) {
-          // Keep an explicit --pr selection active even when absent from the
-          // fetched page (e.g. closed or older than the top 50 PRs).
-          // addressing #5062492450 (Codex review).
-          const matchIdx = list.findIndex((p) => p.number === selectedPrNumber);
-          if (matchIdx >= 0) setPrListIndex(matchIdx);
-        } else if (list.length > 0) {
-          setPrListIndex(0);
-          setSelectedPrNumber(list[0]!.number);
-        } else {
-          setPrListIndex(0);
-        }
+        // Only default-select the first PR when nothing is selected yet; keep
+        // explicit --pr or user selections intact and avoid refetching on
+        // selection changes. addressing #5062492450, #5062932242 (Codex review).
+        setSelectedPrNumber((prev) => (prev !== undefined ? prev : list[0]?.number));
       } catch (err) {
         setPrsError((err as Error).message);
       } finally {
         setPrsLoading(false);
       }
     },
-    [configured, selectedPrNumber, service],
+    [configured, service],
   );
 
   const loadPrDetail = useCallback(
@@ -682,7 +680,7 @@ export function App({
 
       if (focus === 'list') {
         if (input === 'j' || key.downArrow) {
-          const nextIdx = clampIndex(prListIndex + 1, filteredPrs.length);
+          const nextIdx = clampIndex(activePrListIndex + 1, filteredPrs.length);
           setPrListIndex(nextIdx);
           if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx]!.number);
           setPrFileIndex(0);
@@ -690,7 +688,7 @@ export function App({
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (input === 'k' || key.upArrow) {
-          const nextIdx = clampIndex(prListIndex - 1, filteredPrs.length);
+          const nextIdx = clampIndex(activePrListIndex - 1, filteredPrs.length);
           setPrListIndex(nextIdx);
           if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx]!.number);
           setPrFileIndex(0);
@@ -698,7 +696,7 @@ export function App({
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (key.return) {
-          const target = filteredPrs[clampIndex(prListIndex, filteredPrs.length)];
+          const target = filteredPrs[activePrListIndex];
           if (target) setSelectedPrNumber(target.number);
           setFocus('detail');
         }
@@ -978,7 +976,7 @@ export function App({
         <Box width={columns} height={bodyHeight}>
           <PrListPane
             prs={filteredPrs}
-            selectedIndex={clampIndex(prListIndex, filteredPrs.length)}
+            selectedIndex={activePrListIndex}
             width={sidebarWidth}
             height={bodyHeight}
             focused={focus === 'list'}

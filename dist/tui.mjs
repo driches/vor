@@ -140769,6 +140769,8 @@ function App2({
   const [prListIndex, setPrListIndex] = (0, import_react30.useState)(0);
   const [selectedPrNumber, setSelectedPrNumber] = (0, import_react30.useState)(initialPr);
   const filteredPrs = (0, import_react30.useMemo)(() => filterPrs(prs, searchQuery), [prs, searchQuery]);
+  const matchedFilteredIndex = selectedPrNumber !== void 0 ? filteredPrs.findIndex((p2) => p2.number === selectedPrNumber) : -1;
+  const activePrListIndex = matchedFilteredIndex >= 0 ? matchedFilteredIndex : clampIndex(prListIndex, filteredPrs.length);
   const [prSubTab, setPrSubTab] = (0, import_react30.useState)("overview");
   const [prDetailCache, setPrDetailCache] = (0, import_react30.useState)({});
   const [prDetailLoading, setPrDetailLoading] = (0, import_react30.useState)(false);
@@ -140804,22 +140806,14 @@ function App2({
       try {
         const list = await service.listPullRequests({ state, limit: 50 });
         setPrs(list);
-        if (selectedPrNumber !== void 0) {
-          const matchIdx = list.findIndex((p2) => p2.number === selectedPrNumber);
-          if (matchIdx >= 0) setPrListIndex(matchIdx);
-        } else if (list.length > 0) {
-          setPrListIndex(0);
-          setSelectedPrNumber(list[0].number);
-        } else {
-          setPrListIndex(0);
-        }
+        setSelectedPrNumber((prev) => prev !== void 0 ? prev : list[0]?.number);
       } catch (err) {
         setPrsError(err.message);
       } finally {
         setPrsLoading(false);
       }
     },
-    [configured, selectedPrNumber, service]
+    [configured, service]
   );
   const loadPrDetail = (0, import_react30.useCallback)(
     async (pullNumber, force = false) => {
@@ -141258,7 +141252,7 @@ function App2({
       }
       if (focus === "list") {
         if (input2 === "j" || key.downArrow) {
-          const nextIdx = clampIndex(prListIndex + 1, filteredPrs.length);
+          const nextIdx = clampIndex(activePrListIndex + 1, filteredPrs.length);
           setPrListIndex(nextIdx);
           if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx].number);
           setPrFileIndex(0);
@@ -141266,7 +141260,7 @@ function App2({
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (input2 === "k" || key.upArrow) {
-          const nextIdx = clampIndex(prListIndex - 1, filteredPrs.length);
+          const nextIdx = clampIndex(activePrListIndex - 1, filteredPrs.length);
           setPrListIndex(nextIdx);
           if (filteredPrs[nextIdx]) setSelectedPrNumber(filteredPrs[nextIdx].number);
           setPrFileIndex(0);
@@ -141274,7 +141268,7 @@ function App2({
           setFindingIndex(0);
           setDetailScroll(0);
         } else if (key.return) {
-          const target = filteredPrs[clampIndex(prListIndex, filteredPrs.length)];
+          const target = filteredPrs[activePrListIndex];
           if (target) setSelectedPrNumber(target.number);
           setFocus("detail");
         }
@@ -141529,7 +141523,7 @@ function App2({
         PrListPane,
         {
           prs: filteredPrs,
-          selectedIndex: clampIndex(prListIndex, filteredPrs.length),
+          selectedIndex: activePrListIndex,
           width: sidebarWidth,
           height: bodyHeight,
           focused: focus === "list",
