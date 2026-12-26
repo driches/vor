@@ -619,4 +619,93 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('clears detail errors when switching back to a cached PR', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const listPullRequests = vi.fn(async () => [
+      {
+        number: 1,
+        title: 'Healthy PR',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        headRef: 'feat/one',
+        baseRef: 'main',
+        updatedAt: '2026-06-01T00:00:00Z',
+        createdAt: '2026-06-01T00:00:00Z',
+        labels: [] as string[],
+        commentsCount: 0,
+        reviewCommentsCount: 0,
+        htmlUrl: 'https://github.com/driches/vor/pull/1',
+      },
+      {
+        number: 2,
+        title: 'Broken PR',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        headRef: 'feat/two',
+        baseRef: 'main',
+        updatedAt: '2026-06-01T00:00:00Z',
+        createdAt: '2026-06-01T00:00:00Z',
+        labels: [] as string[],
+        commentsCount: 0,
+        reviewCommentsCount: 0,
+        htmlUrl: 'https://github.com/driches/vor/pull/2',
+      },
+    ]);
+    const getPullRequestDetail = vi.fn(async (pullNumber: number) => {
+      if (pullNumber === 2) throw new Error('PR 2 failed');
+      return {
+        owner: 'driches',
+        repo: 'vor',
+        number: 1,
+        title: 'Title PR 1',
+        body: 'Body of cached PR 1',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/one',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/1',
+        files: [],
+        threads: [],
+        reviews: [],
+        issueComments: [],
+      };
+    });
+    const service = mockService({ listPullRequests, getPullRequestDetail });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getOutput()).toContain('Body of cached PR 1');
+
+    writeInput('j'); // Navigate to failing PR #2
+    await new Promise((r) => setTimeout(r, 60));
+    expect(getOutput()).toContain('PR 2 failed');
+
+    writeInput('k'); // Return to cached PR #1
+    await new Promise((r) => setTimeout(r, 60));
+    const afterReturn = getOutput().split('PR 2 failed').pop() ?? '';
+    expect(afterReturn).toContain('Body of cached PR 1');
+    expect(afterReturn).not.toContain('PR 2 failed');
+
+    instance.unmount();
+  });
 });

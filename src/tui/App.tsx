@@ -194,8 +194,15 @@ export function App({
   const loadPrDetail = useCallback(
     async (pullNumber: number, force = false) => {
       if (!configured) return;
-      if (!force && prDetailCache[pullNumber]) return;
       const reqId = ++latestDetailReqRef.current;
+      // Clear stale error/loading state and invalidate in-flight requests even
+      // when serving a cached PR so a prior PR's failure never hides cached
+      // details. addressing #5063055088 (Codex review).
+      if (!force && prDetailCache[pullNumber]) {
+        setPrDetailError(null);
+        setPrDetailLoading(false);
+        return;
+      }
       setPrDetailLoading(true);
       setPrDetailError(null);
       try {

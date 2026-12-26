@@ -140973,8 +140973,12 @@ function App2({
   const loadPrDetail = (0, import_react30.useCallback)(
     async (pullNumber, force = false) => {
       if (!configured) return;
-      if (!force && prDetailCache[pullNumber]) return;
       const reqId = ++latestDetailReqRef.current;
+      if (!force && prDetailCache[pullNumber]) {
+        setPrDetailError(null);
+        setPrDetailLoading(false);
+        return;
+      }
       setPrDetailLoading(true);
       setPrDetailError(null);
       try {
