@@ -793,6 +793,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           ...(provider !== undefined ? { provider_override: provider } : {}),
           ...(req?.maxTurns !== undefined ? { max_turns_override: req.maxTurns } : {}),
           config_path: req?.configPath ?? opts.configPath ?? '.vor.yml',
+          config_fallback_dir: workspace,
           dry_run: true,
           workspace_dir: prepared.dir,
           allow_workspace_execution: trustPrCode,

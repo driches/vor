@@ -872,4 +872,42 @@ describe('createPrService', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('forwards config_fallback_dir as the original workspace when running isolated PR reviews', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-pr-cfg-fallback-'));
+    try {
+      const { octokit } = mockOctokit();
+      const runOrchestratorImpl = vi.fn(async () => ({
+        comment_count: 0,
+        ended: 'summary_posted',
+        turns: 1,
+        cost_usd: 0,
+        dry_run: true,
+        kept_comments: [],
+      }));
+      const service = createPrService({
+        workspace: dir,
+        repoOverride: 'driches/vor',
+        githubToken: 'ghp_TestToken123456',
+        configPath: '.vor.local.yml',
+        octokitFactory: () => octokit,
+        runOrchestratorImpl,
+      });
+
+      await service.runPrReview(42);
+      expect(runOrchestratorImpl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config_path: '.vor.local.yml',
+          config_fallback_dir: dir,
+          allow_workspace_execution: false,
+        }),
+      );
+      const mockArgs = runOrchestratorImpl.mock.calls.at(0) as
+        | [{ workspace_dir: string }]
+        | undefined;
+      expect(mockArgs?.[0].workspace_dir).not.toBe(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

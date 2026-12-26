@@ -3356,4 +3356,68 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
       rmSync(ws, { recursive: true, force: true });
     }
   });
+
+  it('loads local config from config_fallback_dir when workspace_dir is isolated', async () => {
+    const isolatedWs = mkdtempSync(join(tmpdir(), 'vor-orch-isolated-'));
+    const fallbackDir = mkdtempSync(join(tmpdir(), 'vor-orch-fallback-'));
+    try {
+      writeFileSync(
+        join(fallbackDir, '.vor.local.yml'),
+        ['provider: ollama', 'model: qwen3:8b'].join('\n'),
+      );
+
+      const base = buildBaseDiff();
+      octokitState.diff = base.diff;
+      octokitState.filesApi = base.filesApi;
+      octokitState.contents = new Map();
+
+      const providerFactory = vi.fn(
+        (_input: { modelId: string; apiKey: string; providerHint?: string }) => ({
+          id: 'ollama' as const,
+          complete: async () => ({
+            text: '',
+            tool_calls: [
+              {
+                id: 'sum-fallback',
+                name: 'post_summary',
+                arguments: {
+                  strengths: ['Loaded config from fallback directory.'],
+                  assessment: 'comment',
+                  assessment_reasoning: 'Verified local config fallback in isolated PR review.',
+                },
+              },
+            ],
+            stop_reason: 'tool_calls' as const,
+            usage: { input_tokens: 10, output_tokens: 5 },
+          }),
+          inputTokensFullRate: (u: { input_tokens: number }) => u.input_tokens,
+        }),
+      );
+
+      const out = await runOrchestrator({
+        ...baseInput({
+          workspace_dir: isolatedWs,
+          anthropic_api_key: '',
+          openai_api_key: '',
+          ollama_api_key: '',
+          providerFactory,
+        }),
+        config_path: '.vor.local.yml',
+        config_fallback_dir: fallbackDir,
+        allow_workspace_execution: false,
+        dry_run: true,
+      });
+
+      expect(providerFactory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelId: 'qwen3:8b',
+          providerHint: 'ollama',
+        }),
+      );
+      expect(out.ended).toBe('summary_posted');
+    } finally {
+      rmSync(isolatedWs, { recursive: true, force: true });
+      rmSync(fallbackDir, { recursive: true, force: true });
+    }
+  });
 });

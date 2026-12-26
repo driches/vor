@@ -159,6 +159,14 @@ export interface OrchestratorInput {
   provider_override?: ProviderId;
   max_turns_override?: number;
   config_path: string;
+  /**
+   * Optional directory used for the local filesystem config fallback when
+   * `config_path` is not present on the PR HEAD. Interactive PR reviews run
+   * scanners in an isolated temp dir (`workspace_dir`), so this preserves
+   * explicit local `--config` files without trusting PR code.
+   * addressing #5063177107 (Codex review).
+   */
+  config_fallback_dir?: string;
   dry_run: boolean;
   workspace_dir: string;
   /**
@@ -1275,9 +1283,9 @@ async function loadConfig(
     );
   }
 
-  // Fallback: local file in workspace (useful for local testing)
+  // Fallback: local file in config_fallback_dir (or workspace_dir)
   try {
-    const localPath = resolve(input.workspace_dir, input.config_path);
+    const localPath = resolve(input.config_fallback_dir ?? input.workspace_dir, input.config_path);
     const content = await readFile(localPath, 'utf-8');
     return loadConfigWithRawFromString(content);
   } catch {

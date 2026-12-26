@@ -138150,7 +138150,7 @@ async function loadConfig(input2, fileReader, headSha) {
     );
   }
   try {
-    const localPath = resolve7(input2.workspace_dir, input2.config_path);
+    const localPath = resolve7(input2.config_fallback_dir ?? input2.workspace_dir, input2.config_path);
     const content = await readFile(localPath, "utf-8");
     return loadConfigWithRawFromString(content);
   } catch {
@@ -139237,6 +139237,7 @@ function createPrService(opts = {}) {
           ...provider !== void 0 ? { provider_override: provider } : {},
           ...req?.maxTurns !== void 0 ? { max_turns_override: req.maxTurns } : {},
           config_path: req?.configPath ?? opts.configPath ?? ".vor.yml",
+          config_fallback_dir: workspace,
           dry_run: true,
           workspace_dir: prepared.dir,
           allow_workspace_execution: trustPrCode,

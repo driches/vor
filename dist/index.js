@@ -100707,7 +100707,7 @@ async function loadConfig(input2, fileReader, headSha) {
     );
   }
   try {
-    const localPath = (0, import_node_path29.resolve)(input2.workspace_dir, input2.config_path);
+    const localPath = (0, import_node_path29.resolve)(input2.config_fallback_dir ?? input2.workspace_dir, input2.config_path);
     const content = await (0, import_promises2.readFile)(localPath, "utf-8");
     return loadConfigWithRawFromString(content);
   } catch {
