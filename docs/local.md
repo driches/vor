@@ -1,8 +1,8 @@
 # Local usage
 
-The same orchestrator that powers the GitHub Action runs on your machine against your local git — so you can review changes before you push. Every local review runs in dry-run mode; nothing is posted to GitHub.
+Run Vor directly against your local git repository — for pre-push reviews, non-GitHub repositories, fully local/offline Ollama reviews, whole-repo architecture checks, reference cache management, the local web dashboard, and MCP hosting. Every local review runs in dry-run mode; nothing is posted to GitHub.
 
-Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in your environment first.
+Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for cloud models, or run locally with Ollama (`http://localhost:11434/v1`, no API key required). For Ollama Cloud, set `OLLAMA_API_KEY` (and optionally `OLLAMA_HOST`).
 
 Run history and dashboard assets live under `~/.vor/` (override with `VOR_HOME`).
 
@@ -30,8 +30,14 @@ vor review
 # Review a branch against a base
 vor review --range --base origin/main --head HEAD
 
-# Machine-readable output
-vor review --json
+# Run fully locally with Ollama (no API key required)
+vor review --provider ollama --model qwen3.8:27b-mlx
+
+# Target a custom Ollama host (local LAN/Tailscale or Ollama Cloud)
+vor review --provider ollama --ollama-host http://100.x.y.z:11434/v1 --model qwen3.8:27b-mlx
+
+# Use a specific config file, skip saving history, or emit JSON
+vor review --config .vor.yml --no-save --json
 ```
 
 ## Run history
@@ -48,6 +54,10 @@ vor config show            # print the resolved .vor.yml for this directory
 vor config validate        # validate .vor.yml (and referenced architecture file)
 ```
 
+These commands do not require an API key and do not make provider requests.
+`config show` includes any explicitly unsafe provider override in the resolved
+output, and both commands warn when one is present.
+
 ## Architecture checks
 
 Enforce configured architecture standards across the entire repository with zero LLM calls (no API key required):
@@ -63,23 +73,20 @@ vor arch presets                               # list built-in presets
 
 ## Reference documentation cache
 
-Sync, inspect, and manage cached reference docs and engineering standards:
+Sync, inspect, prune, and manage cached reference docs and engineering standards:
 
 ```sh
 vor refs sync              # load configured reference sources into disk cache
 vor refs sync --refresh    # force-revalidate / re-fetch remote sources
 vor refs status            # show cached entries, age, TTL, and ETag state
 vor refs show <id>         # print normalized text for one reference doc
+vor refs prune             # remove stale/orphan cache entries
 vor refs clear             # clear cached reference entries
 ```
 
-These commands do not require an API key and do not make provider requests.
-`config show` includes any explicitly unsafe provider override in the resolved
-output, and both commands warn when one is present.
-
 ## Dashboard
 
-A small web UI for browsing run history and kicking off new reviews:
+A local web UI for browsing run history and kicking off new reviews:
 
 ```sh
 vor dashboard              # serves http://127.0.0.1:4310 (loopback only)
@@ -87,8 +94,14 @@ vor dashboard              # serves http://127.0.0.1:4310 (loopback only)
 
 ## MCP server
 
-Expose Vor to agents (e.g. Claude Code) over stdio. Available tools: `review_local_changes`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `list_references`, `read_reference`.
+Expose Vor to agents (e.g. Claude Code) over stdio or Streamable HTTP (local or Tailscale). Available tools: `list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `list_references`, `read_reference`.
 
 ```sh
+# Local stdio
 claude mcp add vor -- npx -y @driches/vor mcp
+
+# Local or Tailscale Streamable HTTP
+vor mcp --transport http --port 4311
 ```
+
+See [MCP Server](https://driches.github.io/vor/mcp/) for Tailscale Serve setup, Bearer token auth, multi-workspace allowlisting, and remote client configuration.
