@@ -30,7 +30,11 @@ import {
   type OllamaCompleteOptions,
   type ProviderId,
 } from './llm/index.js';
-import { isOllamaCloudUrl, resolveOllamaBaseUrl } from './llm/ollama-provider.js';
+import {
+  isOllamaCloudUrl,
+  normalizeOllamaBaseUrl,
+  resolveOllamaBaseUrl,
+} from './llm/ollama-provider.js';
 import { ReviewAggregator } from './output/aggregator.js';
 import { logDryRunReview } from './output/dry-run-logger.js';
 import { filterComments } from './output/filter.js';
@@ -59,6 +63,7 @@ import type {
   RunAgentResult,
   ScannerId,
   Severity,
+  SummaryOnlyFinding,
 } from './types.js';
 import { registerSecret } from './util/secrets.js';
 import { logger } from './util/logger.js';
@@ -157,6 +162,14 @@ export interface OrchestratorInput {
   dry_run: boolean;
   workspace_dir: string;
   /**
+   * Whether scanners that execute binaries or load contributor-controlled
+   * configs from `workspace_dir` (`sast`, `coverage-delta`) may run. Defaults
+   * to `true` for trusted environments (GitHub Actions, local working-tree
+   * reviews); interactive PR review sets this to `false` unless explicitly opted
+   * into via `--trust-pr-code`. addressing #5062882280 (Codex review).
+   */
+  allow_workspace_execution?: boolean;
+  /**
    * Optional override forwarded to `runAgent`. Production omits this and the
    * runner uses the real `createProvider`. The eval harness
    * (`scripts/eval/orchestrator-adapter.ts`) passes a stub here so it can
@@ -203,6 +216,18 @@ export interface OrchestratorOutput {
    * ground-truth set without needing a side channel into the aggregator.
    */
   kept_comments: ReadonlyArray<PostedComment>;
+  /**
+   * Non-inline scanner findings (binary OCR secrets, pure-rename architecture
+   * violations) that cannot be anchored on a diff line and are therefore
+   * omitted from `kept_comments`. Exposed so interactive PR workbenches can
+   * display and include them on submission. addressing #5062882287 (Codex review).
+   */
+  summary_findings?: ReadonlyArray<SummaryOnlyFinding>;
+  /**
+   * Rendered markdown summary body produced by `renderSummary` (empty when
+   * `review.post_summary` is false).
+   */
+  summary_body?: string;
   /**
    * Additive token, prompt-cache, cost, and tool-call telemetry populated on
    * completed review runs (both live post and dry run).
@@ -310,16 +335,41 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // that surfaces as an orchestrator failure, which is the right loud signal.
   const resolvedProvider: ProviderId =
     input.provider_override ?? config.provider ?? inferProviderFromModel(config.model);
-  const ollamaApiKey = input.ollama_api_key?.trim() ?? '';
+  const rawOllamaApiKey = input.ollama_api_key?.trim() ?? '';
+  const trustedOllamaHost =
+    input.ollama_host?.trim() || process.env.OLLAMA_HOST?.trim() || undefined;
   const ollamaBaseUrl =
     resolvedProvider === 'ollama'
       ? resolveOllamaBaseUrl({
           baseUrl: input.ollama_host ?? config.providers.ollama?.base_url,
           cloud: config.providers.ollama?.cloud,
           envHost: process.env.OLLAMA_HOST?.trim() || undefined,
-          apiKey: ollamaApiKey,
+          apiKey: rawOllamaApiKey,
         })
       : undefined;
+  // Never forward the operator's OLLAMA_API_KEY to an untrusted URL supplied
+  // via PR `.vor.yml` or MCP `config_yaml`. Only Ollama Cloud or an operator-
+  // supplied host (`input.ollama_host` / `OLLAMA_HOST`) may receive the key.
+  let trustedOllamaDestination = false;
+  if (ollamaBaseUrl !== undefined) {
+    if (isOllamaCloudUrl(ollamaBaseUrl)) {
+      trustedOllamaDestination = true;
+    } else if (trustedOllamaHost !== undefined) {
+      try {
+        trustedOllamaDestination = normalizeOllamaBaseUrl(trustedOllamaHost) === ollamaBaseUrl;
+      } catch {
+        trustedOllamaDestination = false;
+      }
+    }
+  }
+  let ollamaApiKey = rawOllamaApiKey;
+  if (resolvedProvider === 'ollama' && rawOllamaApiKey && !trustedOllamaDestination) {
+    await logger.warn(
+      `Withholding OLLAMA_API_KEY for untrusted Ollama base URL "${ollamaBaseUrl}". ` +
+        `Use ollama_host / OLLAMA_HOST to trust a custom credential-bearing endpoint.`,
+    );
+    ollamaApiKey = '';
+  }
   const ollamaRequiresKey =
     resolvedProvider === 'ollama' &&
     (config.providers.ollama?.cloud === true ||
@@ -572,7 +622,35 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // Build aggregator + scanner pipeline. The agent and scanners share the
   // same aggregator so the filter pipeline applies uniformly to both.
   const aggregator = new ReviewAggregator();
-  const scanners = buildEnabledScanners(config.security);
+  const untrustedWorkspace = input.allow_workspace_execution === false;
+  const untrustedSkippedScanners: Array<{ name: string; reason: string }> = [];
+  let effectiveSecurityConfig = config.security;
+  if (untrustedWorkspace) {
+    // `sast` spawns workspace-local binaries and loads contributor JS/TS/Python
+    // configs; `coverage-delta` executes test runners in `workspace_dir`.
+    // Disable both when PR checkout trust is not granted.
+    // addressing #5062882280 (Codex review).
+    const disableSast = config.security.enabled && config.security.scanners.sast.enabled;
+    const disableCoverage =
+      config.security.enabled && config.security.scanners.coverage_delta.enabled;
+    if (disableSast || disableCoverage) {
+      effectiveSecurityConfig = {
+        ...config.security,
+        scanners: {
+          ...config.security.scanners,
+          sast: { ...config.security.scanners.sast, enabled: false },
+          coverage_delta: { ...config.security.scanners.coverage_delta, enabled: false },
+        },
+      };
+      const reason = 'disabled in untrusted PR mode (pass --trust-pr-code to enable)';
+      if (disableSast) untrustedSkippedScanners.push({ name: 'sast', reason });
+      if (disableCoverage) untrustedSkippedScanners.push({ name: 'coverage-delta', reason });
+      await logger.notice(
+        `Untrusted PR mode: skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s) => s.name).join(', ')}). Pass --trust-pr-code to enable.`,
+      );
+    }
+  }
+  const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner =
     archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   // Top-level scanner-side abort controller. Held outside ScannerDeps so we
@@ -598,10 +676,10 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     // OSV/lockfile lookups are NOT deduped within a single run. Default is
     // true (caching on); operators who explicitly opt out for debugging or
     // forced refresh get the behavior they configured.
-    cache: config.security.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
+    cache: effectiveSecurityConfig.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
     ignoreList,
     fileReader,
-    config: config.security,
+    config: effectiveSecurityConfig,
     signal: orchestratorAbort.signal,
   };
 
@@ -993,8 +1071,42 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
         : scanRunResult.perScanner.flatMap((r) =>
             r.errors.map((e) => ({ scanner: r.scanner, message: e.message })),
           ),
-    skipped: scanRunResult.perScanner.flatMap((r) => r.skipped ?? []),
+    skipped: [
+      ...untrustedSkippedScanners,
+      ...scanRunResult.perScanner.flatMap((r) => r.skipped ?? []),
+    ],
   };
+
+  const summaryFindings: SummaryOnlyFinding[] = [
+    ...binaryFindings.map(
+      (f): SummaryOnlyFinding => ({
+        kind: 'binary',
+        scanner: f.scanner,
+        rule_id: f.rule_id,
+        file_path: f.file_path,
+        ...(f.line !== undefined ? { line: f.line } : {}),
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        description: f.description,
+        confidence: f.confidence,
+      }),
+    ),
+    ...unanchoredFindings.map(
+      (f): SummaryOnlyFinding => ({
+        kind: 'unanchored_rename',
+        scanner: f.scanner,
+        rule_id: f.rule_id,
+        file_path: f.file_path,
+        ...(f.line !== undefined ? { line: f.line } : {}),
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        description: f.description,
+        confidence: f.confidence,
+      }),
+    ),
+  ];
 
   const rendered = renderSummary({
     draft: aggregator.snapshot(),
@@ -1055,6 +1167,8 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       cost_usd: result.costUsd,
       dry_run: true,
       kept_comments: filtered.kept,
+      summary_findings: summaryFindings,
+      summary_body: summaryBody,
       telemetry,
     };
   }
@@ -1098,6 +1212,8 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     cost_usd: result.costUsd,
     dry_run: false,
     kept_comments: filtered.kept,
+    summary_findings: summaryFindings,
+    summary_body: summaryBody,
     telemetry,
   };
 }

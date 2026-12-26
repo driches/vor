@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { inferProviderFromModel } from '../../llm/index.js';
 import { repoRoot } from '../../local/git.js';
 import { status } from '../output.js';
@@ -12,6 +15,33 @@ export function workspace(): string {
   return repoRoot(process.cwd());
 }
 
+function configUsesOllama(workspaceDir: string, configPath: string): boolean {
+  const fullPath = resolve(workspaceDir, configPath);
+  if (!existsSync(fullPath)) return false;
+  try {
+    const parsed = parseYaml(readFileSync(fullPath, 'utf-8')) as {
+      provider?: unknown;
+      model?: unknown;
+      providers?: { ollama?: { base_url?: unknown } };
+    } | null;
+    if (!parsed || typeof parsed !== 'object') return false;
+    if (parsed.provider === 'ollama') return true;
+    const baseUrl = parsed.providers?.ollama?.base_url;
+    if (typeof baseUrl === 'string' && baseUrl.trim().length > 0) return true;
+    if (typeof parsed.model === 'string' && parsed.model.trim().length > 0) {
+      try {
+        return inferProviderFromModel(parsed.model.trim()) === 'ollama';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  } catch {
+    // Let the orchestrator surface malformed YAML with its full error context.
+    return false;
+  }
+}
+
 /**
  * Exit early with a clear message when no model API key (or Ollama local/host
  * configuration) is configured. The orchestrator would otherwise skip the
@@ -21,6 +51,8 @@ export function requireApiKey(opts?: {
   provider?: string;
   model?: string;
   ollamaHost?: string;
+  configPath?: string;
+  workspaceDir?: string;
 }): void {
   const hasAnthropic = (process.env.ANTHROPIC_API_KEY?.trim().length ?? 0) > 0;
   const hasOpenai = (process.env.OPENAI_API_KEY?.trim().length ?? 0) > 0;
@@ -37,7 +69,17 @@ export function requireApiKey(opts?: {
       inferredOllama = false;
     }
   }
-  const usesOllama = opts?.provider === 'ollama' || inferredOllama || hasOllamaKey || hasOllamaHost;
+  const configOllama =
+    !hasAnthropic &&
+    !hasOpenai &&
+    !hasOllamaKey &&
+    !hasOllamaHost &&
+    opts?.provider === undefined &&
+    !inferredOllama
+      ? configUsesOllama(opts?.workspaceDir ?? workspace(), opts?.configPath ?? '.vor.yml')
+      : false;
+  const usesOllama =
+    opts?.provider === 'ollama' || inferredOllama || hasOllamaKey || hasOllamaHost || configOllama;
   if (hasAnthropic || hasOpenai || usesOllama) return;
   status(
     'No model API key found. Set ANTHROPIC_API_KEY, OPENAI_API_KEY, OLLAMA_API_KEY, or pass --provider ollama.',

@@ -10,10 +10,12 @@
  *   GET  /api/runs/:id                      → one run summary
  *   POST /api/review                        → run a local review (sync or async job)
  *   GET  /api/config                        → resolved .vor.yml
+ *   GET  /api/architecture                  → deterministic repo architecture check summary
+ *   GET  /api/references                    → configured reference docs catalog & cache stats
  *   GET  /api/prs                           → list GitHub pull requests
  *   GET  /api/prs/:number                   → PR detail (files, diffs, threads, reviews)
  *   POST /api/prs/:number/review            → run Vor review on PR (sync or async job)
- *   POST /api/prs/:number/submit            → submit review + selected inline findings
+ *   POST /api/prs/:number/submit            → submit review + selected inline/summary findings
  *   POST /api/prs/:number/threads/:id/reply → reply to a review thread
  *   POST /api/prs/:number/comments          → post a general PR comment
  *   GET  /api/jobs/:id                      → poll async review job status & logs
@@ -22,6 +24,9 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
+import { resolveArchitectureSpec } from '../architecture/presets.js';
+import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
+import { createOctokit } from '../github/client.js';
 import {
   createPrService,
   type PrReviewResult,
@@ -40,7 +45,9 @@ import {
   saveRun as defaultSaveRun,
 } from '../local/store.js';
 import { summarizeRun, type RunSummary } from '../local/summary.js';
-import { CATEGORIES, type PostedComment } from '../types.js';
+import { loadReferences } from '../references/loader.js';
+import { listReferenceCatalog } from '../references/search.js';
+import { CATEGORIES, type PostedComment, type SummaryOnlyFinding } from '../types.js';
 
 export type ReviewJob =
   | {
@@ -91,13 +98,14 @@ export interface DashboardDeps {
   workspace: string;
   prService?: PrService;
   jobs?: Map<string, ReviewJob>;
+  trustPrCode?: boolean;
 }
 
 const MAX_JOBS = 50;
 
 export function defaultDashboardDeps(
   workspace: string,
-  opts?: { repo?: string },
+  opts?: { repo?: string; trustPrCode?: boolean },
 ): DashboardDeps {
   const jobs = new Map<string, ReviewJob>();
   return {
@@ -106,9 +114,11 @@ export function defaultDashboardDeps(
     listRuns: defaultListRuns,
     getRun: defaultGetRun,
     workspace,
+    ...(opts?.trustPrCode === true ? { trustPrCode: true } : {}),
     prService: createPrService({
       workspace,
       ...(opts?.repo !== undefined ? { repoOverride: opts.repo } : {}),
+      ...(opts?.trustPrCode === true ? { trustPrCode: true } : {}),
     }),
     jobs,
   };
@@ -136,7 +146,35 @@ const prReviewBody = z.object({
   provider: providerSchema.optional(),
   ollamaHost: z.string().optional(),
   maxTurns: z.number().int().positive().max(100).optional(),
+  trustPrCode: z.boolean().optional(),
   async: z.boolean().optional(),
+});
+
+const scannerIdSchema = z.enum([
+  'dependency-cve',
+  'secrets',
+  'sast',
+  'container-cve',
+  'coverage-delta',
+  'debris',
+  'migration-safety',
+  'dependency-hygiene',
+  'conventions',
+  'image-ocr',
+  'architecture',
+]);
+
+const summaryFindingSchema = z.object({
+  kind: z.enum(['binary', 'unanchored_rename']),
+  scanner: scannerIdSchema,
+  rule_id: z.string().min(1),
+  file_path: z.string().min(1),
+  line: z.number().int().positive().optional(),
+  severity: z.enum(['critical', 'important', 'minor', 'nit']),
+  category: z.enum(CATEGORIES),
+  title: z.string().min(1),
+  description: z.string().min(1),
+  confidence: z.enum(['high', 'medium', 'low']),
 });
 
 const findingSchema = z.object({
@@ -182,6 +220,7 @@ const submitBody = z.object({
   event: z.enum(['APPROVE', 'COMMENT', 'REQUEST_CHANGES']),
   body: z.string(),
   comments: z.array(findingSchema),
+  summaryFindings: z.array(summaryFindingSchema).optional(),
 });
 
 const commentBody = z.object({
@@ -223,6 +262,12 @@ function parsePositiveInt(raw: string): number | null {
   if (!/^\d+$/.test(raw)) return null;
   const n = Number.parseInt(raw, 10);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function skippedErrorCode(err: Error): string {
+  if (/draft/i.test(err.message)) return 'skipped_draft';
+  if (/api key/i.test(err.message)) return 'no_api_key';
+  return 'review_skipped';
 }
 
 function errorStatusForPr(err: Error): number {
@@ -283,6 +328,71 @@ export async function handleApi(
     const job = jobs.get(decodeURIComponent(jobMatch[1]!));
     if (!job) return notFound();
     return { status: 200, body: job };
+  }
+
+  if (method === 'GET' && pathname === '/api/architecture') {
+    try {
+      const resolved = resolveWorkspaceArchitectureConfig({
+        workspaceDir: deps.workspace,
+        strict: false,
+      });
+      if (!resolved.architecture.enabled) {
+        return { status: 200, body: { enabled: false } };
+      }
+      const spec = resolveArchitectureSpec(resolved.architecture);
+      const result = await runRepoArchitectureCheck({
+        workspaceDir: deps.workspace,
+        spec,
+        excludePaths: resolved.reviewConfig.exclude.paths,
+        ignoreFilePath: resolved.reviewConfig.security.ignore_file,
+      });
+      const { all_fingerprints: _omitted, ...summary } = result;
+      void _omitted;
+      return { status: 200, body: { enabled: true, ...summary } };
+    } catch (err) {
+      return {
+        status: 500,
+        body: { error: 'architecture_failed', message: (err as Error).message },
+      };
+    }
+  }
+
+  if (method === 'GET' && pathname === '/api/references') {
+    try {
+      const resolved = resolveWorkspaceArchitectureConfig({
+        workspaceDir: deps.workspace,
+        strict: false,
+      });
+      if (!resolved.reviewConfig.references.enabled) {
+        return { status: 200, body: { enabled: false, docs: [] } };
+      }
+      const token = process.env.GITHUB_TOKEN?.trim();
+      const octokit = token ? createOctokit({ auth: token }) : undefined;
+      const corpus = await loadReferences({
+        config: resolved.reviewConfig.references,
+        workspaceDir: deps.workspace,
+        ...(octokit ? { octokit } : {}),
+        forceRefresh: false,
+      });
+      return {
+        status: 200,
+        body: {
+          enabled: true,
+          corpus_digest: corpus.corpus_digest,
+          total_inline_bytes: corpus.total_inline_bytes,
+          total_bytes: corpus.total_bytes,
+          cache_dir: corpus.cache_dir,
+          cache_stats: corpus.cache_stats,
+          warnings: corpus.warnings,
+          docs: listReferenceCatalog(corpus),
+        },
+      };
+    } catch (err) {
+      return {
+        status: 500,
+        body: { error: 'references_failed', message: (err as Error).message },
+      };
+    }
   }
 
   if (method === 'POST' && pathname === '/api/review') {
@@ -438,6 +548,11 @@ export async function handleApi(
       ...(parsed.data.provider !== undefined ? { provider: parsed.data.provider } : {}),
       ...(parsed.data.ollamaHost !== undefined ? { ollamaHost: parsed.data.ollamaHost } : {}),
       ...(parsed.data.maxTurns !== undefined ? { maxTurns: parsed.data.maxTurns } : {}),
+      ...(parsed.data.trustPrCode !== undefined
+        ? { trustPrCode: parsed.data.trustPrCode }
+        : deps.trustPrCode === true
+          ? { trustPrCode: true }
+          : {}),
     };
 
     if (parsed.data.async) {
@@ -479,7 +594,7 @@ export async function handleApi(
             finishedAt: new Date().toISOString(),
             logs,
             error: err.message,
-            code: err instanceof ReviewSkippedError ? 'no_api_key' : 'review_failed',
+            code: err instanceof ReviewSkippedError ? skippedErrorCode(err) : 'review_failed',
           });
         });
       return { status: 202, body: { jobId: id } };
@@ -490,7 +605,7 @@ export async function handleApi(
       return { status: 200, body: result };
     } catch (err) {
       if (err instanceof ReviewSkippedError) {
-        return { status: 400, body: { error: 'no_api_key', message: err.message } };
+        return { status: 400, body: { error: skippedErrorCode(err), message: err.message } };
       }
       return {
         status: errorStatusForPr(err as Error),
@@ -516,6 +631,9 @@ export async function handleApi(
         event: parsed.data.event,
         body: parsed.data.body,
         comments: parsed.data.comments as PostedComment[],
+        ...(parsed.data.summaryFindings !== undefined
+          ? { summaryFindings: parsed.data.summaryFindings as SummaryOnlyFinding[] }
+          : {}),
       });
       return { status: 200, body: result };
     } catch (err) {

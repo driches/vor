@@ -7,6 +7,7 @@
     type PrDetail,
     type PrReviewResult,
     type ReviewLogEntry,
+    type SummaryOnlyFinding,
   } from './api';
   import DiffViewer from './DiffViewer.svelte';
   import { formatRelativeTime, renderMarkdown } from './markdown';
@@ -15,11 +16,13 @@
   export interface PrReviewStoreSlice {
     result: PrReviewResult | null;
     selectedMap: Record<string, boolean>;
+    selectedSummaryMap: Record<string, boolean>;
     reviewing: boolean;
     logs: ReviewLogEntry[];
     jobError: string | null;
-    startReview: () => Promise<void>;
+    startReview: (opts?: { trustPrCode?: boolean }) => Promise<void>;
     toggleFinding: (key: string) => void;
+    toggleSummaryFinding: (key: string) => void;
     setAllFindings: (value: boolean) => void;
   }
 
@@ -41,10 +44,15 @@
   let submitting = $state(false);
   let newComment = $state('');
   let replyDrafts = $state<Record<number, string>>({});
+  let trustPrCode = $state(false);
   let message = $state<{ text: string; tone: 'error' | 'success' } | null>(null);
 
   function findingKey(f: PostedFinding, idx: number): string {
     return `${idx}:${f.file_path}:${f.line}:${f.title}`;
+  }
+
+  function summaryFindingKey(f: SummaryOnlyFinding, idx: number): string {
+    return `${idx}:${f.kind}:${f.file_path}:${f.rule_id}:${f.title}`;
   }
 
   $effect(() => {
@@ -76,11 +84,17 @@
   );
 
   const reviewResult = $derived(reviewStore.result);
+  const summaryFindings = $derived(reviewResult?.summaryFindings ?? []);
   const selectedFindings = $derived(
     reviewResult
       ? reviewResult.findings.filter((f, i) => reviewStore.selectedMap[findingKey(f, i)] ?? true)
       : [],
   );
+  const selectedSummaryFindings = $derived(
+    summaryFindings.filter((f, i) => reviewStore.selectedSummaryMap[summaryFindingKey(f, i)] ?? true),
+  );
+  const totalFindingsCount = $derived((reviewResult?.findings.length ?? 0) + summaryFindings.length);
+  const totalSelectedCount = $derived(selectedFindings.length + selectedSummaryFindings.length);
 
   // Anchor inline findings to the commit SHA actually reviewed.
   // addressing #5062179370 (Codex review).
@@ -94,14 +108,17 @@
   const severityCounts = $derived(
     (['critical', 'important', 'minor', 'nit'] as const).map((sev) => ({
       sev,
-      count: reviewResult ? reviewResult.findings.filter((f) => f.severity === sev).length : 0,
+      count: reviewResult
+        ? reviewResult.findings.filter((f) => f.severity === sev).length +
+          summaryFindings.filter((f) => f.severity === sev).length
+        : 0,
     })),
   );
 
   async function runReview() {
     message = null;
     tab = 'review';
-    await reviewStore.startReview();
+    await reviewStore.startReview({ trustPrCode });
   }
 
   function jumpToFile(path: string) {
@@ -118,9 +135,16 @@
         event: reviewEvent,
         body: reviewBody,
         comments: selectedFindings,
+        ...(selectedSummaryFindings.length > 0
+          ? { summaryFindings: selectedSummaryFindings }
+          : {}),
       });
+      const summaryNote =
+        selectedSummaryFindings.length > 0
+          ? `, ${selectedSummaryFindings.length} summary-only`
+          : '';
       message = {
-        text: `Submitted ${reviewEvent} review (#${res.reviewId}, ${res.commentCount} inline).`,
+        text: `Submitted ${reviewEvent} review (#${res.reviewId}, ${res.commentCount} inline${summaryNote}).`,
         tone: 'success',
       };
       reviewBody = '';
@@ -223,7 +247,7 @@
       Threads <span class="tab-count">{pr.threads.length}</span>
     </button>
     <button class:active={tab === 'review'} onclick={() => (tab = 'review')}>
-      Vor Review <span class="tab-count">{reviewResult?.findings.length ?? 0}</span>
+      Vor Review <span class="tab-count">{totalFindingsCount}</span>
     </button>
   </div>
 
@@ -445,6 +469,10 @@
           Runs deterministic scanners and the LLM agent in dry-run mode. Nothing posts to GitHub
           until you triage and submit your review.
         </p>
+        <label class="triage-label" style="justify-content:center;margin-bottom:0.5rem;">
+          <input type="checkbox" bind:checked={trustPrCode} />
+          <span class="dim">Trust PR checkout (run local linters &amp; coverage tools)</span>
+        </label>
         <button class="btn-primary" onclick={runReview}>Run Vor Review</button>
       </div>
     {:else}
@@ -467,7 +495,7 @@
 
       <div class="card-head" style="margin-bottom:0;">
         <span class="dim">
-          {selectedFindings.length} of {reviewResult.findings.length} finding(s) selected to post
+          {totalSelectedCount} of {totalFindingsCount} finding(s) selected to post
         </span>
         <div style="display:flex;gap:0.4rem;">
           <button class="btn-pill" onclick={() => reviewStore.setAllFindings(true)}>
@@ -503,10 +531,39 @@
         </article>
       {/each}
 
+      {#if summaryFindings.length > 0}
+        <div class="card-head" style="margin-bottom:0;">
+          <span class="dim">Summary-Only Findings (Non-Inline)</span>
+        </div>
+        {#each summaryFindings as sf, idx (summaryFindingKey(sf, idx))}
+          <article class={`finding ${sf.severity}`}>
+            <div class="finding-head">
+              <label class="triage-label">
+                <input
+                  type="checkbox"
+                  checked={reviewStore.selectedSummaryMap[summaryFindingKey(sf, idx)] ?? true}
+                  onchange={() => reviewStore.toggleSummaryFinding(summaryFindingKey(sf, idx))}
+                />
+                <span class={`sev-tag ${sf.severity}`}>
+                  {sf.severity} · {sf.category} · {sf.kind === 'binary' ? 'binary' : 'rename'}
+                </span>
+                <span class="finding-title">{sf.title}</span>
+              </label>
+              <span class="loc-btn">{sf.file_path}</span>
+            </div>
+            <p style="margin:0;color:var(--text-secondary);">{sf.description}</p>
+          </article>
+        {/each}
+      {/if}
+
       <div class="card">
         <div class="card-head">
           <h3>Submit Review to GitHub</h3>
-          <span class="badge vor">{selectedFindings.length} inline selected</span>
+          <span class="badge vor">
+            {selectedFindings.length} inline{selectedSummaryFindings.length > 0
+              ? ` + ${selectedSummaryFindings.length} summary-only`
+              : ''} selected
+          </span>
         </div>
         {#if shaMismatch}
           <div class="toast error" style="margin-bottom:0.75rem;">

@@ -8,6 +8,7 @@ export function SubmitReviewModal({
   event,
   body,
   selectedCount,
+  selectedSummaryCount = 0,
   submitting,
   width,
   shaWarning,
@@ -16,6 +17,7 @@ export function SubmitReviewModal({
   event: ReviewEvent;
   body: string;
   selectedCount: number;
+  selectedSummaryCount?: number;
   submitting: boolean;
   width: number;
   shaWarning?: string;
@@ -54,7 +56,9 @@ export function SubmitReviewModal({
       </Box>
       <Box marginTop={1}>
         <Text color={TUI_THEME.muted}>
-          {`Attaching ${selectedCount} selected inline finding(s).`}
+          {selectedSummaryCount > 0
+            ? `Attaching ${selectedCount} inline + ${selectedSummaryCount} summary-only finding(s).`
+            : `Attaching ${selectedCount} selected inline finding(s).`}
         </Text>
       </Box>
       {shaWarning ? (
@@ -133,6 +137,7 @@ export function HelpModal({ width }: { width: number }) {
     ['s', 'Cycle PR state filter (open / closed / all)'],
     ['/', 'Filter pull requests by number, title, author, branch'],
     ['R', 'Run Vor review on selected PR or local workspace'],
+    ['T', 'Toggle PR checkout trust (enable/disable local linters on PRs)'],
     ['Space / a / x', 'Toggle finding / select all / clear all (Vor Review)'],
     ['d', 'Jump from selected finding to file & line in Diff tab'],
     ['S', 'Open Submit Review modal (approve / comment / request changes)'],

@@ -18,6 +18,7 @@ export interface LaunchTuiOptions {
   provider?: ProviderId;
   ollamaHost?: string;
   configPath?: string;
+  trustPrCode?: boolean;
 }
 
 const ENTER_ALT_SCREEN = '\x1b[?1049h\x1b[?25l\x1b[H';
@@ -39,6 +40,7 @@ export async function launchTui(opts: LaunchTuiOptions): Promise<void> {
     ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
     ...(opts.ollamaHost !== undefined ? { ollamaHost: opts.ollamaHost } : {}),
     ...(opts.configPath !== undefined ? { configPath: opts.configPath } : {}),
+    ...(opts.trustPrCode === true ? { trustPrCode: true } : {}),
   });
 
   // Suppress direct stderr/stdout logger writes while the alternate screen is active;
@@ -74,6 +76,7 @@ export async function launchTui(opts: LaunchTuiOptions): Promise<void> {
         {...(opts.provider !== undefined ? { defaultProvider: opts.provider } : {})}
         {...(opts.ollamaHost !== undefined ? { defaultOllamaHost: opts.ollamaHost } : {})}
         {...(opts.configPath !== undefined ? { defaultConfigPath: opts.configPath } : {})}
+        {...(opts.trustPrCode === true ? { defaultTrustPrCode: true } : {})}
       />,
       { exitOnCtrlC: false },
     );

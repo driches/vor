@@ -15,6 +15,7 @@ export interface TuiFlags {
   provider?: ProviderId;
   ollamaHost?: string;
   config?: string;
+  trustPrCode?: boolean;
 }
 
 const VALID_STATES = new Set<PrStateFilter>(['open', 'closed', 'all']);
@@ -65,6 +66,7 @@ export async function runTuiCommand(flags: TuiFlags): Promise<void> {
     ...(flags.provider !== undefined ? { provider: flags.provider } : {}),
     ...(flags.ollamaHost !== undefined ? { ollamaHost: flags.ollamaHost } : {}),
     ...(flags.config !== undefined ? { configPath: flags.config } : {}),
+    ...(flags.trustPrCode === true ? { trustPrCode: true } : {}),
   });
 }
 
@@ -79,6 +81,11 @@ export function registerTui(program: Command): void {
     .option('--provider <id>', 'Override the LLM provider (anthropic | openai | ollama)')
     .option('--ollama-host <url>', 'Override the Ollama base URL')
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)')
+    .option(
+      '--trust-pr-code',
+      'Allow checkout-executing scanners (eslint/tsc/coverage) to run on fetched PR checkouts',
+      false,
+    )
     .action(async (flags: TuiFlags) => {
       await runTuiCommand(flags);
     });

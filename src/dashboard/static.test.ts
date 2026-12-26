@@ -12,6 +12,7 @@ interface Captured {
 }
 
 function fakeRes(captured: Captured): ServerResponse {
+  // Minimal ServerResponse fake implementing only writeHead/end used by serveStatic.
   return {
     writeHead(status: number, headers?: Record<string, string>) {
       captured.status = status;

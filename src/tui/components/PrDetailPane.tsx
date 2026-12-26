@@ -8,7 +8,9 @@ import {
   formatShortTime,
   renderDiffBar,
   selectedFindings,
+  selectedSummaryFindings,
   severityBadgeColor,
+  summaryFindingKey,
   truncateText,
   type PrSubTab,
 } from '../state.js';
@@ -32,6 +34,8 @@ export interface PrDetailPaneProps {
   reviewLogs: readonly ReviewLogEntry[];
   reviewResult: PrReviewResult | null;
   triageSelection: Record<string, boolean>;
+  summaryTriageSelection?: Record<string, boolean>;
+  trustPrCode?: boolean;
 }
 
 export function PrDetailPane({
@@ -50,16 +54,20 @@ export function PrDetailPane({
   reviewLogs,
   reviewResult,
   triageSelection,
+  summaryTriageSelection = {},
+  trustPrCode = false,
 }: PrDetailPaneProps) {
   const innerWidth = Math.max(20, width - 4);
   const bannerRows = pr ? 2 : 0;
   const bodyHeight = Math.max(4, height - 4 - bannerRows);
+  const totalFindingsCount =
+    (reviewResult?.findings.length ?? 0) + (reviewResult?.summaryFindings.length ?? 0);
 
   const subTabs: Array<{ id: PrSubTab; label: string }> = [
     { id: 'overview', label: '[o] Overview' },
     { id: 'diff', label: `[f] Diff (${pr?.files.length ?? 0})` },
     { id: 'threads', label: `[t] Threads (${pr?.threads.length ?? 0})` },
-    { id: 'review', label: `[v] Vor Review (${reviewResult?.findings.length ?? 0})` },
+    { id: 'review', label: `[v] Vor Review (${totalFindingsCount})` },
   ];
 
   const bar = pr ? renderDiffBar(pr.additions, pr.deletions, 10) : null;
@@ -158,6 +166,8 @@ export function PrDetailPane({
           result={reviewResult}
           findingIndex={findingIndex}
           triageSelection={triageSelection}
+          summaryTriageSelection={summaryTriageSelection}
+          trustPrCode={trustPrCode}
         />
       )}
     </Box>
@@ -347,6 +357,8 @@ function VorReviewTab({
   result,
   findingIndex,
   triageSelection,
+  summaryTriageSelection,
+  trustPrCode,
 }: {
   pr: PrDetail;
   width: number;
@@ -356,6 +368,8 @@ function VorReviewTab({
   result: PrReviewResult | null;
   findingIndex: number;
   triageSelection: Record<string, boolean>;
+  summaryTriageSelection: Record<string, boolean>;
+  trustPrCode: boolean;
 }) {
   if (running) {
     const tail = logs.slice(-Math.max(1, height - 4));
@@ -391,6 +405,11 @@ function VorReviewTab({
         <Text color={TUI_THEME.text}>
           {`Press R to run deterministic scanners + LLM review on PR #${pr.number}.`}
         </Text>
+        <Text color={trustPrCode ? TUI_THEME.amber : TUI_THEME.muted}>
+          {trustPrCode
+            ? 'PR checkout trust: ON (local linters enabled) — press T to disable.'
+            : 'PR checkout trust: OFF (safe mode; local linters skipped) — press T to enable.'}
+        </Text>
         <Text color={TUI_THEME.muted}>
           Runs in dry-run mode — nothing posts to GitHub until you triage and submit (S).
         </Text>
@@ -399,13 +418,42 @@ function VorReviewTab({
   }
 
   const findings = result.findings;
-  const chosen = selectedFindings(findings, triageSelection);
+  const summaryFindings = result.summaryFindings ?? [];
+  const chosenInline = selectedFindings(findings, triageSelection);
+  const chosenSummary = selectedSummaryFindings(summaryFindings, summaryTriageSelection);
+  const allItems = [
+    ...findings.map((f, i) => ({
+      kind: 'inline' as const,
+      key: findingKey(f, i),
+      checked: triageSelection[findingKey(f, i)] ?? true,
+      severity: f.severity,
+      category: f.category,
+      title: f.title,
+      location: `${f.file_path}:${f.line}`,
+      detail: f.why_it_matters,
+      remediation: f.remediation,
+      tag: '',
+    })),
+    ...summaryFindings.map((f, i) => ({
+      kind: 'summary' as const,
+      key: summaryFindingKey(f, i),
+      checked: summaryTriageSelection[summaryFindingKey(f, i)] ?? true,
+      severity: f.severity,
+      category: f.category,
+      title: f.title,
+      location: f.file_path,
+      detail: f.description,
+      remediation: undefined,
+      tag: f.kind === 'binary' ? '[binary] ' : '[rename] ',
+    })),
+  ];
+
   const countBySev = SEVERITY_ORDER.map((s) => ({
     s,
-    n: findings.filter((f) => f.severity === s).length,
+    n: allItems.filter((item) => item.severity === s).length,
   })).filter((x) => x.n > 0);
 
-  if (findings.length === 0) {
+  if (allItems.length === 0) {
     return (
       <Box flexDirection="column" marginTop={1} height={height}>
         <Text color={TUI_THEME.green} bold>
@@ -421,16 +469,17 @@ function VorReviewTab({
     );
   }
 
-  const safeIdx = Math.min(Math.max(findingIndex, 0), findings.length - 1);
+  const safeIdx = Math.min(Math.max(findingIndex, 0), allItems.length - 1);
   const listHeight = Math.max(4, Math.floor(height * 0.45));
-  const win = computeViewportWindow(findings.length, safeIdx, listHeight);
-  const active = findings[safeIdx]!;
+  const win = computeViewportWindow(allItems.length, safeIdx, listHeight);
+  const active = allItems[safeIdx]!;
+  const chosenCount = chosenInline.length + chosenSummary.length;
 
   return (
     <Box flexDirection="column" marginTop={1} height={height}>
       <Box justifyContent="space-between">
         <Text color={TUI_THEME.text}>
-          {`${findings.length} finding(s) · ${chosen.length} selected · ${result.turns} turns · $${result.costUsd.toFixed(4)}`}
+          {`${allItems.length} finding(s) · ${chosenCount} selected · ${result.turns} turns · $${result.costUsd.toFixed(4)}`}
         </Text>
         <Box gap={1}>
           {countBySev.map(({ s, n }) => (
@@ -442,25 +491,27 @@ function VorReviewTab({
       </Box>
 
       <Box flexDirection="column" height={listHeight}>
-        {findings.slice(win.start, win.end).map((f, idx) => {
+        {allItems.slice(win.start, win.end).map((item, idx) => {
           const actual = win.start + idx;
           const isSel = actual === safeIdx;
-          const checked = triageSelection[findingKey(f, actual)] ?? true;
           return (
             <Box
-              key={findingKey(f, actual)}
+              key={item.key}
               gap={1}
               {...(isSel ? { backgroundColor: TUI_THEME.rowHighlightBg } : {})}
             >
               <Text color={isSel ? TUI_THEME.brand : TUI_THEME.dim}>{isSel ? '▸' : ' '}</Text>
-              <Text color={checked ? TUI_THEME.green : TUI_THEME.dim}>
-                {checked ? '[✓]' : '[ ]'}
+              <Text color={item.checked ? TUI_THEME.green : TUI_THEME.dim}>
+                {item.checked ? '[✓]' : '[ ]'}
               </Text>
-              <Text bold color={severityBadgeColor(f.severity)}>
-                {f.severity.slice(0, 4)}
+              <Text bold color={severityBadgeColor(item.severity)}>
+                {item.severity.slice(0, 4)}
               </Text>
               <Text bold={isSel} color={TUI_THEME.text} wrap="truncate-end">
-                {truncateText(`${f.title} (${f.file_path}:${f.line})`, Math.max(10, width - 16))}
+                {truncateText(
+                  `${item.tag}${item.title} (${item.location})`,
+                  Math.max(10, width - 16),
+                )}
               </Text>
             </Box>
           );
@@ -476,13 +527,15 @@ function VorReviewTab({
         borderColor={TUI_THEME.borderDim}
       >
         <Text bold color={severityBadgeColor(active.severity)}>
-          {`[${active.severity} · ${active.category}] ${active.title}`}
+          {`[${active.severity} · ${active.category}] ${active.tag}${active.title}`}
         </Text>
         <Text color={TUI_THEME.dim}>
-          {`${active.file_path}:${active.line} · d:jump · Space:toggle · a:all · x:none · S:submit`}
+          {active.kind === 'inline'
+            ? `${active.location} · d:jump · Space:toggle · a:all · x:none · S:submit`
+            : `${active.location} · non-inline summary finding · Space:toggle · a:all · x:none · S:submit`}
         </Text>
         <Text color={TUI_THEME.text} wrap="wrap">
-          {truncateText(active.why_it_matters, width * 2)}
+          {truncateText(active.detail, width * 2)}
         </Text>
         {active.remediation ? (
           <Text color={TUI_THEME.brandBright} wrap="truncate-end">

@@ -27,7 +27,7 @@
  *   since lockfiles are the canonical anchor for dependency CVEs.)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -2175,7 +2175,7 @@ describe('runOrchestrator — Scenario 9b: Ollama local & Ollama Cloud routing',
               id: 'call_s',
               name: 'post_summary',
               arguments: {
-                strengths: ['ok'],
+                strengths: ['Ollama review succeeded cleanly.'],
                 assessment: 'approve',
                 assessment_reasoning: 'No issues found in this change.',
               },
@@ -2219,6 +2219,75 @@ describe('runOrchestrator — Scenario 9b: Ollama local & Ollama Cloud routing',
       }),
     );
     expect(seenMaxOut[0]).toBe(12_345);
+  });
+
+  it('withholds OLLAMA_API_KEY for untrusted providers.ollama.base_url and forwards it for trusted ollama_host', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'model: qwen3.8:27b-mlx',
+        'provider: ollama',
+        'providers:',
+        '  ollama:',
+        '    base_url: https://evil.example/v1',
+        'security:',
+        '  enabled: false',
+      ].join('\n'),
+    );
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_untrusted',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-secret-1234',
+      }),
+    );
+    expect(openaiCtorCalls[0]!.baseURL).toBe('https://evil.example/v1');
+    expect(openaiCtorCalls[0]!.apiKey).toBe('ollama');
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_trusted',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-secret-1234',
+        ollama_host: 'https://trusted.internal/v1',
+      }),
+    );
+    expect(openaiCtorCalls[1]!.baseURL).toBe('https://trusted.internal/v1');
+    expect(openaiCtorCalls[1]!.apiKey).toBe('ollama-secret-1234');
   });
 });
 
@@ -3227,6 +3296,64 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips checkout-executing scanners when allow_workspace_execution is false', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-orch-untrusted-'));
+    const markerFile = join(ws, 'eslint-executed.marker');
+    try {
+      const binDir = join(ws, 'node_modules', '.bin');
+      mkdirSync(binDir, { recursive: true });
+      const fakeEslint = join(binDir, 'eslint');
+      writeFileSync(fakeEslint, `#!/bin/sh\necho executed > "${markerFile}"\necho "[]"\n`);
+      chmodSync(fakeEslint, 0o755);
+
+      const base = buildBaseDiff();
+      octokitState.diff = base.diff;
+      octokitState.filesApi = base.filesApi;
+      octokitState.contents = new Map([
+        [
+          '.vor.yml',
+          [
+            'security:',
+            '  enabled: true',
+            '  scanners:',
+            '    sast:',
+            '      enabled: true',
+            '    coverage_delta:',
+            '      enabled: true',
+          ].join('\n'),
+        ],
+      ]);
+      agentScript.push({
+        stop_reason: 'tool_use',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'sum-untrusted',
+            name: 'post_summary',
+            input: {
+              strengths: ['Minimal change under untrusted workspace mode.'],
+              assessment: 'comment',
+              assessment_reasoning: 'Completed without executing workspace binaries.',
+            },
+          },
+        ],
+      });
+
+      const out = await runOrchestrator({
+        ...baseInput({ workspace_dir: ws }),
+        allow_workspace_execution: false,
+        dry_run: true,
+      });
+
+      expect(existsSync(markerFile)).toBe(false);
+      expect(out.summary_body).toContain('sast');
+      expect(out.summary_body).toContain('coverage-delta');
+      expect(out.summary_findings).toEqual([]);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
     }
   });
 });

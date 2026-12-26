@@ -51,7 +51,7 @@ class SilentEvalProvider implements LLMProvider {
             id: 'silent-summary',
             name: 'post_summary',
             arguments: {
-              strengths: [],
+              strengths: ['Deterministic scanners exercised correctly.'],
               assessment: 'comment',
               assessment_reasoning: 'Offline deterministic eval run with silent scripted agent.',
             },

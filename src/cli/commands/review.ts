@@ -5,7 +5,7 @@ import { saveRun } from '../../local/store.js';
 import type { ReviewTarget } from '../../local/types.js';
 import { out, status } from '../output.js';
 import { renderRunRecord } from '../render.js';
-import { requireApiKey } from './shared.js';
+import { requireApiKey, workspace } from './shared.js';
 
 interface ReviewFlags {
   base?: string;
@@ -39,6 +39,8 @@ export function registerReview(program: Command): void {
         ...(flags.provider !== undefined ? { provider: flags.provider } : {}),
         ...(flags.model !== undefined ? { model: flags.model } : {}),
         ...(flags.ollamaHost !== undefined ? { ollamaHost: flags.ollamaHost } : {}),
+        ...(flags.config !== undefined ? { configPath: flags.config } : {}),
+        workspaceDir: workspace(),
       });
 
       const target: ReviewTarget = flags.workingTree

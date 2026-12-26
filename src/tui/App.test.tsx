@@ -5,38 +5,50 @@ import type { PrService } from '../local/pr-service.js';
 import { App } from './App.js';
 
 function createMockStreams() {
-  const stdout = new PassThrough() as PassThrough & {
+  const rawStdout = new PassThrough() as PassThrough & {
     columns: number;
     rows: number;
     isTTY: boolean;
   };
-  stdout.columns = 120;
-  stdout.rows = 30;
-  stdout.isTTY = true;
+  rawStdout.columns = 120;
+  rawStdout.rows = 30;
+  rawStdout.isTTY = true;
 
-  const stdin = new PassThrough() as PassThrough & {
+  const rawStdin = new PassThrough() as PassThrough & {
     isTTY: boolean;
     setRawMode: (mode: boolean) => void;
     ref: () => void;
     unref: () => void;
   };
-  stdin.isTTY = true;
-  stdin.setRawMode = () => {
+  rawStdin.isTTY = true;
+  rawStdin.setRawMode = () => {
     /* noop in test stream */
   };
-  stdin.ref = () => {
+  rawStdin.ref = () => {
     /* noop in test stream */
   };
-  stdin.unref = () => {
+  rawStdin.unref = () => {
     /* noop in test stream */
   };
 
   let output = '';
-  stdout.on('data', (chunk: Buffer) => {
+  rawStdout.on('data', (chunk: Buffer) => {
     output += chunk.toString('utf-8');
   });
 
-  return { stdout, stdin, getOutput: () => output };
+  // PassThrough implements the TTY stream subset Ink's render() reads
+  // (columns, rows, isTTY, setRawMode, ref, unref), but lacks Node's internal
+  // tty.WriteStream/tty.ReadStream socket fields so direct assignment fails.
+  // Centralize the conversion here; addressing #5062882284 (Codex review).
+  const stdout = rawStdout as unknown as NodeJS.WriteStream;
+  const stdin = rawStdin as unknown as NodeJS.ReadStream;
+
+  return {
+    stdout,
+    stdin,
+    writeInput: (chunk: string) => rawStdin.write(chunk),
+    getOutput: () => output,
+  };
 }
 
 function mockService(overrides: Partial<PrService> = {}): PrService {
@@ -113,8 +125,8 @@ describe('TUI App', () => {
     const service = mockService();
 
     const instance = render(<App service={service} />, {
-      stdout: stdout as unknown as NodeJS.WriteStream,
-      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout,
+      stdin,
       // Ink buffers stdout frames until unmount() when process.env.CI is set (`is-in-ci`).
       debug: true,
       patchConsole: false,
@@ -141,8 +153,8 @@ describe('TUI App', () => {
     });
 
     const instance = render(<App service={service} />, {
-      stdout: stdout as unknown as NodeJS.WriteStream,
-      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout,
+      stdin,
       debug: true,
       patchConsole: false,
       exitOnCtrlC: false,
@@ -157,12 +169,12 @@ describe('TUI App', () => {
   });
 
   it('handles keyboard navigation for Help, Vor Review, Local, and Runs views', async () => {
-    const { stdout, stdin, getOutput } = createMockStreams();
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
     const service = mockService();
 
     const instance = render(<App service={service} />, {
-      stdout: stdout as unknown as NodeJS.WriteStream,
-      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout,
+      stdin,
       debug: true,
       patchConsole: false,
       exitOnCtrlC: false,
@@ -170,22 +182,22 @@ describe('TUI App', () => {
 
     await new Promise((r) => setTimeout(r, 60));
 
-    stdin.write('?');
+    writeInput('?');
     await new Promise((r) => setTimeout(r, 40));
     expect(getOutput()).toContain('Keyboard Shortcuts');
 
-    stdin.write('\x1b'); // Esc closes help modal
+    writeInput('\x1b'); // Esc closes help modal
     await new Promise((r) => setTimeout(r, 40));
 
-    stdin.write('v');
+    writeInput('v');
     await new Promise((r) => setTimeout(r, 40));
     expect(getOutput()).toContain('Press R to run deterministic scanners');
 
-    stdin.write('2');
+    writeInput('2');
     await new Promise((r) => setTimeout(r, 40));
     expect(getOutput()).toContain('Local Workspace');
 
-    stdin.write('3');
+    writeInput('3');
     await new Promise((r) => setTimeout(r, 40));
     expect(getOutput()).toContain('Run History');
 
@@ -221,8 +233,8 @@ describe('TUI App', () => {
     const service = mockService({ getPullRequestDetail });
 
     const instance = render(<App service={service} initialPr={88} />, {
-      stdout: stdout as unknown as NodeJS.WriteStream,
-      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout,
+      stdin,
       patchConsole: false,
       exitOnCtrlC: false,
     });
@@ -236,25 +248,25 @@ describe('TUI App', () => {
   });
 
   it('inserts digits 1-3 into the review summary body instead of changing event', async () => {
-    const { stdout, stdin } = createMockStreams();
+    const { stdout, stdin, writeInput } = createMockStreams();
     const submitPrReview = vi.fn(async () => ({ reviewId: 500, commentCount: 0 }));
     const service = mockService({ submitPrReview });
 
     const instance = render(<App service={service} />, {
-      stdout: stdout as unknown as NodeJS.WriteStream,
-      stdin: stdin as unknown as NodeJS.ReadStream,
+      stdout,
+      stdin,
       patchConsole: false,
       exitOnCtrlC: false,
     });
 
     await new Promise((r) => setTimeout(r, 80));
-    stdin.write('S');
+    writeInput('S');
     await new Promise((r) => setTimeout(r, 40));
     for (const ch of 'Fix 2 bugs') {
-      stdin.write(ch);
+      writeInput(ch);
       await new Promise((r) => setTimeout(r, 5));
     }
-    stdin.write('\x13'); // Ctrl+S
+    writeInput('\x13'); // Ctrl+S
     await new Promise((r) => setTimeout(r, 80));
 
     expect(submitPrReview).toHaveBeenCalledWith(
@@ -262,6 +274,111 @@ describe('TUI App', () => {
         event: 'COMMENT',
         body: 'Fix 2 bugs',
       }),
+    );
+
+    instance.unmount();
+  });
+
+  it('displays and submits summary-only findings when inline findings are empty', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const summaryFinding = {
+      kind: 'binary' as const,
+      scanner: 'image-ocr' as const,
+      rule_id: 'ocr:secret',
+      file_path: 'docs/screen.png',
+      severity: 'critical' as const,
+      category: 'security' as const,
+      title: 'API key in screenshot',
+      description: 'Detected token prefix sk_live_ in PNG image.',
+      confidence: 'high' as const,
+    };
+    const runPrReview = vi.fn(async () => ({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 77,
+      headSha: 'head',
+      ranAt: '2026-06-01T00:00:00Z',
+      ended: 'summary_posted',
+      turns: 1,
+      costUsd: 0.01,
+      findings: [],
+      summaryFindings: [summaryFinding],
+      logs: [],
+    }));
+    const submitPrReview = vi.fn(async () => ({ reviewId: 501, commentCount: 0 }));
+    const service = mockService({ runPrReview, submitPrReview });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 80));
+    const rendered = getOutput();
+    expect(rendered).toContain('[binary]');
+    expect(rendered).toContain('API key in screenshot');
+    expect(rendered).not.toContain('No findings reported');
+
+    writeInput('S');
+    await new Promise((r) => setTimeout(r, 40));
+    writeInput('\x13'); // Ctrl+S
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(submitPrReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        comments: [],
+        summaryFindings: [summaryFinding],
+      }),
+    );
+
+    instance.unmount();
+  });
+
+  it('defaults trustPrCode to false and toggles it with T before running review', async () => {
+    const { stdout, stdin, writeInput } = createMockStreams();
+    const runPrReview = vi.fn(async () => ({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 77,
+      headSha: 'head',
+      ranAt: '2026-06-01T00:00:00Z',
+      ended: 'summary_posted',
+      turns: 1,
+      costUsd: 0,
+      findings: [],
+      summaryFindings: [],
+      logs: [],
+    }));
+    const service = mockService({ runPrReview });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runPrReview).toHaveBeenLastCalledWith(
+      77,
+      expect.objectContaining({ trustPrCode: false }),
+    );
+
+    writeInput('T');
+    await new Promise((r) => setTimeout(r, 30));
+    writeInput('R');
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runPrReview).toHaveBeenLastCalledWith(
+      77,
+      expect.objectContaining({ trustPrCode: true }),
     );
 
     instance.unmount();

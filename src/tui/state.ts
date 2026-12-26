@@ -3,7 +3,7 @@
  */
 
 import type { PrListItem } from '../local/pr-service.js';
-import type { PostedComment, Severity } from '../types.js';
+import type { PostedComment, Severity, SummaryOnlyFinding } from '../types.js';
 
 import { TUI_THEME } from './theme.js';
 
@@ -110,6 +110,52 @@ export function selectedFindings(
   selection: Record<string, boolean>,
 ): PostedComment[] {
   return findings.filter((f, i) => selection[findingKey(f, i)] ?? true);
+}
+
+export function summaryFindingKey(finding: SummaryOnlyFinding, index: number): string {
+  return `${index}:${finding.kind}:${finding.file_path}:${finding.rule_id}:${finding.title}`;
+}
+
+export function initSummaryTriageSelection(
+  findings: readonly SummaryOnlyFinding[],
+): Record<string, boolean> {
+  const map: Record<string, boolean> = {};
+  for (let i = 0; i < findings.length; i += 1) {
+    map[summaryFindingKey(findings[i]!, i)] = true;
+  }
+  return map;
+}
+
+export function toggleSummaryFindingSelection(
+  current: Record<string, boolean>,
+  finding: SummaryOnlyFinding,
+  index: number,
+): Record<string, boolean> {
+  const key = summaryFindingKey(finding, index);
+  return { ...current, [key]: !(current[key] ?? true) };
+}
+
+export function selectAllSummaryFindings(
+  findings: readonly SummaryOnlyFinding[],
+): Record<string, boolean> {
+  return initSummaryTriageSelection(findings);
+}
+
+export function clearAllSummaryFindings(
+  findings: readonly SummaryOnlyFinding[],
+): Record<string, boolean> {
+  const map: Record<string, boolean> = {};
+  for (let i = 0; i < findings.length; i += 1) {
+    map[summaryFindingKey(findings[i]!, i)] = false;
+  }
+  return map;
+}
+
+export function selectedSummaryFindings(
+  findings: readonly SummaryOnlyFinding[],
+  selection: Record<string, boolean>,
+): SummaryOnlyFinding[] {
+  return findings.filter((f, i) => selection[summaryFindingKey(f, i)] ?? true);
 }
 
 export function clampIndex(index: number, length: number): number {

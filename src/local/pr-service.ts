@@ -16,7 +16,13 @@ import { AGENT_REVIEW_MARKER } from '../github/prior-reviews.js';
 import { postReview } from '../github/review-poster.js';
 import type { ProviderId } from '../llm/types.js';
 import { runOrchestrator as defaultRunOrchestrator } from '../orchestrator.js';
-import type { ChangedFile, LineRange, PostedComment, ReviewEvent } from '../types.js';
+import type {
+  ChangedFile,
+  LineRange,
+  PostedComment,
+  ReviewEvent,
+  SummaryOnlyFinding,
+} from '../types.js';
 import { addLogListener, logger } from '../util/logger.js';
 import {
   addDetachedWorktree,
@@ -145,6 +151,8 @@ export interface PrReviewResult {
   turns: number;
   costUsd: number;
   findings: PostedComment[];
+  summaryFindings: SummaryOnlyFinding[];
+  summaryBody?: string;
   logs: ReviewLogEntry[];
 }
 
@@ -178,6 +186,7 @@ export interface PrService {
       ollamaHost?: string;
       maxTurns?: number;
       configPath?: string;
+      trustPrCode?: boolean;
       onLog?: (entry: ReviewLogEntry) => void;
     },
   ): Promise<PrReviewResult>;
@@ -187,6 +196,7 @@ export interface PrService {
     event: ReviewEvent;
     body: string;
     comments: PostedComment[];
+    summaryFindings?: SummaryOnlyFinding[];
   }): Promise<{ reviewId: number; commentCount: number }>;
   replyToReviewThread(input: {
     pullNumber: number;
@@ -217,6 +227,7 @@ export interface CreatePrServiceOptions {
   provider?: ProviderId;
   ollamaHost?: string;
   configPath?: string;
+  trustPrCode?: boolean;
   octokitFactory?: (opts: { auth: string }) => Octokit;
   runOrchestratorImpl?: typeof defaultRunOrchestrator;
   runLocalReviewImpl?: typeof defaultRunLocalReview;
@@ -432,12 +443,63 @@ async function paginateAll<T>(fetchPage: (page: number) => Promise<{ data: T[] }
   return out;
 }
 
+/**
+ * Format non-inline summary-only findings (binary OCR secrets, pure-rename
+ * architecture violations) as markdown sections for GitHub review bodies.
+ * addressing #5062882287 (Codex review).
+ */
+export function formatSummaryFindingsMarkdown(findings: readonly SummaryOnlyFinding[]): string {
+  if (findings.length === 0) return '';
+  const binary = findings.filter((f) => f.kind === 'binary');
+  const unanchored = findings.filter((f) => f.kind === 'unanchored_rename');
+  const sections: string[] = [];
+
+  if (binary.length > 0) {
+    const bullets = binary.map(
+      (f) =>
+        `- **[${f.severity.toUpperCase()} · ${f.category}]** \`${f.file_path}\` — ${f.title}: ${f.description}`,
+    );
+    sections.push(
+      `### Security findings in binary files\n\n_GitHub can't anchor inline comments on binary files, so these are reported here._\n\n${bullets.join('\n')}`,
+    );
+  }
+  if (unanchored.length > 0) {
+    const bullets = unanchored.map(
+      (f) =>
+        `- **[${f.severity.toUpperCase()} · ${f.category}]** \`${f.file_path}\` — ${f.title}: ${f.description}`,
+    );
+    sections.push(
+      `### Architecture findings on renamed files\n\n_GitHub can't anchor inline comments on untouched lines of pure file renames, so these are reported here._\n\n${bullets.join('\n')}`,
+    );
+  }
+  return sections.join('\n\n');
+}
+
 async function preparePrReviewWorkspace(
   workspace: string,
   repo: GitHubRepoRef,
   pullNumber: number,
   headSha: string,
+  trustPrCode: boolean,
 ): Promise<{ dir: string; cleanup: () => void }> {
+  // Never materialize contributor-controlled PR code or run checkout-executing
+  // scanners unless the user explicitly opted into PR code trust.
+  // addressing #5062882280 (Codex review).
+  if (!trustPrCode) {
+    await logger.notice(
+      `PR #${pullNumber}: running in untrusted PR mode (checkout-executing scanners disabled; pass --trust-pr-code to enable).`,
+    );
+    const tempDir = mkdtempSync(join(tmpdir(), 'vor-pr-review-'));
+    return {
+      dir: tempDir,
+      cleanup: () => rmSync(tempDir, { recursive: true, force: true }),
+    };
+  }
+
+  await logger.notice(
+    `PR #${pullNumber}: explicit PR code trust enabled; preparing detached worktree at ${headSha.slice(0, 7)}.`,
+  );
+
   // Materialize an isolated detached worktree at `headSha` when the local
   // checkout matches the reviewed GitHub repo so disk-backed scanners (eslint,
   // tsc) and `grep_repo_at_ref` run against real repo files and node_modules.
@@ -676,7 +738,14 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         req?.onLog?.(entry);
       });
 
-      const prepared = await preparePrReviewWorkspace(workspace, repo, pullNumber, headSha);
+      const trustPrCode = Boolean(req?.trustPrCode ?? opts.trustPrCode);
+      const prepared = await preparePrReviewWorkspace(
+        workspace,
+        repo,
+        pullNumber,
+        headSha,
+        trustPrCode,
+      );
       const ranAt = new Date().toISOString();
       const model = req?.model ?? opts.model;
       const provider = req?.provider ?? opts.provider;
@@ -702,14 +771,26 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           config_path: req?.configPath ?? opts.configPath ?? '.vor.yml',
           dry_run: true,
           workspace_dir: prepared.dir,
+          allow_workspace_execution: trustPrCode,
           octokitFactory: () => octokit,
         });
 
+        // Surface skipped draft and other skipped_* endings as explicit skips
+        // instead of presenting them as a completed clean review.
+        // addressing #5062882291 (Codex review).
+        if (result.ended === 'skipped_draft') {
+          throw new ReviewSkippedError(
+            `Review skipped: PR #${pullNumber} is a draft. Mark it ready for review before running Vor.`,
+          );
+        }
         if (result.ended.startsWith('skipped_no_key_')) {
           const resolvedProvider = result.ended.slice('skipped_no_key_'.length);
           throw new ReviewSkippedError(
             `Review skipped: the resolved provider (${resolvedProvider}) has no API key. Set ${missingKeyEnvVar(resolvedProvider)} and retry.`,
           );
+        }
+        if (result.ended.startsWith('skipped_')) {
+          throw new ReviewSkippedError(`Review skipped (${result.ended}).`);
         }
 
         return {
@@ -722,6 +803,8 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           turns: result.turns,
           costUsd: result.cost_usd,
           findings: [...result.kept_comments],
+          summaryFindings: [...(result.summary_findings ?? [])],
+          ...(result.summary_body !== undefined ? { summaryBody: result.summary_body } : {}),
           logs,
         };
       } finally {
@@ -732,22 +815,27 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
 
     async submitPrReview(input) {
       const { repo, octokit } = requireGitHub();
+      const summaryFindings = input.summaryFindings ?? [];
+      const summaryMarkdown = formatSummaryFindingsMarkdown(summaryFindings);
+      const userBody = input.body.trim();
+      const combinedBody = [userBody, summaryMarkdown].filter(Boolean).join('\n\n');
       if (
         input.event === 'COMMENT' &&
         input.comments.length === 0 &&
-        input.body.trim().length === 0
+        summaryFindings.length === 0 &&
+        userBody.length === 0
       ) {
-        throw new Error('A COMMENT review requires either a body or at least one inline finding.');
+        throw new Error('A COMMENT review requires either a body or at least one finding.');
       }
 
-      if (input.comments.length > 0) {
+      if (input.comments.length > 0 || summaryFindings.length > 0) {
         const res = await postReview(octokit, {
           owner: repo.owner,
           repo: repo.repo,
           pull_number: input.pullNumber,
           commit_id: input.commitId,
           event: input.event,
-          body: input.body.trim() || 'VOR interactive review',
+          body: combinedBody || 'VOR interactive review',
           comments: input.comments,
         });
         return { reviewId: res.review_id, commentCount: res.comment_count };

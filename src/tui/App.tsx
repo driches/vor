@@ -25,12 +25,17 @@ import {
   PR_SUB_TABS,
   clampIndex,
   clearAllFindings,
+  clearAllSummaryFindings,
   filterPrs,
+  initSummaryTriageSelection,
   initTriageSelection,
   resolveSubmissionCommitSha,
   selectAllFindings,
+  selectAllSummaryFindings,
   selectedFindings,
+  selectedSummaryFindings,
   toggleFindingSelection,
+  toggleSummaryFindingSelection,
   type LocalSubTab,
   type PaneFocus,
   type PrSubTab,
@@ -45,6 +50,7 @@ export interface AppProps {
   defaultProvider?: ProviderId;
   defaultOllamaHost?: string;
   defaultConfigPath?: string;
+  defaultTrustPrCode?: boolean;
   onExit?: () => void;
 }
 
@@ -90,6 +96,7 @@ export function App({
   defaultProvider,
   defaultOllamaHost,
   defaultConfigPath,
+  defaultTrustPrCode = false,
   onExit,
 }: AppProps) {
   const { exit } = useApp();
@@ -136,6 +143,10 @@ export function App({
   // Per-PR Vor review state
   const [prReviews, setPrReviews] = useState<Record<number, PrReviewResult>>({});
   const [prTriage, setPrTriage] = useState<Record<number, Record<string, boolean>>>({});
+  const [prSummaryTriage, setPrSummaryTriage] = useState<Record<number, Record<string, boolean>>>(
+    {},
+  );
+  const [trustPrCode, setTrustPrCode] = useState(defaultTrustPrCode);
   const [prReviewRunning, setPrReviewRunning] = useState<number | null>(null);
   const [prReviewLogs, setPrReviewLogs] = useState<ReviewLogEntry[]>([]);
 
@@ -252,6 +263,8 @@ export function App({
   const activeReviewResult =
     activePrNumber !== undefined ? (prReviews[activePrNumber] ?? null) : null;
   const activeTriage = activePrNumber !== undefined ? (prTriage[activePrNumber] ?? {}) : {};
+  const activeSummaryTriage =
+    activePrNumber !== undefined ? (prSummaryTriage[activePrNumber] ?? {}) : {};
 
   const triggerPrReview = useCallback(async () => {
     if (!activePrNumber || prReviewRunning !== null) return;
@@ -265,6 +278,7 @@ export function App({
         ...(defaultProvider !== undefined ? { provider: defaultProvider } : {}),
         ...(defaultOllamaHost !== undefined ? { ollamaHost: defaultOllamaHost } : {}),
         ...(defaultConfigPath !== undefined ? { configPath: defaultConfigPath } : {}),
+        trustPrCode,
         onLog: (entry) => setPrReviewLogs((prev) => [...prev.slice(-199), entry]),
       });
       setPrReviews((prev) => ({ ...prev, [activePrNumber]: result }));
@@ -272,14 +286,19 @@ export function App({
         ...prev,
         [activePrNumber]: initTriageSelection(result.findings),
       }));
+      setPrSummaryTriage((prev) => ({
+        ...prev,
+        [activePrNumber]: initSummaryTriageSelection(result.summaryFindings ?? []),
+      }));
       setFindingIndex(0);
       if (activePrDetail && result.headSha !== activePrDetail.headSha) {
         // Refresh PR detail when a push landed between initial load and review.
         // addressing #5062179370 (Codex review).
         void loadPrDetail(activePrNumber, true);
       }
+      const totalFindings = result.findings.length + (result.summaryFindings?.length ?? 0);
       showToast(
-        `Review finished: ${result.findings.length} finding(s), $${result.costUsd.toFixed(4)}`,
+        `Review finished: ${totalFindings} finding(s), $${result.costUsd.toFixed(4)}`,
         'success',
       );
     } catch (err) {
@@ -298,6 +317,7 @@ export function App({
     prReviewRunning,
     service,
     showToast,
+    trustPrCode,
   ]);
 
   const triggerLocalReview = useCallback(async () => {
@@ -344,6 +364,9 @@ export function App({
     const chosen = activeReviewResult
       ? selectedFindings(activeReviewResult.findings, activeTriage)
       : [];
+    const chosenSummary = activeReviewResult
+      ? selectedSummaryFindings(activeReviewResult.summaryFindings ?? [], activeSummaryTriage)
+      : [];
     // Anchor inline findings to the commit SHA that was actually reviewed.
     // addressing #5062179370 (Codex review).
     const { commitId } = resolveSubmissionCommitSha(
@@ -359,10 +382,12 @@ export function App({
         event: modal.event,
         body: modal.body,
         comments: chosen,
+        ...(chosenSummary.length > 0 ? { summaryFindings: chosenSummary } : {}),
       });
       setModal({ kind: 'none' });
+      const summaryNote = chosenSummary.length > 0 ? `, ${chosenSummary.length} summary-only` : '';
       showToast(
-        `Submitted ${modal.event} review (#${res.reviewId}, ${res.commentCount} inline)`,
+        `Submitted ${modal.event} review (#${res.reviewId}, ${res.commentCount} inline${summaryNote})`,
         'success',
       );
       await loadPrDetail(activePrDetail.number, true);
@@ -370,7 +395,16 @@ export function App({
       setModal({ ...modal, submitting: false });
       showToast((err as Error).message, 'error');
     }
-  }, [activePrDetail, activeReviewResult, activeTriage, loadPrDetail, modal, service, showToast]);
+  }, [
+    activePrDetail,
+    activeReviewResult,
+    activeSummaryTriage,
+    activeTriage,
+    loadPrDetail,
+    modal,
+    service,
+    showToast,
+  ]);
 
   const submitReply = useCallback(async () => {
     if (modal.kind !== 'reply' || !activePrDetail || modal.submitting) return;
@@ -609,6 +643,19 @@ export function App({
         void triggerPrReview();
         return;
       }
+      if (input === 'T') {
+        setTrustPrCode((prev) => {
+          const next = !prev;
+          showToast(
+            next
+              ? 'PR checkout trust ENABLED (local linters will run on fetched PR code).'
+              : 'PR checkout trust DISABLED (safe mode; local linters skipped).',
+            next ? 'info' : 'success',
+          );
+          return next;
+        });
+        return;
+      }
       if (input === 'S' && activePrDetail) {
         setModal({ kind: 'submit', event: 'COMMENT', body: '', submitting: false });
         return;
@@ -696,25 +743,54 @@ export function App({
 
       if (prSubTab === 'review' && activeReviewResult && activePrNumber !== undefined) {
         const findings = activeReviewResult.findings;
+        const summaryFindings = activeReviewResult.summaryFindings ?? [];
+        const totalItems = findings.length + summaryFindings.length;
         if (input === 'j' || key.downArrow) {
-          setFindingIndex((i) => clampIndex(i + 1, findings.length));
+          setFindingIndex((i) => clampIndex(i + 1, totalItems));
         } else if (input === 'k' || key.upArrow) {
-          setFindingIndex((i) => clampIndex(i - 1, findings.length));
+          setFindingIndex((i) => clampIndex(i - 1, totalItems));
         } else if (input === ' ') {
-          const safeIdx = clampIndex(findingIndex, findings.length);
-          const f = findings[safeIdx];
-          if (f) {
-            setPrTriage((prev) => ({
-              ...prev,
-              [activePrNumber]: toggleFindingSelection(prev[activePrNumber] ?? {}, f, safeIdx),
-            }));
+          const safeIdx = clampIndex(findingIndex, totalItems);
+          if (safeIdx < findings.length) {
+            const f = findings[safeIdx];
+            if (f) {
+              setPrTriage((prev) => ({
+                ...prev,
+                [activePrNumber]: toggleFindingSelection(prev[activePrNumber] ?? {}, f, safeIdx),
+              }));
+            }
+          } else {
+            const sumIdx = safeIdx - findings.length;
+            const sf = summaryFindings[sumIdx];
+            if (sf) {
+              setPrSummaryTriage((prev) => ({
+                ...prev,
+                [activePrNumber]: toggleSummaryFindingSelection(
+                  prev[activePrNumber] ?? {},
+                  sf,
+                  sumIdx,
+                ),
+              }));
+            }
           }
         } else if (input === 'a') {
           setPrTriage((prev) => ({ ...prev, [activePrNumber]: selectAllFindings(findings) }));
+          setPrSummaryTriage((prev) => ({
+            ...prev,
+            [activePrNumber]: selectAllSummaryFindings(summaryFindings),
+          }));
         } else if (input === 'x') {
           setPrTriage((prev) => ({ ...prev, [activePrNumber]: clearAllFindings(findings) }));
+          setPrSummaryTriage((prev) => ({
+            ...prev,
+            [activePrNumber]: clearAllSummaryFindings(summaryFindings),
+          }));
         } else if (input === 'd' && activePrDetail) {
-          const safeIdx = clampIndex(findingIndex, findings.length);
+          const safeIdx = clampIndex(findingIndex, totalItems);
+          if (safeIdx >= findings.length) {
+            showToast('Summary-only finding has no inline diff line.', 'info');
+            return;
+          }
           const f = findings[safeIdx];
           if (f) {
             const targetFileIdx = activePrDetail.files.findIndex(
@@ -852,6 +928,12 @@ export function App({
               const chosen = activeReviewResult
                 ? selectedFindings(activeReviewResult.findings, activeTriage)
                 : [];
+              const chosenSummary = activeReviewResult
+                ? selectedSummaryFindings(
+                    activeReviewResult.summaryFindings ?? [],
+                    activeSummaryTriage,
+                  )
+                : [];
               const { commitId, shaMismatch } = resolveSubmissionCommitSha(
                 activePrDetail.headSha,
                 activeReviewResult?.headSha ?? null,
@@ -863,6 +945,7 @@ export function App({
                   event={modal.event}
                   body={modal.body}
                   selectedCount={chosen.length}
+                  selectedSummaryCount={chosenSummary.length}
                   submitting={modal.submitting}
                   width={columns}
                   {...(shaMismatch
@@ -922,6 +1005,8 @@ export function App({
             reviewLogs={prReviewLogs}
             reviewResult={activeReviewResult}
             triageSelection={activeTriage}
+            summaryTriageSelection={activeSummaryTriage}
+            trustPrCode={trustPrCode}
           />
         </Box>
       ) : mode === 'local' ? (

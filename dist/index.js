@@ -100078,13 +100078,33 @@ async function runOrchestrator(input2) {
   if (input2.model_override) config2.model = input2.model_override;
   if (input2.max_turns_override) config2.max_turns = input2.max_turns_override;
   const resolvedProvider = input2.provider_override ?? config2.provider ?? inferProviderFromModel(config2.model);
-  const ollamaApiKey = input2.ollama_api_key?.trim() ?? "";
+  const rawOllamaApiKey = input2.ollama_api_key?.trim() ?? "";
+  const trustedOllamaHost = input2.ollama_host?.trim() || process.env.OLLAMA_HOST?.trim() || void 0;
   const ollamaBaseUrl = resolvedProvider === "ollama" ? resolveOllamaBaseUrl({
     baseUrl: input2.ollama_host ?? config2.providers.ollama?.base_url,
     cloud: config2.providers.ollama?.cloud,
     envHost: process.env.OLLAMA_HOST?.trim() || void 0,
-    apiKey: ollamaApiKey
+    apiKey: rawOllamaApiKey
   }) : void 0;
+  let trustedOllamaDestination = false;
+  if (ollamaBaseUrl !== void 0) {
+    if (isOllamaCloudUrl(ollamaBaseUrl)) {
+      trustedOllamaDestination = true;
+    } else if (trustedOllamaHost !== void 0) {
+      try {
+        trustedOllamaDestination = normalizeOllamaBaseUrl(trustedOllamaHost) === ollamaBaseUrl;
+      } catch {
+        trustedOllamaDestination = false;
+      }
+    }
+  }
+  let ollamaApiKey = rawOllamaApiKey;
+  if (resolvedProvider === "ollama" && rawOllamaApiKey && !trustedOllamaDestination) {
+    await logger.warn(
+      `Withholding OLLAMA_API_KEY for untrusted Ollama base URL "${ollamaBaseUrl}". Use ollama_host / OLLAMA_HOST to trust a custom credential-bearing endpoint.`
+    );
+    ollamaApiKey = "";
+  }
   const ollamaRequiresKey = resolvedProvider === "ollama" && (config2.providers.ollama?.cloud === true || ollamaBaseUrl !== void 0 && isOllamaCloudUrl(ollamaBaseUrl));
   const apiKey = resolvedProvider === "anthropic" ? input2.anthropic_api_key : resolvedProvider === "openai" ? input2.openai_api_key : ollamaApiKey;
   if (!apiKey && (resolvedProvider !== "ollama" || ollamaRequiresKey)) {
@@ -100249,7 +100269,30 @@ ${base}` : base;
     path: config2.security.ignore_file
   });
   const aggregator = new ReviewAggregator();
-  const scanners = buildEnabledScanners(config2.security);
+  const untrustedWorkspace = input2.allow_workspace_execution === false;
+  const untrustedSkippedScanners = [];
+  let effectiveSecurityConfig = config2.security;
+  if (untrustedWorkspace) {
+    const disableSast = config2.security.enabled && config2.security.scanners.sast.enabled;
+    const disableCoverage = config2.security.enabled && config2.security.scanners.coverage_delta.enabled;
+    if (disableSast || disableCoverage) {
+      effectiveSecurityConfig = {
+        ...config2.security,
+        scanners: {
+          ...config2.security.scanners,
+          sast: { ...config2.security.scanners.sast, enabled: false },
+          coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
+        }
+      };
+      const reason = "disabled in untrusted PR mode (pass --trust-pr-code to enable)";
+      if (disableSast) untrustedSkippedScanners.push({ name: "sast", reason });
+      if (disableCoverage) untrustedSkippedScanners.push({ name: "coverage-delta", reason });
+      await logger.notice(
+        `Untrusted PR mode: skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s2) => s2.name).join(", ")}). Pass --trust-pr-code to enable.`
+      );
+    }
+  }
+  const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner = archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   const orchestratorAbort = new AbortController();
   const scannerDeps = {
@@ -100266,10 +100309,10 @@ ${base}` : base;
     // OSV/lockfile lookups are NOT deduped within a single run. Default is
     // true (caching on); operators who explicitly opt out for debugging or
     // forced refresh get the behavior they configured.
-    cache: config2.security.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
+    cache: effectiveSecurityConfig.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
     ignoreList,
     fileReader,
-    config: config2.security,
+    config: effectiveSecurityConfig,
     signal: orchestratorAbort.signal
   };
   const hasReferences = Boolean(referenceCorpus && referenceCorpus.docs.length > 0);
@@ -100493,8 +100536,41 @@ ${base}` : base;
     ) : scanRunResult.perScanner.flatMap(
       (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
     ),
-    skipped: scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])
+    skipped: [
+      ...untrustedSkippedScanners,
+      ...scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])
+    ]
   };
+  const summaryFindings = [
+    ...binaryFindings.map(
+      (f2) => ({
+        kind: "binary",
+        scanner: f2.scanner,
+        rule_id: f2.rule_id,
+        file_path: f2.file_path,
+        ...f2.line !== void 0 ? { line: f2.line } : {},
+        severity: f2.severity,
+        category: f2.category,
+        title: f2.title,
+        description: f2.description,
+        confidence: f2.confidence
+      })
+    ),
+    ...unanchoredFindings.map(
+      (f2) => ({
+        kind: "unanchored_rename",
+        scanner: f2.scanner,
+        rule_id: f2.rule_id,
+        file_path: f2.file_path,
+        ...f2.line !== void 0 ? { line: f2.line } : {},
+        severity: f2.severity,
+        category: f2.category,
+        title: f2.title,
+        description: f2.description,
+        confidence: f2.confidence
+      })
+    )
+  ];
   const rendered = renderSummary({
     draft: aggregator.snapshot(),
     keptComments: filtered.kept,
@@ -100540,6 +100616,8 @@ ${base}` : base;
       cost_usd: result.costUsd,
       dry_run: true,
       kept_comments: filtered.kept,
+      summary_findings: summaryFindings,
+      summary_body: summaryBody,
       telemetry
     };
   }
@@ -100577,6 +100655,8 @@ ${base}` : base;
     cost_usd: result.costUsd,
     dry_run: false,
     kept_comments: filtered.kept,
+    summary_findings: summaryFindings,
+    summary_body: summaryBody,
     telemetry
   };
 }

@@ -82,6 +82,7 @@ describe('startHttpMcpServer', () => {
       expect(names).toEqual(
         [
           'check_architecture',
+          'explain_architecture',
           'get_config',
           'get_run',
           'list_references',
@@ -149,7 +150,7 @@ describe('startHttpMcpServer', () => {
     await client.connect(transport);
     try {
       const listed = await client.listTools();
-      expect(listed.tools.length).toBe(10);
+      expect(listed.tools.length).toBe(11);
     } finally {
       await client.close();
     }

@@ -167,6 +167,7 @@ function mockOctokit() {
         createComment: createIssueComment,
       },
     },
+    // Minimal Octokit stub implements only the rest.pulls/rest.issues methods exercised by PR service tests.
   } as unknown as Octokit;
 
   return { octokit, createReview, createReplyForReviewComment, createIssueComment };
@@ -570,6 +571,7 @@ describe('createPrService', () => {
           listComments: listIssueComments,
         },
       },
+      // Extends the minimal Octokit stub above with paginated list mocks.
     } as unknown as Octokit;
 
     const service = createPrService({
@@ -612,28 +614,34 @@ describe('createPrService', () => {
 
       const { octokit } = mockOctokit();
       const origGet = octokit.rest.pulls.get;
+      // Narrow override on the stubbed Octokit pulls.get method to return the temp repo's HEAD SHA.
       (octokit.rest.pulls as unknown as { get: typeof origGet }).get = vi.fn(
         async (args: { mediaType?: { format?: string } }) => {
           if (args.mediaType?.format === 'diff') return origGet(args as never);
           const base = (await origGet(args as never)) as { data: { head: { sha: string } } };
           return { data: { ...base.data, head: { ...base.data.head, sha } } };
         },
+        // Restore Octokit's overloaded get signature after wrapping in vi.fn.
       ) as unknown as typeof origGet;
 
       let observedWorkspace = '';
       let hadFileDuringReview = false;
-      const runOrchestratorImpl = vi.fn(async (input: { workspace_dir: string }) => {
-        observedWorkspace = input.workspace_dir;
-        hadFileDuringReview = existsSync(join(input.workspace_dir, 'hello.ts'));
-        return {
-          comment_count: 0,
-          ended: 'summary_posted',
-          turns: 1,
-          cost_usd: 0,
-          dry_run: true,
-          kept_comments: [],
-        };
-      });
+      let observedAllowExec: boolean | undefined;
+      const runOrchestratorImpl = vi.fn(
+        async (input: { workspace_dir: string; allow_workspace_execution?: boolean }) => {
+          observedWorkspace = input.workspace_dir;
+          observedAllowExec = input.allow_workspace_execution;
+          hadFileDuringReview = existsSync(join(input.workspace_dir, 'hello.ts'));
+          return {
+            comment_count: 0,
+            ended: 'summary_posted',
+            turns: 1,
+            cost_usd: 0,
+            dry_run: true,
+            kept_comments: [],
+          };
+        },
+      );
 
       const service = createPrService({
         workspace: dir,
@@ -643,12 +651,92 @@ describe('createPrService', () => {
         runOrchestratorImpl,
       });
 
+      // Default untrusted mode must NOT materialize PR code into the workspace.
       await service.runPrReview(42);
+      expect(observedAllowExec).toBe(false);
+      expect(hadFileDuringReview).toBe(false);
+      expect(observedWorkspace).not.toBe(dir);
+      expect(existsSync(observedWorkspace)).toBe(false);
+
+      // Explicit trustPrCode enables detached worktree checkout and workspace execution.
+      await service.runPrReview(42, { trustPrCode: true });
+      expect(observedAllowExec).toBe(true);
       expect(hadFileDuringReview).toBe(true);
       expect(observedWorkspace).not.toBe(dir);
       expect(existsSync(observedWorkspace)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('throws ReviewSkippedError when runOrchestrator ends with skipped_draft', async () => {
+    const { octokit } = mockOctokit();
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+      runOrchestratorImpl: vi.fn(async () => ({
+        comment_count: 0,
+        ended: 'skipped_draft',
+        turns: 0,
+        cost_usd: 0,
+        dry_run: true,
+        kept_comments: [],
+      })),
+    });
+
+    await expect(service.runPrReview(42)).rejects.toThrow(/draft/i);
+  });
+
+  it('preserves summary-only findings and submits them even without inline comments', async () => {
+    const { octokit, createReview } = mockOctokit();
+    const summaryFinding = {
+      kind: 'binary' as const,
+      scanner: 'image-ocr' as const,
+      rule_id: 'ocr:secret',
+      file_path: 'docs/screen.png',
+      severity: 'critical' as const,
+      category: 'security' as const,
+      title: 'API key in screenshot',
+      description: 'Detected token prefix sk_live_ in PNG image.',
+      confidence: 'high' as const,
+    };
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+      runOrchestratorImpl: vi.fn(async () => ({
+        comment_count: 0,
+        ended: 'summary_posted',
+        turns: 1,
+        cost_usd: 0.02,
+        dry_run: true,
+        kept_comments: [],
+        summary_findings: [summaryFinding],
+        summary_body: '### Security findings in binary files',
+      })),
+    });
+
+    const result = await service.runPrReview(42);
+    expect(result.findings).toEqual([]);
+    expect(result.summaryFindings).toEqual([summaryFinding]);
+    expect(result.summaryBody).toContain('binary files');
+
+    const submitted = await service.submitPrReview({
+      pullNumber: 42,
+      commitId: 'sha123',
+      event: 'COMMENT',
+      body: '',
+      comments: [],
+      summaryFindings: [summaryFinding],
+    });
+    expect(submitted.commentCount).toBe(0);
+    expect(createReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'COMMENT',
+        body: expect.stringContaining('API key in screenshot'),
+      }),
+    );
   });
 });

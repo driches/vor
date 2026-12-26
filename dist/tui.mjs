@@ -137517,13 +137517,33 @@ async function runOrchestrator(input2) {
   if (input2.model_override) config2.model = input2.model_override;
   if (input2.max_turns_override) config2.max_turns = input2.max_turns_override;
   const resolvedProvider = input2.provider_override ?? config2.provider ?? inferProviderFromModel(config2.model);
-  const ollamaApiKey = input2.ollama_api_key?.trim() ?? "";
+  const rawOllamaApiKey = input2.ollama_api_key?.trim() ?? "";
+  const trustedOllamaHost = input2.ollama_host?.trim() || process.env.OLLAMA_HOST?.trim() || void 0;
   const ollamaBaseUrl = resolvedProvider === "ollama" ? resolveOllamaBaseUrl({
     baseUrl: input2.ollama_host ?? config2.providers.ollama?.base_url,
     cloud: config2.providers.ollama?.cloud,
     envHost: process.env.OLLAMA_HOST?.trim() || void 0,
-    apiKey: ollamaApiKey
+    apiKey: rawOllamaApiKey
   }) : void 0;
+  let trustedOllamaDestination = false;
+  if (ollamaBaseUrl !== void 0) {
+    if (isOllamaCloudUrl(ollamaBaseUrl)) {
+      trustedOllamaDestination = true;
+    } else if (trustedOllamaHost !== void 0) {
+      try {
+        trustedOllamaDestination = normalizeOllamaBaseUrl(trustedOllamaHost) === ollamaBaseUrl;
+      } catch {
+        trustedOllamaDestination = false;
+      }
+    }
+  }
+  let ollamaApiKey = rawOllamaApiKey;
+  if (resolvedProvider === "ollama" && rawOllamaApiKey && !trustedOllamaDestination) {
+    await logger.warn(
+      `Withholding OLLAMA_API_KEY for untrusted Ollama base URL "${ollamaBaseUrl}". Use ollama_host / OLLAMA_HOST to trust a custom credential-bearing endpoint.`
+    );
+    ollamaApiKey = "";
+  }
   const ollamaRequiresKey = resolvedProvider === "ollama" && (config2.providers.ollama?.cloud === true || ollamaBaseUrl !== void 0 && isOllamaCloudUrl(ollamaBaseUrl));
   const apiKey = resolvedProvider === "anthropic" ? input2.anthropic_api_key : resolvedProvider === "openai" ? input2.openai_api_key : ollamaApiKey;
   if (!apiKey && (resolvedProvider !== "ollama" || ollamaRequiresKey)) {
@@ -137688,7 +137708,30 @@ ${base}` : base;
     path: config2.security.ignore_file
   });
   const aggregator = new ReviewAggregator();
-  const scanners = buildEnabledScanners(config2.security);
+  const untrustedWorkspace = input2.allow_workspace_execution === false;
+  const untrustedSkippedScanners = [];
+  let effectiveSecurityConfig = config2.security;
+  if (untrustedWorkspace) {
+    const disableSast = config2.security.enabled && config2.security.scanners.sast.enabled;
+    const disableCoverage = config2.security.enabled && config2.security.scanners.coverage_delta.enabled;
+    if (disableSast || disableCoverage) {
+      effectiveSecurityConfig = {
+        ...config2.security,
+        scanners: {
+          ...config2.security.scanners,
+          sast: { ...config2.security.scanners.sast, enabled: false },
+          coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
+        }
+      };
+      const reason = "disabled in untrusted PR mode (pass --trust-pr-code to enable)";
+      if (disableSast) untrustedSkippedScanners.push({ name: "sast", reason });
+      if (disableCoverage) untrustedSkippedScanners.push({ name: "coverage-delta", reason });
+      await logger.notice(
+        `Untrusted PR mode: skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s2) => s2.name).join(", ")}). Pass --trust-pr-code to enable.`
+      );
+    }
+  }
+  const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner = archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   const orchestratorAbort = new AbortController();
   const scannerDeps = {
@@ -137705,10 +137748,10 @@ ${base}` : base;
     // OSV/lockfile lookups are NOT deduped within a single run. Default is
     // true (caching on); operators who explicitly opt out for debugging or
     // forced refresh get the behavior they configured.
-    cache: config2.security.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
+    cache: effectiveSecurityConfig.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
     ignoreList,
     fileReader,
-    config: config2.security,
+    config: effectiveSecurityConfig,
     signal: orchestratorAbort.signal
   };
   const hasReferences = Boolean(referenceCorpus && referenceCorpus.docs.length > 0);
@@ -137932,8 +137975,41 @@ ${base}` : base;
     ) : scanRunResult.perScanner.flatMap(
       (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
     ),
-    skipped: scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])
+    skipped: [
+      ...untrustedSkippedScanners,
+      ...scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])
+    ]
   };
+  const summaryFindings = [
+    ...binaryFindings.map(
+      (f2) => ({
+        kind: "binary",
+        scanner: f2.scanner,
+        rule_id: f2.rule_id,
+        file_path: f2.file_path,
+        ...f2.line !== void 0 ? { line: f2.line } : {},
+        severity: f2.severity,
+        category: f2.category,
+        title: f2.title,
+        description: f2.description,
+        confidence: f2.confidence
+      })
+    ),
+    ...unanchoredFindings.map(
+      (f2) => ({
+        kind: "unanchored_rename",
+        scanner: f2.scanner,
+        rule_id: f2.rule_id,
+        file_path: f2.file_path,
+        ...f2.line !== void 0 ? { line: f2.line } : {},
+        severity: f2.severity,
+        category: f2.category,
+        title: f2.title,
+        description: f2.description,
+        confidence: f2.confidence
+      })
+    )
+  ];
   const rendered = renderSummary({
     draft: aggregator.snapshot(),
     keptComments: filtered.kept,
@@ -137979,6 +138055,8 @@ ${base}` : base;
       cost_usd: result.costUsd,
       dry_run: true,
       kept_comments: filtered.kept,
+      summary_findings: summaryFindings,
+      summary_body: summaryBody,
       telemetry
     };
   }
@@ -138016,6 +138094,8 @@ ${base}` : base;
     cost_usd: result.costUsd,
     dry_run: false,
     kept_comments: filtered.kept,
+    summary_findings: summaryFindings,
+    summary_body: summaryBody,
     telemetry
   };
 }
@@ -138854,7 +138934,51 @@ async function paginateAll(fetchPage) {
   }
   return out;
 }
-async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha) {
+function formatSummaryFindingsMarkdown(findings) {
+  if (findings.length === 0) return "";
+  const binary = findings.filter((f2) => f2.kind === "binary");
+  const unanchored = findings.filter((f2) => f2.kind === "unanchored_rename");
+  const sections = [];
+  if (binary.length > 0) {
+    const bullets = binary.map(
+      (f2) => `- **[${f2.severity.toUpperCase()} \xB7 ${f2.category}]** \`${f2.file_path}\` \u2014 ${f2.title}: ${f2.description}`
+    );
+    sections.push(
+      `### Security findings in binary files
+
+_GitHub can't anchor inline comments on binary files, so these are reported here._
+
+${bullets.join("\n")}`
+    );
+  }
+  if (unanchored.length > 0) {
+    const bullets = unanchored.map(
+      (f2) => `- **[${f2.severity.toUpperCase()} \xB7 ${f2.category}]** \`${f2.file_path}\` \u2014 ${f2.title}: ${f2.description}`
+    );
+    sections.push(
+      `### Architecture findings on renamed files
+
+_GitHub can't anchor inline comments on untouched lines of pure file renames, so these are reported here._
+
+${bullets.join("\n")}`
+    );
+  }
+  return sections.join("\n\n");
+}
+async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha, trustPrCode) {
+  if (!trustPrCode) {
+    await logger.notice(
+      `PR #${pullNumber}: running in untrusted PR mode (checkout-executing scanners disabled; pass --trust-pr-code to enable).`
+    );
+    const tempDir2 = mkdtempSync3(join8(tmpdir3(), "vor-pr-review-"));
+    return {
+      dir: tempDir2,
+      cleanup: () => rmSync3(tempDir2, { recursive: true, force: true })
+    };
+  }
+  await logger.notice(
+    `PR #${pullNumber}: explicit PR code trust enabled; preparing detached worktree at ${headSha.slice(0, 7)}.`
+  );
   const localRepo = detectGitHubRepo(workspace);
   const sameRepo = localRepo !== null && localRepo.owner.toLowerCase() === repo.owner.toLowerCase() && localRepo.repo.toLowerCase() === repo.repo.toLowerCase();
   if (sameRepo) {
@@ -139054,7 +139178,14 @@ function createPrService(opts = {}) {
         logs.push(entry);
         req?.onLog?.(entry);
       });
-      const prepared = await preparePrReviewWorkspace(workspace, repo, pullNumber, headSha);
+      const trustPrCode = Boolean(req?.trustPrCode ?? opts.trustPrCode);
+      const prepared = await preparePrReviewWorkspace(
+        workspace,
+        repo,
+        pullNumber,
+        headSha,
+        trustPrCode
+      );
       const ranAt = (/* @__PURE__ */ new Date()).toISOString();
       const model = req?.model ?? opts.model;
       const provider = req?.provider ?? opts.provider;
@@ -139076,13 +139207,22 @@ function createPrService(opts = {}) {
           config_path: req?.configPath ?? opts.configPath ?? ".vor.yml",
           dry_run: true,
           workspace_dir: prepared.dir,
+          allow_workspace_execution: trustPrCode,
           octokitFactory: () => octokit
         });
+        if (result.ended === "skipped_draft") {
+          throw new ReviewSkippedError(
+            `Review skipped: PR #${pullNumber} is a draft. Mark it ready for review before running Vor.`
+          );
+        }
         if (result.ended.startsWith("skipped_no_key_")) {
           const resolvedProvider = result.ended.slice("skipped_no_key_".length);
           throw new ReviewSkippedError(
             `Review skipped: the resolved provider (${resolvedProvider}) has no API key. Set ${missingKeyEnvVar(resolvedProvider)} and retry.`
           );
+        }
+        if (result.ended.startsWith("skipped_")) {
+          throw new ReviewSkippedError(`Review skipped (${result.ended}).`);
         }
         return {
           owner: repo.owner,
@@ -139094,6 +139234,8 @@ function createPrService(opts = {}) {
           turns: result.turns,
           costUsd: result.cost_usd,
           findings: [...result.kept_comments],
+          summaryFindings: [...result.summary_findings ?? []],
+          ...result.summary_body !== void 0 ? { summaryBody: result.summary_body } : {},
           logs
         };
       } finally {
@@ -139103,17 +139245,21 @@ function createPrService(opts = {}) {
     },
     async submitPrReview(input2) {
       const { repo, octokit } = requireGitHub();
-      if (input2.event === "COMMENT" && input2.comments.length === 0 && input2.body.trim().length === 0) {
-        throw new Error("A COMMENT review requires either a body or at least one inline finding.");
+      const summaryFindings = input2.summaryFindings ?? [];
+      const summaryMarkdown = formatSummaryFindingsMarkdown(summaryFindings);
+      const userBody = input2.body.trim();
+      const combinedBody = [userBody, summaryMarkdown].filter(Boolean).join("\n\n");
+      if (input2.event === "COMMENT" && input2.comments.length === 0 && summaryFindings.length === 0 && userBody.length === 0) {
+        throw new Error("A COMMENT review requires either a body or at least one finding.");
       }
-      if (input2.comments.length > 0) {
+      if (input2.comments.length > 0 || summaryFindings.length > 0) {
         const res2 = await postReview(octokit, {
           owner: repo.owner,
           repo: repo.repo,
           pull_number: input2.pullNumber,
           commit_id: input2.commitId,
           event: input2.event,
-          body: input2.body.trim() || "VOR interactive review",
+          body: combinedBody || "VOR interactive review",
           comments: input2.comments
         });
         return { reviewId: res2.review_id, commentCount: res2.comment_count };
@@ -139467,6 +139613,33 @@ function clearAllFindings(findings) {
 }
 function selectedFindings(findings, selection) {
   return findings.filter((f2, i2) => selection[findingKey(f2, i2)] ?? true);
+}
+function summaryFindingKey(finding, index) {
+  return `${index}:${finding.kind}:${finding.file_path}:${finding.rule_id}:${finding.title}`;
+}
+function initSummaryTriageSelection(findings) {
+  const map2 = {};
+  for (let i2 = 0; i2 < findings.length; i2 += 1) {
+    map2[summaryFindingKey(findings[i2], i2)] = true;
+  }
+  return map2;
+}
+function toggleSummaryFindingSelection(current, finding, index) {
+  const key = summaryFindingKey(finding, index);
+  return { ...current, [key]: !(current[key] ?? true) };
+}
+function selectAllSummaryFindings(findings) {
+  return initSummaryTriageSelection(findings);
+}
+function clearAllSummaryFindings(findings) {
+  const map2 = {};
+  for (let i2 = 0; i2 < findings.length; i2 += 1) {
+    map2[summaryFindingKey(findings[i2], i2)] = false;
+  }
+  return map2;
+}
+function selectedSummaryFindings(findings, selection) {
+  return findings.filter((f2, i2) => selection[summaryFindingKey(f2, i2)] ?? true);
 }
 function clampIndex(index, length) {
   if (length <= 0) return 0;
@@ -139839,6 +140012,7 @@ function SubmitReviewModal({
   event,
   body,
   selectedCount,
+  selectedSummaryCount = 0,
   submitting,
   width,
   shaWarning
@@ -139868,7 +140042,7 @@ function SubmitReviewModal({
             ev
           ))
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, children: `Attaching ${selectedCount} selected inline finding(s).` }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.muted, children: selectedSummaryCount > 0 ? `Attaching ${selectedCount} inline + ${selectedSummaryCount} summary-only finding(s).` : `Attaching ${selectedCount} selected inline finding(s).` }) }),
         shaWarning ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TUI_THEME.amber, children: `Note: ${shaWarning}` }) }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
           Box_default,
@@ -139926,6 +140100,7 @@ function HelpModal({ width }) {
     ["s", "Cycle PR state filter (open / closed / all)"],
     ["/", "Filter pull requests by number, title, author, branch"],
     ["R", "Run Vor review on selected PR or local workspace"],
+    ["T", "Toggle PR checkout trust (enable/disable local linters on PRs)"],
     ["Space / a / x", "Toggle finding / select all / clear all (Vor Review)"],
     ["d", "Jump from selected finding to file & line in Diff tab"],
     ["S", "Open Submit Review modal (approve / comment / request changes)"],
@@ -139973,16 +140148,19 @@ function PrDetailPane({
   reviewRunning,
   reviewLogs,
   reviewResult,
-  triageSelection
+  triageSelection,
+  summaryTriageSelection = {},
+  trustPrCode = false
 }) {
   const innerWidth = Math.max(20, width - 4);
   const bannerRows = pr2 ? 2 : 0;
   const bodyHeight = Math.max(4, height - 4 - bannerRows);
+  const totalFindingsCount = (reviewResult?.findings.length ?? 0) + (reviewResult?.summaryFindings.length ?? 0);
   const subTabs = [
     { id: "overview", label: "[o] Overview" },
     { id: "diff", label: `[f] Diff (${pr2?.files.length ?? 0})` },
     { id: "threads", label: `[t] Threads (${pr2?.threads.length ?? 0})` },
-    { id: "review", label: `[v] Vor Review (${reviewResult?.findings.length ?? 0})` }
+    { id: "review", label: `[v] Vor Review (${totalFindingsCount})` }
   ];
   const bar = pr2 ? renderDiffBar(pr2.additions, pr2.deletions, 10) : null;
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
@@ -140047,7 +140225,9 @@ function PrDetailPane({
             logs: reviewLogs,
             result: reviewResult,
             findingIndex,
-            triageSelection
+            triageSelection,
+            summaryTriageSelection,
+            trustPrCode
           }
         )
       ]
@@ -140196,7 +140376,9 @@ function VorReviewTab({
   logs,
   result,
   findingIndex,
-  triageSelection
+  triageSelection,
+  summaryTriageSelection,
+  trustPrCode
 }) {
   if (running) {
     const tail = logs.slice(-Math.max(1, height - 4));
@@ -140218,35 +140400,64 @@ function VorReviewTab({
     return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, height, gap: 1, children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(VorBannerLogo, {}),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, children: `Press R to run deterministic scanners + LLM review on PR #${pr2.number}.` }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: trustPrCode ? TUI_THEME.amber : TUI_THEME.muted, children: trustPrCode ? "PR checkout trust: ON (local linters enabled) \u2014 press T to disable." : "PR checkout trust: OFF (safe mode; local linters skipped) \u2014 press T to enable." }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: "Runs in dry-run mode \u2014 nothing posts to GitHub until you triage and submit (S)." })
     ] });
   }
   const findings = result.findings;
-  const chosen = selectedFindings(findings, triageSelection);
+  const summaryFindings = result.summaryFindings ?? [];
+  const chosenInline = selectedFindings(findings, triageSelection);
+  const chosenSummary = selectedSummaryFindings(summaryFindings, summaryTriageSelection);
+  const allItems = [
+    ...findings.map((f2, i2) => ({
+      kind: "inline",
+      key: findingKey(f2, i2),
+      checked: triageSelection[findingKey(f2, i2)] ?? true,
+      severity: f2.severity,
+      category: f2.category,
+      title: f2.title,
+      location: `${f2.file_path}:${f2.line}`,
+      detail: f2.why_it_matters,
+      remediation: f2.remediation,
+      tag: ""
+    })),
+    ...summaryFindings.map((f2, i2) => ({
+      kind: "summary",
+      key: summaryFindingKey(f2, i2),
+      checked: summaryTriageSelection[summaryFindingKey(f2, i2)] ?? true,
+      severity: f2.severity,
+      category: f2.category,
+      title: f2.title,
+      location: f2.file_path,
+      detail: f2.description,
+      remediation: void 0,
+      tag: f2.kind === "binary" ? "[binary] " : "[rename] "
+    }))
+  ];
   const countBySev = SEVERITY_ORDER.map((s2) => ({
     s: s2,
-    n: findings.filter((f2) => f2.severity === s2).length
+    n: allItems.filter((item) => item.severity === s2).length
   })).filter((x2) => x2.n > 0);
-  if (findings.length === 0) {
+  if (allItems.length === 0) {
     return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, height, children: [
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.green, bold: true, children: "\u2713 No findings reported." }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.muted, children: `${result.turns} turns \xB7 $${result.costUsd.toFixed(4)} \xB7 ${result.ended}` }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: "Press R to re-run or S to submit an approval/comment review." })
     ] });
   }
-  const safeIdx = Math.min(Math.max(findingIndex, 0), findings.length - 1);
+  const safeIdx = Math.min(Math.max(findingIndex, 0), allItems.length - 1);
   const listHeight = Math.max(4, Math.floor(height * 0.45));
-  const win = computeViewportWindow(findings.length, safeIdx, listHeight);
-  const active = findings[safeIdx];
+  const win = computeViewportWindow(allItems.length, safeIdx, listHeight);
+  const active = allItems[safeIdx];
+  const chosenCount = chosenInline.length + chosenSummary.length;
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, children: `${findings.length} finding(s) \xB7 ${chosen.length} selected \xB7 ${result.turns} turns \xB7 $${result.costUsd.toFixed(4)}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, children: `${allItems.length} finding(s) \xB7 ${chosenCount} selected \xB7 ${result.turns} turns \xB7 $${result.costUsd.toFixed(4)}` }),
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { gap: 1, children: countBySev.map(({ s: s2, n: n2 }) => /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(s2), children: `${n2}${s2[0]}` }, s2)) })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { flexDirection: "column", height: listHeight, children: findings.slice(win.start, win.end).map((f2, idx) => {
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { flexDirection: "column", height: listHeight, children: allItems.slice(win.start, win.end).map((item, idx) => {
       const actual = win.start + idx;
       const isSel = actual === safeIdx;
-      const checked = triageSelection[findingKey(f2, actual)] ?? true;
       return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
         Box_default,
         {
@@ -140254,12 +140465,15 @@ function VorReviewTab({
           ...isSel ? { backgroundColor: TUI_THEME.rowHighlightBg } : {},
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: isSel ? TUI_THEME.brand : TUI_THEME.dim, children: isSel ? "\u25B8" : " " }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: checked ? TUI_THEME.green : TUI_THEME.dim, children: checked ? "[\u2713]" : "[ ]" }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(f2.severity), children: f2.severity.slice(0, 4) }),
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: isSel, color: TUI_THEME.text, wrap: "truncate-end", children: truncateText2(`${f2.title} (${f2.file_path}:${f2.line})`, Math.max(10, width - 16)) })
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: item.checked ? TUI_THEME.green : TUI_THEME.dim, children: item.checked ? "[\u2713]" : "[ ]" }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(item.severity), children: item.severity.slice(0, 4) }),
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: isSel, color: TUI_THEME.text, wrap: "truncate-end", children: truncateText2(
+              `${item.tag}${item.title} (${item.location})`,
+              Math.max(10, width - 16)
+            ) })
           ]
         },
-        findingKey(f2, actual)
+        item.key
       );
     }) }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
@@ -140272,9 +140486,9 @@ function VorReviewTab({
         borderRight: false,
         borderColor: TUI_THEME.borderDim,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(active.severity), children: `[${active.severity} \xB7 ${active.category}] ${active.title}` }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: `${active.file_path}:${active.line} \xB7 d:jump \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "wrap", children: truncateText2(active.why_it_matters, width * 2) }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, color: severityBadgeColor(active.severity), children: `[${active.severity} \xB7 ${active.category}] ${active.tag}${active.title}` }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.dim, children: active.kind === "inline" ? `${active.location} \xB7 d:jump \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` : `${active.location} \xB7 non-inline summary finding \xB7 Space:toggle \xB7 a:all \xB7 x:none \xB7 S:submit` }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.text, wrap: "wrap", children: truncateText2(active.detail, width * 2) }),
           active.remediation ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: TUI_THEME.brandBright, wrap: "truncate-end", children: `Refactor: ${truncateText2(active.remediation, Math.max(10, width - 12))}` }) : null
         ]
       }
@@ -140527,6 +140741,7 @@ function App2({
   defaultProvider,
   defaultOllamaHost,
   defaultConfigPath,
+  defaultTrustPrCode = false,
   onExit
 }) {
   const { exit } = use_app_default();
@@ -140565,6 +140780,10 @@ function App2({
   const [findingIndex, setFindingIndex] = (0, import_react30.useState)(0);
   const [prReviews, setPrReviews] = (0, import_react30.useState)({});
   const [prTriage, setPrTriage] = (0, import_react30.useState)({});
+  const [prSummaryTriage, setPrSummaryTriage] = (0, import_react30.useState)(
+    {}
+  );
+  const [trustPrCode, setTrustPrCode] = (0, import_react30.useState)(defaultTrustPrCode);
   const [prReviewRunning, setPrReviewRunning] = (0, import_react30.useState)(null);
   const [prReviewLogs, setPrReviewLogs] = (0, import_react30.useState)([]);
   const [localStatus, setLocalStatus] = (0, import_react30.useState)(null);
@@ -140663,6 +140882,7 @@ function App2({
   const activePrDetail = activePrNumber !== void 0 ? prDetailCache[activePrNumber] ?? null : null;
   const activeReviewResult = activePrNumber !== void 0 ? prReviews[activePrNumber] ?? null : null;
   const activeTriage = activePrNumber !== void 0 ? prTriage[activePrNumber] ?? {} : {};
+  const activeSummaryTriage = activePrNumber !== void 0 ? prSummaryTriage[activePrNumber] ?? {} : {};
   const triggerPrReview = (0, import_react30.useCallback)(async () => {
     if (!activePrNumber || prReviewRunning !== null) return;
     setPrSubTab("review");
@@ -140675,6 +140895,7 @@ function App2({
         ...defaultProvider !== void 0 ? { provider: defaultProvider } : {},
         ...defaultOllamaHost !== void 0 ? { ollamaHost: defaultOllamaHost } : {},
         ...defaultConfigPath !== void 0 ? { configPath: defaultConfigPath } : {},
+        trustPrCode,
         onLog: (entry) => setPrReviewLogs((prev) => [...prev.slice(-199), entry])
       });
       setPrReviews((prev) => ({ ...prev, [activePrNumber]: result }));
@@ -140682,12 +140903,17 @@ function App2({
         ...prev,
         [activePrNumber]: initTriageSelection(result.findings)
       }));
+      setPrSummaryTriage((prev) => ({
+        ...prev,
+        [activePrNumber]: initSummaryTriageSelection(result.summaryFindings ?? [])
+      }));
       setFindingIndex(0);
       if (activePrDetail && result.headSha !== activePrDetail.headSha) {
         void loadPrDetail(activePrNumber, true);
       }
+      const totalFindings = result.findings.length + (result.summaryFindings?.length ?? 0);
       showToast(
-        `Review finished: ${result.findings.length} finding(s), $${result.costUsd.toFixed(4)}`,
+        `Review finished: ${totalFindings} finding(s), $${result.costUsd.toFixed(4)}`,
         "success"
       );
     } catch (err) {
@@ -140705,7 +140931,8 @@ function App2({
     loadPrDetail,
     prReviewRunning,
     service,
-    showToast
+    showToast,
+    trustPrCode
   ]);
   const triggerLocalReview = (0, import_react30.useCallback)(async () => {
     if (localReviewRunning) return;
@@ -140747,6 +140974,7 @@ function App2({
   const submitReview = (0, import_react30.useCallback)(async () => {
     if (modal.kind !== "submit" || !activePrDetail || modal.submitting) return;
     const chosen = activeReviewResult ? selectedFindings(activeReviewResult.findings, activeTriage) : [];
+    const chosenSummary = activeReviewResult ? selectedSummaryFindings(activeReviewResult.summaryFindings ?? [], activeSummaryTriage) : [];
     const { commitId } = resolveSubmissionCommitSha(
       activePrDetail.headSha,
       activeReviewResult?.headSha ?? null,
@@ -140759,11 +140987,13 @@ function App2({
         commitId,
         event: modal.event,
         body: modal.body,
-        comments: chosen
+        comments: chosen,
+        ...chosenSummary.length > 0 ? { summaryFindings: chosenSummary } : {}
       });
       setModal({ kind: "none" });
+      const summaryNote = chosenSummary.length > 0 ? `, ${chosenSummary.length} summary-only` : "";
       showToast(
-        `Submitted ${modal.event} review (#${res.reviewId}, ${res.commentCount} inline)`,
+        `Submitted ${modal.event} review (#${res.reviewId}, ${res.commentCount} inline${summaryNote})`,
         "success"
       );
       await loadPrDetail(activePrDetail.number, true);
@@ -140771,7 +141001,16 @@ function App2({
       setModal({ ...modal, submitting: false });
       showToast(err.message, "error");
     }
-  }, [activePrDetail, activeReviewResult, activeTriage, loadPrDetail, modal, service, showToast]);
+  }, [
+    activePrDetail,
+    activeReviewResult,
+    activeSummaryTriage,
+    activeTriage,
+    loadPrDetail,
+    modal,
+    service,
+    showToast
+  ]);
   const submitReply = (0, import_react30.useCallback)(async () => {
     if (modal.kind !== "reply" || !activePrDetail || modal.submitting) return;
     if (!modal.value.trim()) {
@@ -140984,6 +141223,17 @@ function App2({
         void triggerPrReview();
         return;
       }
+      if (input2 === "T") {
+        setTrustPrCode((prev) => {
+          const next = !prev;
+          showToast(
+            next ? "PR checkout trust ENABLED (local linters will run on fetched PR code)." : "PR checkout trust DISABLED (safe mode; local linters skipped).",
+            next ? "info" : "success"
+          );
+          return next;
+        });
+        return;
+      }
       if (input2 === "S" && activePrDetail) {
         setModal({ kind: "submit", event: "COMMENT", body: "", submitting: false });
         return;
@@ -141064,25 +141314,54 @@ function App2({
       }
       if (prSubTab === "review" && activeReviewResult && activePrNumber !== void 0) {
         const findings = activeReviewResult.findings;
+        const summaryFindings = activeReviewResult.summaryFindings ?? [];
+        const totalItems = findings.length + summaryFindings.length;
         if (input2 === "j" || key.downArrow) {
-          setFindingIndex((i2) => clampIndex(i2 + 1, findings.length));
+          setFindingIndex((i2) => clampIndex(i2 + 1, totalItems));
         } else if (input2 === "k" || key.upArrow) {
-          setFindingIndex((i2) => clampIndex(i2 - 1, findings.length));
+          setFindingIndex((i2) => clampIndex(i2 - 1, totalItems));
         } else if (input2 === " ") {
-          const safeIdx = clampIndex(findingIndex, findings.length);
-          const f2 = findings[safeIdx];
-          if (f2) {
-            setPrTriage((prev) => ({
-              ...prev,
-              [activePrNumber]: toggleFindingSelection(prev[activePrNumber] ?? {}, f2, safeIdx)
-            }));
+          const safeIdx = clampIndex(findingIndex, totalItems);
+          if (safeIdx < findings.length) {
+            const f2 = findings[safeIdx];
+            if (f2) {
+              setPrTriage((prev) => ({
+                ...prev,
+                [activePrNumber]: toggleFindingSelection(prev[activePrNumber] ?? {}, f2, safeIdx)
+              }));
+            }
+          } else {
+            const sumIdx = safeIdx - findings.length;
+            const sf = summaryFindings[sumIdx];
+            if (sf) {
+              setPrSummaryTriage((prev) => ({
+                ...prev,
+                [activePrNumber]: toggleSummaryFindingSelection(
+                  prev[activePrNumber] ?? {},
+                  sf,
+                  sumIdx
+                )
+              }));
+            }
           }
         } else if (input2 === "a") {
           setPrTriage((prev) => ({ ...prev, [activePrNumber]: selectAllFindings(findings) }));
+          setPrSummaryTriage((prev) => ({
+            ...prev,
+            [activePrNumber]: selectAllSummaryFindings(summaryFindings)
+          }));
         } else if (input2 === "x") {
           setPrTriage((prev) => ({ ...prev, [activePrNumber]: clearAllFindings(findings) }));
+          setPrSummaryTriage((prev) => ({
+            ...prev,
+            [activePrNumber]: clearAllSummaryFindings(summaryFindings)
+          }));
         } else if (input2 === "d" && activePrDetail) {
-          const safeIdx = clampIndex(findingIndex, findings.length);
+          const safeIdx = clampIndex(findingIndex, totalItems);
+          if (safeIdx >= findings.length) {
+            showToast("Summary-only finding has no inline diff line.", "info");
+            return;
+          }
           const f2 = findings[safeIdx];
           if (f2) {
             const targetFileIdx = activePrDetail.files.findIndex(
@@ -141201,6 +141480,10 @@ function App2({
         flexDirection: "column",
         children: modal.kind === "help" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(HelpModal, { width: columns }) : modal.kind === "submit" && activePrDetail ? (() => {
           const chosen = activeReviewResult ? selectedFindings(activeReviewResult.findings, activeTriage) : [];
+          const chosenSummary = activeReviewResult ? selectedSummaryFindings(
+            activeReviewResult.summaryFindings ?? [],
+            activeSummaryTriage
+          ) : [];
           const { commitId, shaMismatch } = resolveSubmissionCommitSha(
             activePrDetail.headSha,
             activeReviewResult?.headSha ?? null,
@@ -141213,6 +141496,7 @@ function App2({
               event: modal.event,
               body: modal.body,
               selectedCount: chosen.length,
+              selectedSummaryCount: chosenSummary.length,
               submitting: modal.submitting,
               width: columns,
               ...shaMismatch ? {
@@ -141274,7 +141558,9 @@ function App2({
           reviewRunning: prReviewRunning !== null && prReviewRunning === activePrNumber,
           reviewLogs: prReviewLogs,
           reviewResult: activeReviewResult,
-          triageSelection: activeTriage
+          triageSelection: activeTriage,
+          summaryTriageSelection: activeSummaryTriage,
+          trustPrCode
         }
       )
     ] }) : mode === "local" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
@@ -141324,7 +141610,8 @@ async function launchTui(opts) {
     ...opts.model !== void 0 ? { model: opts.model } : {},
     ...opts.provider !== void 0 ? { provider: opts.provider } : {},
     ...opts.ollamaHost !== void 0 ? { ollamaHost: opts.ollamaHost } : {},
-    ...opts.configPath !== void 0 ? { configPath: opts.configPath } : {}
+    ...opts.configPath !== void 0 ? { configPath: opts.configPath } : {},
+    ...opts.trustPrCode === true ? { trustPrCode: true } : {}
   });
   const restoreLogSink = setLogSink(() => {
   });
@@ -141353,7 +141640,8 @@ async function launchTui(opts) {
           ...opts.model !== void 0 ? { defaultModel: opts.model } : {},
           ...opts.provider !== void 0 ? { defaultProvider: opts.provider } : {},
           ...opts.ollamaHost !== void 0 ? { defaultOllamaHost: opts.ollamaHost } : {},
-          ...opts.configPath !== void 0 ? { defaultConfigPath: opts.configPath } : {}
+          ...opts.configPath !== void 0 ? { defaultConfigPath: opts.configPath } : {},
+          ...opts.trustPrCode === true ? { defaultTrustPrCode: true } : {}
         }
       ),
       { exitOnCtrlC: false }

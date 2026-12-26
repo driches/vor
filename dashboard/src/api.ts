@@ -23,6 +23,8 @@ export interface RunSummary {
   ended: string;
   turns: number;
   cost_usd: number;
+  architecture_findings?: number;
+  reference_docs_read?: number;
   findings: RunFinding[];
 }
 
@@ -37,6 +39,19 @@ export interface PostedFinding {
   why_it_matters: string;
   suggestion?: string;
   remediation?: string;
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export interface SummaryOnlyFinding {
+  kind: 'binary' | 'unanchored_rename';
+  scanner: string;
+  rule_id: string;
+  file_path: string;
+  line?: number;
+  severity: 'critical' | 'important' | 'minor' | 'nit';
+  category: string;
+  title: string;
+  description: string;
   confidence: 'high' | 'medium' | 'low';
 }
 
@@ -137,6 +152,8 @@ export interface PrReviewResult {
   turns: number;
   costUsd: number;
   findings: PostedFinding[];
+  summaryFindings: SummaryOnlyFinding[];
+  summaryBody?: string;
   logs: ReviewLogEntry[];
 }
 
@@ -167,6 +184,60 @@ export interface ReviewJob {
   result?: RunSummary | PrReviewResult;
   error?: string;
   code?: string;
+}
+
+export interface ArchViolation {
+  rule_id: string;
+  file_path: string;
+  line: number;
+  severity: string;
+  title: string;
+  description: string;
+  specifier: string;
+}
+
+export interface ArchitectureStatus {
+  enabled: boolean;
+  preset?: string;
+  files_scanned?: number;
+  layers_matched?: number;
+  contexts_matched?: number;
+  unclassified_files_count?: number;
+  unclassified_dirs?: Array<{ dir: string; count: number }>;
+  suppressed_by_ignore?: number;
+  suppressed_by_baseline?: number;
+  stale_baseline_count?: number;
+  warnings?: string[];
+  violations?: ArchViolation[];
+  passed?: boolean;
+  fail_on?: string;
+  duration_ms?: number;
+}
+
+export interface ReferenceCatalogItem {
+  id: string;
+  title: string;
+  kind: 'repo' | 'url' | 'github';
+  placement: 'inline' | 'on_demand';
+  byte_length: number;
+  applies_to?: string[];
+}
+
+export interface ReferencesStatus {
+  enabled: boolean;
+  corpus_digest?: string;
+  total_inline_bytes?: number;
+  total_bytes?: number;
+  cache_dir?: string;
+  cache_stats?: {
+    hits: number;
+    revalidated: number;
+    misses: number;
+    stale_fallbacks: number;
+    uncached: number;
+  };
+  warnings?: string[];
+  docs: ReferenceCatalogItem[];
 }
 
 async function json<T>(res: Response): Promise<T> {
@@ -239,11 +310,17 @@ export function getPrDetail(pullNumber: number): Promise<PrDetail> {
   return fetch(`api/prs/${pullNumber}`).then((r) => json<PrDetail>(r));
 }
 
-export function startPrReview(pullNumber: number): Promise<{ jobId: string }> {
+export function startPrReview(
+  pullNumber: number,
+  opts?: { trustPrCode?: boolean },
+): Promise<{ jobId: string }> {
   return fetch(`api/prs/${pullNumber}/review`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ async: true }),
+    body: JSON.stringify({
+      async: true,
+      ...(opts?.trustPrCode !== undefined ? { trustPrCode: opts.trustPrCode } : {}),
+    }),
   }).then((r) => json<{ jobId: string }>(r));
 }
 
@@ -258,6 +335,7 @@ export function submitPrReview(
     event: 'APPROVE' | 'COMMENT' | 'REQUEST_CHANGES';
     body: string;
     comments: PostedFinding[];
+    summaryFindings?: SummaryOnlyFinding[];
   },
 ): Promise<{ reviewId: number; commentCount: number }> {
   return fetch(`api/prs/${pullNumber}/submit`, {
@@ -285,4 +363,12 @@ export function postPrComment(pullNumber: number, body: string): Promise<PrRevie
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ body }),
   }).then((r) => json<PrReviewThreadComment>(r));
+}
+
+export function getArchitecture(): Promise<ArchitectureStatus> {
+  return fetch('api/architecture').then((r) => json<ArchitectureStatus>(r));
+}
+
+export function getReferences(): Promise<ReferencesStatus> {
+  return fetch('api/references').then((r) => json<ReferencesStatus>(r));
 }

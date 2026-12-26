@@ -16,6 +16,7 @@ export interface DashboardOptions {
   host?: string;
   repo?: string;
   open?: boolean;
+  trustPrCode?: boolean;
   /** Override the workspace + data sources (used by tests). */
   deps?: DashboardDeps;
 }
@@ -126,6 +127,7 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
     opts.deps ??
     defaultDashboardDeps(repoRoot(process.cwd()), {
       ...(opts.repo !== undefined ? { repo: opts.repo } : {}),
+      ...(opts.trustPrCode === true ? { trustPrCode: true } : {}),
     });
   const assetDir = materializeDashboard(packageVersion());
 
