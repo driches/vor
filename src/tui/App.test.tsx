@@ -115,6 +115,8 @@ describe('TUI App', () => {
     const instance = render(<App service={service} />, {
       stdout: stdout as unknown as NodeJS.WriteStream,
       stdin: stdin as unknown as NodeJS.ReadStream,
+      // Ink buffers stdout frames until unmount() when process.env.CI is set (`is-in-ci`).
+      debug: true,
       patchConsole: false,
       exitOnCtrlC: false,
     });
@@ -141,6 +143,7 @@ describe('TUI App', () => {
     const instance = render(<App service={service} />, {
       stdout: stdout as unknown as NodeJS.WriteStream,
       stdin: stdin as unknown as NodeJS.ReadStream,
+      debug: true,
       patchConsole: false,
       exitOnCtrlC: false,
     });
@@ -160,6 +163,7 @@ describe('TUI App', () => {
     const instance = render(<App service={service} />, {
       stdout: stdout as unknown as NodeJS.WriteStream,
       stdin: stdin as unknown as NodeJS.ReadStream,
+      debug: true,
       patchConsole: false,
       exitOnCtrlC: false,
     });
