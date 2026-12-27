@@ -13,7 +13,7 @@ import {
   type PaneFocus,
 } from '../state.js';
 import { TUI_THEME } from '../theme.js';
-import { DiffView } from './DiffView.js';
+import { DiffView, EMPTY_FINDINGS } from './DiffView.js';
 
 export interface LocalPaneProps {
   status: LocalWorkspaceStatus | null;
@@ -227,7 +227,7 @@ export function LocalPane({
             scrollOffset={scrollOffset}
             width={Math.max(20, detailWidth - 4)}
             height={Math.max(4, height - 4)}
-            findings={matchingRun?.result.kept_comments ?? []}
+            findings={matchingRun?.result.kept_comments ?? EMPTY_FINDINGS}
           />
         ) : reviewRunning ? (
           <Box flexDirection="column" marginTop={1}>

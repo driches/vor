@@ -10,6 +10,9 @@ import {
 import { sanitizeTerminalText, severityBadgeColor } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 
+export const EMPTY_FINDINGS: readonly PostedComment[] = [];
+export const EMPTY_THREADS: readonly PrReviewThread[] = [];
+
 export interface DiffViewProps {
   files: readonly PrFileDiff[];
   fileIndex: number;
@@ -39,8 +42,8 @@ export function DiffView({
   scrollOffset,
   width,
   height,
-  findings = [],
-  threads = [],
+  findings = EMPTY_FINDINGS,
+  threads = EMPTY_THREADS,
 }: DiffViewProps) {
   const safeIdx = files.length > 0 ? Math.min(Math.max(fileIndex, 0), files.length - 1) : 0;
   const file = files[safeIdx] ?? null;

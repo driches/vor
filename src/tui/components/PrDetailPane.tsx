@@ -17,7 +17,7 @@ import {
   type PrSubTab,
 } from '../state.js';
 import { TUI_THEME } from '../theme.js';
-import { DiffView } from './DiffView.js';
+import { DiffView, EMPTY_FINDINGS } from './DiffView.js';
 import { VorBannerLogo } from './VorLogo.js';
 
 export interface PrDetailPaneProps {
@@ -155,8 +155,13 @@ export function PrDetailPane({
           scrollOffset={scrollOffset}
           width={innerWidth}
           height={bodyHeight}
+          // Use a stable empty array so DiffView's useMemo cache stays warm
+          // across scroll updates on unreviewed PRs.
+          // addressing #5066925067 (Codex review).
           findings={
-            reviewResult && reviewResult.headSha === pr.headSha ? reviewResult.findings : []
+            reviewResult && reviewResult.headSha === pr.headSha
+              ? reviewResult.findings
+              : EMPTY_FINDINGS
           }
           threads={pr.threads}
         />

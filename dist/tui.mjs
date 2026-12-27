@@ -140213,6 +140213,8 @@ function findWrappedDiffRowIndex(rows, targetLine, side = "RIGHT") {
 
 // src/tui/components/DiffView.tsx
 var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
+var EMPTY_FINDINGS = [];
+var EMPTY_THREADS = [];
 function statusLetter(status) {
   switch (status) {
     case "added":
@@ -140231,8 +140233,8 @@ function DiffView({
   scrollOffset,
   width,
   height,
-  findings = [],
-  threads = []
+  findings = EMPTY_FINDINGS,
+  threads = EMPTY_THREADS
 }) {
   const safeIdx = files.length > 0 ? Math.min(Math.max(fileIndex, 0), files.length - 1) : 0;
   const file2 = files[safeIdx] ?? null;
@@ -140519,7 +140521,7 @@ function LocalPane({
               scrollOffset,
               width: Math.max(20, detailWidth - 4),
               height: Math.max(4, height - 4),
-              findings: matchingRun?.result.kept_comments ?? []
+              findings: matchingRun?.result.kept_comments ?? EMPTY_FINDINGS
             }
           ) : reviewRunning ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, children: [
             /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, color: TUI_THEME.coral, children: "\u25CF Running local Vor review\u2026" }),
@@ -140749,7 +140751,7 @@ function PrDetailPane({
             scrollOffset,
             width: innerWidth,
             height: bodyHeight,
-            findings: reviewResult && reviewResult.headSha === pr2.headSha ? reviewResult.findings : [],
+            findings: reviewResult && reviewResult.headSha === pr2.headSha ? reviewResult.findings : EMPTY_FINDINGS,
             threads: pr2.threads
           }
         ) : subTab === "threads" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
