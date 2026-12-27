@@ -153,9 +153,30 @@ export interface CreateProviderInput {
 export const DEFAULT_OLLAMA_LOCAL_BASE_URL = 'http://localhost:11434/v1';
 export const DEFAULT_OLLAMA_CLOUD_BASE_URL = 'https://ollama.com/v1';
 
+const BLOCKED_OLLAMA_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  '169.254.170.2',
+  'metadata.google.internal',
+  'metadata.goog',
+  '100.100.100.200',
+]);
+
+function isBlockedOllamaHost(hostname: string): boolean {
+  const unbracketed = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+  const host = unbracketed.split('%')[0] ?? unbracketed;
+  if (BLOCKED_OLLAMA_METADATA_HOSTS.has(host)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
+
 /**
  * Normalize an Ollama host or base URL to an OpenAI-compatible `/v1` base URL.
- * Rejects non-HTTP(S) schemes so credentialed configs cannot target file/other protocols.
+ * Rejects non-HTTP(S) schemes, embedded credentials, and cloud metadata hosts
+ * so credentialed configs cannot leak tokens or probe link-local metadata APIs.
  */
 export function normalizeOllamaBaseUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -173,6 +194,12 @@ export function normalizeOllamaBaseUrl(raw: string): string {
     throw new Error(
       `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`,
     );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded credentials in Ollama base URL are not allowed.');
+  }
+  if (isBlockedOllamaHost(parsed.hostname)) {
+    throw new Error(`Blocked Ollama host "${parsed.hostname}".`);
   }
   let pathname = parsed.pathname.replace(/\/+$/, '');
   if (pathname.endsWith('/api')) {

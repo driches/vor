@@ -1,8 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { serveStatic, syncDashboardAssets } from './static.js';
 
 interface Captured {
@@ -64,6 +72,49 @@ describe('serveStatic', () => {
     // Confined to root → SPA shell, never the traversed file.
     expect(cap.body!.toString()).toContain('vor');
     expect(cap.body!.toString()).not.toContain('root:');
+  });
+
+  it('refuses encoded traversal, null bytes, and symlink escapes', () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), 'vor-outside-'));
+    const outsideFile = join(outsideDir, 'leak.txt');
+    writeFileSync(outsideFile, 'OUTSIDE-SECRET');
+    const linkPath = join(root, 'escape-link.txt');
+    symlinkSync(outsideFile, linkPath);
+    try {
+      const encoded: Captured = {};
+      serveStatic(fakeRes(encoded), root, '/%2e%2e/%2e%2e/etc/passwd');
+      expect(encoded.body!.toString()).toContain('vor');
+      expect(encoded.body!.toString()).not.toContain('root:');
+
+      const nullByte: Captured = {};
+      serveStatic(fakeRes(nullByte), root, '/app.js%00.html');
+      expect(nullByte.body!.toString()).toContain('vor');
+
+      const symlink: Captured = {};
+      serveStatic(fakeRes(symlink), root, '/escape-link.txt');
+      expect(symlink.body!.toString()).toContain('vor');
+      expect(symlink.body!.toString()).not.toContain('OUTSIDE-SECRET');
+    } finally {
+      rmSync(linkPath, { force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it('emits strict security headers and conditional HSTS', () => {
+    const htmlCap: Captured = {};
+    serveStatic(fakeRes(htmlCap), root, '/');
+    expect(htmlCap.headers!['X-Content-Type-Options']).toBe('nosniff');
+    expect(htmlCap.headers!['Content-Security-Policy']).toContain("script-src 'self'");
+    expect(htmlCap.headers!['Strict-Transport-Security']).toBeUndefined();
+
+    const httpsReq = {
+      headers: { 'x-forwarded-proto': 'https' },
+      socket: {},
+    } as unknown as IncomingMessage;
+    const assetCap: Captured = {};
+    serveStatic(fakeRes(assetCap), root, '/app.js', httpsReq);
+    expect(assetCap.headers!['X-Content-Type-Options']).toBe('nosniff');
+    expect(assetCap.headers!['Strict-Transport-Security']).toContain('max-age=');
   });
 });
 

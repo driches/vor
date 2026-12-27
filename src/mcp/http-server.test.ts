@@ -289,4 +289,77 @@ describe('startHttpMcpServer', () => {
     const payload = JSON.parse(body.result.content[0]!.text) as { default_workspace: string };
     expect(payload.default_workspace).toBe(repo);
   });
+
+  it('sets security headers, hides version on unauthenticated /healthz, enforces JSON POST, and rate-limits failed auth', async () => {
+    const repo = createTestRepo();
+    const handle = await startHttpMcpServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'secret-mcp-token-1234',
+      authFailureLimit: 2,
+      authFailureWindowMs: 60_000,
+      deps: makeDeps(repo),
+    });
+    handles.push(handle);
+
+    const unauthHealth = await fetch(handle.healthUrl);
+    expect(unauthHealth.status).toBe(200);
+    expect(unauthHealth.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(unauthHealth.headers.get('x-frame-options')).toBe('DENY');
+    expect(unauthHealth.headers.get('strict-transport-security')).toBeNull();
+    const unauthBody = (await unauthHealth.json()) as { version?: string };
+    expect(unauthBody.version).toBeUndefined();
+
+    const authHealth = await fetch(handle.healthUrl, {
+      headers: {
+        Authorization: 'Bearer secret-mcp-token-1234',
+        'X-Forwarded-Proto': 'https',
+      },
+    });
+    expect(authHealth.status).toBe(200);
+    expect(authHealth.headers.get('strict-transport-security')).toContain('max-age=');
+    const authBody = (await authHealth.json()) as { version?: string };
+    expect(authBody.version).toBeDefined();
+
+    const nonJson = await fetch(handle.url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer secret-mcp-token-1234',
+        'Content-Type': 'text/plain',
+      },
+      body: '{}',
+    });
+    expect(nonJson.status).toBe(415);
+
+    const fail1 = await fetch(handle.url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer wrong-token',
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(fail1.status).toBe(401);
+
+    const fail2 = await fetch(handle.url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer wrong-token',
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(fail2.status).toBe(401);
+
+    const limited = await fetch(handle.url, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer wrong-token',
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBeTruthy();
+  });
 });

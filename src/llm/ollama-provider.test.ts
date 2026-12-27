@@ -27,6 +27,19 @@ describe('normalizeOllamaBaseUrl', () => {
     expect(() => normalizeOllamaBaseUrl('')).toThrow(/cannot be empty/);
     expect(() => normalizeOllamaBaseUrl('file:///etc/passwd')).toThrow(/protocol/);
   });
+
+  it('rejects embedded credentials and cloud metadata hosts', () => {
+    expect(() => normalizeOllamaBaseUrl('http://user:pass@localhost:11434')).toThrow(
+      /Embedded credentials/i,
+    );
+    expect(() => normalizeOllamaBaseUrl('http://169.254.169.254/latest/meta-data')).toThrow(
+      /Blocked Ollama host/i,
+    );
+    expect(() => normalizeOllamaBaseUrl('http://metadata.google.internal')).toThrow(
+      /Blocked Ollama host/i,
+    );
+    expect(() => normalizeOllamaBaseUrl('http://[fe80::1]:11434')).toThrow(/Blocked Ollama host/i);
+  });
 });
 
 describe('isOllamaCloudUrl', () => {

@@ -25,9 +25,7 @@ on:
   issue_comment:
     types: [created]
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 jobs:
   # Two independent gates: WHO may trigger (author_association) and whether the
@@ -41,6 +39,9 @@ jobs:
       contains(github.event.comment.body, '/review') &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       same_repo: ${{ steps.head.outputs.same_repo }}
     steps:
@@ -63,6 +64,9 @@ jobs:
     needs: guard
     if: needs.guard.outputs.same_repo == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       # Safe to build/run PR HEAD: the guard confirmed it's a same-repo branch,
       # which requires write access to push — i.e. already-trusted code. We need
@@ -70,7 +74,7 @@ jobs:
       # must run the PR's action code, not main's (the point of dogfooding).
       # refs/pull/<n>/head is the comment-event equivalent of §4's --ref.
       # persist-credentials: false keeps the checkout token out of the workspace.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: refs/pull/${{ github.event.issue.number }}/head
           fetch-depth: 0
@@ -79,7 +83,7 @@ jobs:
       # Build the bundle from source so we dogfood the actual code in this PR,
       # not the committed dist/index.js. (For consumer repos, the committed
       # dist/ is what runs.)
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '20'
           cache: 'npm'

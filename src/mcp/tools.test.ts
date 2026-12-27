@@ -16,6 +16,7 @@ import { repoRoot } from '../local/git.js';
 import type { LocalRunRecord } from '../local/types.js';
 import type { OrchestratorInput, OrchestratorOutput } from '../orchestrator.js';
 import { packageVersion } from '../util/package-version.js';
+import { _clearRegisteredSecrets, registerSecret } from '../util/secrets.js';
 import { buildMcpServer } from './server.js';
 import { createHandlers, type VorToolDeps } from './tools.js';
 
@@ -747,6 +748,20 @@ describe('MCP tool handlers', () => {
     }
   });
 
+  it('redacts registered secrets from error responses', async () => {
+    const { registerSecret } = await import('../util/secrets.js');
+    const secret = 'sk-ant-mcp-redact-test-1234567890';
+    registerSecret(secret);
+    const d = deps({
+      runLocalReview: vi.fn(async () => {
+        throw new Error(`request failed with token ${secret}`);
+      }),
+    });
+    const res = await createHandlers(d).review_local_changes({});
+    expect(res.isError).toBe(true);
+    expect(res.content[0]!.text).not.toContain(secret);
+  });
+
   it('buildMcpServer uses packageVersion() and registers explain_architecture', () => {
     const server = buildMcpServer(deps());
     const serverInfo = (
@@ -760,5 +775,25 @@ describe('MCP tool handlers', () => {
     const registered = (server as unknown as { _registeredTools?: Record<string, unknown> })
       ._registeredTools;
     expect(registered).toHaveProperty('explain_architecture');
+  });
+
+  it('redacts registered secrets from MCP tool error messages', async () => {
+    const secret = 'mcp-secret-token-value-123456';
+    registerSecret(secret);
+    try {
+      const h = createHandlers(
+        deps({
+          runLocalReview: vi.fn(async () => {
+            throw new Error(`provider failed with ${secret}`);
+          }),
+        }),
+      );
+      const res = await h.review_local_changes({});
+      expect(res.isError).toBe(true);
+      expect(res.content[0]!.text).not.toContain(secret);
+      expect(res.content[0]!.text).toContain('***');
+    } finally {
+      _clearRegisteredSecrets();
+    }
   });
 });

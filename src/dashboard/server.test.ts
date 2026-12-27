@@ -32,6 +32,41 @@ describe('startDashboard bind guard', () => {
       /loopback/i,
     );
   });
+
+  it('resolves the assigned ephemeral port when port is 0 and applies security headers', async () => {
+    const openedUrls: string[] = [];
+    const handle = await startDashboard({
+      port: 0,
+      host: '127.0.0.1',
+      open: true,
+      deps: stubDeps,
+      openUrl: (url) => {
+        openedUrls.push(url);
+      },
+    });
+    try {
+      expect(handle.port).toBeGreaterThan(0);
+      expect(handle.url).toBe(`http://127.0.0.1:${handle.port}`);
+      expect(openedUrls).toEqual([handle.url]);
+
+      const runsRes = await fetch(`${handle.url}/api/runs`);
+      expect(runsRes.status).toBe(200);
+      expect(runsRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(runsRes.headers.get('x-frame-options')).toBe('DENY');
+
+      const oversized = await fetch(`${handle.url}/api/review`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: handle.url,
+        },
+        body: JSON.stringify({ model: 'a'.repeat(1024 * 1024 + 64) }),
+      });
+      expect(oversized.status).toBe(413);
+    } finally {
+      await handle.close();
+    }
+  });
 });
 
 describe('parseBody', () => {

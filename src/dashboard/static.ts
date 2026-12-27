@@ -5,11 +5,15 @@
  * there, so the served assets live alongside the rest of VOR's local state.
  */
 
-import { cpSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  DASHBOARD_ASSET_SECURITY_HEADERS,
+  DASHBOARD_HTML_SECURITY_HEADERS,
+  buildSecurityHeaders,
+} from '../util/http-headers.js';
 import { vorHome } from '../util/vor-home.js';
 
 /**
@@ -97,24 +101,59 @@ export function materializeDashboard(version: string): string {
 }
 
 /** Serve a file from `rootDir`, falling back to index.html for SPA routes. */
-export function serveStatic(res: ServerResponse, rootDir: string, urlPath: string): void {
-  const rel = urlPath === '/' || urlPath === '' ? 'index.html' : urlPath.replace(/^\/+/, '');
-  // Resolve and confine to rootDir — reject any path that escapes it.
+export function serveStatic(
+  res: ServerResponse,
+  rootDir: string,
+  urlPath: string,
+  req?: IncomingMessage,
+): void {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(urlPath);
+  } catch {
+    /* malformed percent-encoding falls back to SPA shell */
+    decodedPath = '/';
+  }
+  const hasNullByte = decodedPath.includes('\0');
+  const rel =
+    hasNullByte || decodedPath === '/' || decodedPath === ''
+      ? 'index.html'
+      : decodedPath.replace(/^\/+/, '');
+  const indexFallback = join(rootDir, 'index.html');
+  // Resolve and confine to rootDir — reject any lexical or symlink escape.
   const resolved = normalize(join(rootDir, rel));
   const root = normalize(rootDir);
-  let filePath = resolved;
-  if (!resolved.startsWith(root + sep) && resolved !== root) {
-    filePath = join(rootDir, 'index.html'); // traversal attempt → SPA shell
-  } else if (!existsSync(resolved) || !statSync(resolved).isFile()) {
-    filePath = join(rootDir, 'index.html'); // unknown route → SPA shell
+  let filePath = indexFallback;
+  if (
+    !hasNullByte &&
+    (resolved.startsWith(root + sep) || resolved === root) &&
+    existsSync(resolved) &&
+    statSync(resolved).isFile()
+  ) {
+    try {
+      const realRoot = realpathSync(rootDir);
+      const realResolved = realpathSync(resolved);
+      if (realResolved.startsWith(realRoot + sep) || realResolved === realRoot) {
+        filePath = realResolved;
+      }
+    } catch {
+      /* unreadable symlink falls back to SPA shell */
+      filePath = indexFallback;
+    }
   }
 
   try {
     const data = readFileSync(filePath);
-    res.writeHead(200, { 'Content-Type': contentTypeFor(filePath) });
+    const contentType = contentTypeFor(filePath);
+    const baseHeaders = contentType.startsWith('text/html')
+      ? DASHBOARD_HTML_SECURITY_HEADERS
+      : DASHBOARD_ASSET_SECURITY_HEADERS;
+    const headers = buildSecurityHeaders(baseHeaders, req);
+    res.writeHead(200, { ...headers, 'Content-Type': contentType });
     res.end(data);
   } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    const headers = buildSecurityHeaders(DASHBOARD_ASSET_SECURITY_HEADERS, req);
+    res.writeHead(404, { ...headers, 'Content-Type': 'text/plain' });
     res.end('Not found');
   }
 }

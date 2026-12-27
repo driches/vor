@@ -26590,7 +26590,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash12 } = __require("crypto");
+    var { randomBytes: randomBytes3, createHash: createHash12 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -27144,7 +27144,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes2(16).toString("base64");
+      const key = randomBytes3(16).toString("base64");
       const request4 = isSecure ? https2.request : http2.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -45255,6 +45255,33 @@ var require_constants4 = __commonJS({
     9007199254740991;
     var MAX_SAFE_COMPONENT_LENGTH = 16;
     var MAX_SAFE_BUILD_LENGTH = MAX_LENGTH - 6;
+    var WHITESPACE_CHARACTERS = [
+      "	",
+      "\n",
+      "\v",
+      "\f",
+      "\r",
+      " ",
+      "\xA0",
+      "\u1680",
+      "\u2000",
+      "\u2001",
+      "\u2002",
+      "\u2003",
+      "\u2004",
+      "\u2005",
+      "\u2006",
+      "\u2007",
+      "\u2008",
+      "\u2009",
+      "\u200A",
+      "\u2028",
+      "\u2029",
+      "\u202F",
+      "\u205F",
+      "\u3000",
+      "\uFEFF"
+    ];
     var RELEASE_TYPES = [
       "major",
       "premajor",
@@ -45269,6 +45296,7 @@ var require_constants4 = __commonJS({
       MAX_SAFE_COMPONENT_LENGTH,
       MAX_SAFE_BUILD_LENGTH,
       MAX_SAFE_INTEGER,
+      WHITESPACE_CHARACTERS,
       RELEASE_TYPES,
       SEMVER_SPEC_VERSION,
       FLAG_INCLUDE_PRERELEASE: 1,
@@ -45428,6 +45456,18 @@ var require_semver = __commonJS({
     var { safeRe: re2, t: t2 } = require_re();
     var parseOptions = require_parse_options();
     var { compareIdentifiers } = require_identifiers();
+    var isPrereleaseIdentifier = (prerelease, identifier) => {
+      const identifiers = identifier.split(".");
+      if (identifiers.length > prerelease.length) {
+        return false;
+      }
+      for (let i2 = 0; i2 < identifiers.length; i2++) {
+        if (compareIdentifiers(prerelease[i2], identifiers[i2]) !== 0) {
+          return false;
+        }
+      }
+      return true;
+    };
     var SemVer = class _SemVer {
       constructor(version2, options) {
         options = parseOptions(options);
@@ -45674,8 +45714,9 @@ var require_semver = __commonJS({
               if (identifierBase === false) {
                 prerelease = [identifier];
               }
-              if (compareIdentifiers(this.prerelease[0], identifier) === 0) {
-                if (isNaN(this.prerelease[1])) {
+              if (isPrereleaseIdentifier(this.prerelease, identifier)) {
+                const prereleaseBase = this.prerelease[identifier.split(".").length];
+                if (isNaN(prereleaseBase)) {
                   this.prerelease = prerelease;
                 }
               } else {
@@ -46156,6 +46197,197 @@ var require_lrucache = __commonJS({
   }
 });
 
+// node_modules/semver/internal/trim-comparator-whitespace.js
+var require_trim_comparator_whitespace = __commonJS({
+  "node_modules/semver/internal/trim-comparator-whitespace.js"(exports, module) {
+    "use strict";
+    var {
+      MAX_LENGTH,
+      MAX_SAFE_BUILD_LENGTH,
+      WHITESPACE_CHARACTERS
+    } = require_constants4();
+    var whitespace = new Uint8Array(65536);
+    for (const char of WHITESPACE_CHARACTERS) {
+      whitespace[char.charCodeAt(0)] = 1;
+    }
+    var isWhitespace = (char) => char !== void 0 && whitespace[char.charCodeAt(0)] === 1;
+    var isVersionPrefix = (char) => char === "v" || char === "=" || isWhitespace(char);
+    var isDigit = (char) => char !== void 0 && char >= "0" && char <= "9";
+    var isLetter = (char) => char !== void 0 && (char >= "a" && char <= "z" || char >= "A" && char <= "Z");
+    var isIdentifierCharacter = (char) => isDigit(char) || isLetter(char) || char === "-";
+    var isVersionStart = (char) => isDigit(char) || char === "x" || char === "X" || char === "*";
+    var findDigitsEndIndex = (range, start, limit2, digitRuns) => {
+      if (!isDigit(range[start])) {
+        return start;
+      }
+      if (start >= digitRuns.start && start < digitRuns.end) {
+        return Math.min(start + limit2, digitRuns.end);
+      }
+      if (start >= digitRuns.previousStart && start < digitRuns.previousEnd) {
+        return Math.min(start + limit2, digitRuns.previousEnd);
+      }
+      let end = start + 1;
+      while (isDigit(range[end])) {
+        end++;
+      }
+      digitRuns.previousStart = digitRuns.start;
+      digitRuns.previousEnd = digitRuns.end;
+      digitRuns.start = start;
+      digitRuns.end = end;
+      return Math.min(start + limit2, end);
+    };
+    var findVersionNumberEndIndex = (range, start, loose, digitRuns) => {
+      if (!loose && range[start] === "0") {
+        return start + 1;
+      }
+      return findDigitsEndIndex(range, start, loose ? MAX_LENGTH : MAX_LENGTH + 1, digitRuns);
+    };
+    var findPrereleaseIdentifierEndIndex = (range, start, loose, digitRuns) => {
+      const digitsEnd = findDigitsEndIndex(range, start, MAX_LENGTH, digitRuns);
+      if (isLetter(range[digitsEnd]) || range[digitsEnd] === "-") {
+        let end = digitsEnd + 1;
+        const limit2 = end + MAX_SAFE_BUILD_LENGTH;
+        while (end < limit2 && isIdentifierCharacter(range[end])) {
+          end++;
+        }
+        return end;
+      }
+      return findVersionNumberEndIndex(range, start, loose, digitRuns);
+    };
+    var findPrereleaseEndIndex = (range, start, loose, digitRuns) => {
+      const hyphen = range[start] === "-";
+      if (!loose && !hyphen) {
+        return start;
+      }
+      const identifierStart = start + (hyphen ? 1 : 0);
+      let end = findPrereleaseIdentifierEndIndex(range, identifierStart, loose, digitRuns);
+      if (end === identifierStart) {
+        if (!loose || !hyphen) {
+          return start;
+        }
+        end = findPrereleaseIdentifierEndIndex(range, start, loose, digitRuns);
+      }
+      while (range[end] === ".") {
+        const next = findPrereleaseIdentifierEndIndex(range, end + 1, loose, digitRuns);
+        if (next === end + 1) {
+          break;
+        }
+        end = next;
+      }
+      return end;
+    };
+    var findBuildIdentifierEndIndex = (range, start) => {
+      let end = start;
+      while (end - start < MAX_SAFE_BUILD_LENGTH && isIdentifierCharacter(range[end])) {
+        end++;
+      }
+      return end;
+    };
+    var findBuildEndIndex = (range, start) => {
+      if (range[start] !== "+") {
+        return start;
+      }
+      let end = findBuildIdentifierEndIndex(range, start + 1);
+      if (end === start + 1) {
+        return start;
+      }
+      while (range[end] === ".") {
+        const next = findBuildIdentifierEndIndex(range, end + 1);
+        if (next === end + 1) {
+          break;
+        }
+        end = next;
+      }
+      return end;
+    };
+    var findLooseFullVersionEndIndex = (range, start, digitRuns) => {
+      let end = start;
+      for (let component = 0; component < 3; component++) {
+        const next = findVersionNumberEndIndex(range, end, true, digitRuns);
+        if (next === end) {
+          return start;
+        }
+        end = next;
+        if (component < 2) {
+          if (range[end] !== ".") {
+            return start;
+          }
+          end++;
+        }
+      }
+      const prereleaseEnd = findPrereleaseEndIndex(range, end, true, digitRuns);
+      return findBuildEndIndex(range, prereleaseEnd);
+    };
+    var findPartialVersionComponentEndIndex = (range, start, digitRuns) => {
+      if (isDigit(range[start])) {
+        return findVersionNumberEndIndex(range, start, false, digitRuns);
+      }
+      return isVersionStart(range[start]) ? start + 1 : start;
+    };
+    var findPartialVersionEndIndex = (range, start, digitRuns) => {
+      let end = findPartialVersionComponentEndIndex(range, start, digitRuns);
+      for (let component = 0; component < 2; component++) {
+        if (range[end] !== ".") {
+          return end;
+        }
+        const next = findPartialVersionComponentEndIndex(range, end + 1, digitRuns);
+        if (next === end + 1) {
+          return end;
+        }
+        end = next;
+      }
+      const prereleaseEnd = findPrereleaseEndIndex(range, end, false, digitRuns);
+      return findBuildEndIndex(range, prereleaseEnd);
+    };
+    var findVersionEndIndex = (range, start, digitRuns) => {
+      const fullVersionEnd = findLooseFullVersionEndIndex(range, start, digitRuns);
+      return fullVersionEnd !== start ? fullVersionEnd : findPartialVersionEndIndex(range, start, digitRuns);
+    };
+    var findRemovableWhitespaceIndex = (range, matchStart) => {
+      let position = matchStart;
+      if (isWhitespace(range[position])) {
+        position++;
+      }
+      if (range[position] === "<" || range[position] === ">") {
+        position++;
+      }
+      if (range[position] === "=") {
+        position++;
+      }
+      return isWhitespace(range[position]) ? position : -1;
+    };
+    var trimComparatorWhitespace = (range) => {
+      let result = "";
+      let copyFrom = 0;
+      let cursor = 0;
+      const digitRuns = { start: -1, end: -1, previousStart: -1, previousEnd: -1 };
+      while (cursor < range.length) {
+        const matchStart = cursor;
+        if (range[cursor] === "<" || range[cursor] === ">") {
+          cursor++;
+        } else if (!isVersionPrefix(range[cursor]) && !isVersionStart(range[cursor])) {
+          cursor++;
+          continue;
+        }
+        while (cursor < range.length && isVersionPrefix(range[cursor])) {
+          cursor++;
+        }
+        if (!isVersionStart(range[cursor])) {
+          continue;
+        }
+        const whitespacePosition = findRemovableWhitespaceIndex(range, matchStart);
+        if (whitespacePosition !== -1) {
+          result += range.slice(copyFrom, whitespacePosition);
+          copyFrom = whitespacePosition + 1;
+        }
+        cursor = findVersionEndIndex(range, cursor, digitRuns);
+      }
+      return result + range.slice(copyFrom);
+    };
+    module.exports = trimComparatorWhitespace;
+  }
+});
+
 // node_modules/semver/classes/range.js
 var require_range = __commonJS({
   "node_modules/semver/classes/range.js"(exports, module) {
@@ -46226,6 +46458,7 @@ var require_range = __commonJS({
         return this.range;
       }
       parseRange(range) {
+        range = range.replace(BUILDSTRIPRE, "");
         const memoOpts = (this.options.includePrerelease && FLAG_INCLUDE_PRERELEASE) | (this.options.loose && FLAG_LOOSE);
         const memoKey = memoOpts + ":" + range;
         const cached2 = cache3.get(memoKey);
@@ -46236,7 +46469,7 @@ var require_range = __commonJS({
         const hr2 = loose ? re2[t2.HYPHENRANGELOOSE] : re2[t2.HYPHENRANGE];
         range = range.replace(hr2, hyphenReplace(this.options.includePrerelease));
         debug2("hyphen replace", range);
-        range = range.replace(re2[t2.COMPARATORTRIM], comparatorTrimReplace);
+        range = trimComparatorWhitespace(range);
         debug2("comparator trim", range);
         range = range.replace(re2[t2.TILDETRIM], tildeTrimReplace);
         debug2("tilde trim", range);
@@ -46306,14 +46539,16 @@ var require_range = __commonJS({
     var Comparator = require_comparator();
     var debug2 = require_debug();
     var SemVer = require_semver();
+    var trimComparatorWhitespace = require_trim_comparator_whitespace();
     var {
       safeRe: re2,
+      src,
       t: t2,
-      comparatorTrimReplace,
       tildeTrimReplace,
       caretTrimReplace
     } = require_re();
     var { FLAG_INCLUDE_PRERELEASE, FLAG_LOOSE } = require_constants4();
+    var BUILDSTRIPRE = new RegExp(src[t2.BUILD], "g");
     var isNullSet = (c2) => c2.value === "<0.0.0-0";
     var isAny = (c2) => c2.value === "";
     var isSatisfiable = (comparators, options) => {
@@ -46342,20 +46577,22 @@ var require_range = __commonJS({
       return comp;
     };
     var isX = (id) => !id || id.toLowerCase() === "x" || id === "*";
+    var invalidXRangeOrder = (M2, m2, p2) => isX(M2) && !isX(m2) || isX(m2) && p2 && !isX(p2);
     var replaceTildes = (comp, options) => {
       return comp.trim().split(/\s+/).map((c2) => replaceTilde(c2, options)).join(" ");
     };
     var replaceTilde = (comp, options) => {
       const r2 = options.loose ? re2[t2.TILDELOOSE] : re2[t2.TILDE];
+      const z3 = options.includePrerelease ? "-0" : "";
       return comp.replace(r2, (_2, M2, m2, p2, pr2) => {
         debug2("tilde", comp, _2, M2, m2, p2, pr2);
         let ret;
         if (isX(M2)) {
           ret = "";
         } else if (isX(m2)) {
-          ret = `>=${M2}.0.0 <${+M2 + 1}.0.0-0`;
+          ret = `>=${M2}.0.0${z3} <${+M2 + 1}.0.0-0`;
         } else if (isX(p2)) {
-          ret = `>=${M2}.${m2}.0 <${M2}.${+m2 + 1}.0-0`;
+          ret = `>=${M2}.${m2}.0${z3} <${M2}.${+m2 + 1}.0-0`;
         } else if (pr2) {
           debug2("replaceTilde pr", pr2);
           ret = `>=${M2}.${m2}.${p2}-${pr2} <${M2}.${+m2 + 1}.0-0`;
@@ -46401,9 +46638,9 @@ var require_range = __commonJS({
           debug2("no pr");
           if (M2 === "0") {
             if (m2 === "0") {
-              ret = `>=${M2}.${m2}.${p2}${z3} <${M2}.${m2}.${+p2 + 1}-0`;
+              ret = `>=${M2}.${m2}.${p2} <${M2}.${m2}.${+p2 + 1}-0`;
             } else {
-              ret = `>=${M2}.${m2}.${p2}${z3} <${M2}.${+m2 + 1}.0-0`;
+              ret = `>=${M2}.${m2}.${p2} <${M2}.${+m2 + 1}.0-0`;
             }
           } else {
             ret = `>=${M2}.${m2}.${p2} <${+M2 + 1}.0.0-0`;
@@ -46422,6 +46659,9 @@ var require_range = __commonJS({
       const r2 = options.loose ? re2[t2.XRANGELOOSE] : re2[t2.XRANGE];
       return comp.replace(r2, (ret, gtlt, M2, m2, p2, pr2) => {
         debug2("xRange", comp, ret, gtlt, M2, m2, p2, pr2);
+        if (invalidXRangeOrder(M2, m2, p2)) {
+          return comp;
+        }
         const xM = isX(M2);
         const xm = xM || isX(m2);
         const xp = xm || isX(p2);
@@ -47069,7 +47309,7 @@ var require_subset = __commonJS({
             if (higher === c2 && higher !== gt2) {
               return false;
             }
-          } else if (gt2.operator === ">=" && !satisfies(gt2.semver, String(c2), options)) {
+          } else if (gt2.operator === ">=" && !c2.test(gt2.semver)) {
             return false;
           }
         }
@@ -47084,7 +47324,7 @@ var require_subset = __commonJS({
             if (lower === c2 && lower !== lt2) {
               return false;
             }
-          } else if (lt2.operator === "<=" && !satisfies(lt2.semver, String(c2), options)) {
+          } else if (lt2.operator === "<=" && !c2.test(lt2.semver)) {
             return false;
           }
         }
@@ -56080,13 +56320,30 @@ var import_react27 = __toESM(require_react(), 1);
 var import_react28 = __toESM(require_react(), 1);
 
 // src/local/open-url.ts
+var CONTROL_CHARS_RE = /[\0-\x1f\x7f]/;
+function isSafeExternalHttpUrl(raw) {
+  if (!raw || CONTROL_CHARS_RE.test(raw)) return null;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  return parsed.href;
+}
 function openExternalUrl(url2) {
+  const safeUrl = isSafeExternalHttpUrl(url2);
+  if (!safeUrl) return;
   import("node:child_process").then(({ spawn: spawn11 }) => {
-    const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-    const child = spawn11(cmd, [url2], {
+    const child = process.platform === "win32" ? spawn11("rundll32", ["url.dll,FileProtocolHandler", safeUrl], {
       stdio: "ignore",
       detached: true,
-      shell: process.platform === "win32"
+      shell: false
+    }) : spawn11(process.platform === "darwin" ? "open" : "xdg-open", [safeUrl], {
+      stdio: "ignore",
+      detached: true,
+      shell: false
     });
     child.on("error", () => {
     });
@@ -69380,6 +69637,21 @@ function inferProviderFromModel(model) {
 }
 var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
 var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
+var BLOCKED_OLLAMA_METADATA_HOSTS = /* @__PURE__ */ new Set([
+  "169.254.169.254",
+  "169.254.170.2",
+  "metadata.google.internal",
+  "metadata.goog",
+  "100.100.100.200"
+]);
+function isBlockedOllamaHost(hostname3) {
+  const unbracketed = hostname3.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const host = unbracketed.split("%")[0] ?? unbracketed;
+  if (BLOCKED_OLLAMA_METADATA_HOSTS.has(host)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
 function normalizeOllamaBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -69396,6 +69668,12 @@ function normalizeOllamaBaseUrl(raw) {
     throw new Error(
       `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`
     );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Embedded credentials in Ollama base URL are not allowed.");
+  }
+  if (isBlockedOllamaHost(parsed.hostname)) {
+    throw new Error(`Blocked Ollama host "${parsed.hostname}".`);
   }
   let pathname = parsed.pathname.replace(/\/+$/, "");
   if (pathname.endsWith("/api")) {
@@ -113588,12 +113866,14 @@ function deepPartial2(schema) {
 var partialConfigSchema = deepPartial2(configSchema);
 
 // src/config/loader.ts
+var UNSAFE_MERGE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
 function deepMerge(base, override) {
   if (override === void 0 || override === null) return base;
   if (Array.isArray(base) || Array.isArray(override)) return override;
   if (typeof base !== "object" || typeof override !== "object") return override;
   const result = { ...base };
   for (const [key, value] of Object.entries(override)) {
+    if (UNSAFE_MERGE_KEYS.has(key)) continue;
     result[key] = deepMerge(base[key], value);
   }
   return result;
@@ -117149,8 +117429,14 @@ function gitBytes(args, cwd2) {
     stdio: ["ignore", "pipe", "pipe"]
   });
 }
+function assertSafeGitRef(ref) {
+  if (!ref || ref.startsWith("-") || /[\s\0-\x1f\x7f]/.test(ref)) {
+    throw new Error(`Invalid git ref "${ref}".`);
+  }
+}
 function resolveRef2(workspace, ref) {
-  return git(["rev-parse", ref], workspace).trim();
+  assertSafeGitRef(ref);
+  return git(["rev-parse", "--verify", ref], workspace).trim();
 }
 function repoRoot(workspace) {
   try {
@@ -117189,8 +117475,8 @@ function workingTreeChanges(workspace) {
   return { files, diff: diffs.filter((d2) => d2.trim().length > 0).join("\n") };
 }
 function changedFiles(workspace, diffArgs) {
-  const status = git(["diff", "--name-status", ...diffArgs], workspace);
-  const numstat = git(["diff", "--numstat", ...diffArgs], workspace);
+  const status = git(["diff", "--name-status", ...diffArgs, "--"], workspace);
+  const numstat = git(["diff", "--numstat", ...diffArgs, "--"], workspace);
   const stats = /* @__PURE__ */ new Map();
   for (const line of numstat.split("\n")) {
     const m2 = line.match(/^(\d+|-)\s+(\d+|-)\s+(.+)$/);
@@ -117232,9 +117518,10 @@ function changedFiles(workspace, diffArgs) {
   return files;
 }
 function unifiedDiff(workspace, diffArgs) {
-  return git(["diff", "--no-color", "--unified=3", ...diffArgs], workspace);
+  return git(["diff", "--no-color", "--unified=3", ...diffArgs, "--"], workspace);
 }
 function fileBytesAtRef(workspace, ref, path24) {
+  assertSafeGitRef(ref);
   try {
     return gitBytes(["show", `${ref}:${path24}`], workspace);
   } catch {
@@ -117564,7 +117851,7 @@ function newPathFromSection(section) {
 }
 
 // src/local/store.ts
-import { createHash as createHash11 } from "node:crypto";
+import { createHash as createHash11, randomBytes as randomBytes2 } from "node:crypto";
 import { existsSync as existsSync11, mkdirSync as mkdirSync3, readdirSync as readdirSync5, readFileSync as readFileSync10, writeFileSync as writeFileSync3 } from "node:fs";
 import { basename as basename4, join as join6, resolve as resolve11 } from "node:path";
 
@@ -117588,7 +117875,7 @@ function runsDir(workspace) {
 }
 function newRunId() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-  const rand = createHash11("sha256").update(`${ts}-${Math.random()}`).digest("hex").slice(0, 6);
+  const rand = randomBytes2(4).toString("hex");
   return `${ts}-${rand}`;
 }
 function isValidRunId(id) {

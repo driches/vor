@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from './defaults.js';
-import { loadConfigFromString, loadConfigStrict } from './loader.js';
+import { deepMerge, loadConfigFromString, loadConfigStrict } from './loader.js';
 import { configSchema, partialConfigSchema } from './schema.js';
 import { ConfigError } from '../util/errors.js';
 import { logger } from '../util/logger.js';
@@ -63,6 +63,16 @@ review:
   event: REQUEST_CHANGES
 `);
     expect(cfg.review.event).toBe('REQUEST_CHANGES');
+  });
+
+  it('ignores prototype-pollution keys in deepMerge', () => {
+    const payload = JSON.parse('{"__proto__":{"polluted":true},"model":"safe-model"}') as Record<
+      string,
+      unknown
+    >;
+    const merged = deepMerge({ model: 'base' }, payload);
+    expect(merged.model).toBe('safe-model');
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
   });
 
   it('appends prompt additions', () => {

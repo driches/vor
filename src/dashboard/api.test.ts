@@ -6,6 +6,7 @@ import { createLocalDashboardDeps } from '../composition/workbench.js';
 import type { LocalRunRecord } from '../local/types.js';
 import type { PrService } from '../ports/pr-workbench.js';
 import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
+import { _clearRegisteredSecrets, registerSecret } from '../util/secrets.js';
 import { handleApi, type DashboardDeps, type ReviewJob } from './api.js';
 
 function record(id: string): LocalRunRecord {
@@ -98,6 +99,41 @@ describe('dashboard API', () => {
   it('rejects an invalid review body', async () => {
     const res = await handleApi('POST', '/api/review', { target: 'bogus' }, deps());
     expect(res.status).toBe(400);
+  });
+
+  it('rejects leading-dash git refs in POST /api/review', async () => {
+    const baseRes = await handleApi('POST', '/api/review', { base: '--output=/tmp/x' }, deps());
+    expect(baseRes.status).toBe(400);
+    const headRes = await handleApi('POST', '/api/review', { head: '-v' }, deps());
+    expect(headRes.status).toBe(400);
+  });
+
+  it('returns 400 on malformed percent-encoding in /api/runs/:id and /api/jobs/:id', async () => {
+    const runRes = await handleApi('GET', '/api/runs/%E0%A4%A', undefined, deps());
+    expect(runRes.status).toBe(400);
+    expect((runRes.body as { error: string }).error).toBe('invalid_run_id');
+
+    const jobRes = await handleApi('GET', '/api/jobs/%E0%A4%A', undefined, deps());
+    expect(jobRes.status).toBe(400);
+    expect((jobRes.body as { error: string }).error).toBe('invalid_job_id');
+  });
+
+  it('redacts registered secrets from error responses', async () => {
+    const secret = 'sk-super-secret-value-987654321';
+    registerSecret(secret);
+    try {
+      const d = deps({
+        runLocalReview: vi.fn(async () => {
+          throw new Error(`upstream failed with ${secret}`);
+        }),
+      });
+      const res = await handleApi('POST', '/api/review', {}, d);
+      expect(res.status).toBe(500);
+      expect((res.body as { message: string }).message).not.toContain(secret);
+      expect((res.body as { message: string }).message).toContain('***');
+    } finally {
+      _clearRegisteredSecrets();
+    }
   });
 
   it('maps NothingToReviewError to 422', async () => {
@@ -438,5 +474,37 @@ describe('dashboard API', () => {
       rmSync(cacheDir, { recursive: true, force: true });
       rmSync(ws, { recursive: true, force: true });
     }
+  });
+
+  it('rejects malformed percent-encoding, unsafe git refs, and redacts secrets in 500s', async () => {
+    const badRunId = await handleApi('GET', '/api/runs/%E0%A4%A', undefined, deps());
+    expect(badRunId.status).toBe(400);
+
+    const badJobId = await handleApi('GET', '/api/jobs/%E0%A4%A', undefined, deps());
+    expect(badJobId.status).toBe(400);
+
+    const badRef = await handleApi(
+      'POST',
+      '/api/review',
+      { target: 'range', base: '--output=/tmp/pwn' },
+      deps(),
+    );
+    expect(badRef.status).toBe(400);
+
+    const { registerSecret } = await import('../util/secrets.js');
+    const secret = 'sk-ant-dashboard-redact-test-123456789';
+    registerSecret(secret);
+    const leaked = await handleApi(
+      'POST',
+      '/api/review',
+      {},
+      deps({
+        runLocalReview: vi.fn(async () => {
+          throw new Error(`upstream failed with ${secret}`);
+        }),
+      }),
+    );
+    expect(leaked.status).toBe(500);
+    expect((leaked.body as { message: string }).message).not.toContain(secret);
   });
 });

@@ -6,6 +6,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { OpenExternalUrlPort } from '../ports/pr-workbench.js';
+import { API_SECURITY_HEADERS, applySecurityHeaders } from '../util/http-headers.js';
 import { packageVersion } from '../util/package-version.js';
 import { logger } from '../util/logger.js';
 import { handleApi, type DashboardDeps } from './api.js';
@@ -19,6 +20,13 @@ export interface DashboardOptions {
   deps: DashboardDeps;
   /** Optional external browser opener injected by the composition root. */
   openUrl?: OpenExternalUrlPort;
+}
+
+export interface DashboardServerHandle {
+  host: string;
+  port: number;
+  url: string;
+  close: () => Promise<void>;
 }
 
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -95,9 +103,14 @@ function hostAllowed(req: IncomingMessage, port: number): boolean {
  * so the caller can 400 the latter instead of silently starting a default
  * review (which would spend LLM credits and ignore the caller's intent).
  */
+const MAX_BODY_BYTES = 1024 * 1024;
+const BODY_TIMEOUT_MS = 30_000;
+
 export type ParsedBody =
   | { kind: 'empty' }
   | { kind: 'json'; value: unknown }
+  | { kind: 'too_large' }
+  | { kind: 'timeout' }
   | { kind: 'invalid' };
 
 export function parseBody(text: string): ParsedBody {
@@ -109,26 +122,86 @@ export function parseBody(text: string): ParsedBody {
   }
 }
 
-async function readBody(req: IncomingMessage): Promise<ParsedBody> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  if (chunks.length === 0) return { kind: 'empty' };
-  return parseBody(Buffer.concat(chunks).toString('utf-8'));
+async function readBody(
+  req: IncomingMessage,
+  maxBytes = MAX_BODY_BYTES,
+  timeoutMs = BODY_TIMEOUT_MS,
+): Promise<ParsedBody> {
+  const contentLengthHeader = req.headers['content-length'];
+  if (contentLengthHeader) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { kind: 'too_large' };
+    }
+  }
+
+  return new Promise<ParsedBody>((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const finish = (result: ParsedBody): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+      req.removeListener('aborted', onError);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({ kind: 'timeout' });
+    }, timeoutMs);
+    timer.unref?.();
+
+    const onData = (chunk: Buffer | Uint8Array): void => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        finish({ kind: 'too_large' });
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = (): void => {
+      if (chunks.length === 0) {
+        finish({ kind: 'empty' });
+        return;
+      }
+      finish(parseBody(Buffer.concat(chunks).toString('utf-8')));
+    };
+
+    const onError = (): void => {
+      finish({ kind: 'invalid' });
+    };
+
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('error', onError);
+    req.once('aborted', onError);
+  });
 }
 
-export async function startDashboard(opts: DashboardOptions): Promise<void> {
+export async function startDashboard(opts: DashboardOptions): Promise<DashboardServerHandle> {
   const host = opts.host ?? '127.0.0.1';
   assertLoopbackBind(host); // before anything else — never bind externally
-  const authority = `${hostForUrl(host)}:${opts.port}`;
   // Read history under the repo root so it matches the slug runLocalReview saves
   // to (it normalizes to the root); otherwise a review started from a nested dir
   // would never appear in /api/runs.
   const deps = opts.deps;
   const assetDir = materializeDashboard(packageVersion());
+  // Resolved after `server.listen` so `--port 0` (ephemeral port) works
+  // consistently in Host/Origin guards, logs, and browser launch (#5066613851).
+  let listeningPort = opts.port;
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
-      if (!hostAllowed(req, opts.port)) {
+      const authority = `${hostForUrl(host)}:${listeningPort}`;
+      if (!hostAllowed(req, listeningPort)) {
+        applySecurityHeaders(res, API_SECURITY_HEADERS, req);
         res.writeHead(403, { 'Content-Type': 'text/plain' });
         res.end('Forbidden');
         return;
@@ -137,10 +210,11 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
       const method = req.method ?? 'GET';
 
       if (url.pathname.startsWith('/api/')) {
+        applySecurityHeaders(res, API_SECURITY_HEADERS, req);
         const rejection = csrfRejection(
           method,
           { contentType: req.headers['content-type'], origin: req.headers.origin },
-          opts.port,
+          listeningPort,
         );
         if (rejection) {
           res.writeHead(rejection.status, { 'Content-Type': 'text/plain' });
@@ -150,6 +224,26 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
         let body: unknown;
         if (method === 'POST') {
           const parsed = await readBody(req);
+          if (parsed.kind === 'too_large') {
+            res.writeHead(413, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error: 'payload_too_large',
+                message: 'Request body exceeds 1 MiB limit.',
+              }),
+            );
+            return;
+          }
+          if (parsed.kind === 'timeout') {
+            res.writeHead(408, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error: 'request_timeout',
+                message: 'Request body read timed out.',
+              }),
+            );
+            return;
+          }
           if (parsed.kind === 'invalid') {
             res.writeHead(400, { 'Content-Type': 'application/json' });
             res.end(
@@ -165,20 +259,46 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
         return;
       }
 
-      serveStatic(res, assetDir, url.pathname);
+      serveStatic(res, assetDir, url.pathname, req);
     })().catch((err: Error) => {
       void logger.error(`dashboard request failed: ${err.message}`);
-      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });
+      if (!res.headersSent) {
+        applySecurityHeaders(res, API_SECURITY_HEADERS, req);
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+      }
       res.end('Internal error');
     });
   });
 
-  await new Promise<void>((resolveListen) => {
-    server.listen(opts.port, host, resolveListen);
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 65_000;
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(opts.port, host, () => {
+      server.removeListener('error', rejectListen);
+      resolveListen();
+    });
   });
 
-  const urlStr = `http://${authority}`;
+  const addr = server.address();
+  if (typeof addr === 'object' && addr !== null) {
+    listeningPort = addr.port;
+  }
+
+  const urlStr = `http://${hostForUrl(host)}:${listeningPort}`;
   await logger.info(`VOR dashboard running at ${urlStr} (workspace: ${deps.workspace})`);
   await logger.info('Press Ctrl+C to stop.');
   if (opts.open) opts.openUrl?.(urlStr);
+
+  return {
+    host,
+    port: listeningPort,
+    url: urlStr,
+    close: () =>
+      new Promise<void>((resolveClose) => {
+        server.closeAllConnections?.();
+        server.close(() => resolveClose());
+      }),
+  };
 }

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  assertSafeGitRef,
   authorFromHead,
   bodyFromHead,
   changedFiles,
@@ -58,6 +59,14 @@ describe('local git helpers', () => {
     expect(byPath['keep.ts']).toBe('modified');
     expect(byPath['added.ts']).toBe('added');
     expect(byPath['drop.ts']).toBe('removed');
+  });
+
+  it('rejects option-like or malformed git refs', () => {
+    expect(() => assertSafeGitRef('')).toThrow(/Invalid git ref/);
+    expect(() => assertSafeGitRef('--output=/tmp/pwn')).toThrow(/Invalid git ref/);
+    expect(() => assertSafeGitRef('HEAD\n--stat')).toThrow(/Invalid git ref/);
+    expect(() => resolveRef(repo, '--output=/tmp/pwn')).toThrow(/Invalid git ref/);
+    expect(() => fileContentAtRef(repo, '-n', 'keep.ts')).toThrow(/Invalid git ref/);
   });
 
   it('builds a unified diff with hunks', () => {
