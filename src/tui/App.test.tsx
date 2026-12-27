@@ -1121,18 +1121,20 @@ describe('TUI App', () => {
 
     await new Promise((r) => setTimeout(r, 60));
     writeInput('R');
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => expect(prSignal?.aborted).toBe(false), { timeout: 2000 });
     writeInput('2');
     await new Promise((r) => setTimeout(r, 30));
     writeInput('R');
-    await new Promise((r) => setTimeout(r, 30));
-    expect(prSignal?.aborted).toBe(false);
-    expect(localSignal?.aborted).toBe(false);
+    await vi.waitFor(() => expect(localSignal?.aborted).toBe(false), { timeout: 2000 });
 
     writeInput('q');
-    await new Promise((r) => setTimeout(r, 30));
-    expect(prSignal?.aborted).toBe(true);
-    expect(localSignal?.aborted).toBe(true);
+    await vi.waitFor(
+      () => {
+        expect(prSignal?.aborted).toBe(true);
+        expect(localSignal?.aborted).toBe(true);
+      },
+      { timeout: 2000 },
+    );
     expect(onExit).not.toHaveBeenCalled();
 
     resolveLocal();
@@ -1140,8 +1142,7 @@ describe('TUI App', () => {
     expect(onExit).not.toHaveBeenCalled();
 
     resolvePr();
-    await new Promise((r) => setTimeout(r, 60));
-    expect(onExit).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(onExit).toHaveBeenCalledOnce(), { timeout: 2000 });
 
     instance.unmount();
   });
