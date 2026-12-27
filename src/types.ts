@@ -175,6 +175,22 @@ export interface OrchestratorTelemetry {
   tool_calls: AgentToolCallTelemetry;
 }
 
+/**
+ * Output contract of the review orchestrator. Kept at top-level `src/types.ts`
+ * so both `ports` and `domain` types (like `LocalRunRecord`) can reference it
+ * without introducing a `domain <-> ports` cycle.
+ */
+export interface OrchestratorOutput {
+  review_id?: number;
+  comment_count: number;
+  ended: string;
+  turns: number;
+  cost_usd: number;
+  dry_run: boolean;
+  kept_comments: ReadonlyArray<PostedComment>;
+  telemetry?: OrchestratorTelemetry;
+}
+
 export interface RunAgentResult {
   ended:
     | 'summary_posted'

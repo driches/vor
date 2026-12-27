@@ -35,7 +35,6 @@ import {
   hasExplicitTsConfigPathMatch,
   listAncestorDirs,
   listTsConfigAliasCandidates,
-  loadWorkspaceResolveContext,
   parseCargoManifest,
   parseGoModModule,
   parseGoModReplaces,
@@ -304,26 +303,28 @@ async function fetchHeadTreeFiles(
   counters: ScanCounters,
   log: Logger,
 ): Promise<Set<string> | null> {
-  if (typeof deps.octokit?.rest?.git?.getTree !== 'function' || deps.signal.aborted) {
+  if (!deps.repoTree || deps.signal.aborted) {
     return null;
   }
   try {
     counters.networkCalls += 1;
-    const res = await deps.octokit.rest.git.getTree({
+    const res = await deps.repoTree.listTree({
       owner: deps.owner,
       repo: deps.repo,
-      tree_sha: deps.head_sha,
-      recursive: '1',
-      request: { signal: deps.signal },
+      ref: deps.head_sha,
+      recursive: true,
     });
-    if (res.data.truncated) {
+    if (!res) {
+      return null;
+    }
+    if (res.truncated) {
       void log.warn(
         'architecture: git.getTree response was truncated by GitHub; falling back to local checkout / bounded remote candidate probes.',
       );
       return null;
     }
     const files = new Set<string>();
-    for (const entry of res.data.tree) {
+    for (const entry of res.entries) {
       if (entry.type === 'blob' && entry.path) {
         const norm = normalizePath(entry.path);
         if (norm) files.add(norm);
@@ -331,7 +332,8 @@ async function fetchHeadTreeFiles(
     }
     return files;
   } catch {
-    return null; // fall back to checkout / fileReader candidate probing
+    void log.debug('architecture: repoTree.listTree failed; falling back to local checkout.');
+    return null;
   }
 }
 
@@ -573,7 +575,9 @@ async function hydrateResolveContext(
   removedFiles: Set<string>;
   headTree: ReadonlySet<string> | null;
 }> {
-  const ctx = loadWorkspaceResolveContext(deps.workspaceDir);
+  const ctx = deps.workspaceResolveLoader
+    ? deps.workspaceResolveLoader(deps.workspaceDir)
+    : { ...(deps.workspaceDir ? { workspaceDir: deps.workspaceDir } : {}) };
   const headTree = await fetchHeadTreeFiles(deps, counters, log);
   if (headTree) {
     ctx.knownFiles = headTree;

@@ -1,15 +1,44 @@
-import type Anthropic from '@anthropic-ai/sdk';
+import type { StructuredCompletionResponse, StructuredWorkerPort } from '../ports/llm.js';
 import { describe, expect, it, vi } from 'vitest';
 import { Budget } from '../util/budget.js';
 import { BudgetError } from '../util/errors.js';
 import type { PRContext } from '../github/pr-context.js';
 import { renderPreflightSection, runPreflight, type PreflightAnalysis } from './preflight.js';
 
-interface FakeAnthropic {
-  messages: {
-    create: ReturnType<typeof vi.fn>;
+function asWorkerPort(fake: {
+  messages: { create: (args: unknown) => Promise<unknown> };
+}): StructuredWorkerPort {
+  return {
+    async completeText(req): Promise<StructuredCompletionResponse> {
+      const res = (await fake.messages.create({
+        model: req.model,
+        max_tokens: req.maxTokens,
+        temperature: req.temperature,
+        system: req.system,
+        messages: [{ role: 'user', content: req.user }],
+      })) as {
+        content: Array<{ type: string; text?: string }>;
+        usage: {
+          input_tokens: number;
+          output_tokens: number;
+          cache_read_input_tokens?: number;
+          cache_creation_input_tokens?: number;
+        };
+      };
+      const text = res.content.find((b) => b.type === 'text')?.text ?? null;
+      return {
+        text,
+        usage: {
+          input_tokens: res.usage.input_tokens,
+          output_tokens: res.usage.output_tokens,
+          cache_read_tokens: res.usage.cache_read_input_tokens ?? 0,
+          cache_creation_tokens: res.usage.cache_creation_input_tokens ?? 0,
+        },
+      };
+    },
   };
 }
+type FakeAnthropic = { messages: { create: (args: unknown) => Promise<unknown> } };
 
 function makeBudget(): Budget {
   return new Budget({
@@ -56,13 +85,13 @@ function makeContext(): PRContext {
   };
 }
 
-function mockResponse(text: string): Anthropic.Message {
+function mockResponse(text: string) {
   return {
     id: 'msg_test',
     type: 'message',
     role: 'assistant',
     model: 'claude-haiku-4-5',
-    content: [{ type: 'text' as const, text, citations: [] }] as Anthropic.ContentBlock[],
+    content: [{ type: 'text' as const, text, citations: [] }],
     stop_reason: 'end_turn',
     stop_sequence: null,
     usage: {
@@ -72,7 +101,7 @@ function mockResponse(text: string): Anthropic.Message {
       cache_creation_input_tokens: 0,
       service_tier: 'standard',
       server_tool_use: null,
-    } as unknown as Anthropic.Message['usage'],
+    },
   };
 }
 
@@ -101,7 +130,7 @@ describe('runPreflight', () => {
       },
     };
     const analysis = await runPreflight({
-      client: fakeClient as unknown as Anthropic,
+      worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
       budget: makeBudget(),
       model: 'claude-haiku-4-5',
       prContext: makeContext(),
@@ -119,7 +148,7 @@ describe('runPreflight', () => {
       },
     };
     const analysis = await runPreflight({
-      client: fakeClient as unknown as Anthropic,
+      worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
       budget: makeBudget(),
       model: 'claude-haiku-4-5',
       prContext: makeContext(),
@@ -149,7 +178,7 @@ describe('runPreflight', () => {
       },
     };
     const analysis = await runPreflight({
-      client: fakeClient as unknown as Anthropic,
+      worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
       budget: makeBudget(),
       model: 'claude-haiku-4-5',
       prContext: makeContext(),
@@ -166,7 +195,7 @@ describe('runPreflight', () => {
       },
     };
     const analysis = await runPreflight({
-      client: fakeClient as unknown as Anthropic,
+      worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
       budget: makeBudget(),
       model: 'claude-haiku-4-5',
       prContext: makeContext(),
@@ -189,7 +218,7 @@ describe('runPreflight', () => {
     // Response usage of 1000 input tokens blows past the 50-token cap.
     await expect(
       runPreflight({
-        client: fakeClient as unknown as Anthropic,
+        worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
         budget: tightBudget,
         model: 'claude-haiku-4-5',
         prContext: makeContext(),
@@ -210,7 +239,7 @@ describe('runPreflight', () => {
       },
     };
     const analysis = await runPreflight({
-      client: fakeClient as unknown as Anthropic,
+      worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
       budget: makeBudget(),
       model: 'claude-haiku-4-5',
       prContext: makeContext(),
@@ -231,7 +260,7 @@ describe('runPreflight', () => {
       },
     };
     await runPreflight({
-      client: fakeClient as unknown as Anthropic,
+      worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
       budget,
       model: 'claude-haiku-4-5',
       prContext: makeContext(),
@@ -338,9 +367,9 @@ describe('runPreflight active standards & architecture injection', () => {
       }),
     );
     // Minimal fake Anthropic client implementing only `messages.create` used by runPreflight.
-    const fakeClient = { messages: { create } } as unknown as Anthropic;
+    const fakeClient = { messages: { create } };
     await runPreflight({
-      client: fakeClient,
+      worker: asWorkerPort(fakeClient as unknown as FakeAnthropic),
       budget,
       model: 'claude-haiku-4-5',
       prContext: {

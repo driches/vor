@@ -12,34 +12,16 @@
 
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
-import {
-  NothingToReviewError,
-  ReviewSkippedError,
-  runLocalReview as defaultRunLocalReview,
-} from '../local/review.js';
-import {
-  getRun as defaultGetRun,
-  listRuns as defaultListRuns,
-  saveRun as defaultSaveRun,
-} from '../local/store.js';
+import type { LocalReviewOptions, LocalRunRecord } from '../local/types.js';
 import { summarizeRun } from '../local/summary.js';
+import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
 
 export interface DashboardDeps {
-  runLocalReview: typeof defaultRunLocalReview;
-  saveRun: typeof defaultSaveRun;
-  listRuns: typeof defaultListRuns;
-  getRun: typeof defaultGetRun;
+  runLocalReview: (opts?: LocalReviewOptions) => Promise<LocalRunRecord>;
+  saveRun: (record: LocalRunRecord) => string;
+  listRuns: (workspace: string, opts?: { limit?: number }) => LocalRunRecord[];
+  getRun: (workspace: string, id: string) => LocalRunRecord | null;
   workspace: string;
-}
-
-export function defaultDashboardDeps(workspace: string): DashboardDeps {
-  return {
-    runLocalReview: defaultRunLocalReview,
-    saveRun: defaultSaveRun,
-    listRuns: defaultListRuns,
-    getRun: defaultGetRun,
-    workspace,
-  };
 }
 
 export interface ApiResponse {

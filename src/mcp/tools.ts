@@ -9,7 +9,6 @@
  */
 
 import { isAbsolute, relative, resolve } from 'node:path';
-import type { Octokit } from '@octokit/rest';
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
@@ -17,41 +16,31 @@ import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { architecturePresetSchema } from '../config/schema.js';
 import type { ReferencesConfig } from '../config/types.js';
-import { createOctokit } from '../github/client.js';
-import { loadReferences, type LoadedReferenceCorpus } from '../references/loader.js';
+import type { LoadedReferenceCorpus, ReferenceLoaderPort } from '../ports/references.js';
+import type { WorkspaceResolveLoader } from '../ports/runtime.js';
+import type { RemoteRepoContentPort } from '../ports/source-control.js';
 import {
   listReferenceCatalog,
   readReferenceSection,
   readReferenceSlice,
   searchReferenceCorpus,
 } from '../references/search.js';
-import { repoRoot } from '../local/git.js';
-import { runLocalReview as defaultRunLocalReview } from '../local/review.js';
-import {
-  getRun as defaultGetRun,
-  listRuns as defaultListRuns,
-  saveRun as defaultSaveRun,
-} from '../local/store.js';
+import type { LocalReviewOptions, LocalRunRecord } from '../local/types.js';
 import { summarizeRun } from '../local/summary.js';
 
 export interface VorToolDeps {
-  runLocalReview: typeof defaultRunLocalReview;
-  saveRun: typeof defaultSaveRun;
-  listRuns: typeof defaultListRuns;
-  getRun: typeof defaultGetRun;
-  /** Optional GitHub client for `github:` reference loading. Defaults to GITHUB_TOKEN if set. */
-  octokit?: Octokit;
+  runLocalReview: (opts?: LocalReviewOptions) => Promise<LocalRunRecord>;
+  saveRun: (record: LocalRunRecord) => string;
+  listRuns: (workspace: string, opts?: { limit?: number }) => LocalRunRecord[];
+  getRun: (workspace: string, id: string) => LocalRunRecord | null;
+  repoRoot?: (cwd: string) => string;
+  workspaceResolveLoader?: WorkspaceResolveLoader;
+  loadReferences?: ReferenceLoaderPort;
+  createOptionalRemoteRepo?: () => RemoteRepoContentPort | null;
+  /** Optional remote repo adapter for `github:` reference loading. */
+  remoteRepo?: RemoteRepoContentPort;
   /** Working directory the tools operate on. Defaults to process.cwd(). */
   workspace?: string;
-}
-
-export function defaultDeps(): VorToolDeps {
-  return {
-    runLocalReview: defaultRunLocalReview,
-    saveRun: defaultSaveRun,
-    listRuns: defaultListRuns,
-    getRun: defaultGetRun,
-  };
 }
 
 // Tool input shapes (Zod raw shapes, as the MCP SDK expects).
@@ -117,7 +106,8 @@ export function createHandlers(deps: VorToolDeps) {
   // and get_config all key off the same path — matching runLocalReview, which
   // normalizes internally. Otherwise an MCP session in a subdir would save runs
   // under the root slug but read them under the subdir slug.
-  const workspace = repoRoot(deps.workspace ?? process.cwd());
+  const rawWorkspace = deps.workspace ?? process.cwd();
+  const workspace = deps.repoRoot ? deps.repoRoot(rawWorkspace) : rawWorkspace;
 
   const readWorkspaceConfig = (configPath?: string) => {
     // config_path is client-supplied; confine it to the workspace so `../`
@@ -139,10 +129,9 @@ export function createHandlers(deps: VorToolDeps) {
     return { ...resolved.reviewConfig, architecture: resolved.architecture };
   };
 
-  const resolveOctokit = (): Octokit | undefined => {
-    if (deps.octokit) return deps.octokit;
-    const token = process.env.GITHUB_TOKEN?.trim();
-    return token ? createOctokit({ auth: token }) : undefined;
+  const resolveRemoteRepo = (): RemoteRepoContentPort | null => {
+    if (deps.remoteRepo) return deps.remoteRepo;
+    return deps.createOptionalRemoteRepo ? deps.createOptionalRemoteRepo() : null;
   };
 
   // Intentionally scoped to this `createHandlers` instance rather than a module
@@ -164,15 +153,14 @@ export function createHandlers(deps: VorToolDeps) {
     ) {
       return cachedCorpus.corpus;
     }
-    const octokit = resolveOctokit();
-    // MCP tools run against a local workspace checkout: `workspaceDir` serves
-    // `repo-file`/`repo-glob` directly from disk, and `octokit` serves
-    // `github:owner/repo/path@ref` sources (which carry their own coordinates),
-    // so PR-only `owner`/`repo`/`ref`/`fileReader` fields are intentionally omitted.
-    const corpus = await loadReferences({
+    const remoteRepo = resolveRemoteRepo();
+    if (!deps.loadReferences) {
+      throw new Error('MCP reference loader port is not configured.');
+    }
+    const corpus = await deps.loadReferences({
       config,
       workspaceDir: workspace,
-      ...(octokit ? { octokit } : {}),
+      remoteRepo: remoteRepo ?? null,
       forceRefresh,
     });
     cachedCorpus = { key, loadedAt: now, corpus };
@@ -230,6 +218,9 @@ export function createHandlers(deps: VorToolDeps) {
 
         const spec = resolveArchitectureSpec(resolved.architecture);
         const result = await runRepoArchitectureCheck({
+          ...(deps.workspaceResolveLoader
+            ? { workspaceResolveLoader: deps.workspaceResolveLoader }
+            : {}),
           workspaceDir: workspace,
           spec,
           excludePaths: resolved.reviewConfig.exclude.paths,

@@ -10,7 +10,7 @@ import { mkdirSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ServerResponse } from 'node:http';
-import { vorHome } from '../local/store.js';
+import { vorHome } from '../util/vor-home.js';
 
 /**
  * Directory of this module. In the shipped CJS bundle (dist/cli.js) `__dirname`

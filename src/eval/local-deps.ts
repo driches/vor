@@ -21,7 +21,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import type { Octokit } from '@octokit/rest';
+import { gitGrepRepoSearch } from '../util/git-grep.js';
 import { parse as parseYaml } from 'yaml';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { loadConfigFromString } from '../config/loader.js';
@@ -86,12 +86,12 @@ export async function buildLocalDeps(input: BuildLocalDepsInput): Promise<BuildL
   }
 
   const deps: ToolDeps = {
-    octokit: {} as Octokit,
     owner: meta.owner,
     repo: meta.repo,
     pull_number: meta.pull_number,
     prContext,
     fileReader: fileReader as unknown as FileReader,
+    repoSearch: gitGrepRepoSearch,
     aggregator: new ReviewAggregator(),
     config,
     workspaceDir: resolve(caseDir, 'repo'),

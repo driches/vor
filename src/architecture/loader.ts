@@ -21,9 +21,12 @@ import type {
   ArchitecturePresetId,
   ReviewConfig,
 } from '../config/types.js';
-import type { FileReader } from '../github/file-reader.js';
+import type { RepoFileReaderPort } from '../ports/source-control.js';
+import { isSafeRelativePath } from '../util/path-safety.js';
 import { GitHubApiError, ConfigError } from '../util/errors.js';
 import { logger } from '../util/logger.js';
+
+export { isSafeRelativePath };
 
 export const DEFAULT_ARCH_FILE = '.vor/architecture.yml';
 export const DEFAULT_BASELINE_FILE = '.vor/arch-baseline.json';
@@ -32,18 +35,6 @@ const baselineFileSchema = z.object({
   version: z.literal(1),
   fingerprints: z.array(z.string().min(1)),
 });
-
-/**
- * Confinement check preventing `../` traversal or absolute paths from reading
- * or writing files outside the workspace root.
- */
-export function isSafeRelativePath(workspaceDir: string, relPath: string): boolean {
-  if (!relPath || relPath.trim().length === 0 || isAbsolute(relPath)) return false;
-  const root = resolve(workspaceDir);
-  const target = resolve(root, relPath);
-  const rel = relative(root, target);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-}
 
 /** Validate custom rules have at least one target (`forbid_imports` or `forbid_packages`). */
 export function validateArchitectureRules(rules: readonly ArchitectureCustomRule[]): string[] {
@@ -231,7 +222,7 @@ export function mergeArchitectureConfig(
 }
 
 export interface ResolveExternalArchOpts {
-  fileReader?: FileReader;
+  fileReader?: RepoFileReaderPort;
   owner?: string;
   repo?: string;
   ref?: string;

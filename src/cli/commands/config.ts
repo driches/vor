@@ -5,15 +5,15 @@ import { stringify as stringifyYaml } from 'yaml';
 import { matchesGlob, normalizePath } from '../../architecture/glob.js';
 import {
   DEFAULT_ARCH_FILE,
-  isSafeRelativePath,
   resolveWorkspaceArchitectureConfig,
   validateArchitectureRules,
 } from '../../architecture/loader.js';
 import type { ReviewConfig } from '../../config/types.js';
 import { unsafeReasoningEffortWarning } from '../../config/warnings.js';
+import type { LocalWorkspacePort } from '../../ports/runtime.js';
 import { ConfigError } from '../../util/errors.js';
+import { isSafeRelativePath } from '../../util/path-safety.js';
 import { color, out, status } from '../output.js';
-import { workspace } from './shared.js';
 
 const REF_GLOB_SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', 'coverage']);
 
@@ -105,7 +105,13 @@ function warnOnUnsafeOverrides(config: ReviewConfig): void {
   }
 }
 
-export function registerConfig(program: Command): void {
+export interface ConfigCommandDeps {
+  workspace?: LocalWorkspacePort;
+}
+
+export function registerConfig(program: Command, deps: ConfigCommandDeps = {}): void {
+  const resolveWorkspace = () =>
+    deps.workspace ? deps.workspace.repoRoot(process.cwd()) : process.cwd();
   const config = program
     .command('config')
     .description('Inspect the resolved .vor.yml configuration');
@@ -116,7 +122,7 @@ export function registerConfig(program: Command): void {
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)', '.vor.yml')
     .option('--json', 'Emit as JSON instead of YAML')
     .action((flags: { config: string; json?: boolean }) => {
-      const ws = workspace();
+      const ws = resolveWorkspace();
       const raw = readOptionalFile(join(ws, flags.config));
       const resolvedArch = resolveWorkspaceArchitectureConfig({
         workspaceDir: ws,
@@ -142,7 +148,7 @@ export function registerConfig(program: Command): void {
     .description('Validate .vor.yml against the schema (exits non-zero on error)')
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)', '.vor.yml')
     .action((flags: { config: string }) => {
-      const ws = workspace();
+      const ws = resolveWorkspace();
       const hasConfig = existsSync(join(ws, flags.config));
       const hasDefaultArch = existsSync(join(ws, DEFAULT_ARCH_FILE));
       if (!hasConfig && !hasDefaultArch) {

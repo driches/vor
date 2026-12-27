@@ -15,7 +15,6 @@ import { useStderr } from '../util/logger.js';
 import {
   checkArchitectureInput,
   createHandlers,
-  defaultDeps,
   getConfigInput,
   getRunInput,
   listReferencesInput,
@@ -25,7 +24,7 @@ import {
   type VorToolDeps,
 } from './tools.js';
 
-export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
+export function buildMcpServer(deps: VorToolDeps): McpServer {
   const server = new McpServer({ name: 'vor', version: '1.0.0' });
   const handlers = createHandlers(deps);
 
@@ -101,9 +100,9 @@ export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
   return server;
 }
 
-export async function startMcpServer(): Promise<void> {
+export async function startMcpServer(deps: VorToolDeps): Promise<void> {
   useStderr(); // stdout belongs to JSON-RPC from here on.
-  const server = buildMcpServer();
+  const server = buildMcpServer(deps);
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

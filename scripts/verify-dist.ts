@@ -58,6 +58,7 @@ const FORBIDDEN_MARKERS = [
   'src/dashboard/',
   'src/mcp/',
   'src/local/',
+  'src/composition/local',
 ];
 const leaked = FORBIDDEN_MARKERS.filter((m) => bundle.includes(m));
 if (leaked.length > 0) {

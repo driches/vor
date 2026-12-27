@@ -13,6 +13,7 @@
 import type { Octokit } from '@octokit/rest';
 import { createOctokit } from '../github/client.js';
 import { runOrchestrator } from '../orchestrator.js';
+import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
 import { logger } from '../util/logger.js';
 import {
   addDetachedWorktree,
@@ -37,27 +38,7 @@ import type { LocalReviewOptions, LocalRunRecord, ResolvedTarget } from './types
 /** Sentinel head ref meaning "read content from the working tree on disk". */
 const WORKTREE = 'WORKTREE';
 
-/** Thrown when there is nothing to review (clean tree, or identical refs). */
-export class NothingToReviewError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'NothingToReviewError';
-  }
-}
-
-/**
- * Thrown when the orchestrator skipped the run because the resolved provider's
- * API key is missing. `requireApiKey` only checks that *some* key exists, but
- * config/`--model` can select a provider whose key is absent — and the
- * dashboard/MCP paths don't gate on a key at all. Without this, a skipped run
- * would persist and render as a clean "No findings" review.
- */
-export class ReviewSkippedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ReviewSkippedError';
-  }
-}
+export { NothingToReviewError, ReviewSkippedError };
 
 export interface RunLocalReviewDeps {
   /** Override for tests so no real LLM/orchestrator call happens. */

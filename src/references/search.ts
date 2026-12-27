@@ -4,7 +4,7 @@
  * tool and the MCP server's `read_reference` tool with zero disk/network I/O.
  */
 
-import type { LoadedReferenceCorpus, LoadedReferenceDoc } from './loader.js';
+import type { LoadedReferenceCorpus, LoadedReferenceDoc } from '../ports/references.js';
 import { extractDocumentSections, truncateUtf8Bytes, type DocumentSection } from './text.js';
 
 const DEFAULT_SLICE_LINES = 120;

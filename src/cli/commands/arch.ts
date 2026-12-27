@@ -26,9 +26,9 @@ import {
 } from '../../architecture/repo-scan.js';
 import { architecturePresetSchema } from '../../config/schema.js';
 import type { ArchitecturePresetId } from '../../config/types.js';
+import type { LocalWorkspacePort, WorkspaceResolveLoader } from '../../ports/runtime.js';
 import type { Severity } from '../../types.js';
 import { color, out, status } from '../output.js';
-import { workspace } from './shared.js';
 
 const SEVERITIES: readonly Severity[] = ['critical', 'important', 'minor', 'nit'];
 
@@ -200,7 +200,13 @@ export function renderArchPresets(): string {
   return lines.join('\n').trimEnd();
 }
 
-export function registerArch(program: Command): void {
+export interface ArchCommandDeps {
+  workspace: LocalWorkspacePort;
+  workspaceResolveLoader?: WorkspaceResolveLoader;
+}
+
+export function registerArch(program: Command, deps: ArchCommandDeps): void {
+  const resolveWorkspace = () => deps.workspace.repoRoot(process.cwd());
   const arch = program
     .command('arch')
     .description(
@@ -231,7 +237,7 @@ export function registerArch(program: Command): void {
         updateBaseline?: boolean;
         baseline: boolean;
       }) => {
-        const ws = workspace();
+        const ws = resolveWorkspace();
         const preset = flags.preset ? parsePresetOrExit(flags.preset) : undefined;
         const failOn = parseSeverityOrExit(flags.failOn);
 
@@ -260,6 +266,9 @@ export function registerArch(program: Command): void {
 
         const spec = resolveArchitectureSpec(resolved.architecture);
         const result = await runRepoArchitectureCheck({
+          ...(deps.workspaceResolveLoader
+            ? { workspaceResolveLoader: deps.workspaceResolveLoader }
+            : {}),
           workspaceDir: ws,
           spec,
           excludePaths: resolved.reviewConfig.exclude.paths,
@@ -324,7 +333,7 @@ export function registerArch(program: Command): void {
           return;
         }
 
-        const ws = workspace();
+        const ws = resolveWorkspace();
         let target: string;
         try {
           target = resolveSafeWorkspaceWritePath(ws, flags.file);
@@ -380,7 +389,7 @@ export function registerArch(program: Command): void {
           json?: boolean;
         },
       ) => {
-        const ws = workspace();
+        const ws = resolveWorkspace();
         const preset = flags.preset ? parsePresetOrExit(flags.preset) : undefined;
         let resolved;
         try {
@@ -408,7 +417,14 @@ export function registerArch(program: Command): void {
         const spec = resolveArchitectureSpec(resolved.architecture);
         let info: FileArchitectureExplanation;
         try {
-          info = explainFileArchitecture(ws, file, spec, resolved.reviewConfig.exclude.paths);
+          info = explainFileArchitecture(
+            ws,
+            file,
+            spec,
+            resolved.reviewConfig.exclude.paths,
+            undefined,
+            deps.workspaceResolveLoader,
+          );
         } catch (err) {
           status(color('red', `Could not read ${file}: ${(err as Error).message}`));
           process.exit(1);

@@ -25,7 +25,7 @@ import { registerConfig } from './config.js';
 function program(): Command {
   const command = new Command();
   command.exitOverride();
-  registerConfig(command);
+  registerConfig(command, { workspace: { repoRoot: () => mocks.workspace.path } });
   return command;
 }
 

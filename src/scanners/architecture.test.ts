@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
+import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
 import type { ChangedFile } from '../types.js';
 import { InMemoryScanCache } from './cache.js';
 import { IgnoreList } from './ignore-list.js';
@@ -31,7 +32,6 @@ function makeChangedFile(path: string, lines: Record<number, string>): ChangedFi
 
 function makeDeps(files: ChangedFile[], fileContents: Record<string, string>): ScannerDeps {
   return {
-    octokit: {} as ScannerDeps['octokit'],
     owner: 'acme',
     repo: 'app',
     pull_number: 1,
@@ -40,6 +40,7 @@ function makeDeps(files: ChangedFile[], fileContents: Record<string, string>): S
     contextFiles: [],
     diff: '',
     workspaceDir: '',
+    workspaceResolveLoader: loadWorkspaceResolveContext,
     cache: new InMemoryScanCache(),
     ignoreList: IgnoreList.empty(),
     fileReader: {
@@ -213,22 +214,27 @@ entries:
         'tsconfig.json': tsConfigJson,
       });
       treeDeps.workspaceDir = ws;
-      treeDeps.octokit = {
-        rest: {
-          git: {
-            getTree: vi.fn(async () => ({
-              data: {
-                truncated: false,
-                tree: [
-                  { type: 'blob', path: domainFile },
-                  { type: 'blob', path: 'tsconfig.json' },
-                  { type: 'blob', path: 'src/infrastructure/repo.ts' },
-                ],
-              },
+      treeDeps.repoTree = {
+        listTree: async () => {
+          const r = await vi.fn(async () => ({
+            data: {
+              truncated: false,
+              tree: [
+                { type: 'blob', path: domainFile },
+                { type: 'blob', path: 'tsconfig.json' },
+                { type: 'blob', path: 'src/infrastructure/repo.ts' },
+              ],
+            },
+          }))();
+          return {
+            entries: r.data.tree.map((e: { path: string; type: string }) => ({
+              path: e.path,
+              type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
             })),
-          },
+            ...(r.data.truncated ? { truncated: true } : {}),
+          };
         },
-      } as unknown as ScannerDeps['octokit'];
+      };
 
       const treeResult = await scanner.scan(treeDeps);
       expect(treeResult.findings).toHaveLength(1);
@@ -281,22 +287,27 @@ entries:
       'src/main/kotlin/com/acme/modules/orders/Internal.kt':
         'package com.acme.modules.orders\nfun secretHelper(): String = "secret"\n',
     });
-    deps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: {
-              truncated: false,
-              tree: [
-                { type: 'blob', path: billingPath },
-                { type: 'blob', path: 'src/main/kotlin/com/acme/modules/orders/index.kt' },
-                { type: 'blob', path: 'src/main/kotlin/com/acme/modules/orders/Internal.kt' },
-              ],
-            },
+    deps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: {
+            truncated: false,
+            tree: [
+              { type: 'blob', path: billingPath },
+              { type: 'blob', path: 'src/main/kotlin/com/acme/modules/orders/index.kt' },
+              { type: 'blob', path: 'src/main/kotlin/com/acme/modules/orders/Internal.kt' },
+            ],
+          },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
 
     const res = await scanner.scan(deps);
     expect(res.findings).toHaveLength(1);
@@ -347,21 +358,26 @@ entries:
         [tsDomain]: tsContent,
       });
       tsTreeAbsentDeps.workspaceDir = ws;
-      tsTreeAbsentDeps.octokit = {
-        rest: {
-          git: {
-            getTree: vi.fn(async () => ({
-              data: {
-                truncated: false,
-                tree: [
-                  { type: 'blob', path: tsDomain },
-                  { type: 'blob', path: 'src/infrastructure/repo.ts' },
-                ],
-              },
+      tsTreeAbsentDeps.repoTree = {
+        listTree: async () => {
+          const r = await vi.fn(async () => ({
+            data: {
+              truncated: false,
+              tree: [
+                { type: 'blob', path: tsDomain },
+                { type: 'blob', path: 'src/infrastructure/repo.ts' },
+              ],
+            },
+          }))();
+          return {
+            entries: r.data.tree.map((e: { path: string; type: string }) => ({
+              path: e.path,
+              type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
             })),
-          },
+            ...(r.data.truncated ? { truncated: true } : {}),
+          };
         },
-      } as unknown as ScannerDeps['octokit'];
+      };
       const tsTreeAbsentRes = await tsScanner.scan(tsTreeAbsentDeps);
       expect(tsTreeAbsentRes.findings).toEqual([]);
 
@@ -440,21 +456,26 @@ entries:
       [domainPath]: domainContent,
       [infraPath]: infraContent,
     });
-    apiDeps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: {
-              truncated: false,
-              tree: [
-                { type: 'blob', path: domainPath },
-                { type: 'blob', path: infraPath },
-              ],
-            },
+    apiDeps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: {
+            truncated: false,
+            tree: [
+              { type: 'blob', path: domainPath },
+              { type: 'blob', path: infraPath },
+            ],
+          },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
 
     const apiRes = await scanner.scan(apiDeps);
     expect(apiRes.findings).toHaveLength(1);
@@ -529,22 +550,27 @@ entries:
     expect(apiRes.findings[0]?.line).toBe(1);
 
     // Case 1b: Same monorepo PR with Git tree inventory (headTree present).
-    apiDeps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: {
-              truncated: false,
-              tree: [
-                { type: 'blob', path: domainPath },
-                { type: 'blob', path: pkgTsConfigPath },
-                { type: 'blob', path: infraPath },
-              ],
-            },
+    apiDeps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: {
+            truncated: false,
+            tree: [
+              { type: 'blob', path: domainPath },
+              { type: 'blob', path: pkgTsConfigPath },
+              { type: 'blob', path: infraPath },
+            ],
+          },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
     const treeRes = await scanner.scan(apiDeps);
     expect(treeRes.findings).toHaveLength(1);
     expect(treeRes.findings[0]?.rule_id).toBe('arch:layer:domain-to-infrastructure');
@@ -683,23 +709,28 @@ entries:
     const treeBinDeps = makeDeps([changedWorker], {
       [workerDomainPath]: workerDomainContent,
     });
-    treeBinDeps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: {
-              truncated: false,
-              tree: [
-                { type: 'blob', path: 'src/lib.rs' },
-                { type: 'blob', path: 'src/bin/worker/main.rs' },
-                { type: 'blob', path: workerDomainPath },
-                { type: 'blob', path: 'src/bin/worker/infrastructure/mod.rs' },
-              ],
-            },
+    treeBinDeps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: {
+            truncated: false,
+            tree: [
+              { type: 'blob', path: 'src/lib.rs' },
+              { type: 'blob', path: 'src/bin/worker/main.rs' },
+              { type: 'blob', path: workerDomainPath },
+              { type: 'blob', path: 'src/bin/worker/infrastructure/mod.rs' },
+            ],
+          },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
     const treeBinRes = await binScanner.scan(treeBinDeps);
     expect(treeBinRes.findings).toHaveLength(1);
     expect(treeBinRes.findings[0]?.rule_id).toBe('arch:layer:domain-to-infrastructure');
@@ -763,24 +794,29 @@ entries:
       'Cargo.toml': '[package]\nname = "arch_sample"\nversion = "0.1.0"\n',
       [workerDomainPath]: 'use arch_sample::infrastructure::Repo;\n',
     });
-    ownLibTreeDeps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: {
-              truncated: false,
-              tree: [
-                { type: 'blob', path: 'Cargo.toml' },
-                { type: 'blob', path: 'src/lib.rs' },
-                { type: 'blob', path: 'src/infrastructure/mod.rs' },
-                { type: 'blob', path: 'src/bin/worker/main.rs' },
-                { type: 'blob', path: workerDomainPath },
-              ],
-            },
+    ownLibTreeDeps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: {
+            truncated: false,
+            tree: [
+              { type: 'blob', path: 'Cargo.toml' },
+              { type: 'blob', path: 'src/lib.rs' },
+              { type: 'blob', path: 'src/infrastructure/mod.rs' },
+              { type: 'blob', path: 'src/bin/worker/main.rs' },
+              { type: 'blob', path: workerDomainPath },
+            ],
+          },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
     const ownLibTreeRes = await ownLibScanner.scan(ownLibTreeDeps);
     expect(ownLibTreeRes.findings).toHaveLength(1);
     expect(ownLibTreeRes.findings[0]?.rule_id).toBe('arch:layer:domain-to-infrastructure');
@@ -808,24 +844,29 @@ entries:
       'app/go.mod': 'module example.com/app\n',
       'storage/go.mod': 'module example.com/storage\n',
     });
-    apiDeps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: {
-              truncated: false,
-              tree: [
-                { type: 'blob', path: 'go.work' },
-                { type: 'blob', path: 'app/go.mod' },
-                { type: 'blob', path: 'storage/go.mod' },
-                { type: 'blob', path: domainPath },
-                { type: 'blob', path: 'storage/infrastructure/repo.go' },
-              ],
-            },
+    apiDeps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: {
+            truncated: false,
+            tree: [
+              { type: 'blob', path: 'go.work' },
+              { type: 'blob', path: 'app/go.mod' },
+              { type: 'blob', path: 'storage/go.mod' },
+              { type: 'blob', path: domainPath },
+              { type: 'blob', path: 'storage/infrastructure/repo.go' },
+            ],
+          },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
 
     const apiRes = await scanner.scan(apiDeps);
     expect(apiRes.findings).toHaveLength(1);
@@ -1011,18 +1052,23 @@ entries:
 
     const deps = makeDeps(changed, files);
     // Stub implements only `git.getTree`, which `fetchHeadTreeFiles` uses to discover workspace manifests.
-    deps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: {
-              truncated: false,
-              tree: Object.keys(files).map((path) => ({ type: 'blob', path })),
-            },
+    deps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: {
+            truncated: false,
+            tree: Object.keys(files).map((path) => ({ type: 'blob', path })),
+          },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
 
     const res = await scanner.scan(deps);
     expect(res.findings).toHaveLength(4);
@@ -1097,13 +1143,18 @@ entries:
     // Test double overrides read() to assert probe count on baseUrl + npm dependencies.
     deps.fileReader = { read: readSpy } as unknown as ScannerDeps['fileReader'];
     // Test double implements truncated git.getTree response to verify explicit fallback warning.
-    deps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({ data: { truncated: true, tree: [] } })),
-        },
+    deps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({ data: { truncated: true, tree: [] } }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
+          })),
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
 
     const res = await scanner.scan(deps);
     expect(warnings.some((w) => w.includes('truncated'))).toBe(true);
@@ -1160,15 +1211,20 @@ entries:
     // Test double wraps fileReader.read to count C# remote namespace fetches.
     deps.fileReader = { read: readSpy } as unknown as ScannerDeps['fileReader'];
     // Test double returns full git tree so C# candidates enumerate deterministically.
-    deps.octokit = {
-      rest: {
-        git: {
-          getTree: vi.fn(async () => ({
-            data: { truncated: false, tree: treePaths.map((path) => ({ type: 'blob', path })) },
+    deps.repoTree = {
+      listTree: async () => {
+        const r = await vi.fn(async () => ({
+          data: { truncated: false, tree: treePaths.map((path) => ({ type: 'blob', path })) },
+        }))();
+        return {
+          entries: r.data.tree.map((e: { path: string; type: string }) => ({
+            path: e.path,
+            type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
           })),
-        },
+          ...(r.data.truncated ? { truncated: true } : {}),
+        };
       },
-    } as unknown as ScannerDeps['octokit'];
+    };
 
     const res = await scanner.scan(deps);
     expect(res.findings).toHaveLength(1);

@@ -2,7 +2,7 @@
  * Shared types for the local-review surface (CLI, dashboard, MCP).
  */
 
-import type { OrchestratorOutput } from '../orchestrator.js';
+import type { OrchestratorOutput } from '../types.js';
 
 /** What `vor review` should diff. `auto` picks working-tree when the tree is
  *  dirty, otherwise range. */

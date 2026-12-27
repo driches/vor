@@ -7,7 +7,7 @@
  * turns and runs whenever the reference corpus hasn't changed.
  */
 
-import type { LoadedReferenceCorpus, LoadedReferenceDoc } from './loader.js';
+import type { LoadedReferenceCorpus, LoadedReferenceDoc } from '../ports/references.js';
 
 function escapeMarkdownTableCell(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');

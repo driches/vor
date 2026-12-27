@@ -1,4 +1,4 @@
-import type { ProviderId } from '../llm/types.js';
+import type { ProviderId } from '../ports/llm.js';
 import type { Severity, ReviewEvent } from '../types.js';
 
 export interface ReviewConfig {

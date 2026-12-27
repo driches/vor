@@ -18,25 +18,13 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import type { OcrEngine, OcrResult } from '../ports/llm.js';
+import { recognizeWithLimit, type RecognizeLimit } from '../util/ocr-limit.js';
 import { logger as defaultLogger } from '../util/logger.js';
 
+export { recognizeWithLimit, type OcrEngine, type OcrResult, type RecognizeLimit };
+
 const localRequire = createRequire(import.meta.url);
-
-export interface OcrResult {
-  /** Extracted text. Empty string when nothing was recognized or OCR is unavailable. */
-  text: string;
-  /** Tesseract's 0–100 mean confidence. 0 when no text / unavailable. */
-  confidence: number;
-}
-
-/**
- * The seam every consumer depends on. `recognize` MUST NOT throw — failures
- * resolve to `{ text: '', confidence: 0 }`. `terminate` releases the worker.
- */
-export interface OcrEngine {
-  recognize(image: Buffer): Promise<OcrResult>;
-  terminate(): Promise<void>;
-}
 
 export type Logger = Pick<typeof defaultLogger, 'debug' | 'notice' | 'warn'>;
 
@@ -177,60 +165,7 @@ export function createTesseractEngine(options: TesseractEngineOptions = {}): Ocr
 }
 
 /** Bound for a single recognize call: cancel it after a timeout or on abort. */
-export interface RecognizeLimit {
-  /** Terminate the worker and give up after this many ms. */
-  timeoutMs?: number;
-  /** Terminate the worker and give up when this signal aborts. */
-  signal?: AbortSignal;
-}
-
 export interface RecognizeOnceOptions extends TesseractEngineOptions, RecognizeLimit {}
-
-/**
- * Run one recognize so it can't hang a caller indefinitely: `tesseract.recognize`
- * ignores abort signals and can spend minutes on a malformed/huge image. On
- * timeout or abort we {@link OcrEngine.terminate | terminate} the worker — which
- * tears down its `worker_threads` thread — and resolve to empty text. Used by
- * the `describe_image_at_ref` tool, whose handler the agent loop awaits directly
- * (a hung worker would otherwise stall the whole review past abort/budget).
- */
-export function recognizeWithLimit(
-  engine: OcrEngine,
-  image: Buffer,
-  limit: RecognizeLimit = {},
-): Promise<OcrResult> {
-  const { timeoutMs, signal } = limit;
-  if (timeoutMs === undefined && signal === undefined) return engine.recognize(image);
-  return new Promise<OcrResult>((resolve) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (result: OcrResult) => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      if (signal !== undefined) signal.removeEventListener('abort', onAbort);
-      resolve(result);
-    };
-    const onAbort = () => {
-      // Kill the worker thread so the in-flight recognize() stops instead of
-      // outliving the deadline / aborted run.
-      void engine.terminate();
-      finish({ text: '', confidence: 0 });
-    };
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    if (timeoutMs !== undefined) timer = setTimeout(onAbort, timeoutMs);
-    if (signal !== undefined) signal.addEventListener('abort', onAbort, { once: true });
-    void engine.recognize(image).then(
-      (res) => finish(res),
-      // recognize is contracted not to throw; a rejection means the worker was
-      // torn down (timeout/abort) — resolve empty rather than reject.
-      () => finish({ text: '', confidence: 0 }),
-    );
-  });
-}
 
 /**
  * Convenience for callers that OCR a single image and don't manage a long-lived

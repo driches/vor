@@ -11,6 +11,7 @@ import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { expiredIgnoreNotice, IgnoreList } from '../scanners/ignore-list.js';
 import type { ScanFinding } from '../scanners/types.js';
+import type { WorkspaceResolveLoader } from '../ports/runtime.js';
 import { SEVERITY_RANK, type Severity } from '../types.js';
 import { ConfigError } from '../util/errors.js';
 import { logger } from '../util/logger.js';
@@ -40,7 +41,6 @@ import {
   extractCSharpNamespace,
   extractImports,
   extractKotlinDeclarations,
-  loadWorkspaceResolveContext,
   resolveImports,
   type ArchLanguage,
 } from './imports.js';
@@ -74,6 +74,8 @@ export interface RepoArchCheckOptions {
   baselinePath?: string;
   useBaseline?: boolean;
   failOn?: Severity;
+  /** Optional workspace resolve loader injected by the composition root. */
+  workspaceResolveLoader?: WorkspaceResolveLoader;
 }
 
 export interface RepoArchCheckResult {
@@ -309,7 +311,9 @@ export async function runRepoArchitectureCheck(
   const failOn: Severity = opts.failOn ?? 'minor';
   const allRepoFiles = enumerateRepoFiles(opts.workspaceDir);
   const knownFiles = new Set(allRepoFiles);
-  const resolveCtx = loadWorkspaceResolveContext(opts.workspaceDir, { knownFiles });
+  const resolveCtx = opts.workspaceResolveLoader
+    ? opts.workspaceResolveLoader(opts.workspaceDir, { knownFiles })
+    : { workspaceDir: opts.workspaceDir, knownFiles };
 
   const excludePaths = opts.excludePaths ?? [];
   const allExcludeGlobs = [...excludePaths, ...opts.spec.exclude];
@@ -545,6 +549,7 @@ export function explainFileArchitecture(
   spec: ResolvedArchitectureSpec,
   excludePaths: readonly string[] = [],
   knownFiles?: ReadonlySet<string>,
+  workspaceResolveLoader?: WorkspaceResolveLoader,
 ): FileArchitectureExplanation {
   const root = resolve(workspaceDir);
   const rawRel = isAbsolute(filePath) ? relative(root, filePath) : filePath;
@@ -589,7 +594,9 @@ export function explainFileArchitecture(
   }
 
   const resolvedKnownFiles = knownFiles ?? new Set(enumerateRepoFiles(workspaceDir));
-  const resolveCtx = loadWorkspaceResolveContext(workspaceDir, { knownFiles: resolvedKnownFiles });
+  const resolveCtx = workspaceResolveLoader
+    ? workspaceResolveLoader(workspaceDir, { knownFiles: resolvedKnownFiles })
+    : { workspaceDir, knownFiles: resolvedKnownFiles };
   if (language === 'csharp') {
     resolveCtx.csharpNamespaces = buildCSharpNamespaceIndex(workspaceDir, resolvedKnownFiles);
   } else if (language === 'kotlin') {

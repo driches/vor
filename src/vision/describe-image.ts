@@ -17,24 +17,16 @@
  * with no network.
  */
 import type Anthropic from '@anthropic-ai/sdk';
+import {
+  mediaTypeForPath,
+  type VisionClient,
+  type VisionDescription,
+  type VisionMediaType,
+} from '../ports/llm.js';
 import type { Budget } from '../util/budget.js';
 import { logger as defaultLogger } from '../util/logger.js';
 
-/** Media types the Anthropic vision API accepts for base64 image blocks. */
-export type VisionMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
-
-export interface VisionDescription {
-  description: string;
-}
-
-/**
- * The seam the `describe_image_at_ref` tool depends on. `describe` MUST NOT
- * throw — failures resolve to an empty description so a review never fails
- * because the vision sub-call did.
- */
-export interface VisionClient {
-  describe(image: Buffer, mediaType: VisionMediaType): Promise<VisionDescription>;
-}
+export { mediaTypeForPath, type VisionClient, type VisionDescription, type VisionMediaType };
 
 export type Logger = Pick<typeof defaultLogger, 'debug' | 'warn'>;
 
@@ -101,18 +93,4 @@ export class AnthropicVisionClient implements VisionClient {
       .trim();
     return { description: text };
   }
-}
-
-/**
- * Map a file extension to the media type the vision API expects. Returns
- * `undefined` for extensions Anthropic's vision input doesn't support (e.g.
- * `.bmp`), so callers can skip the vision call for those.
- */
-export function mediaTypeForPath(filePath: string): VisionMediaType | undefined {
-  const lower = filePath.toLowerCase();
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  if (lower.endsWith('.gif')) return 'image/gif';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  return undefined;
 }

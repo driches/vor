@@ -3,11 +3,11 @@
  */
 import type { ReviewConfig } from '../config/types.js';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
-import type { FileReader } from '../github/file-reader.js';
-import type { PRContext, PRMetadata } from '../github/pr-context.js';
+import type { PRContext, PRMetadata, RepoFileReaderPort } from '../ports/source-control.js';
 import { ReviewAggregator } from '../output/aggregator.js';
 import type { ChangedFile } from '../types.js';
 import { createRunContext } from '../agent/run-context.js';
+import type { RepoSearchPort } from '../ports/runtime.js';
 import type { ToolDeps } from './types.js';
 
 export interface FakeDepsInput {
@@ -15,8 +15,9 @@ export interface FakeDepsInput {
   metadata?: Partial<PRMetadata>;
   diff?: string;
   config?: Partial<ReviewConfig>;
-  fileReader?: Partial<FileReader>;
+  fileReader?: Partial<RepoFileReaderPort>;
   workspaceDir?: string;
+  repoSearch?: RepoSearchPort;
   embeddedContextFiles?: ReadonlySet<string>;
 }
 
@@ -49,13 +50,13 @@ export function buildFakeDeps(input: FakeDepsInput = {}): ToolDeps {
     ...input.config,
   };
 
-  const fileReader = (input.fileReader as unknown as FileReader) ?? {
+  const fileReader = (input.fileReader as unknown as RepoFileReaderPort) ?? {
     read: async () => null,
     readRange: async () => null,
+    readBinary: async () => null,
   };
 
   return {
-    octokit: {} as ToolDeps['octokit'],
     owner: 'owner',
     repo: 'repo',
     pull_number: 1,
@@ -64,6 +65,7 @@ export function buildFakeDeps(input: FakeDepsInput = {}): ToolDeps {
     aggregator: new ReviewAggregator(),
     config,
     workspaceDir: input.workspaceDir ?? process.cwd(),
+    ...(input.repoSearch ? { repoSearch: input.repoSearch } : {}),
     runContext: createRunContext(),
     ...(input.embeddedContextFiles !== undefined
       ? { embeddedContextFiles: input.embeddedContextFiles }

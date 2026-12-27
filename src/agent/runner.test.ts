@@ -110,6 +110,7 @@ const baseInput = () => ({
   maxInputTokens: 500_000,
   maxOutputTokens: 100_000,
   apiKey: 'sk-test',
+  providerFactory: llmIndex.createProvider,
 });
 
 describe('runAgent', () => {

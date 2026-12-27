@@ -23,11 +23,11 @@
  *     pool and shorter loop. See CHANGELOG for measured impact.
  */
 
-import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
+import type { StructuredCompletionResponse, StructuredWorkerPort } from '../ports/llm.js';
+import type { PRContext } from '../ports/source-control.js';
 import type { Budget } from '../util/budget.js';
 import { logger } from '../util/logger.js';
-import type { PRContext } from '../github/pr-context.js';
 
 const candidateSchema = z.object({
   file: z.string(),
@@ -113,7 +113,7 @@ function buildPreflightStandardsBlock(
 }
 
 export async function runPreflight(input: {
-  client: Anthropic;
+  worker: StructuredWorkerPort;
   budget: Budget;
   model: string;
   prContext: PRContext;
@@ -153,14 +153,14 @@ export async function runPreflight(input: {
     'Return ONLY the JSON described in your instructions.',
   ].join('\n');
 
-  let response: Anthropic.Message;
+  let response: StructuredCompletionResponse;
   try {
-    response = await input.client.messages.create({
+    response = await input.worker.completeText({
       model: input.model,
-      max_tokens: 2048,
+      maxTokens: 2048,
       temperature: 0,
       system: PREFLIGHT_SYSTEM,
-      messages: [{ role: 'user', content: userPrompt }],
+      user: userPrompt,
     });
   } catch (err) {
     await logger.warn(
@@ -170,20 +170,22 @@ export async function runPreflight(input: {
   }
 
   try {
-    input.budget.addUsage(input.model, response.usage);
+    input.budget.addUsage(input.model, {
+      input_tokens: response.usage.input_tokens,
+      output_tokens: response.usage.output_tokens,
+      cache_read_input_tokens: response.usage.cache_read_tokens ?? 0,
+      cache_creation_input_tokens: response.usage.cache_creation_tokens ?? 0,
+    });
   } catch (err) {
-    // BudgetError propagates — same rule as the worker tool. Let the
-    // runner's outer handler flip to 'budget_exceeded'.
     throw err;
   }
 
-  const textBlock = response.content.find((b): b is Anthropic.TextBlock => b.type === 'text');
-  if (textBlock === undefined) {
+  if (response.text === null) {
     await logger.warn('Pre-flight returned no text block. Continuing without pre-analysis.');
     return null;
   }
 
-  const rawText = textBlock.text;
+  const rawText = response.text;
   const json = stripJsonFence(rawText);
 
   let unvalidated: unknown;

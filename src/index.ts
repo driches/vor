@@ -4,11 +4,13 @@
  */
 
 import { readFile } from 'node:fs/promises';
-import type { ProviderId } from './llm/types.js';
+import { installActionsLogger } from './github/actions-logger.js';
+import type { ProviderId } from './ports/llm.js';
 import { runOrchestrator } from './orchestrator.js';
 import { logger } from './util/logger.js';
 
 async function main(): Promise<void> {
+  installActionsLogger();
   const anthropic_api_key = process.env.ANTHROPIC_API_KEY?.trim() ?? '';
   const openai_api_key = process.env.OPENAI_API_KEY?.trim() ?? '';
   const github_token = process.env.GITHUB_TOKEN?.trim() ?? '';

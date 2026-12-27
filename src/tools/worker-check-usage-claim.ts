@@ -18,12 +18,11 @@
  * Workers are dumb fact-extractors.
  */
 
-import { spawn } from 'node:child_process';
 import { z } from 'zod';
+import type { GrepMatch } from '../ports/runtime.js';
 import { tool } from './tool-helper.js';
 import { BudgetError } from '../util/errors.js';
 import { jsonResult, type ToolDeps } from './types.js';
-import { killChild } from '../util/child-process.js';
 
 const GREP_RESULT_CAP = 30;
 const GREP_TIMEOUT_MS = 10_000;
@@ -120,7 +119,17 @@ export function makeWorkerCheckUsageClaimTool(deps: ToolDeps) {
         });
       }
 
-      const matches = await runGitGrep(args.symbol, deps.workspaceDir, args.path_glob);
+      const matches: GrepMatch[] = deps.repoSearch
+        ? (
+            await deps.repoSearch.grep({
+              pattern: args.symbol,
+              cwd: deps.workspaceDir,
+              ...(args.path_glob !== undefined ? { pathGlob: args.path_glob } : {}),
+              maxResults: GREP_RESULT_CAP,
+              timeoutMs: GREP_TIMEOUT_MS,
+            })
+          ).matches
+        : [];
 
       const topPaths = uniquePaths(matches).slice(0, TOP_FILES_TO_READ);
       const fileSnippets: Array<{ path: string; content: string }> = [];
@@ -187,12 +196,6 @@ export function makeWorkerCheckUsageClaimTool(deps: ToolDeps) {
   );
 }
 
-interface GrepMatch {
-  path: string;
-  line: number;
-  text: string;
-}
-
 function uniquePaths(matches: GrepMatch[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -244,78 +247,4 @@ function renderUserPrompt(args: {
     'Return ONLY the JSON verdict described in your instructions. No prose, no markdown fence.',
   );
   return lines.join('\n');
-}
-
-async function runGitGrep(pattern: string, cwd: string, pathGlob?: string): Promise<GrepMatch[]> {
-  const args = ['grep', '-n', '-E', '--no-color', '--', pattern];
-  if (pathGlob !== undefined) args.push(pathGlob);
-
-  return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd });
-    let stdout = '';
-    let stderr = '';
-    let resolved = false;
-    const timer = setTimeout(() => {
-      if (resolved) return;
-      resolved = true;
-      killChild(child);
-      // Reject on timeout instead of returning []. An empty match set
-      // would be indistinguishable from a real "no callers found" result,
-      // which the worker could convert into a confident-wrong 'confirmed'
-      // verdict for an 'unused' claim. Throwing lets the worker tool's
-      // outer catch produce an `ok: false, error: ...` tool_result so
-      // Sonnet knows to fall back to grep_repo_at_ref + read_file_at_ref.
-      reject(
-        new Error(
-          `git grep timed out after ${GREP_TIMEOUT_MS}ms — verdict would be inconclusive, falling back`,
-        ),
-      );
-    }, GREP_TIMEOUT_MS);
-
-    child.stdout.on('data', (b) => {
-      stdout += b.toString('utf-8');
-    });
-    child.stderr.on('data', (b) => {
-      stderr += b.toString('utf-8');
-    });
-    child.on('close', (code) => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timer);
-      // git grep exits 0 = matches, 1 = no matches (not an error), anything
-      // else = real error (bad regex, missing pathspec, repo not found).
-      // The pre-v0.3.1 code resolved [] on every close code, so a misconfig
-      // (e.g. bad workspaceDir or invalid regex) silently became "no
-      // matches", which the worker would interpret as "symbol is unused"
-      // and return a confident-wrong verdict. Reject instead so the
-      // caller surfaces the error.
-      if (code !== 0 && code !== 1) {
-        reject(new Error(`git grep exited ${code}: ${stderr.trim()}`));
-        return;
-      }
-      const matches = parseGrepOutput(stdout);
-      resolve(matches.slice(0, GREP_RESULT_CAP));
-    });
-    child.on('error', (err) => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-  });
-}
-
-function parseGrepOutput(out: string): GrepMatch[] {
-  const lines = out.split('\n').filter((l) => l.length > 0);
-  const matches: GrepMatch[] = [];
-  for (const line of lines) {
-    const m = line.match(/^([^:]+):(\d+):(.*)$/);
-    if (!m) continue;
-    matches.push({
-      path: m[1]!,
-      line: Number.parseInt(m[2]!, 10),
-      text: m[3]!,
-    });
-  }
-  return matches;
 }

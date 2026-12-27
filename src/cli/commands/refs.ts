@@ -7,26 +7,48 @@ import type { Command } from 'commander';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { matchesGlob, normalizePath } from '../../architecture/glob.js';
-import { isSafeRelativePath } from '../../architecture/loader.js';
+import { isSafeRelativePath } from '../../util/path-safety.js';
 import { DEFAULT_CONFIG } from '../../config/defaults.js';
 import { loadConfigStrict } from '../../config/loader.js';
 import type { ReferenceSourceInput, ReviewConfig } from '../../config/types.js';
-import { createOctokit } from '../../github/client.js';
-import {
-  DiskReferenceCache,
-  resolveReferenceCacheDir,
-  type PruneCacheResult,
-  type ReferenceCacheMeta,
-} from '../../references/cache.js';
-import {
-  canonicalWorkspaceId,
-  loadReferences,
-  normalizeSourceInput,
-  type LoadedReferenceCorpus,
-  type NormalizedSource,
-} from '../../references/loader.js';
+import type {
+  LoadedReferenceCorpus,
+  ReferenceCacheMeta,
+  ReferenceCachePort,
+  ReferenceCachePruneResult,
+  ReferenceLoaderPort,
+} from '../../ports/references.js';
+import type { LocalWorkspacePort } from '../../ports/runtime.js';
+import type { RemoteRepoContentPort } from '../../ports/source-control.js';
+import type { NormalizedSource } from '../../references/source.js';
+import { normalizeSourceInput } from '../../references/source.js';
+import { sha256Hex } from '../../util/hash.js';
 import { color, out, status } from '../output.js';
-import { workspace } from './shared.js';
+
+function defaultCanonicalWorkspaceId(workspaceDir: string): string {
+  return sha256Hex(resolve(workspaceDir)).slice(0, 32);
+}
+
+export interface RefsCommandDeps {
+  workspace: LocalWorkspacePort;
+  loadReferences: ReferenceLoaderPort;
+  createReferenceCache: (
+    cacheDir: string,
+    maxBytes?: number,
+  ) => ReferenceCachePort & {
+    totalSizeBytes(): number;
+    clear(id?: string): number;
+  };
+  resolveReferenceCacheDir: (configDir: string | undefined, workspaceDir: string) => string;
+  canonicalWorkspaceId: (workspaceDir: string) => string;
+  normalizeSourceInput: (
+    entry: ReferenceSourceInput,
+    defaults: string[],
+  ) => NormalizedSource | null;
+  createOptionalRemoteRepo: () => RemoteRepoContentPort | null;
+}
+
+type PruneCacheResult = ReferenceCachePruneResult;
 
 function loadWorkspaceReviewConfigOrExit(ws: string, configPath: string): ReviewConfig {
   if (!isSafeRelativePath(ws, configPath)) {
@@ -45,11 +67,6 @@ function loadWorkspaceReviewConfigOrExit(ws: string, configPath: string): Review
     status(color('red', `Invalid ${configPath}: ${(err as Error).message}`));
     process.exit(2);
   }
-}
-
-function optionalGithubOctokit() {
-  const token = process.env.GITHUB_TOKEN?.trim();
-  return token ? createOctokit({ auth: token }) : undefined;
 }
 
 function formatAgeSeconds(seconds: number): string {
@@ -202,9 +219,15 @@ function repoKeyMatchesGlob(key: string, configuredGlob: string, fallbackId: str
 
 export function buildActiveCacheMatcher(
   cfg: ReviewConfig,
-  opts?: { workspaceDir?: string; sharedCache?: boolean },
+  opts?: {
+    workspaceDir?: string;
+    sharedCache?: boolean;
+    canonicalWorkspaceId?: (ws: string) => string;
+  },
 ): (meta: ReferenceCacheMeta) => boolean {
-  const wsSegment = opts?.workspaceDir ? `:ws:${canonicalWorkspaceId(opts.workspaceDir)}:` : null;
+  const wsSegment = opts?.workspaceDir
+    ? `:ws:${(opts.canonicalWorkspaceId ?? defaultCanonicalWorkspaceId)(opts.workspaceDir)}:`
+    : null;
   const normalized: NormalizedSource[] = [];
   for (const entry of cfg.references.sources) {
     const src = normalizeSourceInput(entry, []);
@@ -263,12 +286,18 @@ export function buildActiveCacheMatcher(
 }
 
 export function readCachedReferenceById(
-  cache: DiskReferenceCache,
+  cache: ReferenceCachePort,
   id: string,
   nowMs: number = Date.now(),
-  opts?: { workspaceDir?: string; config?: ReviewConfig },
+  opts?: {
+    workspaceDir?: string;
+    config?: ReviewConfig;
+    canonicalWorkspaceId?: (ws: string) => string;
+  },
 ): { meta: ReferenceCacheMeta; content: string; status: 'hit' | 'stale' } | null {
-  const wsSegment = opts?.workspaceDir ? `:ws:${canonicalWorkspaceId(opts.workspaceDir)}:` : null;
+  const wsSegment = opts?.workspaceDir
+    ? `:ws:${(opts.canonicalWorkspaceId ?? defaultCanonicalWorkspaceId)(opts.workspaceDir)}:`
+    : null;
   const isAllowedForWorkspace = (m: ReferenceCacheMeta): boolean => {
     if (m.key === id) return true;
     if (!wsSegment) return true;
@@ -427,7 +456,8 @@ export function renderRefsStatus(info: {
   return lines.join('\n');
 }
 
-export function registerRefs(program: Command): void {
+export function registerRefs(program: Command, deps: RefsCommandDeps): void {
+  const resolveWorkspace = () => deps.workspace.repoRoot(process.cwd());
   const refs = program
     .command('refs')
     .description(
@@ -441,11 +471,11 @@ export function registerRefs(program: Command): void {
     .option('--refresh', 'Bypass fresh TTLs and re-fetch/revalidate all sources')
     .option('--json', 'Emit JSON result to stdout')
     .action(async (flags: { config: string; refresh?: boolean; json?: boolean }) => {
-      const ws = workspace();
+      const ws = resolveWorkspace();
       const cfg = loadWorkspaceReviewConfigOrExit(ws, flags.config);
 
       if (!cfg.references.enabled || cfg.references.sources.length === 0) {
-        const empty = await loadReferences({ config: cfg.references, workspaceDir: ws });
+        const empty = await deps.loadReferences({ config: cfg.references, workspaceDir: ws });
         if (flags.json) {
           out(JSON.stringify(empty, null, 2));
         } else {
@@ -456,11 +486,11 @@ export function registerRefs(program: Command): void {
         return;
       }
 
-      const octokit = optionalGithubOctokit();
-      const corpus = await loadReferences({
+      const remoteRepo = deps.createOptionalRemoteRepo();
+      const corpus = await deps.loadReferences({
         config: cfg.references,
         workspaceDir: ws,
-        ...(octokit ? { octokit } : {}),
+        remoteRepo: remoteRepo ?? null,
         forceRefresh: Boolean(flags.refresh),
       });
 
@@ -481,10 +511,10 @@ export function registerRefs(program: Command): void {
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)', '.vor.yml')
     .option('--json', 'Emit JSON result to stdout')
     .action((flags: { config: string; json?: boolean }) => {
-      const ws = workspace();
+      const ws = resolveWorkspace();
       const cfg = loadWorkspaceReviewConfigOrExit(ws, flags.config);
-      const cacheDir = resolveReferenceCacheDir(cfg.references.cache.dir, ws);
-      const cache = new DiskReferenceCache(cacheDir, cfg.references.cache.max_bytes);
+      const cacheDir = deps.resolveReferenceCacheDir(cfg.references.cache.dir, ws);
+      const cache = deps.createReferenceCache(cacheDir, cfg.references.cache.max_bytes);
       const entries = cache.list();
       const cacheBytes = cache.totalSizeBytes();
       const overlapWarnings = findContextIncludeOverlaps(cfg);
@@ -541,16 +571,16 @@ export function registerRefs(program: Command): void {
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)', '.vor.yml')
     .option('--cached', 'Read directly from disk cache without fetching remote sources')
     .action(async (id: string, flags: { config: string; cached?: boolean }) => {
-      const ws = workspace();
+      const ws = resolveWorkspace();
       const cfg = loadWorkspaceReviewConfigOrExit(ws, flags.config);
 
       if (flags.cached) {
-        const cacheDir = resolveReferenceCacheDir(cfg.references.cache.dir, ws);
+        const cacheDir = deps.resolveReferenceCacheDir(cfg.references.cache.dir, ws);
         const cached = readCachedReferenceById(
-          new DiskReferenceCache(cacheDir, cfg.references.cache.max_bytes),
+          deps.createReferenceCache(cacheDir, cfg.references.cache.max_bytes),
           id,
           Date.now(),
-          { workspaceDir: ws, config: cfg },
+          { workspaceDir: ws, config: cfg, canonicalWorkspaceId: deps.canonicalWorkspaceId },
         );
         if (!cached) {
           status(color('red', `Reference doc '${id}' not found in disk cache (${cacheDir}).`));
@@ -565,15 +595,15 @@ export function registerRefs(program: Command): void {
         return;
       }
 
-      const octokit = optionalGithubOctokit();
+      const remoteRepo = deps.createOptionalRemoteRepo();
       const narrowed = narrowSourcesForId(cfg, id);
       const effectiveRefConfig = narrowed
         ? { ...cfg.references, enabled: true, sources: narrowed }
         : cfg.references;
-      const corpus = await loadReferences({
+      const corpus = await deps.loadReferences({
         config: effectiveRefConfig,
         workspaceDir: ws,
-        ...(octokit ? { octokit } : {}),
+        remoteRepo: remoteRepo ?? null,
       });
 
       const doc = corpus.docs.find((d) => d.id === id);
@@ -603,10 +633,10 @@ export function registerRefs(program: Command): void {
         dryRun?: boolean;
         json?: boolean;
       }) => {
-        const ws = workspace();
+        const ws = resolveWorkspace();
         const cfg = loadWorkspaceReviewConfigOrExit(ws, flags.config);
-        const cacheDir = resolveReferenceCacheDir(cfg.references.cache.dir, ws);
-        const cache = new DiskReferenceCache(cacheDir, cfg.references.cache.max_bytes);
+        const cacheDir = deps.resolveReferenceCacheDir(cfg.references.cache.dir, ws);
+        const cache = deps.createReferenceCache(cacheDir, cfg.references.cache.max_bytes);
         let parsedMaxAge: number | undefined;
         if (flags.maxAge !== undefined) {
           const n = Number(flags.maxAge);
@@ -654,10 +684,10 @@ export function registerRefs(program: Command): void {
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)', '.vor.yml')
     .option('--id <id>', 'Remove only the cached entry matching this document ID or key')
     .action((flags: { config: string; id?: string }) => {
-      const ws = workspace();
+      const ws = resolveWorkspace();
       const cfg = loadWorkspaceReviewConfigOrExit(ws, flags.config);
-      const cacheDir = resolveReferenceCacheDir(cfg.references.cache.dir, ws);
-      const removed = new DiskReferenceCache(cacheDir).clear(flags.id);
+      const cacheDir = deps.resolveReferenceCacheDir(cfg.references.cache.dir, ws);
+      const removed = deps.createReferenceCache(cacheDir).clear(flags.id);
       status(
         color(
           'blue',

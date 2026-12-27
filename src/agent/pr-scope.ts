@@ -1,5 +1,5 @@
 import type { ReviewConfig } from '../config/types.js';
-import type { PRContext } from '../github/pr-context.js';
+import type { PRContext } from '../ports/source-control.js';
 import type { ChangedFile } from '../types.js';
 
 export interface AgentPrScope {

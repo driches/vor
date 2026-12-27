@@ -74,7 +74,17 @@ describe('runLocalReview', () => {
     let headContent: string | null = null;
     const spy = vi.fn(async (input: OrchestratorInput) => {
       // The orchestrator reads head content via getContent at the head SHA.
-      const res = await input.octokitFactory!({ auth: 'x' }).rest.repos.getContent({
+      const res = await (
+        input.octokitFactory!({ auth: 'x' }) as {
+          rest: {
+            repos: {
+              getContent: (args: { owner: string; repo: string; path: string }) => Promise<{
+                data: { content: string; encoding: string };
+              }>;
+            };
+          };
+        }
+      ).rest.repos.getContent({
         owner: 'local',
         repo: 'local',
         path: 'a.ts',
@@ -234,9 +244,11 @@ describe('runLocalReview', () => {
     const unauthInput = spy.mock.calls[0]![0];
     expect(unauthInput.github_token).toBe('local-review-placeholder-token');
     expect(unauthInput.referenceOctokitFactory?.({ auth: unauthInput.github_token })).toBeNull();
-    const localClient = unauthInput.octokitFactory?.({ auth: 'x' });
+    const localClient = unauthInput.octokitFactory?.({ auth: 'x' }) as {
+      rest: { repos: { getContent: (args: Record<string, string>) => Promise<unknown> } };
+    };
     await expect(
-      localClient!.rest.repos.getContent({
+      localClient.rest.repos.getContent({
         owner: 'org',
         repo: 'standards',
         path: 'docs/style.md',
@@ -257,7 +269,9 @@ describe('runLocalReview', () => {
     const authInput = spy.mock.calls[1]![0];
     expect(authInput.github_token).toBe('ghp_test_token_123456');
     const authLocal = authInput.octokitFactory?.({ auth: authInput.github_token });
-    const authRef = authInput.referenceOctokitFactory?.({ auth: authInput.github_token });
+    const authRef = authInput.referenceOctokitFactory?.({ auth: authInput.github_token }) as {
+      rest?: { repos?: { getContent?: unknown }; git?: { getTree?: unknown } };
+    } | null;
     expect(authRef).not.toBeNull();
     expect(authRef).not.toBe(authLocal);
     expect(typeof authRef?.rest?.repos?.getContent).toBe('function');

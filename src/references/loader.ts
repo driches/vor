@@ -22,13 +22,15 @@ import type { Readable, Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import type { Octokit } from '@octokit/rest';
 import { matchesAnyGlob, matchesGlob, normalizePath } from '../architecture/glob.js';
-import { isSafeRelativePath } from '../architecture/loader.js';
+import { isSafeRelativePath } from '../util/path-safety.js';
 import type {
-  ReferenceMode,
-  ReferencesConfig,
-  ReferenceSourceInput,
-  ReferenceSourceObject,
-} from '../config/types.js';
+  LoadedReferenceCorpus,
+  LoadedReferenceDoc,
+  ReferenceCacheStatus,
+  ReferenceLoaderPort,
+} from '../ports/references.js';
+import type { RemoteRepoContentPort, RepoTreePort } from '../ports/source-control.js';
+import type { ReferenceMode, ReferencesConfig } from '../config/types.js';
 import type { FileReader } from '../github/file-reader.js';
 import {
   DiskReferenceCache,
@@ -47,43 +49,7 @@ import {
 } from './text.js';
 import { renderInlineReferenceBlocks } from './prompt.js';
 
-export type ReferenceCacheStatus = 'hit' | 'revalidated' | 'miss' | 'stale-fallback' | 'uncached';
-
-export interface LoadedReferenceDoc {
-  id: string;
-  title: string;
-  source: string;
-  kind: 'repo' | 'url' | 'github';
-  placement: 'inline' | 'on_demand';
-  content: string;
-  byte_length: number;
-  content_sha256: string;
-  headings: string[];
-  sections?: DocumentSection[];
-  applies_to?: string[];
-  truncated: boolean;
-  cache_status: ReferenceCacheStatus;
-}
-
-export interface LoadedReferenceCorpus {
-  docs: LoadedReferenceDoc[];
-  inline_docs: LoadedReferenceDoc[];
-  on_demand_docs: LoadedReferenceDoc[];
-  total_inline_bytes: number;
-  total_bytes: number;
-  corpus_digest: string;
-  /** SHA-256 of rendered inline reference prompt text only (for Layer-2 cache telemetry). */
-  prompt_digest?: string;
-  cache_dir: string;
-  cache_stats: {
-    hits: number;
-    revalidated: number;
-    misses: number;
-    stale_fallbacks: number;
-    uncached: number;
-  };
-  warnings: string[];
-}
+export type { LoadedReferenceCorpus, LoadedReferenceDoc, ReferenceCacheStatus };
 
 export interface ResolvedAddress {
   address: string;
@@ -124,47 +90,9 @@ export interface LoadReferencesInput {
   changedFiles?: readonly string[];
 }
 
-export type NormalizedSource =
-  | {
-      kind: 'repo-file';
-      path: string;
-      id?: string;
-      title?: string;
-      mode: ReferenceMode;
-      ttl_seconds?: number;
-      applies_to?: string[];
-    }
-  | {
-      kind: 'repo-glob';
-      glob: string;
-      id?: string;
-      title?: string;
-      mode: ReferenceMode;
-      ttl_seconds?: number;
-      applies_to?: string[];
-    }
-  | {
-      kind: 'url';
-      url: string;
-      id?: string;
-      title?: string;
-      mode: ReferenceMode;
-      ttl_seconds?: number;
-      applies_to?: string[];
-    }
-  | {
-      kind: 'github';
-      owner: string;
-      repo: string;
-      path: string;
-      ref: string;
-      rawSpec: string;
-      id?: string;
-      title?: string;
-      mode: ReferenceMode;
-      ttl_seconds?: number;
-      applies_to?: string[];
-    };
+import { hasGlobMeta, normalizeSourceInput, type NormalizedSource } from './source.js';
+
+export { normalizeSourceInput, type NormalizedSource };
 
 export const DEFAULT_FETCH_CONCURRENCY = 6;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -187,101 +115,6 @@ const BLOCKED_METADATA_HOSTS = new Set([
   'metadata.goog',
   '100.100.100.200',
 ]);
-
-function hasGlobMeta(value: string): boolean {
-  return value.includes('*') || value.includes('?') || value.includes('{');
-}
-
-function parseGithubSpec(raw: string): {
-  owner: string;
-  repo: string;
-  path: string;
-  ref: string;
-} | null {
-  const cleaned = raw.startsWith('github:') ? raw.slice('github:'.length) : raw;
-  const parts = cleaned.split('/');
-  if (parts.length < 3 || !parts[0] || !parts[1]) return null;
-  const owner = parts[0];
-  const repo = parts[1];
-  const rest = parts.slice(2).join('/');
-  const lastAt = rest.lastIndexOf('@');
-  // Treat `@` as a ref delimiter unless it starts a path segment (e.g. `packages/@scope/foo.md`)
-  // or produces an empty path or ref.
-  if (lastAt > 0 && rest[lastAt - 1] !== '/' && lastAt < rest.length - 1) {
-    const path = rest.slice(0, lastAt);
-    const ref = rest.slice(lastAt + 1);
-    if (path && ref && !ref.startsWith('/')) {
-      return { owner, repo, path, ref };
-    }
-    return null;
-  }
-  return rest ? { owner, repo, path: rest, ref: 'HEAD' } : null;
-}
-
-export function normalizeSourceInput(
-  entry: ReferenceSourceInput,
-  warnings: string[],
-): NormalizedSource | null {
-  if (typeof entry === 'string') {
-    const trimmed = entry.trim();
-    if (!trimmed) return null;
-    if (/^https?:\/\//i.test(trimmed)) {
-      return { kind: 'url', url: trimmed, mode: 'auto' };
-    }
-    if (trimmed.startsWith('github:')) {
-      const gh = parseGithubSpec(trimmed);
-      if (!gh) {
-        warnings.push(
-          `Invalid GitHub reference source '${trimmed}'. Expected github:owner/repo/path[@ref].`,
-        );
-        return null;
-      }
-      return { kind: 'github', ...gh, rawSpec: trimmed, mode: 'auto' };
-    }
-    if (hasGlobMeta(trimmed)) {
-      return { kind: 'repo-glob', glob: trimmed, mode: 'auto' };
-    }
-    return { kind: 'repo-file', path: trimmed, mode: 'auto' };
-  }
-
-  const obj: ReferenceSourceObject = entry;
-  const mode: ReferenceMode = obj.mode ?? 'auto';
-  const appliesTo =
-    obj.applies_to === undefined
-      ? undefined
-      : Array.isArray(obj.applies_to)
-        ? obj.applies_to
-        : [obj.applies_to];
-  const common = {
-    ...(obj.id !== undefined ? { id: obj.id } : {}),
-    ...(obj.title !== undefined ? { title: obj.title } : {}),
-    mode,
-    ...(obj.ttl_seconds !== undefined ? { ttl_seconds: obj.ttl_seconds } : {}),
-    ...(appliesTo && appliesTo.length > 0 ? { applies_to: appliesTo } : {}),
-  };
-
-  if (obj.url) return { kind: 'url', url: obj.url, ...common };
-  if (obj.github) {
-    const gh = parseGithubSpec(obj.github);
-    if (!gh) {
-      warnings.push(
-        `Invalid GitHub reference source '${obj.github}'. Expected owner/repo/path[@ref].`,
-      );
-      return null;
-    }
-    return {
-      kind: 'github',
-      ...gh,
-      rawSpec: `github:${gh.owner}/${gh.repo}/${gh.path}@${gh.ref}`,
-      ...common,
-    };
-  }
-  if (obj.glob) return { kind: 'repo-glob', glob: obj.glob, ...common };
-  if (obj.path) return { kind: 'repo-file', path: obj.path, ...common };
-
-  warnings.push('Reference source object has none of path, glob, url, or github; skipping.');
-  return null;
-}
 
 function parseIpv4Octets(ip: string): [number, number, number, number] | null {
   const parts = ip.split('.');
@@ -2228,4 +2061,131 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
     cache_stats,
     warnings,
   };
+}
+
+function repoTreeToOctokitShim(repoTree: RepoTreePort): Octokit {
+  return {
+    rest: {
+      git: {
+        getTree: async (params: {
+          owner: string;
+          repo: string;
+          tree_sha: string;
+          recursive?: string;
+        }) => {
+          const res = await repoTree.listTree({
+            owner: params.owner,
+            repo: params.repo,
+            ref: params.tree_sha,
+            recursive: params.recursive !== '0',
+          });
+          if (!res) {
+            const err = new Error('Tree not found') as Error & { status?: number };
+            err.status = 404;
+            throw err;
+          }
+          return { data: { tree: res.entries, truncated: Boolean(res.truncated) } };
+        },
+      },
+    },
+  } as unknown as Octokit;
+}
+
+function remoteRepoToOctokitShim(remoteRepo: RemoteRepoContentPort): Octokit {
+  return {
+    rest: {
+      git: {
+        getTree: async (params: {
+          owner: string;
+          repo: string;
+          tree_sha: string;
+          recursive?: string;
+        }) => {
+          const entries = await remoteRepo.getTree({
+            owner: params.owner,
+            repo: params.repo,
+            ref: params.tree_sha,
+            recursive: params.recursive !== '0',
+          });
+          if (!entries) {
+            const err = new Error('Tree not found') as Error & { status?: number };
+            err.status = 404;
+            throw err;
+          }
+          return { data: { tree: entries, truncated: false } };
+        },
+      },
+      repos: {
+        getContent: async (params: {
+          owner: string;
+          repo: string;
+          path: string;
+          ref?: string;
+          headers?: Record<string, string>;
+        }) => {
+          const res = await remoteRepo.getFileContent({
+            owner: params.owner,
+            repo: params.repo,
+            path: params.path,
+            ref: params.ref ?? 'HEAD',
+            ...(params.headers?.['if-none-match']
+              ? { ifNoneMatch: params.headers['if-none-match'] }
+              : {}),
+            ...(params.headers?.['if-modified-since']
+              ? { ifModifiedSince: params.headers['if-modified-since'] }
+              : {}),
+          });
+          if (!res) {
+            const err = new Error('Not found') as Error & { status?: number };
+            err.status = 404;
+            throw err;
+          }
+          if (res.notModified) {
+            const err = new Error('Not modified') as Error & { status?: number };
+            err.status = 304;
+            throw err;
+          }
+          return {
+            data: {
+              type: 'file',
+              encoding: 'base64',
+              content: Buffer.from(res.content, 'utf-8').toString('base64'),
+            },
+            headers: {
+              ...(res.etag ? { etag: res.etag } : {}),
+              ...(res.lastModified ? { 'last-modified': res.lastModified } : {}),
+            },
+          };
+        },
+      },
+    },
+  } as unknown as Octokit;
+}
+
+/**
+ * Outbound `ReferenceLoaderPort` adapter wrapping `loadReferences()`.
+ * Bridges `RepoFileReaderPort`, `RepoTreePort`, and `RemoteRepoContentPort`
+ * into `loadReferences()` so application code never touches `@octokit/rest`.
+ */
+export function createReferenceLoader(): ReferenceLoaderPort {
+  return (input) =>
+    loadReferences({
+      config: input.config,
+      ...(input.owner !== undefined ? { owner: input.owner } : {}),
+      ...(input.repo !== undefined ? { repo: input.repo } : {}),
+      ...(input.ref !== undefined ? { ref: input.ref } : {}),
+      ...(input.workspaceDir !== undefined ? { workspaceDir: input.workspaceDir } : {}),
+      ...(input.fileReader !== undefined
+        ? { fileReader: input.fileReader as unknown as FileReader }
+        : {}),
+      ...(input.repoTree !== undefined ? { octokit: repoTreeToOctokitShim(input.repoTree) } : {}),
+      ...(input.remoteRepo === null
+        ? { githubOctokit: null }
+        : input.remoteRepo !== undefined
+          ? { githubOctokit: remoteRepoToOctokitShim(input.remoteRepo) }
+          : {}),
+      ...(input.forceRefresh !== undefined ? { forceRefresh: input.forceRefresh } : {}),
+      ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+      ...(input.changedFiles !== undefined ? { changedFiles: input.changedFiles } : {}),
+    });
 }

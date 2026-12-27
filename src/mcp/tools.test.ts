@@ -3,6 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Octokit } from '@octokit/rest';
+import { createOctokitRemoteRepoContent } from '../github/source-control-adapter.js';
+import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
+import { createReferenceLoader } from '../references/loader.js';
 import { saveArchBaseline } from '../architecture/loader.js';
 import { repoRoot } from '../local/git.js';
 import type { LocalRunRecord } from '../local/types.js';
@@ -50,6 +54,9 @@ function deps(overrides: Partial<VorToolDeps> = {}): VorToolDeps {
     saveRun: vi.fn(() => '/path/new-run.json'),
     listRuns: vi.fn(() => [record('r1'), record('r2')]),
     getRun: vi.fn((_ws: string, id: string) => (id === 'r1' ? record('r1') : null)),
+    repoRoot,
+    workspaceResolveLoader: loadWorkspaceResolveContext,
+    loadReferences: createReferenceLoader(),
     workspace: '/ws',
     ...overrides,
   };
@@ -287,10 +294,17 @@ describe('MCP tool handlers', () => {
         encoding: 'base64',
       },
     }));
-    const octokit = { rest: { repos: { getContent } } } as unknown as VorToolDeps['octokit'];
+    const octokit = { rest: { repos: { getContent } } } as unknown as Octokit;
+    const remoteRepo = createOctokitRemoteRepoContent(octokit);
 
     try {
-      const h = createHandlers(deps({ workspace: repo, ...(octokit ? { octokit } : {}) }));
+      const h = createHandlers(
+        deps({
+          workspace: repo,
+          loadReferences: createReferenceLoader(),
+          remoteRepo,
+        }),
+      );
       const listed = parse(await h.list_references({})) as {
         docs: Array<{ id: string; kind: string }>;
       };

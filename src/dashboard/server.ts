@@ -5,18 +5,17 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { repoRoot } from '../local/git.js';
 import { packageVersion } from '../util/package-version.js';
 import { logger } from '../util/logger.js';
-import { defaultDashboardDeps, handleApi, type DashboardDeps } from './api.js';
+import { handleApi, type DashboardDeps } from './api.js';
 import { materializeDashboard, serveStatic } from './static.js';
 
 export interface DashboardOptions {
   port: number;
   host?: string;
   open?: boolean;
-  /** Override the workspace + data sources (used by tests). */
-  deps?: DashboardDeps;
+  /** Injected dashboard deps from the composition root (`createLocalDashboardDeps`) or tests. */
+  deps: DashboardDeps;
 }
 
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -121,7 +120,7 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
   // Read history under the repo root so it matches the slug runLocalReview saves
   // to (it normalizes to the root); otherwise a review started from a nested dir
   // would never appear in /api/runs.
-  const deps = opts.deps ?? defaultDashboardDeps(repoRoot(process.cwd()));
+  const deps = opts.deps;
   const assetDir = materializeDashboard(packageVersion());
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {

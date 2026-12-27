@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { loadWorkspaceResolveContext } from './workspace-resolve.js';
 import {
   detectArchLanguage,
   extractImports,
   extractKotlinDeclarations,
-  loadWorkspaceResolveContext,
   parseCargoManifest,
   parseGoModModule,
   parseGoModReplaces,
