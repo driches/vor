@@ -224,7 +224,7 @@
     <div class="pr-hero-main">
       <div class="pr-hero-eyebrow">
         <span class={`status-badge ${statusKind}`}>{statusKind}</span>
-        <span class="pr-num" style="font-size:0.84rem;">#{pr.number}</span>
+        <span class="pr-num pr-hero-number">#{pr.number}</span>
         {#each pr.labels as lbl (lbl)}
           <span class="badge">{lbl}</span>
         {/each}
@@ -241,8 +241,8 @@
           <span class="add">+{pr.additions.toLocaleString()}</span>
           <span class="del">-{pr.deletions.toLocaleString()}</span>
           <span class="diffstat-bar" aria-hidden="true">
-            <span class="diffstat-plus" style={`width:${plusPct}%`}></span>
-            <span class="diffstat-minus" style={`width:${minusPct}%`}></span>
+            <span class="diffstat-plus" style:width={`${plusPct}%`}></span>
+            <span class="diffstat-minus" style:width={`${minusPct}%`}></span>
           </span>
         </span>
       </div>
@@ -309,7 +309,7 @@
             <h3>Conversation ({pr.issueComments.length})</h3>
           </div>
           {#if pr.issueComments.length === 0}
-            <p class="dim" style="margin:0;">No general conversation comments yet.</p>
+            <p class="dim empty-note">No general conversation comments yet.</p>
           {:else}
             {#each pr.issueComments as c (c.id)}
               <div class="comment-item">
@@ -352,7 +352,7 @@
             <h3>Reviews ({pr.reviews.length})</h3>
           </div>
           {#if pr.reviews.length === 0}
-            <p class="dim" style="margin:0;">No submitted reviews yet.</p>
+            <p class="dim empty-note">No submitted reviews yet.</p>
           {:else}
             <div class="kv-list">
               {#each pr.reviews as r (r.id)}
@@ -361,9 +361,9 @@
                      addressing #5066836758 (Codex review). -->
                 <div>
                   <div class="kv-row">
-                    <span style="display:flex;align-items:center;gap:0.4rem;">
+                    <span class="review-author">
                       <span class={`avatar ${r.isVor ? 'vor' : ''}`}>{r.author.slice(0, 1)}</span>
-                      <span style="font-size:0.78rem;">@{r.author}</span>
+                      <span class="review-author-name">@{r.author}</span>
                       {#if r.isVor}<span class="badge vor">VOR</span>{/if}
                     </span>
                     <span
@@ -379,7 +379,7 @@
                     </span>
                   </div>
                   {#if r.body.trim()}
-                    <div class="md-prose" style="margin-top:0.35rem;font-size:0.78rem;">
+                    <div class="md-prose review-comment">
                       <!-- eslint-disable-next-line svelte/no-at-html-tags -->
                       {@html renderMarkdown(r.body)}
                     </div>
@@ -456,7 +456,7 @@
             <button class="loc-btn" onclick={() => jumpToFile(t.path)}>
               {t.path}:{t.line ?? t.originalLine ?? '?'}
             </button>
-            <div style="display:flex;gap:0.35rem;">
+            <div class="thread-badges">
               {#if t.isVorFinding}<span class="badge vor">VOR</span>{/if}
               {#if t.outdated}<span class="badge">outdated</span>{/if}
             </div>
@@ -480,7 +480,7 @@
           {/each}
           {#if t.comments[0]}
             <div class="composer">
-              <div style="display:flex;gap:0.5rem;">
+              <div class="thread-reply">
                 <input
                   class="text-input"
                   type="text"
@@ -517,7 +517,7 @@
           Runs deterministic scanners and the LLM agent in dry-run mode. Nothing posts to GitHub
           until you triage and submit your review.
         </p>
-        <label class="triage-label" style="justify-content:center;margin-bottom:0.5rem;">
+        <label class="triage-label triage-center">
           <input
             type="checkbox"
             checked={trustPrCode}
@@ -532,7 +532,7 @@
            and surface summaryBody so partial reviews are not mistaken for clean runs.
            addressing #5063135285 (Codex review). -->
       {#if incompleteReview && reviewResult}
-        <div class="toast error" style="margin-bottom:0.75rem;">
+        <div class="toast error review-control">
           Review ended early ({reviewResult.ended}). Coverage may be incomplete — verify carefully
           before approving or submitting.
         </div>
@@ -555,14 +555,14 @@
         </div>
       </div>
 
-      <div class="card-head" style="margin-bottom:0;">
-        <div style="display:flex;align-items:center;gap:0.5rem;">
+      <div class="card-head card-head-compact">
+        <div class="finding-meta">
           <span class="dim">
             {totalSelectedCount} of {totalFindingsCount} finding(s) selected to post
           </span>
           <span class={`badge ${incompleteReview ? 'coral' : 'vor'}`}>{reviewResult.ended}</span>
         </div>
-        <div style="display:flex;gap:0.4rem;">
+        <div class="finding-actions">
           <button class="btn-pill" onclick={() => reviewStore.setAllFindings(true)}>
             Select All
           </button>
@@ -571,9 +571,9 @@
       </div>
 
       {#if reviewResult.summaryBody}
-        <details class="card" open={incompleteReview} style="margin-top:0.5rem;">
-          <summary style="cursor:pointer;font-weight:600;">Review Summary</summary>
-          <div class="md-prose" style="margin-top:0.5rem;">
+        <details class="card review-summary" open={incompleteReview}>
+          <summary class="review-summary-toggle">Review Summary</summary>
+          <div class="md-prose review-summary">
             <!-- eslint-disable-next-line svelte/no-at-html-tags -->
             {@html renderMarkdown(reviewResult.summaryBody)}
           </div>
@@ -596,7 +596,7 @@
               {f.file_path}:{f.line}
             </button>
           </div>
-          <p style="margin:0;color:var(--text-secondary);">{f.why_it_matters}</p>
+          <p class="finding-description">{f.why_it_matters}</p>
           {#if f.remediation}
             <p class="remediation"><strong>Suggested refactor:</strong> {f.remediation}</p>
           {/if}
@@ -607,7 +607,7 @@
       {/each}
 
       {#if summaryFindings.length > 0}
-        <div class="card-head" style="margin-bottom:0;">
+        <div class="card-head card-head-compact">
           <span class="dim">Summary-Only Findings (Non-Inline)</span>
         </div>
         {#each summaryFindings as sf, idx (summaryFindingKey(sf, idx))}
@@ -626,7 +626,7 @@
               </label>
               <span class="loc-btn">{sf.file_path}</span>
             </div>
-            <p style="margin:0;color:var(--text-secondary);">{sf.description}</p>
+            <p class="finding-description">{sf.description}</p>
           </article>
         {/each}
       {/if}
@@ -641,7 +641,7 @@
           </span>
         </div>
         {#if shaMismatch}
-          <div class="toast error" style="margin-bottom:0.75rem;">
+          <div class="toast error review-control">
             {#if headMismatch}
               Reviewed commit {submissionCommitSha.slice(0, 7)} differs from displayed PR head
               {pr.headSha.slice(0, 7)}. Review will be anchored to {submissionCommitSha.slice(0, 7)}.
@@ -651,7 +651,7 @@
             {/if}
           </div>
         {/if}
-        <div class="segmented" style="margin-bottom:0.75rem;">
+        <div class="segmented review-control">
           <button class:active={reviewEvent === 'COMMENT'} onclick={() => (reviewEvent = 'COMMENT')}>
             Comment
           </button>
@@ -666,7 +666,7 @@
           </button>
         </div>
         <textarea bind:value={reviewBody} rows="3" placeholder="Optional review summary…"></textarea>
-        <div class="composer-actions" style="margin-top:0.65rem;">
+        <div class="composer-actions submit-actions">
           <button class="btn-primary" onclick={handleSubmitReview} disabled={submitting}>
             {submitting ? 'Submitting…' : 'Submit Review'}
           </button>

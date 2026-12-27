@@ -34,6 +34,7 @@ import {
 import type { LocalReviewOptions, LocalRunRecord } from '../local/types.js';
 import { summarizeRun, type RunFinding } from '../local/summary.js';
 import type { PostedComment } from '../types.js';
+import { redact } from '../util/secrets.js';
 import { createWorkspaceRegistry } from './workspaces.js';
 
 export interface DiffOctokitBuildOptions {
@@ -200,7 +201,7 @@ function ok(payload: unknown): ToolResult {
 }
 
 function fail(message: string): ToolResult {
-  return { content: [{ type: 'text', text: message }], isError: true };
+  return { content: [{ type: 'text', text: redact(message) }], isError: true };
 }
 
 function formatFindings(comments: readonly PostedComment[]): RunFinding[] {

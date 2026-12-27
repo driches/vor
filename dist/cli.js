@@ -12266,7 +12266,7 @@ var require_tr46 = __commonJS({
       TRANSITIONAL: 0,
       NONTRANSITIONAL: 1
     };
-    function normalize2(str2) {
+    function normalize(str2) {
       return str2.split("\0").map(function(s2) {
         return s2.normalize("NFC");
       }).join("\0");
@@ -12346,7 +12346,7 @@ var require_tr46 = __commonJS({
         processing_option = PROCESSING_OPTIONS.NONTRANSITIONAL;
       }
       var error62 = false;
-      if (normalize2(label) !== label || label[3] === "-" && label[4] === "-" || label[0] === "-" || label[label.length - 1] === "-" || label.indexOf(".") !== -1 || label.search(combiningMarksRegex) === 0) {
+      if (normalize(label) !== label || label[3] === "-" && label[4] === "-" || label[0] === "-" || label[label.length - 1] === "-" || label.indexOf(".") !== -1 || label.search(combiningMarksRegex) === 0) {
         error62 = true;
       }
       var len = countSymbols(label);
@@ -12364,7 +12364,7 @@ var require_tr46 = __commonJS({
     }
     function processing(domain_name, useSTD3, processing_option) {
       var result = mapChars(domain_name, useSTD3, processing_option);
-      result.string = normalize2(result.string);
+      result.string = normalize(result.string);
       var labels = result.string.split(".");
       for (var i2 = 0; i2 < labels.length; ++i2) {
         try {
@@ -13140,7 +13140,7 @@ var require_url_state_machine = __commonJS({
       }
       return true;
     };
-    URLStateMachine.prototype["parse port"] = function parsePort2(c2, cStr) {
+    URLStateMachine.prototype["parse port"] = function parsePort3(c2, cStr) {
       if (isASCIIDigit(c2)) {
         this.buffer += cStr;
       } else if (isNaN(c2) || c2 === 47 || c2 === 63 || c2 === 35 || isSpecial(this.url) && c2 === 92 || this.stateOverride) {
@@ -24203,8 +24203,8 @@ var require_resolve = __commonJS({
       }
       return count;
     }
-    function getFullPath(resolver, id = "", normalize2) {
-      if (normalize2 !== false)
+    function getFullPath(resolver, id = "", normalize) {
+      if (normalize !== false)
         id = normalizeId(id);
       const p2 = resolver.parse(id);
       return _getFullPath(resolver, p2);
@@ -25833,7 +25833,7 @@ var require_fast_uri = __commonJS({
       }
       return stringScheme;
     }
-    function normalize2(uri, options) {
+    function normalize(uri, options) {
       if (typeof uri === "string") {
         uri = /** @type {T} */
         normalizeString(uri, options);
@@ -26233,7 +26233,7 @@ var require_fast_uri = __commonJS({
     }
     var fastUri = {
       SCHEMES,
-      normalize: normalize2,
+      normalize,
       resolve: resolve18,
       resolveComponent,
       equal,
@@ -31276,8 +31276,8 @@ var require_resolve2 = __commonJS({
       }
       return count;
     }
-    function getFullPath(resolver, id = "", normalize2) {
-      if (normalize2 !== false)
+    function getFullPath(resolver, id = "", normalize) {
+      if (normalize !== false)
         id = normalizeId(id);
       const p2 = resolver.parse(id);
       return _getFullPath(resolver, p2);
@@ -44746,8 +44746,14 @@ function gitBytes(args, cwd) {
     stdio: ["ignore", "pipe", "pipe"]
   });
 }
+function assertSafeGitRef(ref) {
+  if (!ref || ref.startsWith("-") || /[\s\0-\x1f\x7f]/.test(ref)) {
+    throw new Error(`Invalid git ref "${ref}".`);
+  }
+}
 function resolveRef(workspace, ref) {
-  return git(["rev-parse", ref], workspace).trim();
+  assertSafeGitRef(ref);
+  return git(["rev-parse", "--verify", ref], workspace).trim();
 }
 function repoRoot(workspace) {
   try {
@@ -44786,8 +44792,8 @@ function workingTreeChanges(workspace) {
   return { files, diff: diffs.filter((d2) => d2.trim().length > 0).join("\n") };
 }
 function changedFiles(workspace, diffArgs) {
-  const status2 = git(["diff", "--name-status", ...diffArgs], workspace);
-  const numstat = git(["diff", "--numstat", ...diffArgs], workspace);
+  const status2 = git(["diff", "--name-status", ...diffArgs, "--"], workspace);
+  const numstat = git(["diff", "--numstat", ...diffArgs, "--"], workspace);
   const stats = /* @__PURE__ */ new Map();
   for (const line of numstat.split("\n")) {
     const m2 = line.match(/^(\d+|-)\s+(\d+|-)\s+(.+)$/);
@@ -44829,9 +44835,10 @@ function changedFiles(workspace, diffArgs) {
   return files;
 }
 function unifiedDiff(workspace, diffArgs) {
-  return git(["diff", "--no-color", "--unified=3", ...diffArgs], workspace);
+  return git(["diff", "--no-color", "--unified=3", ...diffArgs, "--"], workspace);
 }
 function fileBytesAtRef(workspace, ref, path24) {
+  assertSafeGitRef(ref);
   try {
     return gitBytes(["show", `${ref}:${path24}`], workspace);
   } catch {
@@ -48533,6 +48540,27 @@ function inferProviderFromModel(model) {
 }
 var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
 var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
+var BLOCKED_OLLAMA_METADATA_HOSTS = /* @__PURE__ */ new Set([
+  "169.254.169.254",
+  "169.254.170.2",
+  "metadata.google.internal",
+  "metadata.goog",
+  "100.100.100.200",
+  "fd00:ec2::254"
+  // AWS metadata uses a unique local IPv6 address (#5068878369).
+]);
+function isBlockedOllamaHost(hostname3) {
+  const unbracketed = hostname3.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const literal2 = unbracketed.split("%")[0] ?? unbracketed;
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(literal2);
+  const high = mapped ? Number.parseInt(mapped[1], 16) : 0;
+  const low = mapped ? Number.parseInt(mapped[2], 16) : 0;
+  const host = mapped ? `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}` : literal2;
+  if (BLOCKED_OLLAMA_METADATA_HOSTS.has(host)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
 function normalizeOllamaBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -48542,13 +48570,19 @@ function normalizeOllamaBaseUrl(raw) {
   let parsed;
   try {
     parsed = new URL(withScheme);
-  } catch (err) {
-    throw new Error(`Invalid Ollama base URL "${raw}": ${err.message}`);
+  } catch {
+    throw new Error("Invalid Ollama base URL.");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(
       `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`
     );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Embedded credentials in Ollama base URL are not allowed.");
+  }
+  if (isBlockedOllamaHost(parsed.hostname)) {
+    throw new Error(`Blocked Ollama host "${parsed.hostname}".`);
   }
   let pathname = parsed.pathname.replace(/\/+$/, "");
   if (pathname.endsWith("/api")) {
@@ -92745,12 +92779,14 @@ function deepPartial2(schema) {
 var partialConfigSchema = deepPartial2(configSchema);
 
 // src/config/loader.ts
+var UNSAFE_MERGE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
 function deepMerge(base, override) {
   if (override === void 0 || override === null) return base;
   if (Array.isArray(base) || Array.isArray(override)) return override;
   if (typeof base !== "object" || typeof override !== "object") return override;
   const result = { ...base };
   for (const [key, value] of Object.entries(override)) {
+    if (UNSAFE_MERGE_KEYS.has(key)) continue;
     result[key] = deepMerge(base[key], value);
   }
   return result;
@@ -96466,7 +96502,7 @@ function runsDir(workspace) {
 }
 function newRunId() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-  const rand = (0, import_node_crypto12.createHash)("sha256").update(`${ts}-${Math.random()}`).digest("hex").slice(0, 6);
+  const rand = (0, import_node_crypto12.randomBytes)(4).toString("hex");
   return `${ts}-${rand}`;
 }
 function isValidRunId(id) {
@@ -96697,12 +96733,15 @@ var import_node_url2 = require("node:url");
 
 // src/local/open-url.ts
 function openExternalUrl(url2) {
+  if (/[\0-\x1f\x7f]/.test(url2) || !URL.canParse(url2)) return;
+  const destination = new URL(url2);
+  if (!["http:", "https:"].includes(destination.protocol)) return;
   import("node:child_process").then(({ spawn: spawn11 }) => {
-    const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-    const child = spawn11(cmd, [url2], {
+    const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+    const child = spawn11(cmd, [destination.href], {
       stdio: "ignore",
       detached: true,
-      shell: process.platform === "win32"
+      shell: false
     });
     child.on("error", () => {
     });
@@ -99744,6 +99783,117 @@ function registerConfig(program2, deps = {}) {
 // src/dashboard/server.ts
 var import_node_http = require("node:http");
 
+// src/local/http/body.ts
+function isJsonContentType(contentType3) {
+  return contentType3?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
+}
+function parseBody(text) {
+  if (text.trim().length === 0) return { kind: "empty" };
+  try {
+    return { kind: "json", value: JSON.parse(text) };
+  } catch {
+    return { kind: "invalid" };
+  }
+}
+async function readJsonBody(req, maxBytes, timeoutMs = 3e4) {
+  const contentLengthHeader = req.headers["content-length"];
+  if (contentLengthHeader) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { kind: "too_large" };
+    }
+  }
+  return new Promise((resolve18) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.removeListener("data", onData);
+      req.removeListener("end", onEnd);
+      req.removeListener("error", onError);
+      req.removeListener("close", onClose);
+      resolve18(result);
+    };
+    const timer = setTimeout(() => {
+      finish({ kind: "timeout" });
+    }, timeoutMs);
+    timer.unref();
+    const onData = (chunk2) => {
+      const buf = Buffer.isBuffer(chunk2) ? chunk2 : Buffer.from(chunk2);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        finish({ kind: "too_large" });
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => {
+      finish(parseBody(Buffer.concat(chunks).toString("utf-8")));
+    };
+    const onError = () => {
+      finish({ kind: "invalid" });
+    };
+    const onClose = () => {
+      if (req.destroyed || !req.complete) onError();
+    };
+    req.on("data", onData);
+    req.once("end", onEnd);
+    req.once("error", onError);
+    req.once("close", onClose);
+  });
+}
+
+// src/local/http/headers.ts
+var HSTS_HEADER_VALUE = "max-age=63072000; includeSubDomains";
+var COMMON_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cache-Control": "no-store"
+};
+var API_SECURITY_HEADERS = {
+  ...COMMON_HEADERS,
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+};
+var DASHBOARD_HTML_SECURITY_HEADERS = {
+  ...COMMON_HEADERS,
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+};
+var DASHBOARD_ASSET_SECURITY_HEADERS = {
+  ...COMMON_HEADERS,
+  "Cache-Control": "private, max-age=3600"
+};
+function isHttpsRequest(req) {
+  if ("encrypted" in req.socket && req.socket.encrypted) {
+    return true;
+  }
+  const forwarded = req.headers["x-forwarded-proto"];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  if (!raw) return false;
+  const firstProto = raw.split(",")[0]?.trim().toLowerCase();
+  return firstProto === "https";
+}
+function buildSecurityHeaders(base, req) {
+  const headers = { ...base };
+  if (req && isHttpsRequest(req)) {
+    headers["Strict-Transport-Security"] = HSTS_HEADER_VALUE;
+  }
+  return headers;
+}
+function applySecurityHeaders(res, base, req) {
+  if (res.headersSent) return;
+  const headers = buildSecurityHeaders(base, req);
+  for (const [key, value] of Object.entries(headers)) {
+    res.setHeader(key, value);
+  }
+}
+
 // src/dashboard/api.ts
 var import_node_crypto13 = require("node:crypto");
 
@@ -99783,17 +99933,18 @@ function summarizeRun(record2) {
 // src/dashboard/api.ts
 var MAX_JOBS = 50;
 var providerSchema2 = external_exports.enum(["anthropic", "openai", "ollama"]);
+var safeGitRefSchema = external_exports.string().min(1).max(256).refine((ref) => !ref.startsWith("-"), 'Git ref must not start with "-"').refine((ref) => !/[\s\0-\x1f\x7f]/.test(ref), "Git ref must not contain whitespace or control chars");
 var reviewBody = external_exports.object({
   target: external_exports.enum(["auto", "working-tree", "range"]).optional(),
-  base: external_exports.string().optional(),
-  head: external_exports.string().optional(),
-  model: external_exports.string().optional(),
+  base: safeGitRefSchema.optional(),
+  head: safeGitRefSchema.optional(),
+  model: external_exports.string().min(1).max(128).optional(),
   provider: providerSchema2.optional(),
   ollamaHost: external_exports.string().optional(),
   async: external_exports.boolean().optional()
 });
 var prReviewBody = external_exports.object({
-  model: external_exports.string().optional(),
+  model: external_exports.string().min(1).max(128).optional(),
   provider: providerSchema2.optional(),
   ollamaHost: external_exports.string().optional(),
   maxTurns: external_exports.number().int().positive().max(100).optional(),
@@ -99903,6 +100054,9 @@ function skippedErrorCode(err) {
   if (/api key/i.test(err.message)) return "no_api_key";
   return "review_skipped";
 }
+function publicErrorMessage(err) {
+  return err instanceof Error ? redact(err.message) : "Internal error";
+}
 function errorStatusForPr(err) {
   if (err instanceof ReviewSkippedError) return 400;
   if (/No GitHub (repository|token)/i.test(err.message)) return 400;
@@ -99933,7 +100087,16 @@ async function handleApi(method, pathname, body, deps, searchParams) {
   }
   const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
   if (method === "GET" && runMatch) {
-    const record2 = deps.getRun(deps.workspace, decodeURIComponent(runMatch[1]));
+    let runId;
+    try {
+      runId = decodeURIComponent(runMatch[1]);
+    } catch {
+      return {
+        status: 400,
+        body: { error: "invalid_run_id", message: "Invalid run identifier." }
+      };
+    }
+    const record2 = deps.getRun(deps.workspace, runId);
     if (!record2) return notFound();
     return { status: 200, body: summarizeRun(record2) };
   }
@@ -99949,7 +100112,13 @@ async function handleApi(method, pathname, body, deps, searchParams) {
   }
   const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/);
   if (method === "GET" && jobMatch) {
-    const job = jobs.get(decodeURIComponent(jobMatch[1]));
+    let jobId;
+    try {
+      jobId = decodeURIComponent(jobMatch[1]);
+    } catch {
+      return { status: 400, body: { error: "invalid_job_id", message: "Invalid job identifier." } };
+    }
+    const job = jobs.get(jobId);
     if (!job) return notFound();
     return { status: 200, body: job };
   }
@@ -99976,7 +100145,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
     } catch (err) {
       return {
         status: 500,
-        body: { error: "architecture_failed", message: err.message }
+        body: { error: "architecture_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100006,7 +100175,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
     } catch (err) {
       return {
         status: 500,
-        body: { error: "references_failed", message: err.message }
+        body: { error: "references_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100068,7 +100237,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
           startedAt,
           finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
           logs,
-          error: err.message,
+          error: publicErrorMessage(err),
           code: err instanceof NothingToReviewError ? "nothing_to_review" : err instanceof ReviewSkippedError ? "no_api_key" : "review_failed"
         });
       });
@@ -100088,12 +100257,15 @@ async function handleApi(method, pathname, body, deps, searchParams) {
       return { status: 200, body: summarizeRun(record2) };
     } catch (err) {
       if (err instanceof NothingToReviewError) {
-        return { status: 422, body: { error: "nothing_to_review", message: err.message } };
+        return { status: 422, body: { error: "nothing_to_review", message: publicErrorMessage(err) } };
       }
       if (err instanceof ReviewSkippedError) {
-        return { status: 400, body: { error: "no_api_key", message: err.message } };
+        return { status: 400, body: { error: "no_api_key", message: publicErrorMessage(err) } };
       }
-      return { status: 500, body: { error: "review_failed", message: err.message } };
+      return {
+        status: 500,
+        body: { error: "review_failed", message: publicErrorMessage(err) }
+      };
     }
   }
   if (method === "GET" && pathname === "/api/prs") {
@@ -100128,7 +100300,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
     } catch (err) {
       return {
         status: errorStatusForPr(err),
-        body: { error: "prs_list_failed", message: err.message }
+        body: { error: "prs_list_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100145,7 +100317,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
     } catch (err) {
       return {
         status: errorStatusForPr(err),
-        body: { error: "pr_detail_failed", message: err.message }
+        body: { error: "pr_detail_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100202,7 +100374,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
           startedAt,
           finishedAt: (/* @__PURE__ */ new Date()).toISOString(),
           logs,
-          error: err.message,
+          error: publicErrorMessage(err),
           code: err instanceof ReviewSkippedError ? skippedErrorCode(err) : "review_failed"
         });
       });
@@ -100213,11 +100385,11 @@ async function handleApi(method, pathname, body, deps, searchParams) {
       return { status: 200, body: result };
     } catch (err) {
       if (err instanceof ReviewSkippedError) {
-        return { status: 400, body: { error: skippedErrorCode(err), message: err.message } };
+        return { status: 400, body: { error: skippedErrorCode(err), message: publicErrorMessage(err) } };
       }
       return {
         status: errorStatusForPr(err),
-        body: { error: "review_failed", message: err.message }
+        body: { error: "review_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100245,7 +100417,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
     } catch (err) {
       return {
         status: 400,
-        body: { error: "submit_failed", message: err.message }
+        body: { error: "submit_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100274,7 +100446,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
     } catch (err) {
       return {
         status: errorStatusForPr(err),
-        body: { error: "reply_failed", message: err.message }
+        body: { error: "reply_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100298,7 +100470,7 @@ async function handleApi(method, pathname, body, deps, searchParams) {
     } catch (err) {
       return {
         status: errorStatusForPr(err),
-        body: { error: "comment_failed", message: err.message }
+        body: { error: "comment_failed", message: publicErrorMessage(err) }
       };
     }
   }
@@ -100307,7 +100479,6 @@ async function handleApi(method, pathname, body, deps, searchParams) {
 
 // src/dashboard/static.ts
 var import_node_fs19 = require("node:fs");
-var import_node_fs20 = require("node:fs");
 var import_node_path40 = require("node:path");
 var import_node_url3 = require("node:url");
 function thisDir() {
@@ -100347,7 +100518,7 @@ function syncDashboardAssets(packaged, target) {
   const needsCopy = !(0, import_node_fs19.existsSync)(dstIndex) || (0, import_node_fs19.readFileSync)(srcIndex, "utf-8") !== (0, import_node_fs19.readFileSync)(dstIndex, "utf-8");
   if (needsCopy) {
     (0, import_node_fs19.rmSync)(target, { recursive: true, force: true });
-    (0, import_node_fs20.mkdirSync)(target, { recursive: true });
+    (0, import_node_fs19.mkdirSync)(target, { recursive: true });
     (0, import_node_fs19.cpSync)(packaged, target, { recursive: true });
     return true;
   }
@@ -100364,22 +100535,42 @@ function materializeDashboard(version2) {
   syncDashboardAssets(packaged, target);
   return target;
 }
-function serveStatic(res, rootDir, urlPath) {
-  const rel = urlPath === "/" || urlPath === "" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const resolved = (0, import_node_path40.normalize)((0, import_node_path40.join)(rootDir, rel));
-  const root = (0, import_node_path40.normalize)(rootDir);
-  let filePath = resolved;
-  if (!resolved.startsWith(root + import_node_path40.sep) && resolved !== root) {
-    filePath = (0, import_node_path40.join)(rootDir, "index.html");
-  } else if (!(0, import_node_fs19.existsSync)(resolved) || !(0, import_node_fs19.statSync)(resolved).isFile()) {
-    filePath = (0, import_node_path40.join)(rootDir, "index.html");
-  }
+function serveStatic(res, rootDir, urlPath, req) {
+  let decodedPath;
   try {
+    decodedPath = decodeURIComponent(urlPath);
+  } catch {
+    decodedPath = "/";
+  }
+  const hasNullByte = decodedPath.includes("\0");
+  const rel = hasNullByte || decodedPath === "/" || decodedPath === "" ? "index.html" : decodedPath.replace(/^\/+/, "");
+  try {
+    const root = (0, import_node_path40.resolve)(rootDir);
+    const realRoot = (0, import_node_fs19.realpathSync)(root);
+    const confinedFile = (candidate) => {
+      try {
+        const path24 = (0, import_node_path40.resolve)(root, candidate);
+        if (!path24.startsWith(root + import_node_path40.sep)) return void 0;
+        const realPath = (0, import_node_fs19.realpathSync)(path24);
+        if (!realPath.startsWith(realRoot + import_node_path40.sep) || !(0, import_node_fs19.statSync)(realPath).isFile()) {
+          return void 0;
+        }
+        return realPath;
+      } catch {
+        return void 0;
+      }
+    };
+    const filePath = (!hasNullByte ? confinedFile(rel) : void 0) ?? confinedFile("index.html");
+    if (!filePath) throw new Error("No confined static asset or SPA index");
     const data = (0, import_node_fs19.readFileSync)(filePath);
-    res.writeHead(200, { "Content-Type": contentTypeFor(filePath) });
+    const contentType3 = contentTypeFor(filePath);
+    const baseHeaders = contentType3.startsWith("text/html") ? DASHBOARD_HTML_SECURITY_HEADERS : DASHBOARD_ASSET_SECURITY_HEADERS;
+    const headers = buildSecurityHeaders(baseHeaders, req);
+    res.writeHead(200, { ...headers, "Content-Type": contentType3 });
     res.end(data);
   } catch {
-    res.writeHead(404, { "Content-Type": "text/plain" });
+    const headers = buildSecurityHeaders(DASHBOARD_ASSET_SECURITY_HEADERS, req);
+    res.writeHead(404, { ...headers, "Content-Type": "text/plain" });
     res.end("Not found");
   }
 }
@@ -100396,16 +100587,14 @@ function assertLoopbackBind(host) {
 }
 function originAllowed(origin, port) {
   if (!origin) return true;
-  const allowed = /* @__PURE__ */ new Set([
-    `http://127.0.0.1:${port}`,
-    `http://localhost:${port}`,
-    `http://[::1]:${port}`
-  ]);
-  return allowed.has(origin);
+  return ["127.0.0.1", "localhost", "[::1]"].some((host) => {
+    const base = `http://${host}`;
+    return origin === `${base}:${port}` || port === 80 && origin === base;
+  });
 }
 function csrfRejection(method, headers, port) {
   if (method === "GET") return null;
-  if (!(headers.contentType ?? "").includes("application/json")) {
+  if (!isJsonContentType(headers.contentType)) {
     return { status: 415, message: "Unsupported Media Type: send application/json" };
   }
   if (!originAllowed(headers.origin, port)) {
@@ -100422,29 +100611,21 @@ function hostAllowed(req, port) {
   const name = host.replace(new RegExp(`:${port}$`), "").trim();
   return ALLOWED_HOSTS.has(name);
 }
-function parseBody(text) {
-  if (text.trim().length === 0) return { kind: "empty" };
-  try {
-    return { kind: "json", value: JSON.parse(text) };
-  } catch {
-    return { kind: "invalid" };
-  }
-}
-async function readBody(req) {
-  const chunks = [];
-  for await (const chunk2 of req) chunks.push(chunk2);
-  if (chunks.length === 0) return { kind: "empty" };
-  return parseBody(Buffer.concat(chunks).toString("utf-8"));
-}
+var MAX_BODY_BYTES = 1024 * 1024;
+var LOOPBACK_URL_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/;
 async function startDashboard(opts) {
   const host = opts.host ?? "127.0.0.1";
   assertLoopbackBind(host);
+  if (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535) {
+    throw new Error("Expected a dashboard port between 1 and 65535.");
+  }
   const authority = `${hostForUrl(host)}:${opts.port}`;
   const deps = opts.deps;
   const assetDir = materializeDashboard(packageVersion());
   const server = (0, import_node_http.createServer)((req, res) => {
     void (async () => {
       if (!hostAllowed(req, opts.port)) {
+        applySecurityHeaders(res, API_SECURITY_HEADERS, req);
         res.writeHead(403, { "Content-Type": "text/plain" });
         res.end("Forbidden");
         return;
@@ -100452,6 +100633,7 @@ async function startDashboard(opts) {
       const url2 = new URL(req.url ?? "/", `http://${authority}`);
       const method = req.method ?? "GET";
       if (url2.pathname.startsWith("/api/")) {
+        applySecurityHeaders(res, API_SECURITY_HEADERS, req);
         const rejection = csrfRejection(
           method,
           { contentType: req.headers["content-type"], origin: req.headers.origin },
@@ -100464,7 +100646,27 @@ async function startDashboard(opts) {
         }
         let body;
         if (method === "POST") {
-          const parsed = await readBody(req);
+          const parsed = await readJsonBody(req, MAX_BODY_BYTES);
+          if (parsed.kind === "too_large") {
+            res.writeHead(413, { "Content-Type": "application/json", Connection: "close" });
+            res.end(
+              JSON.stringify({
+                error: "payload_too_large",
+                message: "Request body exceeds 1 MiB limit."
+              })
+            );
+            return;
+          }
+          if (parsed.kind === "timeout") {
+            res.writeHead(408, { "Content-Type": "application/json", Connection: "close" });
+            res.end(
+              JSON.stringify({
+                error: "request_timeout",
+                message: "Request body read timed out."
+              })
+            );
+            return;
+          }
           if (parsed.kind === "invalid") {
             res.writeHead(400, { "Content-Type": "application/json" });
             res.end(
@@ -100479,31 +100681,47 @@ async function startDashboard(opts) {
         res.end(JSON.stringify(result.body));
         return;
       }
-      serveStatic(res, assetDir, url2.pathname);
+      serveStatic(res, assetDir, url2.pathname, req);
     })().catch((err) => {
       void logger.error(`dashboard request failed: ${err.message}`);
-      if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain" });
+      if (!res.headersSent) {
+        applySecurityHeaders(res, API_SECURITY_HEADERS, req);
+        res.writeHead(500, { "Content-Type": "text/plain" });
+      }
       res.end("Internal error");
     });
   });
-  await new Promise((resolveListen) => {
-    server.listen(opts.port, host, resolveListen);
+  server.headersTimeout = 15e3;
+  server.keepAliveTimeout = 65e3;
+  await new Promise((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(opts.port, host, () => {
+      server.removeListener("error", rejectListen);
+      resolveListen();
+    });
   });
   const urlStr = `http://${authority}`;
   await logger.info(`VOR dashboard running at ${urlStr} (workspace: ${deps.workspace})`);
   await logger.info("Press Ctrl+C to stop.");
-  if (opts.open) opts.openUrl?.(urlStr);
+  if (opts.open && LOOPBACK_URL_RE.test(urlStr)) opts.openUrl?.(urlStr);
 }
 
 // src/cli/commands/dashboard.ts
+function parsePort(raw) {
+  const parsed = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || parsed < 1 || parsed > 65535) {
+    throw new Error(`Invalid --port "${raw}". Expected an integer between 1 and 65535.`);
+  }
+  return parsed;
+}
 function registerDashboard(program2, createDeps, openUrl) {
-  program2.command("dashboard").description("Start the local VOR dashboard (web UI for PRs, diffs, and running reviews)").option("--port <n>", "Port to listen on", "4310").option("--host <host>", "Host to bind to (loopback only)", "127.0.0.1").option("--repo <owner/repo>", "Override GitHub repository (defaults to origin remote)").option("--no-open", "Do not open a browser window").option(
+  program2.command("dashboard").description("Start the local VOR dashboard (web UI for PRs, diffs, and running reviews)").option("--port <n>", "Port to listen on (1\u201365535)", "4310").option("--host <host>", "Host to bind to (loopback only)", "127.0.0.1").option("--repo <owner/repo>", "Override GitHub repository (defaults to origin remote)").option("--no-open", "Do not open a browser window").option(
     "--trust-pr-code",
     "Allow checkout-executing scanners (eslint/tsc/coverage) to run on fetched PR checkouts",
     false
   ).action(
     async (flags) => {
-      const port = Number.parseInt(flags.port, 10) || 4310;
+      const port = parsePort(flags.port);
       const deps = createDeps({
         ...flags.repo !== void 0 ? { repo: flags.repo } : {},
         ...flags.trustPrCode === true ? { trustPrCode: true } : {}
@@ -101897,7 +102115,7 @@ function mediaTypeEssence(header) {
     return essence;
   }
 }
-function isJsonContentType(header) {
+function isJsonContentType2(header) {
   if (header === "application/json") {
     return true;
   }
@@ -103865,7 +104083,7 @@ data:
         return this.createJsonErrorResponse(406, -32e3, "Not Acceptable: Client must accept both application/json and text/event-stream");
       }
       const ct2 = req.headers.get("content-type");
-      if (!isJsonContentType(ct2)) {
+      if (!isJsonContentType2(ct2)) {
         this.onerror?.(new Error("Unsupported Media Type: Content-Type must be application/json"));
         return this.createJsonErrorResponse(415, -32e3, "Unsupported Media Type: Content-Type must be application/json");
       }
@@ -112490,12 +112708,12 @@ var StdioServerTransport = class {
 };
 
 // src/mcp/tools.ts
-var import_node_fs22 = require("node:fs");
+var import_node_fs21 = require("node:fs");
 var import_node_os6 = require("node:os");
 var import_node_path42 = require("node:path");
 
 // src/mcp/workspaces.ts
-var import_node_fs21 = require("node:fs");
+var import_node_fs20 = require("node:fs");
 var import_node_path41 = require("node:path");
 function parseListEnv(raw) {
   if (!raw) return [];
@@ -112504,7 +112722,7 @@ function parseListEnv(raw) {
 function canonicalPath(path24) {
   const abs = (0, import_node_path41.resolve)(path24);
   try {
-    return (0, import_node_fs21.realpathSync)(abs);
+    return (0, import_node_fs20.realpathSync)(abs);
   } catch {
     return abs;
   }
@@ -112657,7 +112875,7 @@ function ok(payload) {
   return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
 }
 function fail(message) {
-  return { content: [{ type: "text", text: message }], isError: true };
+  return { content: [{ type: "text", text: redact(message) }], isError: true };
 }
 function formatFindings(comments) {
   return comments.map((c2) => ({
@@ -112984,7 +113202,7 @@ function createHandlers(deps) {
         creds.ollamaHost,
         creds.ollamaApiKey
       );
-      const tempDir = (0, import_node_fs22.mkdtempSync)((0, import_node_path42.join)((0, import_node_os6.tmpdir)(), "vor-mcp-pr-"));
+      const tempDir = (0, import_node_fs21.mkdtempSync)((0, import_node_path42.join)((0, import_node_os6.tmpdir)(), "vor-mcp-pr-"));
       try {
         const result = await runOrchestratorImpl({
           owner: args.owner,
@@ -113023,7 +113241,7 @@ function createHandlers(deps) {
       } catch (err) {
         return fail(`PR review failed: ${err.message}`);
       } finally {
-        (0, import_node_fs22.rmSync)(tempDir, { recursive: true, force: true });
+        (0, import_node_fs21.rmSync)(tempDir, { recursive: true, force: true });
       }
     },
     review_diff: async (args) => {
@@ -113076,7 +113294,7 @@ function createHandlers(deps) {
       );
       const additions = parsedFiles.reduce((sum, f2) => sum + f2.additions, 0);
       const deletions = parsedFiles.reduce((sum, f2) => sum + f2.deletions, 0);
-      const tempDir = (0, import_node_fs22.mkdtempSync)((0, import_node_path42.join)((0, import_node_os6.tmpdir)(), "vor-mcp-diff-"));
+      const tempDir = (0, import_node_fs21.mkdtempSync)((0, import_node_path42.join)((0, import_node_os6.tmpdir)(), "vor-mcp-diff-"));
       try {
         for (const [relPath, content] of contentMap) {
           const dest = (0, import_node_path42.resolve)(tempDir, relPath);
@@ -113084,8 +113302,8 @@ function createHandlers(deps) {
           if (!rel || rel.startsWith("..") || (0, import_node_path42.isAbsolute)(rel)) {
             return fail(`Invalid file path "${relPath}". Path escapes temporary workspace.`);
           }
-          (0, import_node_fs22.mkdirSync)((0, import_node_path42.dirname)(dest), { recursive: true });
-          (0, import_node_fs22.writeFileSync)(dest, content, "utf-8");
+          (0, import_node_fs21.mkdirSync)((0, import_node_path42.dirname)(dest), { recursive: true });
+          (0, import_node_fs21.writeFileSync)(dest, content, "utf-8");
         }
         const octokit = deps.createDiffOctokit({
           owner: "remote",
@@ -113152,7 +113370,7 @@ function createHandlers(deps) {
       } catch (err) {
         return fail(`Diff review failed: ${err.message}`);
       } finally {
-        (0, import_node_fs22.rmSync)(tempDir, { recursive: true, force: true });
+        (0, import_node_fs21.rmSync)(tempDir, { recursive: true, force: true });
       }
     }
   };
@@ -113266,6 +113484,9 @@ var DEFAULT_PATH = "/mcp";
 var DEFAULT_SESSION_TTL_MS = 60 * 60 * 1e3;
 var DEFAULT_MAX_SESSIONS = 100;
 var DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
+var DEFAULT_AUTH_FAILURE_LIMIT = 20;
+var DEFAULT_AUTH_FAILURE_WINDOW_MS = 6e4;
+var MAX_AUTH_FAILURE_KEYS = 1e3;
 var SESSION_SWEEP_INTERVAL_MS = 60 * 1e3;
 function normalizeEndpointPath(raw) {
   const trimmed = (raw ?? DEFAULT_PATH).trim();
@@ -113296,34 +113517,6 @@ function writeJsonRpcError(res, status2, code, message, headers) {
     headers
   );
 }
-async function readJsonBody(req, maxBytes) {
-  const contentLengthHeader = req.headers["content-length"];
-  if (contentLengthHeader) {
-    const declared = Number.parseInt(contentLengthHeader, 10);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return { kind: "too_large" };
-    }
-  }
-  const chunks = [];
-  let totalBytes = 0;
-  for await (const chunk2 of req) {
-    const buf = Buffer.isBuffer(chunk2) ? chunk2 : Buffer.from(chunk2);
-    totalBytes += buf.length;
-    if (totalBytes > maxBytes) {
-      return { kind: "too_large" };
-    }
-    chunks.push(buf);
-  }
-  const text = Buffer.concat(chunks).toString("utf-8");
-  if (text.trim().length === 0) {
-    return { kind: "invalid_json" };
-  }
-  try {
-    return { kind: "ok", value: JSON.parse(text) };
-  } catch {
-    return { kind: "invalid_json" };
-  }
-}
 async function startHttpMcpServer(opts) {
   const host = opts.host?.trim() || DEFAULT_HOST;
   const port = opts.port ?? DEFAULT_PORT;
@@ -113334,7 +113527,34 @@ async function startHttpMcpServer(opts) {
   const sessionTtlMs = opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
   const maxSessions = opts.maxSessions ?? DEFAULT_MAX_SESSIONS;
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const authFailureLimit = opts.authFailureLimit ?? DEFAULT_AUTH_FAILURE_LIMIT;
+  const authFailureWindowMs = opts.authFailureWindowMs ?? DEFAULT_AUTH_FAILURE_WINDOW_MS;
   const deps = opts.deps;
+  const authFailures = /* @__PURE__ */ new Map();
+  const recordAuthFailure = (clientKey, now) => {
+    const existing = authFailures.get(clientKey);
+    if (!existing || now >= existing.resetAt) {
+      if (authFailures.has(clientKey)) {
+        authFailures.delete(clientKey);
+      } else if (authFailures.size >= MAX_AUTH_FAILURE_KEYS) {
+        const oldestKey = authFailures.keys().next().value;
+        if (oldestKey !== void 0) authFailures.delete(oldestKey);
+      }
+      authFailures.set(clientKey, { count: 1, resetAt: now + authFailureWindowMs });
+      return;
+    }
+    existing.count += 1;
+  };
+  const authRateLimitRetryAfterSec = (clientKey, now) => {
+    const entry = authFailures.get(clientKey);
+    if (!entry) return null;
+    if (now >= entry.resetAt) {
+      authFailures.delete(clientKey);
+      return null;
+    }
+    if (entry.count < authFailureLimit) return null;
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1e3));
+  };
   if (token) {
     registerSecret(token);
   }
@@ -113368,6 +113588,7 @@ async function startHttpMcpServer(opts) {
   }, SESSION_SWEEP_INTERVAL_MS);
   sweepTimer?.unref();
   const server = (0, import_node_http3.createServer)((req, res) => {
+    applySecurityHeaders(res, API_SECURITY_HEADERS, req);
     void (async () => {
       if (!isHostAllowed(req.headers.host, hostCheckOpts)) {
         writeJson(res, 403, {
@@ -113379,10 +113600,11 @@ async function startHttpMcpServer(opts) {
       const url3 = new URL(req.url ?? "/", "http://localhost");
       const method = (req.method ?? "GET").toUpperCase();
       if (url3.pathname === "/healthz" && method === "GET") {
+        const includeVersion = !token || isAuthorizedBearer(req.headers.authorization, token);
         writeJson(res, 200, {
           status: "ok",
           name: "vor",
-          version: packageVersion(),
+          ...includeVersion ? { version: packageVersion() } : {},
           transport: "streamable-http",
           mode: stateless ? "stateless" : "stateful"
         });
@@ -113399,7 +113621,23 @@ async function startHttpMcpServer(opts) {
         });
         return;
       }
-      if (!isAuthorizedBearer(req.headers.authorization, token)) {
+      if (token && !isAuthorizedBearer(req.headers.authorization, token)) {
+        const clientKey = req.socket.remoteAddress ?? "unknown";
+        const now = Date.now();
+        const retryAfter = authRateLimitRetryAfterSec(clientKey, now);
+        if (retryAfter !== null) {
+          writeJson(
+            res,
+            429,
+            {
+              error: "too_many_requests",
+              message: "Too many failed authentication attempts."
+            },
+            { "Retry-After": String(retryAfter) }
+          );
+          return;
+        }
+        recordAuthFailure(clientKey, now);
         writeJson(
           res,
           401,
@@ -113408,18 +113646,32 @@ async function startHttpMcpServer(opts) {
         );
         return;
       }
-      if (stateless) {
-        if (method !== "POST") {
-          writeJsonRpcError(res, 405, -32e3, "Method Not Allowed", { Allow: "POST" });
+      let parsedBody;
+      if (method === "POST") {
+        if (!isJsonContentType(req.headers["content-type"])) {
+          writeJsonRpcError(res, 415, -32e3, "Unsupported Media Type: expected application/json");
           return;
         }
         const parsed = await readJsonBody(req, maxBodyBytes);
         if (parsed.kind === "too_large") {
-          writeJsonRpcError(res, 413, -32e3, "Request body too large");
+          writeJsonRpcError(res, 413, -32e3, "Request body too large", { Connection: "close" });
           return;
         }
-        if (parsed.kind === "invalid_json") {
+        if (parsed.kind === "timeout") {
+          writeJsonRpcError(res, 408, -32e3, "Request body read timed out", {
+            Connection: "close"
+          });
+          return;
+        }
+        if (parsed.kind !== "json") {
           writeJsonRpcError(res, 400, -32700, "Parse error: invalid JSON body");
+          return;
+        }
+        parsedBody = parsed.value;
+      }
+      if (stateless) {
+        if (method !== "POST") {
+          writeJsonRpcError(res, 405, -32e3, "Method Not Allowed", { Allow: "POST" });
           return;
         }
         const mcpServer = buildMcpServer(deps);
@@ -113434,7 +113686,7 @@ async function startHttpMcpServer(opts) {
           });
         });
         await mcpServer.connect(transport);
-        await transport.handleRequest(req, res, parsed.value);
+        await transport.handleRequest(req, res, parsedBody);
         return;
       }
       if (method !== "GET" && method !== "POST" && method !== "DELETE") {
@@ -113445,19 +113697,6 @@ async function startHttpMcpServer(opts) {
       }
       const rawSessionId = req.headers["mcp-session-id"];
       const sessionId = Array.isArray(rawSessionId) ? rawSessionId[0] : rawSessionId;
-      let parsedBody;
-      if (method === "POST") {
-        const parsed = await readJsonBody(req, maxBodyBytes);
-        if (parsed.kind === "too_large") {
-          writeJsonRpcError(res, 413, -32e3, "Request body too large");
-          return;
-        }
-        if (parsed.kind === "invalid_json") {
-          writeJsonRpcError(res, 400, -32700, "Parse error: invalid JSON body");
-          return;
-        }
-        parsedBody = parsed.value;
-      }
       if (sessionId) {
         const entry = sessions.get(sessionId);
         if (!entry) {
@@ -113519,6 +113758,8 @@ async function startHttpMcpServer(opts) {
       }
     });
   });
+  server.headersTimeout = 15e3;
+  server.keepAliveTimeout = 65e3;
   await new Promise((resolveListen, rejectListen) => {
     server.once("error", rejectListen);
     server.listen(port, host, () => {
@@ -113572,7 +113813,7 @@ function mergeUnique(...lists) {
   }
   return out2;
 }
-function parsePort(raw) {
+function parsePort2(raw) {
   if (!/^\d+$/.test(raw.trim())) {
     throw new Error(`Invalid --port "${raw}". Expected an integer between 0 and 65535.`);
   }
@@ -113633,7 +113874,7 @@ function registerMcp(program2, createDeps) {
       await startMcpServer(deps);
       return;
     }
-    const port = parsePort(flags.port);
+    const port = parsePort2(flags.port);
     const token = flags.token?.trim() || process.env.VOR_MCP_TOKEN?.trim() || void 0;
     const allowedHosts = mergeUnique(
       parseListEnv(process.env.VOR_MCP_ALLOWED_HOSTS),
@@ -113664,7 +113905,7 @@ function registerMcp(program2, createDeps) {
 }
 
 // src/cli/commands/refs.ts
-var import_node_fs23 = require("node:fs");
+var import_node_fs22 = require("node:fs");
 var import_node_path43 = require("node:path");
 function defaultCanonicalWorkspaceId(workspaceDir) {
   return sha256Hex((0, import_node_path43.resolve)(workspaceDir)).slice(0, 32);
@@ -113676,7 +113917,7 @@ function loadWorkspaceReviewConfigOrExit(ws, configPath) {
   }
   let raw = null;
   try {
-    raw = (0, import_node_fs23.readFileSync)((0, import_node_path43.resolve)(ws, configPath), "utf-8");
+    raw = (0, import_node_fs22.readFileSync)((0, import_node_path43.resolve)(ws, configPath), "utf-8");
   } catch {
     return DEFAULT_CONFIG;
   }
@@ -114236,14 +114477,14 @@ function renderRunOneLine(record2) {
 }
 
 // src/cli/commands/shared.ts
-var import_node_fs24 = require("node:fs");
+var import_node_fs23 = require("node:fs");
 var import_node_path44 = require("node:path");
 var import_yaml9 = __toESM(require_dist(), 1);
 function configUsesOllama(workspaceDir, configPath) {
   const fullPath = (0, import_node_path44.resolve)(workspaceDir, configPath);
-  if (!(0, import_node_fs24.existsSync)(fullPath)) return false;
+  if (!(0, import_node_fs23.existsSync)(fullPath)) return false;
   try {
-    const parsed = (0, import_yaml9.parse)((0, import_node_fs24.readFileSync)(fullPath, "utf-8"));
+    const parsed = (0, import_yaml9.parse)((0, import_node_fs23.readFileSync)(fullPath, "utf-8"));
     if (!parsed || typeof parsed !== "object") return false;
     if (parsed.provider === "ollama") return true;
     const baseUrl = parsed.providers?.ollama?.base_url;

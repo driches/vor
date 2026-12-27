@@ -119,6 +119,14 @@ Clients can then invoke `review_local_changes` or `review_diff` with `{ "provide
 | `--workspace <dir>` | `VOR_MCP_WORKSPACES` | cwd repo root | Repeatable / comma-separated allowlisted workspace roots. |
 | `--stateless` | — | `false` | Stateless JSON-response mode (`POST` only). |
 
+## HTTP request limits
+
+Both stateful and stateless MCP clients must send `Content-Type: application/json` on POST requests. The default request body limit is 10 MiB and the upload timeout is 30 seconds. Oversized bodies return `413`, incomplete uploads return `408` and other media types return `415`.
+
+With Bearer authentication enabled, `GET /healthz` still reports availability but only authenticated callers receive the version. After 20 failed requests to the MCP endpoint in a minute from one address, additional authentication failures return `429` with a `Retry-After` header. A valid Bearer token continues to work even for callers sharing a proxy.
+
+Ollama URLs must use HTTP or HTTPS and omit embedded credentials. Use `OLLAMA_API_KEY` on the server for authentication. Vor rejects link-local IP literals and known metadata hosts when parsing URLs. This check does not resolve DNS names.
+
 ## Security model
 
 - **Path confinement:** Workspace arguments are canonicalized (`realpathSync`) and checked against allowlisted roots; git-root normalization cannot escape upward past an allowlist boundary.

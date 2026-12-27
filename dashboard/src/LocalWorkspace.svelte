@@ -60,8 +60,8 @@
             <span class="add">+{status.additions.toLocaleString()}</span>
             <span class="del">-{status.deletions.toLocaleString()}</span>
             <span class="diffstat-bar" aria-hidden="true">
-              <span class="diffstat-plus" style={`width:${plusPct}%`}></span>
-              <span class="diffstat-minus" style={`width:${minusPct}%`}></span>
+              <span class="diffstat-plus" style:width={`${plusPct}%`}></span>
+              <span class="diffstat-minus" style:width={`${minusPct}%`}></span>
             </span>
           </span>
         </div>

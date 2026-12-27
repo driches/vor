@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerResponse } from 'node:http';
@@ -64,6 +65,75 @@ describe('serveStatic', () => {
     // Confined to root → SPA shell, never the traversed file.
     expect(cap.body!.toString()).toContain('vor');
     expect(cap.body!.toString()).not.toContain('root:');
+  });
+
+  it('sets strict CSP without unsafe-inline and security headers on HTML and assets', () => {
+    const htmlCap: Captured = {};
+    serveStatic(fakeRes(htmlCap), root, '/');
+    expect(htmlCap.headers!['Content-Security-Policy']).toContain("script-src 'self'");
+    expect(htmlCap.headers!['Content-Security-Policy']).not.toContain('unsafe-inline');
+    expect(htmlCap.headers!['X-Content-Type-Options']).toBe('nosniff');
+    expect(htmlCap.headers!['X-Frame-Options']).toBe('DENY');
+    expect(htmlCap.headers!['Referrer-Policy']).toBe('no-referrer');
+    expect(htmlCap.headers!['Cache-Control']).toBe('no-store');
+
+    const jsCap: Captured = {};
+    serveStatic(fakeRes(jsCap), root, '/app.js');
+    expect(jsCap.headers!['X-Content-Type-Options']).toBe('nosniff');
+    expect(jsCap.headers!['X-Frame-Options']).toBe('DENY');
+    expect(jsCap.headers!['Referrer-Policy']).toBe('no-referrer');
+  });
+
+  it('returns 404 when the asset root cannot be resolved', () => {
+    const cap: Captured = {};
+    serveStatic(fakeRes(cap), join(root, 'missing'), '/');
+    expect(cap.status).toBe(404);
+    expect(cap.body!.toString()).toBe('Not found');
+  });
+
+  it('falls back to index.html for malformed percent-encoding and symlink escapes', async () => {
+    const badCap: Captured = {};
+    serveStatic(fakeRes(badCap), root, '/%E0%A4%A');
+    expect(badCap.status).toBe(200);
+    expect(badCap.body!.toString()).toContain('vor');
+
+    const outsideDir = await mkdtemp(join(tmpdir(), 'vor-outside-'));
+    try {
+      const outsideFile = join(outsideDir, 'leak.txt');
+      await writeFile(outsideFile, 'OUTSIDE-SECRET');
+      await symlink(outsideFile, join(root, 'escape.txt'));
+      const symCap: Captured = {};
+      serveStatic(fakeRes(symCap), root, '/escape.txt');
+      expect(symCap.status).toBe(200);
+      expect(symCap.body!.toString()).toContain('vor');
+      expect(symCap.body!.toString()).not.toContain('OUTSIDE-SECRET');
+    } finally {
+      await rm(join(root, 'escape.txt'), { force: true });
+      await rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns 404 for an SPA index symlink escaping the confined root', async () => {
+    const badRoot = await mkdtemp(join(tmpdir(), 'vor-assets-index-'));
+    const outsideDir = await mkdtemp(join(tmpdir(), 'vor-index-outside-'));
+    try {
+      const outsideFile = join(outsideDir, 'secret.html');
+      await writeFile(outsideFile, 'OUTSIDE-INDEX-SECRET');
+      await symlink(outsideFile, join(badRoot, 'index.html'));
+      await writeFile(join(badRoot, 'app.js'), 'export const value = 1;');
+      for (const path of ['/', '/index.html', '/unknown/spa/route']) {
+        const cap: Captured = {};
+        serveStatic(fakeRes(cap), badRoot, path);
+        expect(cap.status).toBe(404);
+        expect(cap.body!.toString()).toBe('Not found');
+      }
+      const asset: Captured = {};
+      serveStatic(fakeRes(asset), badRoot, '/app.js');
+      expect(asset.status).toBe(200);
+    } finally {
+      await rm(badRoot, { recursive: true, force: true });
+      await rm(outsideDir, { recursive: true, force: true });
+    }
   });
 });
 

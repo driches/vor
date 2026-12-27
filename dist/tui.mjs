@@ -26590,7 +26590,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash12 } = __require("crypto");
+    var { randomBytes: randomBytes3, createHash: createHash12 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -27144,7 +27144,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes2(16).toString("base64");
+      const key = randomBytes3(16).toString("base64");
       const request4 = isSecure ? https2.request : http2.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -56321,12 +56321,15 @@ var import_react28 = __toESM(require_react(), 1);
 
 // src/local/open-url.ts
 function openExternalUrl(url2) {
+  if (/[\0-\x1f\x7f]/.test(url2) || !URL.canParse(url2)) return;
+  const destination = new URL(url2);
+  if (!["http:", "https:"].includes(destination.protocol)) return;
   import("node:child_process").then(({ spawn: spawn11 }) => {
-    const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-    const child = spawn11(cmd, [url2], {
+    const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
+    const child = spawn11(cmd, [destination.href], {
       stdio: "ignore",
       detached: true,
-      shell: process.platform === "win32"
+      shell: false
     });
     child.on("error", () => {
     });
@@ -69620,6 +69623,27 @@ function inferProviderFromModel(model) {
 }
 var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
 var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
+var BLOCKED_OLLAMA_METADATA_HOSTS = /* @__PURE__ */ new Set([
+  "169.254.169.254",
+  "169.254.170.2",
+  "metadata.google.internal",
+  "metadata.goog",
+  "100.100.100.200",
+  "fd00:ec2::254"
+  // AWS metadata uses a unique local IPv6 address (#5068878369).
+]);
+function isBlockedOllamaHost(hostname3) {
+  const unbracketed = hostname3.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const literal2 = unbracketed.split("%")[0] ?? unbracketed;
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(literal2);
+  const high = mapped ? Number.parseInt(mapped[1], 16) : 0;
+  const low = mapped ? Number.parseInt(mapped[2], 16) : 0;
+  const host = mapped ? `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}` : literal2;
+  if (BLOCKED_OLLAMA_METADATA_HOSTS.has(host)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
 function normalizeOllamaBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -69629,13 +69653,19 @@ function normalizeOllamaBaseUrl(raw) {
   let parsed;
   try {
     parsed = new URL(withScheme);
-  } catch (err) {
-    throw new Error(`Invalid Ollama base URL "${raw}": ${err.message}`);
+  } catch {
+    throw new Error("Invalid Ollama base URL.");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(
       `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`
     );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Embedded credentials in Ollama base URL are not allowed.");
+  }
+  if (isBlockedOllamaHost(parsed.hostname)) {
+    throw new Error(`Blocked Ollama host "${parsed.hostname}".`);
   }
   let pathname = parsed.pathname.replace(/\/+$/, "");
   if (pathname.endsWith("/api")) {
@@ -113828,12 +113858,14 @@ function deepPartial2(schema) {
 var partialConfigSchema = deepPartial2(configSchema);
 
 // src/config/loader.ts
+var UNSAFE_MERGE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
 function deepMerge(base, override) {
   if (override === void 0 || override === null) return base;
   if (Array.isArray(base) || Array.isArray(override)) return override;
   if (typeof base !== "object" || typeof override !== "object") return override;
   const result = { ...base };
   for (const [key, value] of Object.entries(override)) {
+    if (UNSAFE_MERGE_KEYS.has(key)) continue;
     result[key] = deepMerge(base[key], value);
   }
   return result;
@@ -117389,8 +117421,14 @@ function gitBytes(args, cwd2) {
     stdio: ["ignore", "pipe", "pipe"]
   });
 }
+function assertSafeGitRef(ref) {
+  if (!ref || ref.startsWith("-") || /[\s\0-\x1f\x7f]/.test(ref)) {
+    throw new Error(`Invalid git ref "${ref}".`);
+  }
+}
 function resolveRef2(workspace, ref) {
-  return git(["rev-parse", ref], workspace).trim();
+  assertSafeGitRef(ref);
+  return git(["rev-parse", "--verify", ref], workspace).trim();
 }
 function repoRoot(workspace) {
   try {
@@ -117429,8 +117467,8 @@ function workingTreeChanges(workspace) {
   return { files, diff: diffs.filter((d2) => d2.trim().length > 0).join("\n") };
 }
 function changedFiles(workspace, diffArgs) {
-  const status = git(["diff", "--name-status", ...diffArgs], workspace);
-  const numstat = git(["diff", "--numstat", ...diffArgs], workspace);
+  const status = git(["diff", "--name-status", ...diffArgs, "--"], workspace);
+  const numstat = git(["diff", "--numstat", ...diffArgs, "--"], workspace);
   const stats = /* @__PURE__ */ new Map();
   for (const line of numstat.split("\n")) {
     const m2 = line.match(/^(\d+|-)\s+(\d+|-)\s+(.+)$/);
@@ -117472,9 +117510,10 @@ function changedFiles(workspace, diffArgs) {
   return files;
 }
 function unifiedDiff(workspace, diffArgs) {
-  return git(["diff", "--no-color", "--unified=3", ...diffArgs], workspace);
+  return git(["diff", "--no-color", "--unified=3", ...diffArgs, "--"], workspace);
 }
 function fileBytesAtRef(workspace, ref, path24) {
+  assertSafeGitRef(ref);
   try {
     return gitBytes(["show", `${ref}:${path24}`], workspace);
   } catch {
@@ -117804,7 +117843,7 @@ function newPathFromSection(section) {
 }
 
 // src/local/store.ts
-import { createHash as createHash11 } from "node:crypto";
+import { createHash as createHash11, randomBytes as randomBytes2 } from "node:crypto";
 import { existsSync as existsSync11, mkdirSync as mkdirSync3, readdirSync as readdirSync5, readFileSync as readFileSync10, writeFileSync as writeFileSync3 } from "node:fs";
 import { basename as basename4, join as join6, resolve as resolve11 } from "node:path";
 
@@ -117828,7 +117867,7 @@ function runsDir(workspace) {
 }
 function newRunId() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-  const rand = createHash11("sha256").update(`${ts}-${Math.random()}`).digest("hex").slice(0, 6);
+  const rand = randomBytes2(4).toString("hex");
   return `${ts}-${rand}`;
 }
 function isValidRunId(id) {

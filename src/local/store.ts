@@ -9,7 +9,7 @@
  * with no daemon or database, and a run is trivially inspectable by hand.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { vorHome } from '../util/vor-home.js';
@@ -36,7 +36,7 @@ function runsDir(workspace: string): string {
 /** Generate a sortable id: ISO timestamp (filesystem-safe) + random suffix. */
 export function newRunId(): string {
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const rand = createHash('sha256').update(`${ts}-${Math.random()}`).digest('hex').slice(0, 6);
+  const rand = randomBytes(4).toString('hex');
   return `${ts}-${rand}`;
 }
 

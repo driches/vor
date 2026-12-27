@@ -3,6 +3,14 @@ import type { DashboardDeps } from '../../dashboard/api.js';
 import { startDashboard } from '../../dashboard/server.js';
 import type { OpenExternalUrlPort } from '../../ports/pr-workbench.js';
 
+function parsePort(raw: string): number {
+  const parsed = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || parsed < 1 || parsed > 65535) {
+    throw new Error(`Invalid --port "${raw}". Expected an integer between 1 and 65535.`);
+  }
+  return parsed;
+}
+
 export function registerDashboard(
   program: Command,
   createDeps: (opts?: { repo?: string; trustPrCode?: boolean }) => DashboardDeps,
@@ -11,7 +19,7 @@ export function registerDashboard(
   program
     .command('dashboard')
     .description('Start the local VOR dashboard (web UI for PRs, diffs, and running reviews)')
-    .option('--port <n>', 'Port to listen on', '4310')
+    .option('--port <n>', 'Port to listen on (1–65535)', '4310')
     .option('--host <host>', 'Host to bind to (loopback only)', '127.0.0.1')
     .option('--repo <owner/repo>', 'Override GitHub repository (defaults to origin remote)')
     .option('--no-open', 'Do not open a browser window')
@@ -28,7 +36,7 @@ export function registerDashboard(
         open: boolean;
         trustPrCode?: boolean;
       }) => {
-        const port = Number.parseInt(flags.port, 10) || 4310;
+        const port = parsePort(flags.port);
         const deps = createDeps({
           ...(flags.repo !== undefined ? { repo: flags.repo } : {}),
           ...(flags.trustPrCode === true ? { trustPrCode: true } : {}),
