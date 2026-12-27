@@ -186,7 +186,7 @@ describe('TUI App', () => {
       exitOnCtrlC: false,
     });
 
-    await vi.waitFor(() => expect(getOutput()).toContain('Add terminal dashboard'), {
+    await vi.waitFor(() => expect(getOutput()).toContain('Full-screen Ink dashboard'), {
       timeout: 2000,
     });
 
@@ -248,10 +248,9 @@ describe('TUI App', () => {
       exitOnCtrlC: false,
     });
 
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.waitFor(() => expect(getOutput()).toContain('PR number 88'), { timeout: 2000 });
     expect(getPullRequestDetail).toHaveBeenCalledWith(88);
     expect(getPullRequestDetail).not.toHaveBeenCalledWith(77);
-    expect(getOutput()).toContain('PR number 88');
 
     instance.unmount();
   });
@@ -269,7 +268,7 @@ describe('TUI App', () => {
       exitOnCtrlC: false,
     });
 
-    await vi.waitFor(() => expect(getOutput()).toContain('Add terminal dashboard'), {
+    await vi.waitFor(() => expect(getOutput()).toContain('Full-screen Ink dashboard'), {
       timeout: 2000,
     });
     writeInput('S');
