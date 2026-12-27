@@ -62,6 +62,8 @@ layers:
       - 'src/scanners/validate.ts'
       - 'src/scanners/parsers/**'
       - 'src/visualization/types.ts'
+      - 'src/visualization/aggregate.ts'
+      - 'src/visualization/mermaid.ts'
       - 'src/local/types.ts'
       - 'src/local/summary.ts'
     can_import: [domain, ports]
@@ -118,8 +120,8 @@ layers:
       - 'src/architecture/loader.ts'
       - 'src/architecture/repo-scan.ts'
       - 'src/visualization/graph-builder.ts'
-      - 'src/visualization/mermaid.ts'
       - 'src/visualization/semantic-flow.ts'
+      - 'src/visualization/publish.ts'
     can_import: [application, domain, ports]
     cannot_import: [adapters_in, adapters_out, composition]
     forbid_packages:
@@ -167,6 +169,7 @@ layers:
       - 'src/local/open-url.ts'
       - 'src/local/store.ts'
       - 'src/visualization/pr-comment.ts'
+      - 'src/visualization/workspace-adapter.ts'
     can_import: [adapters_out, ports, domain]
     cannot_import: [adapters_in, application, composition]
     description: Driven/outbound adapters implementing core ports over vendor SDKs, GitHub, git, fs, HTTP, and subprocesses.
@@ -259,6 +262,34 @@ rules:
       - 'src/composition/**'
     severity: critical
     reason: Inbound PR workbench adapters must depend on core ports (src/ports/pr-workbench.ts) and pure utilities, matching the hexagonal architecture in PR #188.
+  - id: hexagonal-visualization-core-io-free
+    from:
+      - 'src/visualization/types.ts'
+      - 'src/visualization/aggregate.ts'
+      - 'src/visualization/mermaid.ts'
+      - 'src/visualization/graph-builder.ts'
+      - 'src/visualization/semantic-flow.ts'
+      - 'src/visualization/publish.ts'
+    forbid_imports:
+      - 'src/visualization/workspace-adapter.ts'
+      - 'src/visualization/pr-comment.ts'
+      - 'src/architecture/workspace-resolve.ts'
+      - 'src/architecture/loader.ts'
+      - 'src/github/**'
+      - 'src/llm/**'
+      - 'src/local/**'
+      - 'src/composition/**'
+    forbid_packages:
+      - 'node:fs'
+      - 'node:child_process'
+      - 'node:http'
+      - 'node:https'
+      - '@octokit/rest'
+      - '@anthropic-ai/sdk'
+      - 'openai'
+      - '@actions/core'
+    severity: critical
+    reason: Visualization domain and application modules must remain I/O- and SDK-free, depending only on core ports (src/ports/visualization.ts), matching the hexagonal architecture in PR #188.
   - id: no-llm-in-scanners
     from:
       - 'src/scanners/**'

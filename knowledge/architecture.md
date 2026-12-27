@@ -26,11 +26,11 @@ Before accepting an inline finding, `post_inline_comment` validates `(file_path,
 
 - The **orchestrator core owns the flow** (`src/orchestrator-core.ts`), wired by thin composition roots (`src/orchestrator.ts`, `src/composition/action.ts`, `src/composition/local.ts`).
 - **Hexagonal boundaries (Ports & Adapters)** are enforced by `.vor/architecture.yml` (`preset: hexagonal`, `unmapped_policy: forbid`, `cycles.files: true`):
-  - `domain`: pure types, schemas, evaluators, formatters, and deterministic rule engines (zero I/O, zero vendor SDKs).
-  - `ports` (`src/ports/`): core-owned inbound/outbound port interfaces (`llm`, `source-control`, `references`, `security`, `runtime`, `workspace-fs`, `use-cases`).
-  - `application`: `src/orchestrator-core.ts`, `src/agent/{runner,worker,preflight}.ts`, `src/tools/**`, port-backed scanners/analyzers, and `src/visualization/{graph-builder,mermaid,semantic-flow}.ts`.
+  - `domain`: pure types, schemas, evaluators, formatters, deterministic rule engines, and `src/visualization/{types,aggregate,mermaid}.ts` (zero I/O, zero vendor SDKs).
+  - `ports` (`src/ports/`): core-owned inbound/outbound port interfaces (`llm`, `source-control`, `references`, `security`, `runtime`, `workspace-fs`, `use-cases`, `visualization`).
+  - `application`: `src/orchestrator-core.ts`, `src/agent/{runner,worker,preflight}.ts`, `src/tools/**`, port-backed scanners/analyzers, and `src/visualization/{graph-builder,semantic-flow,publish}.ts`.
   - `adapters_in`: driving adapters (`src/cli/commands/**`, `src/cli/{output,render}.ts`, `src/mcp/**`, `src/dashboard/**`).
-  - `adapters_out`: driven adapters (`src/github/**`, `src/llm/**`, `src/ocr/**`, `src/vision/**`, `src/util/{child-process,git-grep}.ts`, `src/architecture/workspace-resolve.ts`, `src/references/{cache,loader}.ts`, `src/scanners/{osv-client,sast,coverage-delta}.ts`, `src/local/{git,git-octokit,git-source-control,store}.ts`, `src/visualization/pr-comment.ts`).
+  - `adapters_out`: driven adapters (`src/github/**`, `src/llm/**`, `src/ocr/**`, `src/vision/**`, `src/util/{child-process,git-grep}.ts`, `src/architecture/workspace-resolve.ts`, `src/references/{cache,loader}.ts`, `src/scanners/{osv-client,sast,coverage-delta}.ts`, `src/local/{git,git-octokit,git-source-control,store}.ts`, `src/visualization/{pr-comment,workspace-adapter}.ts`).
   - `composition`: `src/index.ts`, `src/orchestrator.ts`, `src/composition/**`, `src/scanners/registry.ts`, `src/local/review.ts`, `src/cli/index.ts`, `src/visualization/index.ts`.
 - **Scanners are deterministic** — see [scanners](scanners.md).
 - **Tools validate before they take effect.**
@@ -51,6 +51,8 @@ Notable support modules:
 
 ## Sibling components
 
+- `src/ports/visualization.ts` — pure hexagonal port contracts (`VisualizationWorkspacePort`, `PrDiagramCommentPort`, `BuildArchitectureGraphInput`/`Ports`/`Port`, `GenerateSemanticFlowInput`/`Result`/`Port`, `PublishPrDiagramInput`/`Result`/`Port`) keeping visualization `domain`/`application` modules free of I/O and vendor SDKs, enforced by `hexagonal-visualization-core-io-free` in `.vor/architecture.yml`.
+- `src/composition/visualization.ts` — composition root wiring `createNodeVisualizationWorkspacePort`, `resolveWorkspaceArchitectureConfig`/`resolveArchitectureSpec`, `loadWorkspaceResolveContext`, and `createOctokitPrDiagramCommentPort` into visualization use cases (`buildWorkspaceArchitectureGraph`, `createPublishPrDiagramPort`).
 - `src/ports/pr-workbench.ts` — pure hexagonal port contracts and DTOs for the PR workbench (`PrWorkbenchPort`/`PrService`, `LaunchTuiPort`, `OpenExternalUrlPort`, `LoadDashboardReferencesPort`), keeping `src/tui/` (except `launch.tsx`), `src/dashboard/`, and `src/cli/commands/{tui,dashboard}.ts` decoupled from outbound adapters (`src/local/*`, `src/github/*`, `src/llm/*`, `src/references/loader.ts`).
 - `src/composition/workbench.ts` — composition root wiring concrete local adapters (`pr-service`, `review`, `store`, `git`, `open-url`, `references/loader`) into `vor tui` and `vor dashboard` (matching PR #188's hexagonal pattern).
 - `dashboard/` — a Svelte + Vite app (`svelte.config.js`, `vite.config.ts`), built via `npm run build:dashboard`.
