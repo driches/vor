@@ -24,7 +24,14 @@ Before accepting an inline finding, `post_inline_comment` validates `(file_path,
 
 ## Architecture invariants (from AGENTS.md, via CLAUDE.md)
 
-- The **orchestrator owns the flow** (`src/orchestrator.ts`).
+- The **orchestrator core owns the flow** (`src/orchestrator-core.ts`), wired by thin composition roots (`src/orchestrator.ts`, `src/composition/action.ts`, `src/composition/local.ts`).
+- **Hexagonal boundaries (Ports & Adapters)** are enforced by `.vor/architecture.yml` (`preset: hexagonal`, `unmapped_policy: forbid`, `cycles.files: true`):
+  - `domain`: pure types, schemas, evaluators, formatters, and deterministic rule engines (zero I/O, zero vendor SDKs).
+  - `ports` (`src/ports/`): core-owned inbound/outbound port interfaces (`llm`, `source-control`, `references`, `security`, `runtime`, `workspace-fs`, `use-cases`).
+  - `application`: `src/orchestrator-core.ts`, `src/agent/{runner,worker,preflight}.ts`, `src/tools/**`, port-backed scanners/analyzers, and `src/visualization/{graph-builder,mermaid,semantic-flow}.ts`.
+  - `adapters_in`: driving adapters (`src/cli/commands/**`, `src/cli/{output,render}.ts`, `src/mcp/**`, `src/dashboard/**`).
+  - `adapters_out`: driven adapters (`src/github/**`, `src/llm/**`, `src/ocr/**`, `src/vision/**`, `src/util/{child-process,git-grep}.ts`, `src/architecture/workspace-resolve.ts`, `src/references/{cache,loader}.ts`, `src/scanners/{osv-client,sast,coverage-delta}.ts`, `src/local/{git,git-octokit,git-source-control,store}.ts`, `src/visualization/pr-comment.ts`).
+  - `composition`: `src/index.ts`, `src/orchestrator.ts`, `src/composition/**`, `src/scanners/registry.ts`, `src/local/review.ts`, `src/cli/index.ts`, `src/visualization/index.ts`.
 - **Scanners are deterministic** — see [scanners](scanners.md).
 - **Tools validate before they take effect.**
 

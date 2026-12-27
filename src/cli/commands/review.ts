@@ -1,11 +1,12 @@
 import type { Command } from 'commander';
-import type { ProviderId } from '../../llm/types.js';
-import { NothingToReviewError, ReviewSkippedError, runLocalReview } from '../../local/review.js';
-import { saveRun } from '../../local/store.js';
+import type { ProviderId } from '../../ports/llm.js';
+import type { LocalWorkspacePort, RunStorePort } from '../../ports/runtime.js';
+import type { RunLocalReviewPort } from '../../ports/use-cases.js';
 import type { ReviewTarget } from '../../local/types.js';
+import { NothingToReviewError, ReviewSkippedError } from '../../util/errors.js';
 import { out, status } from '../output.js';
 import { renderRunRecord } from '../render.js';
-import { requireApiKey, workspace } from './shared.js';
+import { requireApiKey } from './shared.js';
 
 interface ReviewFlags {
   base?: string;
@@ -17,10 +18,16 @@ interface ReviewFlags {
   ollamaHost?: string;
   config?: string;
   json?: boolean;
-  save: boolean; // commander sets this false for --no-save
+  save: boolean;
 }
 
-export function registerReview(program: Command): void {
+export interface ReviewCommandDeps {
+  workspace: LocalWorkspacePort;
+  runLocalReview: RunLocalReviewPort;
+  runStore: Pick<RunStorePort, 'saveRun'>;
+}
+
+export function registerReview(program: Command, deps: ReviewCommandDeps): void {
   program
     .command('review')
     .description('Review local changes (auto-detects working tree vs branch range)')
@@ -35,12 +42,13 @@ export function registerReview(program: Command): void {
     .option('--json', 'Emit the full run record as JSON on stdout')
     .option('--no-save', 'Do not persist this run to ~/.vor/runs')
     .action(async (flags: ReviewFlags) => {
+      const ws = deps.workspace.repoRoot(process.cwd());
       requireApiKey({
         ...(flags.provider !== undefined ? { provider: flags.provider } : {}),
         ...(flags.model !== undefined ? { model: flags.model } : {}),
         ...(flags.ollamaHost !== undefined ? { ollamaHost: flags.ollamaHost } : {}),
         ...(flags.config !== undefined ? { configPath: flags.config } : {}),
-        workspaceDir: workspace(),
+        workspaceDir: ws,
       });
 
       const target: ReviewTarget = flags.workingTree
@@ -51,7 +59,8 @@ export function registerReview(program: Command): void {
 
       try {
         status('Reviewing… (running scanners + agent locally)');
-        const record = await runLocalReview({
+        const record = await deps.runLocalReview({
+          workspace: ws,
           target,
           ...(flags.base !== undefined ? { base: flags.base } : {}),
           ...(flags.head !== undefined ? { head: flags.head } : {}),
@@ -62,7 +71,7 @@ export function registerReview(program: Command): void {
         });
 
         if (flags.save) {
-          const path = saveRun(record);
+          const path = deps.runStore.saveRun(record);
           status(`Saved run ${record.id} → ${path}`);
         }
 
@@ -74,11 +83,11 @@ export function registerReview(program: Command): void {
       } catch (err) {
         if (err instanceof NothingToReviewError) {
           status(err.message);
-          return; // exit 0 — nothing to review is not a failure
+          return;
         }
         if (err instanceof ReviewSkippedError) {
           status(err.message);
-          process.exit(2); // a skipped review is a failure, not a clean run
+          process.exit(2);
         }
         throw err;
       }

@@ -12,7 +12,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { Octokit } from '@octokit/rest';
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
@@ -20,37 +19,65 @@ import { explainFileArchitecture, runRepoArchitectureCheck } from '../architectu
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { architecturePresetSchema } from '../config/schema.js';
 import type { ReferencesConfig } from '../config/types.js';
-import { createOctokit } from '../github/client.js';
-import { parseUnifiedDiff } from '../github/diff-parser.js';
-import { isOllamaCloudUrl, normalizeOllamaBaseUrl } from '../llm/ollama-provider.js';
-import { buildLocalOctokit } from '../local/git-octokit.js';
-import { runLocalReview as defaultRunLocalReview } from '../local/review.js';
-import {
-  getRun as defaultGetRun,
-  listRuns as defaultListRuns,
-  saveRun as defaultSaveRun,
-} from '../local/store.js';
-import { summarizeRun, type RunFinding } from '../local/summary.js';
-import { runOrchestrator as defaultRunOrchestrator } from '../orchestrator.js';
-import { loadReferences, type LoadedReferenceCorpus } from '../references/loader.js';
+import { isOllamaCloudUrl, normalizeOllamaBaseUrl } from '../ports/llm.js';
+import type { LoadedReferenceCorpus, ReferenceLoaderPort } from '../ports/references.js';
+import type { WorkspaceResolveLoader } from '../ports/runtime.js';
+import type { RemoteRepoContentPort } from '../ports/source-control.js';
+import type { RunOrchestratorPort } from '../ports/use-cases.js';
+import type { ChangedFile } from '../types.js';
 import {
   listReferenceCatalog,
   readReferenceSection,
   readReferenceSlice,
   searchReferenceCorpus,
 } from '../references/search.js';
+import type { LocalReviewOptions, LocalRunRecord } from '../local/types.js';
+import { summarizeRun, type RunFinding } from '../local/summary.js';
 import type { PostedComment } from '../types.js';
 import { createWorkspaceRegistry } from './workspaces.js';
 
+export interface DiffOctokitBuildOptions {
+  owner: string;
+  repo: string;
+  baseSha: string;
+  headSha: string;
+  files: Array<{
+    path: string;
+    status: ChangedFile['status'];
+    additions: number;
+    deletions: number;
+    previous_path?: string;
+  }>;
+  diff: string;
+  prMeta: {
+    title: string;
+    body: string;
+    author: string;
+    additions: number;
+    deletions: number;
+  };
+  resolveBytes: (path: string) => Buffer | null;
+}
+
 export interface VorToolDeps {
-  runLocalReview: typeof defaultRunLocalReview;
-  saveRun: typeof defaultSaveRun;
-  listRuns: typeof defaultListRuns;
-  getRun: typeof defaultGetRun;
-  /** Optional orchestrator override for `review_pr` and `review_diff` (used by tests). */
-  runOrchestrator?: typeof defaultRunOrchestrator;
-  /** Optional GitHub client for `github:` reference loading. Defaults to GITHUB_TOKEN if set. */
-  octokit?: Octokit;
+  runLocalReview: (opts?: LocalReviewOptions) => Promise<LocalRunRecord>;
+  saveRun: (record: LocalRunRecord) => string;
+  listRuns: (workspace: string, opts?: { limit?: number }) => LocalRunRecord[];
+  getRun: (workspace: string, id: string) => LocalRunRecord | null;
+  repoRoot?: (cwd: string) => string;
+  workspaceResolveLoader?: WorkspaceResolveLoader;
+  loadReferences?: ReferenceLoaderPort;
+  createOptionalRemoteRepo?: () => RemoteRepoContentPort | null;
+  /** Optional remote repo adapter for `github:` reference loading. */
+  remoteRepo?: RemoteRepoContentPort;
+  /** Orchestrator entry point for `review_pr` and `review_diff`. */
+  runOrchestrator?: RunOrchestratorPort;
+  /** Diff parser used by `review_diff` (injected from composition root). */
+  parseUnifiedDiff?: (diff: string) => ChangedFile[];
+  /** Builds a local diff-backed Octokit-compatible client for `review_diff`. */
+  createDiffOctokit?: (opts: DiffOctokitBuildOptions) => unknown;
+  /** Creates a GitHub client for `github:` references during `review_diff`. */
+  createReferenceOctokit?: (opts: { auth: string }) => unknown;
   /** Default working directory the tools operate on. Defaults to process.cwd(). */
   workspace?: string;
   /** Additional allowlisted workspace roots for multi-repo MCP hosting. */
@@ -63,22 +90,11 @@ export interface VorToolDeps {
   ollamaHost?: string;
 }
 
-export function defaultDeps(): VorToolDeps {
-  return {
-    runLocalReview: defaultRunLocalReview,
-    saveRun: defaultSaveRun,
-    listRuns: defaultListRuns,
-    getRun: defaultGetRun,
-    runOrchestrator: defaultRunOrchestrator,
-  };
-}
-
 const providerSchema = z.enum(['anthropic', 'openai', 'ollama']);
 const githubNameSchema = z
   .string()
   .min(1)
   .regex(/^[A-Za-z0-9._-]+$/, 'Invalid GitHub owner or repository name');
-
 // Tool input shapes (Zod raw shapes, as the MCP SDK expects).
 export const listWorkspacesInput = {};
 export const reviewInput = {
@@ -225,8 +241,9 @@ export function createHandlers(deps: VorToolDeps) {
   const workspaces = createWorkspaceRegistry({
     ...(deps.workspace !== undefined ? { defaultWorkspace: deps.workspace } : {}),
     ...(deps.allowedWorkspaces !== undefined ? { allowedWorkspaces: deps.allowedWorkspaces } : {}),
+    ...(deps.repoRoot !== undefined ? { repoRoot: deps.repoRoot } : {}),
   });
-  const runOrchestratorImpl = deps.runOrchestrator ?? defaultRunOrchestrator;
+  const runOrchestratorImpl = deps.runOrchestrator;
 
   const resolveCredentials = () => {
     const githubToken = (deps.githubToken ?? process.env.GITHUB_TOKEN ?? '').trim();
@@ -287,10 +304,9 @@ export function createHandlers(deps: VorToolDeps) {
     return { ...resolved.reviewConfig, architecture: resolved.architecture };
   };
 
-  const resolveOctokit = (): Octokit | undefined => {
-    if (deps.octokit) return deps.octokit;
-    const token = resolveCredentials().githubToken;
-    return token ? createOctokit({ auth: token }) : undefined;
+  const resolveRemoteRepo = (): RemoteRepoContentPort | null => {
+    if (deps.remoteRepo) return deps.remoteRepo;
+    return deps.createOptionalRemoteRepo ? deps.createOptionalRemoteRepo() : null;
   };
 
   // Bounded LRU-like memo scoped to this `createHandlers` instance so separate
@@ -307,11 +323,14 @@ export function createHandlers(deps: VorToolDeps) {
     if (!forceRefresh && cached && now - cached.loadedAt < REFERENCE_CORPUS_MEMO_TTL_MS) {
       return cached.corpus;
     }
-    const octokit = resolveOctokit();
-    const corpus = await loadReferences({
+    const remoteRepo = resolveRemoteRepo();
+    if (!deps.loadReferences) {
+      throw new Error('MCP reference loader port is not configured.');
+    }
+    const corpus = await deps.loadReferences({
       config,
       workspaceDir: workspace,
-      ...(octokit ? { octokit } : {}),
+      remoteRepo: remoteRepo ?? null,
       forceRefresh,
     });
     if (corpusCache.has(key)) {
@@ -413,6 +432,9 @@ export function createHandlers(deps: VorToolDeps) {
 
         const spec = resolveArchitectureSpec(resolved.architecture);
         const result = await runRepoArchitectureCheck({
+          ...(deps.workspaceResolveLoader
+            ? { workspaceResolveLoader: deps.workspaceResolveLoader }
+            : {}),
           workspaceDir: wsResult.ws,
           spec,
           excludePaths: resolved.reviewConfig.exclude.paths,
@@ -454,6 +476,8 @@ export function createHandlers(deps: VorToolDeps) {
           args.file,
           spec,
           resolved.reviewConfig.exclude.paths,
+          undefined,
+          deps.workspaceResolveLoader,
         );
         return ok(explanation);
       } catch (err) {
@@ -540,6 +564,9 @@ export function createHandlers(deps: VorToolDeps) {
     },
 
     review_pr: async (args: ReviewPrArgs): Promise<ToolResult> => {
+      if (!runOrchestratorImpl) {
+        return fail('MCP orchestrator port is not configured.');
+      }
       const creds = resolveCredentials();
       if (!creds.githubToken) {
         return fail(
@@ -601,10 +628,13 @@ export function createHandlers(deps: VorToolDeps) {
     },
 
     review_diff: async (args: ReviewDiffArgs): Promise<ToolResult> => {
+      if (!runOrchestratorImpl || !deps.parseUnifiedDiff || !deps.createDiffOctokit) {
+        return fail('MCP diff review ports are not configured.');
+      }
       if (Buffer.byteLength(args.diff, 'utf-8') > MAX_DIFF_BYTES) {
         return fail(`Supplied diff exceeds the ${MAX_DIFF_BYTES / (1024 * 1024)} MiB limit.`);
       }
-      const parsedFiles = parseUnifiedDiff(args.diff);
+      const parsedFiles = deps.parseUnifiedDiff(args.diff);
       if (parsedFiles.length === 0) {
         return fail('No reviewable files found in the supplied unified diff.');
       }
@@ -638,6 +668,9 @@ export function createHandlers(deps: VorToolDeps) {
         contentMap.set('.vor.yml', args.config_yaml);
       }
 
+      if (!runOrchestratorImpl) {
+        return fail('MCP orchestrator port is not configured.');
+      }
       const creds = resolveCredentials();
       const ollamaAuth = resolveMcpOllamaAuth(
         args.ollama_host,
@@ -659,7 +692,7 @@ export function createHandlers(deps: VorToolDeps) {
           writeFileSync(dest, content, 'utf-8');
         }
 
-        const octokit = buildLocalOctokit({
+        const octokit = deps.createDiffOctokit({
           owner: 'remote',
           repo: 'diff',
           baseSha: 'remote-base',
@@ -704,7 +737,10 @@ export function createHandlers(deps: VorToolDeps) {
           workspace_dir: tempDir,
           allow_exec_scanners: false,
           octokitFactory: () => octokit,
-          referenceOctokitFactory: creds.githubToken ? createOctokit : () => null,
+          referenceOctokitFactory:
+            creds.githubToken && deps.createReferenceOctokit
+              ? deps.createReferenceOctokit
+              : () => null,
         });
 
         if (result.ended.startsWith('skipped_no_key_')) {

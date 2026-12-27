@@ -24,6 +24,26 @@
  * as a non-fatal {@link import('./types.js').ScanError}.
  */
 
+import {
+  OsvClientError,
+  type OsvBatchHit,
+  type OsvBatchResponse,
+  type OsvClient,
+  type OsvQuery,
+  type OsvRequestOptions,
+  type OsvVuln,
+} from '../ports/security.js';
+
+export {
+  OsvClientError,
+  type OsvBatchHit,
+  type OsvBatchResponse,
+  type OsvClient,
+  type OsvQuery,
+  type OsvRequestOptions,
+  type OsvVuln,
+};
+
 const DEFAULT_ENDPOINT = 'https://api.osv.dev';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_RETRIES = 3;
@@ -33,80 +53,12 @@ const QUERY_BATCH_LIMIT = 100;
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_FACTOR = 3;
 
-export interface OsvQuery {
-  package: { name: string; ecosystem: string };
-  version: string;
-}
-
-/** One element of the response's `results` array. Matches the OSV.dev v1 schema. */
-export interface OsvBatchHit {
-  vulns?: Array<{ id: string; modified: string }>;
-}
-
-export interface OsvBatchResponse {
-  results: OsvBatchHit[];
-}
-
-/** Full vulnerability record from /v1/vulns/{id}. */
-export interface OsvVuln {
-  id: string;
-  /** Includes CVE-XXX, GHSA-XXX, etc. */
-  aliases?: string[];
-  summary?: string;
-  details?: string;
-  /** type='CVSS_V3', score=vector string. */
-  severity?: Array<{ type: string; score: string }>;
-  affected?: Array<{
-    package?: { name: string; ecosystem: string };
-    ranges?: Array<{
-      type: string;
-      events: Array<{ introduced?: string; fixed?: string; last_affected?: string }>;
-    }>;
-  }>;
-  /** GHSA severity if available (LOW/MODERATE/HIGH/CRITICAL). */
-  database_specific?: { severity?: string };
-}
-
-/**
- * Optional per-call options accepted by every OsvClient method. The
- * `signal` lets the caller cancel an in-flight HTTP exchange (and all
- * pending retries) when an external deadline elapses — e.g. the scanner
- * runner's per-scanner timeout. The client combines `opts.signal` with its
- * own per-request timeout so either firing aborts the underlying fetch.
- */
-export interface OsvRequestOptions {
-  signal?: AbortSignal;
-}
-
-export interface OsvClient {
-  queryBatch(queries: OsvQuery[], opts?: OsvRequestOptions): Promise<OsvBatchResponse>;
-  getVuln(id: string, opts?: OsvRequestOptions): Promise<OsvVuln>;
-}
-
 export interface OsvClientOptions {
   endpoint?: string;
   timeoutMs?: number;
   maxRetries?: number;
   /** Dependency-injection point for tests; defaults to global `fetch`. */
   fetch?: typeof fetch;
-}
-
-/**
- * Thrown when an OSV request fails after all retries, or on a non-retryable
- * HTTP status (4xx). The message is human-readable; callers should NOT parse
- * it but may surface it verbatim in a scanner error.
- */
-export class OsvClientError extends Error {
-  constructor(
-    message: string,
-    public readonly status?: number,
-    options?: { cause?: unknown },
-  ) {
-    // ES2022 Error supports `cause` natively via the options bag; no need to
-    // assign it manually after super().
-    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
-    this.name = 'OsvClientError';
-  }
 }
 
 interface ResolvedOptions {

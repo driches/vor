@@ -7,7 +7,6 @@
  * interfaces are forward-declared here so the implementation files can import
  * them without introducing a cycle.
  */
-import type { Octokit } from '@octokit/rest';
 import type {
   Category,
   ChangedFile,
@@ -17,7 +16,8 @@ import type {
   Severity,
 } from '../types.js';
 import type { SecurityConfig } from '../config/types.js';
-import type { FileReader } from '../github/file-reader.js';
+import type { WorkspaceResolveLoader } from '../ports/runtime.js';
+import type { RepoFileReaderPort, RepoTreePort } from '../ports/source-control.js';
 
 /**
  * A single security scanner plugin. The runner calls `applies()` cheaply on
@@ -46,7 +46,6 @@ export interface Scanner {
  * defined below.
  */
 export interface ScannerDeps {
-  octokit: Octokit;
   owner: string;
   repo: string;
   pull_number: number;
@@ -62,13 +61,13 @@ export interface ScannerDeps {
   ignoreList: IgnoreList;
   /** Reads files at the PR HEAD ref. Shared across scanners so a single fetch
    *  of e.g. a lockfile is reused via the reader's own LRU. */
-  fileReader: FileReader;
+  fileReader: RepoFileReaderPort;
+  /** Optional repo tree listing port used by the architecture scanner to hydrate
+   *  workspace configs from PR HEAD without touching `@octokit/rest`. */
+  repoTree?: RepoTreePort;
+  /** Optional workspace config resolver loader injected by the composition root. */
+  workspaceResolveLoader?: WorkspaceResolveLoader;
   config: SecurityConfig;
-  /** Aborts when the per-scanner timeout fires (or the orchestrator-level
-   *  deadline elapses). Scanners doing network I/O MUST thread this through
-   *  to fetch/HTTP-client calls so in-flight requests are cancelled rather
-   *  than abandoned — abandoning them leaves the request running until its
-   *  own timeout, consuming budget the runner has already given up on. */
   signal: AbortSignal;
 }
 

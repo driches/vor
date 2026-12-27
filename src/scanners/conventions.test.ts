@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Octokit } from '@octokit/rest';
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import type { ConventionsScannerConfig, SecurityConfig } from '../config/types.js';
 import type { FileReader } from '../github/file-reader.js';
@@ -38,7 +37,6 @@ function makeDeps(opts: {
     },
   };
   return {
-    octokit: {} as Octokit,
     owner: 'o',
     repo: 'r',
     pull_number: 1,

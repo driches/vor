@@ -20,7 +20,6 @@ import { packageVersion } from '../util/package-version.js';
 import {
   checkArchitectureInput,
   createHandlers,
-  defaultDeps,
   explainArchitectureInput,
   getConfigInput,
   getRunInput,
@@ -34,13 +33,7 @@ import {
   type VorToolDeps,
 } from './tools.js';
 
-export {
-  startHttpMcpServer,
-  type HttpMcpServerHandle,
-  type HttpMcpServerOptions,
-} from './http-server.js';
-
-export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
+export function buildMcpServer(deps: VorToolDeps): McpServer {
   const server = new McpServer({ name: 'vor', version: packageVersion() });
   const handlers = createHandlers(deps);
 
@@ -158,7 +151,7 @@ export function buildMcpServer(deps: VorToolDeps = defaultDeps()): McpServer {
   return server;
 }
 
-export async function startMcpServer(deps: VorToolDeps = defaultDeps()): Promise<void> {
+export async function startMcpServer(deps: VorToolDeps): Promise<void> {
   useStderr(); // stdout belongs to JSON-RPC from here on.
   const server = buildMcpServer(deps);
   const transport = new StdioServerTransport();

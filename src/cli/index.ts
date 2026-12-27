@@ -1,11 +1,12 @@
 /**
- * `vor` CLI entry point. Bundled separately to dist/cli.js (never part of the
- * GitHub Action bundle, dist/index.js). Wires the local-review core, dashboard,
- * and MCP server behind a single binary.
+ * `vor` CLI entry point (composition root for local surfaces).
+ * Bundled separately to dist/cli.js (never part of the GitHub Action bundle,
+ * dist/index.js).
  */
 
 import { Command } from 'commander';
 import { pathToFileURL } from 'node:url';
+import { createCliDeps } from '../composition/local.js';
 import { createWorkbenchCliDeps } from '../composition/workbench.js';
 import { useStderr } from '../util/logger.js';
 import { packageVersion } from '../util/package-version.js';
@@ -20,25 +21,36 @@ import { registerRuns } from './commands/runs.js';
 import { registerTui, runTuiCommand } from './commands/tui.js';
 
 export function buildProgram(): Command {
-  const program = new Command();
-  program
-    .name('vor')
-    .description('VOR — local AI code review: interactive PR dashboard, review, and MCP')
-    .version(packageVersion(), '-v, --version');
-
+  const deps = createCliDeps();
   const workbenchDeps = createWorkbenchCliDeps();
   const tuiDeps = {
     workspace: workbenchDeps.workspace,
     launchTui: workbenchDeps.launchTui,
   };
 
-  registerArch(program);
-  registerReview(program);
-  registerRuns(program);
-  registerConfig(program);
+  const program = new Command();
+  program
+    .name('vor')
+    .description('VOR — local AI code review: interactive PR dashboard, review, and MCP')
+    .version(packageVersion(), '-v, --version');
+
+  registerArch(program, {
+    workspace: deps.workspace,
+    workspaceResolveLoader: deps.workspaceResolveLoader,
+  });
+  registerReview(program, {
+    workspace: deps.workspace,
+    runLocalReview: deps.runLocalReview,
+    runStore: deps.runStore,
+  });
+  registerRuns(program, {
+    workspace: deps.workspace,
+    runStore: deps.runStore,
+  });
+  registerConfig(program, { workspace: deps.workspace });
   registerDashboard(program, workbenchDeps.createDashboardDeps, workbenchDeps.openUrl);
-  registerMcp(program);
-  registerRefs(program);
+  registerMcp(program, () => deps.createMcpDeps());
+  registerRefs(program, deps);
   registerTui(program, tuiDeps);
 
   program.action(async () => {
@@ -53,18 +65,11 @@ export function buildProgram(): Command {
 }
 
 export async function main(): Promise<void> {
-  // The CLI's stdout is its deliverable (review render, `--json`, config YAML),
-  // written via output.ts. The orchestrator logs progress through logger.info,
-  // which otherwise lands on stdout (@actions/core / console.log) and corrupts
-  // `vor review --json | jq`. Pin all logging to stderr for every command.
   useStderr();
   const program = buildProgram();
   await program.parseAsync(process.argv);
 }
 
-/** True only when this module is the process entry point (the `vor` binary),
- *  not when it's imported (e.g. by tests). Handles both the shipped CJS bundle
- *  (require.main === module) and the ESM dev/test path (import.meta.url). */
 function invokedDirectly(): boolean {
   if (typeof require !== 'undefined' && typeof module !== 'undefined') {
     return require.main === module;

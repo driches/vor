@@ -1,6 +1,15 @@
-preset: custom
+preset: hexagonal
 severity: important
 ignore_tests: true
+unmapped_policy: forbid
+include_preset_principles: true
+
+cycles:
+  # Vor's built-in hexagonal preset intentionally lets `domain` and `ports`
+  # reference each other as the inner core ring; keep strict file-level cycle
+  # detection on so no circular module initialization can slip in.
+  layers: false
+  files: true
 
 exclude:
   - 'assets/ocr/**'
@@ -11,25 +20,52 @@ exclude:
   - 'dashboard/*.config.*'
 
 layers:
-  util:
-    paths:
-      - 'src/util/**'
-    can_import: [util]
-    forbid_packages:
-      - '@anthropic-ai/sdk'
-      - 'openai'
-      - 'commander'
-      - '@modelcontextprotocol/sdk'
-    description: Pure shared utilities (logger, errors, pricing, budget, secrets) with zero internal dependencies.
-  types:
+  domain:
     paths:
       - 'src/types.ts'
-    can_import: [types]
-    description: Top-level shared type definitions.
-  ports:
-    paths:
-      - 'src/ports/**'
-    can_import: [ports, types, util, config, local_types]
+      - 'src/util/**'
+      - '!src/util/child-process.ts'
+      - '!src/util/git-grep.ts'
+      - 'src/config/**'
+      - 'src/context/**'
+      - 'src/output/**'
+      - 'src/agent/pr-scope.ts'
+      - 'src/agent/run-context.ts'
+      - 'src/agent/system-prompt.ts'
+      - 'src/agent/user-prompt.ts'
+      - 'src/agent/validate-comment.ts'
+      - 'src/architecture/evaluator.ts'
+      - 'src/architecture/glob.ts'
+      - 'src/architecture/graph.ts'
+      - 'src/architecture/imports.ts'
+      - 'src/architecture/presets.ts'
+      - 'src/architecture/prompt.ts'
+      - 'src/architecture/workspaces.ts'
+      - 'src/references/prompt.ts'
+      - 'src/references/search.ts'
+      - 'src/references/source.ts'
+      - 'src/references/text.ts'
+      - 'src/scanners/adapter.ts'
+      - 'src/scanners/cache.ts'
+      - 'src/scanners/canonicalize.ts'
+      - 'src/scanners/container.ts'
+      - 'src/scanners/conventions.ts'
+      - 'src/scanners/debris.ts'
+      - 'src/scanners/dedup.ts'
+      - 'src/scanners/dependency-hygiene.ts'
+      - 'src/scanners/ignore-list.ts'
+      - 'src/scanners/migration-safety.ts'
+      - 'src/scanners/persistence.ts'
+      - 'src/scanners/secrets-patterns.ts'
+      - 'src/scanners/secrets.ts'
+      - 'src/scanners/types.ts'
+      - 'src/scanners/validate.ts'
+      - 'src/scanners/parsers/**'
+      - 'src/visualization/types.ts'
+      - 'src/local/types.ts'
+      - 'src/local/summary.ts'
+    can_import: [domain, ports]
+    cannot_import: [application, adapters_in, adapters_out, composition]
     forbid_packages:
       - '@octokit/rest'
       - '@anthropic-ai/sdk'
@@ -44,96 +80,125 @@ layers:
       - 'node:net'
       - 'node:dns'
       - 'node:child_process'
-    description: Core-owned hexagonal port interfaces and DTO contracts (zero I/O, zero vendor SDKs).
-  adapters:
+    description: Pure domain types, schemas, evaluators, formatters, and deterministic rule engines (zero I/O, zero vendor SDKs).
+
+  ports:
     paths:
-      - 'src/llm/**'
-      - 'src/github/**'
-      - 'src/ocr/**'
-      - 'src/vision/**'
-      - 'src/context/**'
-    can_import: [adapters, types, util]
+      - 'src/ports/**'
+    can_import: [ports, domain]
+    cannot_import: [application, adapters_in, adapters_out, composition]
     forbid_packages:
-      - 'commander'
-      - '@modelcontextprotocol/sdk'
-    description: Leaf provider, GitHub API, OCR, vision, and blast-radius adapters.
-  config:
-    paths:
-      - 'src/config/**'
-    can_import: [config, adapters, types, util]
-    forbid_packages:
+      - '@octokit/rest'
       - '@anthropic-ai/sdk'
       - 'openai'
+      - '@actions/core'
       - 'commander'
       - '@modelcontextprotocol/sdk'
-    description: Schema validation, defaults, and .vor.yml loading.
-  domain_engines:
+      - 'tesseract.js'
+      - 'node:fs'
+      - 'node:http'
+      - 'node:https'
+      - 'node:net'
+      - 'node:dns'
+      - 'node:child_process'
+    description: Core-owned inbound and outbound port interfaces and cross-boundary contracts.
+
+  application:
     paths:
-      - 'src/architecture/**'
-      - 'src/references/**'
-      - 'src/scanners/**'
-      - 'src/output/**'
-    can_import: [domain_engines, config, adapters, types, util]
-    forbid_packages:
-      - '@anthropic-ai/sdk'
-      - 'openai'
-      - 'commander'
-      - '@modelcontextprotocol/sdk'
-    description: Deterministic scanners, architecture/reference engines, and review output formatting.
-  agent_runtime:
-    paths:
-      - 'src/agent/**'
+      - 'src/orchestrator-core.ts'
+      - 'src/agent/runner.ts'
+      - 'src/agent/worker.ts'
+      - 'src/agent/preflight.ts'
       - 'src/tools/**'
-      - 'src/orchestrator.ts'
-      - 'src/index.ts'
-    can_import: [agent_runtime, domain_engines, config, adapters, types, util]
+      - 'src/scanners/runner.ts'
+      - 'src/scanners/dependency-cve.ts'
+      - 'src/scanners/image-ocr.ts'
+      - 'src/scanners/architecture.ts'
+      - 'src/architecture/detect.ts'
+      - 'src/architecture/loader.ts'
+      - 'src/architecture/repo-scan.ts'
+      - 'src/visualization/graph-builder.ts'
+      - 'src/visualization/mermaid.ts'
+      - 'src/visualization/semantic-flow.ts'
+    can_import: [application, domain, ports]
+    cannot_import: [adapters_in, adapters_out, composition]
     forbid_packages:
+      - '@octokit/rest'
+      - '@anthropic-ai/sdk'
+      - 'openai'
+      - '@actions/core'
       - 'commander'
       - '@modelcontextprotocol/sdk'
-    description: Action entry point, orchestrator, LLM agent loop, and validated agent tools.
-  local_types:
+      - 'tesseract.js'
+    description: Use-case orchestration, agent loop, validated tools, and port-backed scanners/analyzers.
+
+  adapters_in:
     paths:
-      - 'src/local/types.ts'
-      - 'src/local/summary.ts'
-    # Type-only references to ProviderId/OrchestratorOutput until PR #188 moves
-    # them into src/ports/llm.ts and src/types.ts.
-    can_import: [local_types, types, adapters, agent_runtime]
-    description: Pure local-surface DTOs and run-summary projection (zero I/O).
-  local_surfaces:
-    paths:
-      - 'src/local/**'
-      - '!src/local/types.ts'
-      - '!src/local/summary.ts'
-      - 'src/cli/**'
+      - 'src/cli/commands/**'
+      - 'src/cli/output.ts'
+      - 'src/cli/render.ts'
       - 'src/mcp/**'
       - 'src/dashboard/**'
       - 'src/tui/**'
+      - '!src/tui/launch.tsx'
+    can_import: [adapters_in, application, ports, domain]
+    cannot_import: [adapters_out, composition]
+    description: Driving/inbound adapters (CLI commands/renderers, MCP server/tools, Dashboard API/server, TUI).
+
+  adapters_out:
+    paths:
+      - 'src/github/**'
+      - 'src/llm/**'
+      - 'src/ocr/**'
+      - 'src/vision/**'
+      - 'src/util/child-process.ts'
+      - 'src/util/git-grep.ts'
+      - 'src/architecture/workspace-resolve.ts'
+      - 'src/references/cache.ts'
+      - 'src/references/loader.ts'
+      - 'src/scanners/osv-client.ts'
+      - 'src/scanners/sast.ts'
+      - 'src/scanners/sast/**'
+      - 'src/scanners/coverage-delta.ts'
+      - 'src/local/git.ts'
+      - 'src/local/git-octokit.ts'
+      - 'src/local/git-source-control.ts'
+      - 'src/local/github-auth.ts'
+      - 'src/local/open-url.ts'
+      - 'src/local/store.ts'
+      - 'src/visualization/pr-comment.ts'
+    can_import: [adapters_out, ports, domain]
+    cannot_import: [adapters_in, application, composition]
+    description: Driven/outbound adapters implementing core ports over vendor SDKs, GitHub, git, fs, HTTP, and subprocesses.
+
+  composition:
+    paths:
+      - 'src/index.ts'
+      - 'src/orchestrator.ts'
       - 'src/composition/**'
-    can_import:
-      [
-        local_surfaces,
-        local_types,
-        ports,
-        agent_runtime,
-        domain_engines,
-        config,
-        adapters,
-        types,
-        util,
-      ]
-    description: Local CLI, git-backed FakeOctokit, dashboard server, TUI, composition roots, and stdio MCP server (excluded from dist/index.js).
+      - 'src/scanners/registry.ts'
+      - 'src/local/pr-service.ts'
+      - 'src/local/review.ts'
+      - 'src/cli/index.ts'
+      - 'src/tui/launch.tsx'
+      - 'src/visualization/index.ts'
+    can_import: [composition, adapters_in, adapters_out, application, ports, domain]
+    description: Composition roots wiring concrete outbound adapters into application use cases and driving adapters.
+
   dashboard_ui:
     paths:
       - 'dashboard/src/**'
     can_import: [dashboard_ui]
     description: Local Svelte dashboard browser client.
+
   eval:
     paths:
       - 'src/eval/**'
       - 'scripts/eval/**'
       - 'scripts/golden/**'
-    can_import: [eval, local_surfaces, agent_runtime, domain_engines, config, adapters, types, util]
+    can_import: [eval, composition, adapters_in, adapters_out, application, ports, domain]
     description: Local-only evaluation harness; must never be imported by production code.
+
   tooling:
     paths:
       - 'scripts/build.ts'
@@ -141,30 +206,32 @@ layers:
       - 'scripts/local-review.ts'
       - 'scripts/smoke-openai.ts'
       - 'scripts/test-blast-radius.ts'
-    can_import:
-      [tooling, eval, local_surfaces, agent_runtime, domain_engines, config, adapters, types, util]
+    can_import: [tooling, eval, composition, adapters_in, adapters_out, application, ports, domain]
     description: Repository build, dist verification, and local developer scripts.
 
 rules:
   - id: no-eval-in-production
-    from:
-      [
-        util,
-        types,
-        ports,
-        adapters,
-        config,
-        domain_engines,
-        agent_runtime,
-        local_surfaces,
-        dashboard_ui,
-      ]
+    from: [domain, ports, application, adapters_in, adapters_out, composition, dashboard_ui]
     forbid_imports: [eval]
     severity: critical
     reason: The eval harness is local-only and must never ship in dist/index.js or dist/cli.js (AGENTS.md §0.5).
   - id: no-local-surfaces-in-action
-    from: [util, types, adapters, config, domain_engines, agent_runtime]
-    forbid_imports: [local_surfaces, local_types, 'src/ports/pr-workbench.ts']
+    from: [domain, ports, application, src/index.ts, src/orchestrator.ts, src/composition/action.ts]
+    forbid_imports:
+      - 'src/local/git.ts'
+      - 'src/local/git-octokit.ts'
+      - 'src/local/git-source-control.ts'
+      - 'src/local/github-auth.ts'
+      - 'src/local/open-url.ts'
+      - 'src/local/pr-service.ts'
+      - 'src/local/review.ts'
+      - 'src/local/store.ts'
+      - 'src/cli/**'
+      - 'src/mcp/**'
+      - 'src/dashboard/**'
+      - 'src/tui/**'
+      - 'src/composition/local.ts'
+      - 'src/composition/workbench.ts'
     severity: critical
     reason: CLI, dashboard, MCP, TUI, composition roots, and local git modules must never leak into the GitHub Action bundle (dist/index.js).
   - id: hexagonal-workbench-inbound-ports-only
@@ -203,7 +270,7 @@ rules:
     reason: Deterministic scanners and loaders must remain LLM-free (AGENTS.md §2).
 
 principles:
-  - The orchestrator (src/orchestrator.ts) owns the review flow; do not add top-level side effects in src/index.ts.
+  - The orchestrator core (src/orchestrator-core.ts) owns the review flow; do not add top-level side effects in src/index.ts.
   - Every agent action goes through a registered tool in src/tools/ whose input validator runs before external calls.
   - Never use console.log in production paths; use the structured masking logger in src/util/logger.ts.
   - Keep OrchestratorOutput.kept_comments backwards-compatible with the eval harness.

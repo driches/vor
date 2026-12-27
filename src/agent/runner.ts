@@ -29,7 +29,6 @@
  * erroring the run.
  */
 
-import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import type { RunAgentResult } from '../types.js';
 import { AgentError, BudgetError } from '../util/errors.js';
@@ -37,17 +36,20 @@ import { Budget } from '../util/budget.js';
 import { logger } from '../util/logger.js';
 import { costFromUsage, pricingForModel } from '../util/pricing.js';
 import { unsafeReasoningEffortWarning } from '../config/warnings.js';
-import {
-  createProvider,
-  type AnthropicCompleteOptions,
-  type CanonicalMessage,
-  type CanonicalTool,
-  type LLMProvider,
-  type OllamaCompleteOptions,
-  type OpenAICompleteOptions,
-  type ProviderId,
-  type SystemPromptBlock,
-} from '../llm/index.js';
+import type {
+  AnthropicCompleteOptions,
+  CanonicalMessage,
+  CanonicalTool,
+  LLMProviderFactory,
+  OllamaCompleteOptions,
+  OpenAICompleteOptions,
+  ProviderId,
+  StructuredWorkerFactory,
+  StructuredWorkerPort,
+  SystemPromptBlock,
+  VisionClient,
+  VisionClientFactory,
+} from '../ports/llm.js';
 import { makeGetPrDiffTool } from '../tools/get-pr-diff.js';
 import { makeGetPrMetadataTool } from '../tools/get-pr-metadata.js';
 import { makeGrepRepoAtRefTool } from '../tools/grep-repo-at-ref.js';
@@ -67,7 +69,6 @@ import type { ToolDeps } from '../tools/types.js';
 import { renderArchitecturePreflightSummary } from '../architecture/prompt.js';
 import { renderPreflightSection, runPreflight } from './preflight.js';
 import { WorkerClient } from './worker.js';
-import { AnthropicVisionClient, type VisionClient } from '../vision/describe-image.js';
 
 /**
  * Default sampling temperature. PR #14 pinned this at 0.1 and saw recall
@@ -121,12 +122,9 @@ export interface RunAgentInput {
    * inject a scripted `FakeProvider` here instead of mocking the underlying
    * vendor SDK at module scope — same shape works for any provider.
    */
-  providerFactory?: (input: {
-    modelId: string;
-    apiKey: string;
-    providerHint?: ProviderId;
-    ollama?: OllamaCompleteOptions;
-  }) => LLMProvider;
+  providerFactory: LLMProviderFactory;
+  workerFactory?: StructuredWorkerFactory;
+  visionFactory?: VisionClientFactory;
 }
 
 export type { RunAgentResult };
@@ -146,7 +144,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     maxOutputTokens: input.maxOutputTokens,
   });
 
-  const provider = (input.providerFactory ?? createProvider)({
+  const provider = input.providerFactory({
     modelId: input.model,
     apiKey: input.apiKey,
     ...(input.providerHint !== undefined ? { providerHint: input.providerHint } : {}),
@@ -171,39 +169,45 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   // pool and HTTP agent. PR #20 self-review minor #3300755081.
   const workerConfig = input.deps.config.experimental.worker_delegation;
   let worker: WorkerClient | undefined;
-  let anthropicClient: Anthropic | undefined;
-  if (workerConfig.enabled) {
-    if (provider.id !== 'anthropic') {
-      await logger.warn(
-        `experimental.worker_delegation.enabled is true but resolved provider is ${provider.id}. Worker delegation is Anthropic-only; disabling for this run.`,
-      );
-    } else {
-      anthropicClient = new Anthropic({ apiKey: input.apiKey });
-      worker = new WorkerClient(anthropicClient, budget, workerConfig.worker_model);
+  let workerPort: StructuredWorkerPort | undefined;
+  if (workerConfig.enabled && input.workerFactory) {
+    workerPort = input.workerFactory({
+      providerId: provider.id,
+      apiKey: input.apiKey,
+      budget,
+      model: workerConfig.worker_model,
+    });
+    if (workerPort) {
+      worker = new WorkerClient(workerPort, budget, workerConfig.worker_model);
     }
+  } else if (workerConfig.enabled && provider.id !== 'anthropic') {
+    await logger.warn(
+      `experimental.worker_delegation.enabled is true but resolved provider is ${provider.id}. Worker delegation is Anthropic-only; disabling for this run.`,
+    );
+  } else if (workerConfig.enabled) {
+    await logger.warn(
+      'experimental.worker_delegation.enabled is true but no workerFactory was provided; disabling worker delegation for this run.',
+    );
   }
 
-  // Wire optional visual understanding. Like worker delegation, this is an
-  // isolated Anthropic-only sub-call to a cheap model (default Haiku); OpenAI
-  // consumers get a warning and OCR-only image handling. Reuse the worker's
-  // Anthropic client when one already exists so we keep a single connection
-  // pool per run; both share the same Budget so vision spend is metered.
   const visionConfig = input.deps.config.image_understanding;
   let visionClient: VisionClient | undefined;
-  if (visionConfig.enabled) {
-    if (provider.id !== 'anthropic') {
-      await logger.warn(
-        `image_understanding.enabled is true but resolved provider is ${provider.id}. ` +
-          'Visual understanding is Anthropic-only; describe_image_at_ref will return OCR only.',
-      );
-    } else {
-      anthropicClient ??= new Anthropic({ apiKey: input.apiKey });
-      visionClient = new AnthropicVisionClient(
-        anthropicClient,
-        budget,
-        visionConfig.model ?? 'claude-haiku-4-5',
-      );
-    }
+  if (visionConfig.enabled && input.visionFactory) {
+    visionClient = input.visionFactory({
+      providerId: provider.id,
+      apiKey: input.apiKey,
+      budget,
+      model: visionConfig.model ?? 'claude-haiku-4-5',
+    });
+  } else if (visionConfig.enabled && provider.id !== 'anthropic') {
+    await logger.warn(
+      `image_understanding.enabled is true but resolved provider is ${provider.id}. ` +
+        'Visual understanding is Anthropic-only; describe_image_at_ref will return OCR only.',
+    );
+  } else if (visionConfig.enabled) {
+    await logger.warn(
+      'image_understanding.enabled is true but no visionFactory was provided; describe_image_at_ref will return OCR only.',
+    );
   }
 
   const fullDeps: ToolDeps = {
@@ -249,10 +253,8 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   // runAgent and turning into an orchestrator-level failure.
   let preflightBudgetExceeded = false;
   let wrapUpRequested = false;
-  if (worker !== undefined && anthropicClient !== undefined) {
+  if (worker !== undefined && workerPort !== undefined) {
     try {
-      // Reuse the same Anthropic client the worker holds — same apiKey,
-      // same SDK defaults, no benefit to two separate connection pools.
       const architectureSummary = input.deps.architecture
         ? renderArchitecturePreflightSummary(input.deps.architecture)
         : null;
@@ -261,7 +263,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
           ? input.deps.references.docs.map((d) => d.title)
           : undefined;
       const analysis = await runPreflight({
-        client: anthropicClient,
+        worker: workerPort,
         budget,
         model: workerConfig.worker_model,
         prContext: input.deps.prContext,

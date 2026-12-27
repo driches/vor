@@ -23,7 +23,7 @@ import {
   isOriginAllowed,
 } from './http-security.js';
 import { buildMcpServer } from './server.js';
-import { defaultDeps, type VorToolDeps } from './tools.js';
+import type { VorToolDeps } from './tools.js';
 
 export interface HttpMcpServerOptions {
   host?: string;
@@ -36,7 +36,7 @@ export interface HttpMcpServerOptions {
   sessionTtlMs?: number;
   maxSessions?: number;
   maxBodyBytes?: number;
-  deps?: VorToolDeps;
+  deps: VorToolDeps;
 }
 
 export interface HttpMcpServerHandle {
@@ -142,9 +142,7 @@ async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<Bod
   }
 }
 
-export async function startHttpMcpServer(
-  opts: HttpMcpServerOptions = {},
-): Promise<HttpMcpServerHandle> {
+export async function startHttpMcpServer(opts: HttpMcpServerOptions): Promise<HttpMcpServerHandle> {
   const host = opts.host?.trim() || DEFAULT_HOST;
   const port = opts.port ?? DEFAULT_PORT;
   const endpointPath = normalizeEndpointPath(opts.path);
@@ -154,7 +152,7 @@ export async function startHttpMcpServer(
   const sessionTtlMs = opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
   const maxSessions = opts.maxSessions ?? DEFAULT_MAX_SESSIONS;
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-  const deps = opts.deps ?? defaultDeps();
+  const deps = opts.deps;
 
   if (token) {
     registerSecret(token);

@@ -17,7 +17,7 @@ import { parse as parseYaml } from 'yaml';
 import { satisfies as semverSatisfies, valid as semverValid } from 'semver';
 import { z } from 'zod';
 import { canonicalizePackageName } from './canonicalize.js';
-import type { FileReader } from '../github/file-reader.js';
+import type { RepoFileReaderPort } from '../ports/source-control.js';
 import { GitHubApiError } from '../util/errors.js';
 import { logger } from '../util/logger.js';
 import type { IgnoreList as IgnoreListContract, IgnoreMatchResult, ScanFinding } from './types.js';
@@ -176,12 +176,12 @@ export class IgnoreList implements IgnoreListContract {
   }
 
   /**
-   * Load the ignore file from the PR HEAD via {@link FileReader}. Any failure
+   * Load the ignore file from the PR HEAD via {@link RepoFileReaderPort}. Any failure
    * (missing file, malformed YAML, schema violation) degrades to
    * {@link IgnoreList.empty} with a logger entry. We never throw — a typo in
    * the security file should NOT block a code review.
    */
-  static async load(reader: FileReader, args: IgnoreListLoadArgs): Promise<IgnoreList> {
+  static async load(reader: RepoFileReaderPort, args: IgnoreListLoadArgs): Promise<IgnoreList> {
     let raw: string | null;
     try {
       raw = await reader.read({

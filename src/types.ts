@@ -176,6 +176,41 @@ export interface OrchestratorTelemetry {
   tool_calls: AgentToolCallTelemetry;
 }
 
+/**
+ * Output contract of the review orchestrator. Kept at top-level `src/types.ts`
+ * so both `ports` and `domain` types (like `LocalRunRecord`) can reference it
+ * without introducing a `domain <-> ports` cycle.
+ */
+export interface OrchestratorOutput {
+  review_id?: number;
+  comment_count: number;
+  ended: string;
+  turns: number;
+  cost_usd: number;
+  dry_run: boolean;
+  kept_comments: ReadonlyArray<PostedComment>;
+  /**
+   * Non-inline scanner findings (binary OCR secrets, pure-rename architecture
+   * violations) that cannot be anchored on a diff line and are therefore
+   * omitted from `kept_comments`. Exposed so interactive PR workbenches can
+   * display and include them on submission. addressing #5062882287 (Codex review).
+   */
+  summary_findings?: ReadonlyArray<SummaryOnlyFinding>;
+  /**
+   * Rendered markdown summary body produced by `renderSummary` (empty when
+   * `review.post_summary` is false).
+   */
+  summary_body?: string;
+  /**
+   * The exact PR head SHA fetched and reviewed by the orchestrator. Exposed so
+   * interactive callers anchor submitted comments to the reviewed revision
+   * even if a push landed between pre-flight metadata lookup and review start.
+   * addressing #5063349427 (Codex review).
+   */
+  head_sha?: string;
+  telemetry?: OrchestratorTelemetry;
+}
+
 export interface RunAgentResult {
   ended:
     | 'summary_posted'

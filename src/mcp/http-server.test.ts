@@ -44,9 +44,9 @@ afterEach(async () => {
 
 describe('startHttpMcpServer', () => {
   it('refuses non-loopback bind without auth before listening', async () => {
-    await expect(startHttpMcpServer({ host: '0.0.0.0', port: 0 })).rejects.toThrow(
-      /without authentication/i,
-    );
+    await expect(
+      startHttpMcpServer({ host: '0.0.0.0', port: 0, deps: makeDeps('/tmp') }),
+    ).rejects.toThrow(/without authentication/i);
   });
 
   it('serves /healthz and supports full MCP SDK stateful sessions', async () => {

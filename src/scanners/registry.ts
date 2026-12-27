@@ -35,6 +35,7 @@ import { createDependencyHygieneScanner } from './dependency-hygiene.js';
 import { createConventionsScanner } from './conventions.js';
 import { createImageOcrScanner } from './image-ocr.js';
 import { createOsvClient } from './osv-client.js';
+import { createTesseractEngine } from '../ocr/recognize.js';
 
 /**
  * Overridable factory bag. Keys match scanner ids exactly so the override
@@ -82,7 +83,7 @@ export function buildEnabledScanners(
             osvClient: createOsvClient({ endpoint }),
           });
         }
-        return createDependencyCveScanner();
+        return createDependencyCveScanner({ osvClientFactory: createOsvClient });
       });
     out.push(factory());
   }
@@ -154,6 +155,7 @@ export function buildEnabledScanners(
       overrides['image-ocr'] ??
       (() =>
         createImageOcrScanner({
+          engineFactory: createTesseractEngine,
           ...(config.scanners.image_ocr.max_image_bytes !== undefined
             ? { maxImageBytes: config.scanners.image_ocr.max_image_bytes }
             : {}),

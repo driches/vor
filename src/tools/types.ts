@@ -1,25 +1,22 @@
 /**
  * Shared types for tool handlers.
+ * Uses only core-owned ports (`src/ports/*`) and domain types.
  */
-import type { Octokit } from '@octokit/rest';
-import type { FileReader } from '../github/file-reader.js';
-import type { PRContext } from '../github/pr-context.js';
 import type { RunContext } from '../agent/run-context.js';
-import type { WorkerClient } from '../agent/worker.js';
 import type { ReviewAggregator } from '../output/aggregator.js';
 import type { ReviewConfig } from '../config/types.js';
-import type { OcrEngine } from '../ocr/recognize.js';
-import type { LoadedReferenceCorpus } from '../references/loader.js';
 import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
-import type { VisionClient } from '../vision/describe-image.js';
+import type { OcrEngine, OcrOnceFn, StructuredWorkerClient, VisionClient } from '../ports/llm.js';
+import type { LoadedReferenceCorpus } from '../ports/references.js';
+import type { RepoSearchPort } from '../ports/runtime.js';
+import type { PRContext, RepoFileReaderPort } from '../ports/source-control.js';
 
 export interface ToolDeps {
-  octokit: Octokit;
   owner: string;
   repo: string;
   pull_number: number;
   prContext: PRContext;
-  fileReader: FileReader;
+  fileReader: RepoFileReaderPort;
   aggregator: ReviewAggregator;
   config: ReviewConfig;
   /** Local checkout root (GITHUB_WORKSPACE in CI). Used for grep_repo_at_ref. */
@@ -29,44 +26,38 @@ export interface ToolDeps {
    * Created fresh in runAgent per invocation; tool handlers may mutate it.
    */
   runContext: RunContext;
+  /** Optional repo-search port (`git grep`) injected by the composition root. */
+  repoSearch?: RepoSearchPort;
   /**
    * Repo context files whose full content is already in the system prompt's
-   * "Repo context" block. `read_repo_context_file` answers for these without
-   * repeating the content, because a second copy in the message history is
-   * re-read on every later turn. Absent (eval harness, older callers) means
-   * nothing is embedded and every file is returned in full.
+   * "Repo context" block.
    */
   embeddedContextFiles?: ReadonlySet<string>;
   /**
-   * Optional Haiku worker client. Present only when
-   * `experimental.worker_delegation.enabled` is true; tool factories that
-   * need it should fail fast when it's missing.
+   * Optional structured worker client. Present only when
+   * `experimental.worker_delegation.enabled` is true.
    */
-  worker?: WorkerClient;
+  worker?: StructuredWorkerClient;
   /**
-   * OCR engine for `describe_image_at_ref`. Injected mainly so tests supply a
-   * fake; when absent the tool falls back to a one-shot tesseract engine.
+   * OCR engine for `describe_image_at_ref`.
    */
   ocrEngine?: OcrEngine;
   /**
+   * One-shot OCR fallback injected by the composition root when `ocrEngine` is
+   * absent so `src/tools/` never imports `tesseract.js` / `src/ocr/`.
+   */
+  ocrRecognizeOnce?: OcrOnceFn;
+  /**
    * Vision client for `describe_image_at_ref`'s visual-understanding pass.
-   * Present only when `image_understanding.enabled` is true and the resolved
-   * provider supports it; absent means OCR-only.
    */
   visionClient?: VisionClient;
   /**
-   * Pre-loaded reference documentation & standards corpus. Present only when
-   * `references.enabled` is true and at least one document loaded; powers the
-   * `read_reference_doc` tool for on-demand access without extra I/O.
+   * Pre-loaded reference documentation & standards corpus.
    */
   references?: LoadedReferenceCorpus;
-  /** Pre-resolved architecture spec when enabled, used to annotate changed files with layer/context. */
+  /** Pre-resolved architecture spec when enabled. */
   architecture?: ResolvedArchitectureSpec | null;
-  /**
-   * Run-level abort signal (the agent's AbortController). Lets long tool work —
-   * notably `describe_image_at_ref`'s OCR — stop when the run is aborted instead
-   * of hanging the loop, which awaits each tool handler directly.
-   */
+  /** Run-level abort signal (the agent's AbortController). */
   signal?: AbortSignal;
 }
 

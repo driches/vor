@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { gitGrepRepoSearch } from '../util/git-grep.js';
 import { makeGrepRepoAtRefTool } from './grep-repo-at-ref.js';
 import { buildFakeDeps, callTool, getResultJson } from './test-helpers.js';
 
@@ -13,7 +14,7 @@ import { buildFakeDeps, callTool, getResultJson } from './test-helpers.js';
  */
 describe('grep_repo_at_ref tool', () => {
   it('returns matches for a pattern that exists in the repo', async () => {
-    const deps = buildFakeDeps({ workspaceDir: process.cwd() });
+    const deps = buildFakeDeps({ workspaceDir: process.cwd(), repoSearch: gitGrepRepoSearch });
     const tool = makeGrepRepoAtRefTool(deps);
     const r = getResultJson(
       await callTool(tool, {
@@ -27,7 +28,7 @@ describe('grep_repo_at_ref tool', () => {
   });
 
   it('returns empty matches for a pattern that does not exist', async () => {
-    const deps = buildFakeDeps({ workspaceDir: process.cwd() });
+    const deps = buildFakeDeps({ workspaceDir: process.cwd(), repoSearch: gitGrepRepoSearch });
     const tool = makeGrepRepoAtRefTool(deps);
     // Build the pattern at runtime so the literal string isn't in source
     const pattern = ['z', 'qq', 'no', 'such', 'sym', 'inrepo'].join('_') + '_zzz';
@@ -43,7 +44,7 @@ describe('grep_repo_at_ref tool', () => {
   });
 
   it('caps results at max_results', async () => {
-    const deps = buildFakeDeps({ workspaceDir: process.cwd() });
+    const deps = buildFakeDeps({ workspaceDir: process.cwd(), repoSearch: gitGrepRepoSearch });
     const tool = makeGrepRepoAtRefTool(deps);
     const r = getResultJson(
       await callTool(tool, {
@@ -109,6 +110,7 @@ describe('grep_repo_at_ref tool', () => {
         },
       );
       const deps = buildFakeDeps({
+        repoSearch: gitGrepRepoSearch,
         workspaceDir: partialDir,
         files: [
           {

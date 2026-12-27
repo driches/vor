@@ -1,17 +1,19 @@
 /**
- * Logger that wraps @actions/core with automatic secret redaction.
+ * Domain logger with automatic secret redaction, a pluggable `LogBackend`
+ * (for `@actions/core`), an exclusive `LogSink` override (for full-screen TUI),
+ * and additive `LogListener` subscribers.
  *
- * Falls back to console when @actions/core is unavailable (e.g., local dev).
+ * Defaults to console/stderr so core/domain/application code has zero
+ * dependency on `@actions/core`. The GitHub Actions composition root installs
+ * the `@actions/core` backend via `setLogBackend()` at startup.
  */
 
 import { redact } from './secrets.js';
 
-type Level = 'debug' | 'info' | 'notice' | 'warning' | 'error';
-
-export type LogLevel = Level;
+export type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error';
 export type LogSink = (level: LogLevel, message: string) => void;
 
-interface CoreLike {
+export interface LogBackend {
   debug: (m: string) => void;
   info: (m: string) => void;
   notice: (m: string) => void;
@@ -22,10 +24,37 @@ interface CoreLike {
   setFailed: (m: string) => void;
 }
 
-let coreImpl: CoreLike | null = null;
+const defaultConsoleBackend: LogBackend = {
+  debug: (m) => console.debug(m),
+  info: (m) => console.log(m),
+  notice: (m) => console.log(m),
+  warning: (m) => console.warn(m),
+  error: (m) => console.error(m),
+  setSecret: () => {
+    /* noop in non-actions context */
+  },
+  setOutput: (k, v) => console.log(`::set-output name=${k}::${v}`),
+  setFailed: (m) => {
+    console.error(m);
+    process.exitCode = 1;
+  },
+};
+
+let backendImpl: LogBackend = defaultConsoleBackend;
 
 /**
- * When true, all log output goes to stderr instead of @actions/core / stdout.
+ * Install a concrete log backend (e.g. `@actions/core` in GitHub Actions).
+ * Passing `null` restores the default console backend.
+ * Returns the previous backend so tests can restore it in teardown.
+ */
+export function setLogBackend(backend: LogBackend | null): LogBackend {
+  const prev = backendImpl;
+  backendImpl = backend ?? defaultConsoleBackend;
+  return prev;
+}
+
+/**
+ * When true, all log output goes to stderr instead of the installed backend / stdout.
  * The MCP server (`vor mcp`) sets this because stdout is reserved for JSON-RPC
  * framing — a stray log line on stdout corrupts the protocol stream.
  */
@@ -76,41 +105,7 @@ function notifyListeners(level: LogLevel, safeMessage: string): void {
   }
 }
 
-async function getCore(): Promise<CoreLike> {
-  if (coreImpl) return coreImpl;
-  try {
-    const core = await import('@actions/core');
-    coreImpl = {
-      debug: core.debug,
-      info: core.info,
-      notice: core.notice,
-      warning: core.warning,
-      error: core.error,
-      setSecret: core.setSecret,
-      setOutput: core.setOutput,
-      setFailed: core.setFailed,
-    };
-  } catch {
-    coreImpl = {
-      debug: (m) => console.debug(m),
-      info: (m) => console.log(m),
-      notice: (m) => console.log(m),
-      warning: (m) => console.warn(m),
-      error: (m) => console.error(m),
-      setSecret: () => {
-        /* noop in non-actions context */
-      },
-      setOutput: (k, v) => console.log(`::set-output name=${k}::${v}`),
-      setFailed: (m) => {
-        console.error(m);
-        process.exitCode = 1;
-      },
-    };
-  }
-  return coreImpl;
-}
-
-async function log(level: Level, message: string): Promise<void> {
+async function log(level: LogLevel, message: string): Promise<void> {
   const safe = redact(message);
   notifyListeners(level, safe);
   if (customSink !== null) {
@@ -118,13 +113,10 @@ async function log(level: Level, message: string): Promise<void> {
     return;
   }
   if (stderrOnly) {
-    // Bypass @actions/core entirely — it writes to stdout, which the MCP
-    // transport owns. Keep the level as a prefix so stderr stays readable.
     process.stderr.write(`${level === 'info' ? '' : `[${level}] `}${safe}\n`);
     return;
   }
-  const core = await getCore();
-  core[level](safe);
+  backendImpl[level](safe);
 }
 
 export const logger = {
@@ -133,19 +125,17 @@ export const logger = {
   notice: (m: string) => log('notice', m),
   warn: (m: string) => log('warning', m),
   error: (m: string) => log('error', m),
-  /** Tells GitHub Actions to mask this string in all subsequent logs. */
+  /** Tells the installed backend (e.g. GitHub Actions) to mask this string in all subsequent logs. */
   setSecret: async (s: string) => {
-    // In stderr-only (MCP) or custom-sink (TUI) mode, skip core entirely —
+    // In stderr-only (MCP) or custom-sink (TUI) mode, skip backend entirely —
     // `core.setSecret` emits a `::add-mask::` workflow command on stdout.
     // Redaction still applies to our own log lines via `redact()`.
     if (stderrOnly || customSink !== null) return;
-    const core = await getCore();
-    core.setSecret(s);
+    backendImpl.setSecret(s);
   },
   setOutput: async (k: string, v: string | number | boolean) => {
     if (stderrOnly || customSink !== null) return; // `::set-output` would land on stdout.
-    const core = await getCore();
-    core.setOutput(k, v);
+    backendImpl.setOutput(k, v);
   },
   setFailed: async (m: string) => {
     const safe = redact(m);
@@ -159,7 +149,6 @@ export const logger = {
       process.exitCode = 1;
       return;
     }
-    const core = await getCore();
-    core.setFailed(safe);
+    backendImpl.setFailed(safe);
   },
 };

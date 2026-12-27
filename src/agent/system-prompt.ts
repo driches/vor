@@ -9,10 +9,10 @@
  */
 
 import type { ReviewConfig } from '../config/types.js';
-import type { SystemPromptBlock } from '../llm/types.js';
+import type { SystemPromptBlock } from '../ports/llm.js';
+import type { LoadedReferenceCorpus } from '../ports/references.js';
 import type { ResolvedArchitectureSpec } from '../architecture/presets.js';
 import { renderArchitecturePrompt } from '../architecture/prompt.js';
-import type { LoadedReferenceCorpus } from '../references/loader.js';
 import { renderReferencesPrompt } from '../references/prompt.js';
 import type { RepoContextEntry } from '../types.js';
 

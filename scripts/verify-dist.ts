@@ -77,6 +77,7 @@ const FORBIDDEN_MARKERS = [
   'src/dashboard/',
   'src/mcp/',
   'src/local/',
+  'src/composition/local',
   'src/tui/',
   'src/composition/workbench',
   'src/ports/pr-workbench',

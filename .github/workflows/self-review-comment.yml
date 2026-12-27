@@ -87,6 +87,12 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+      - name: Install static analysis tools (knip, semgrep)
+        run: |
+          npm install -g knip
+          pipx install semgrep
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - uses: ./
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}

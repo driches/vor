@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gitGrepRepoSearch } from '../util/git-grep.js';
 import { computeBlastRadius } from './blast-radius.js';
 import type { ChangedFile } from '../types.js';
 
@@ -123,6 +124,7 @@ describe('computeBlastRadius', () => {
     const map = await computeBlastRadius({
       changedFiles: [changedFile('auth.ts', ['export function verifyToken(t: string) {'])],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });
@@ -143,6 +145,7 @@ describe('computeBlastRadius', () => {
     const map = await computeBlastRadius({
       changedFiles: [changedFile('http.ts', ['export const $httpClient = makeClient();'])],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });
@@ -155,6 +158,7 @@ describe('computeBlastRadius', () => {
     const map = await computeBlastRadius({
       changedFiles: [changedFile('heavy-defs.ts', ['export function heavyUsed() {'])],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });
@@ -169,6 +173,7 @@ describe('computeBlastRadius', () => {
         changedFile('barrel.ts', ["export { internalWidget as PublicWidget } from './widget.js';"]),
       ],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });
@@ -183,6 +188,7 @@ describe('computeBlastRadius', () => {
     const map = await computeBlastRadius({
       changedFiles: [changedFile('util.ts', ['export function loneHelper() {'])],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });
@@ -196,6 +202,7 @@ describe('computeBlastRadius', () => {
         changedFile('svc.go', ['func ChargeCard() error { return nil }']),
       ],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });
@@ -208,6 +215,7 @@ describe('computeBlastRadius', () => {
       // `id` (too short) and `config` (generic denylist) must not be looked up.
       changedFiles: [changedFile('x.ts', ['export const id = 1;', 'export const config = {};'])],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });
@@ -218,6 +226,7 @@ describe('computeBlastRadius', () => {
     const map = await computeBlastRadius({
       changedFiles: [changedFile('auth.ts', ['export function verifyToken(t: string) {'])],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 1,
     });
@@ -250,6 +259,7 @@ describe('computeBlastRadius', () => {
         }),
       ],
       workspaceDir: repo,
+      repoSearch: gitGrepRepoSearch,
       maxSymbols: 30,
       maxRefsPerSymbol: 8,
     });

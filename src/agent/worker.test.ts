@@ -1,15 +1,44 @@
-import type Anthropic from '@anthropic-ai/sdk';
+import type { StructuredCompletionResponse, StructuredWorkerPort } from '../ports/llm.js';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { Budget } from '../util/budget.js';
 import { BudgetError } from '../util/errors.js';
 import { WorkerClient } from './worker.js';
 
-interface FakeAnthropic {
-  messages: {
-    create: ReturnType<typeof vi.fn>;
+function asWorkerPort(fake: {
+  messages: { create: (args: unknown) => Promise<unknown> };
+}): StructuredWorkerPort {
+  return {
+    async completeText(req): Promise<StructuredCompletionResponse> {
+      const res = (await fake.messages.create({
+        model: req.model,
+        max_tokens: req.maxTokens,
+        temperature: req.temperature,
+        system: req.system,
+        messages: [{ role: 'user', content: req.user }],
+      })) as {
+        content: Array<{ type: string; text?: string }>;
+        usage: {
+          input_tokens: number;
+          output_tokens: number;
+          cache_read_input_tokens?: number;
+          cache_creation_input_tokens?: number;
+        };
+      };
+      const text = res.content.find((b) => b.type === 'text')?.text ?? null;
+      return {
+        text,
+        usage: {
+          input_tokens: res.usage.input_tokens,
+          output_tokens: res.usage.output_tokens,
+          cache_read_tokens: res.usage.cache_read_input_tokens ?? 0,
+          cache_creation_tokens: res.usage.cache_creation_input_tokens ?? 0,
+        },
+      };
+    },
   };
 }
+type FakeAnthropic = { messages: { create: (args: unknown) => Promise<unknown> } };
 
 function makeBudget(): Budget {
   return new Budget({
@@ -20,7 +49,7 @@ function makeBudget(): Budget {
   });
 }
 
-function mockResponse(textBlocks: Array<{ text: string }>): Anthropic.Message {
+function mockResponse(textBlocks: Array<{ text: string }>) {
   return {
     id: 'msg_test',
     type: 'message',
@@ -30,7 +59,7 @@ function mockResponse(textBlocks: Array<{ text: string }>): Anthropic.Message {
       type: 'text' as const,
       text: b.text,
       citations: [],
-    })) as Anthropic.ContentBlock[],
+    })),
     stop_reason: 'end_turn',
     stop_sequence: null,
     usage: {
@@ -40,7 +69,7 @@ function mockResponse(textBlocks: Array<{ text: string }>): Anthropic.Message {
       cache_creation_input_tokens: 0,
       service_tier: 'standard',
       server_tool_use: null,
-    } as unknown as Anthropic.Message['usage'],
+    },
   };
 }
 
@@ -57,11 +86,7 @@ describe('WorkerClient', () => {
       verdict: z.enum(['confirmed', 'refuted']),
       confidence: z.enum(['high', 'medium', 'low']),
     });
-    const worker = new WorkerClient(
-      fakeClient as unknown as Anthropic,
-      makeBudget(),
-      'claude-haiku-4-5',
-    );
+    const worker = new WorkerClient(asWorkerPort(fakeClient), makeBudget(), 'claude-haiku-4-5');
 
     const result = await worker.invoke({
       task: 'test',
@@ -86,7 +111,7 @@ describe('WorkerClient', () => {
       verdict: z.enum(['confirmed', 'refuted']),
       confidence: z.enum(['high', 'medium', 'low']),
     });
-    const worker = new WorkerClient(fakeClient as unknown as Anthropic, makeBudget());
+    const worker = new WorkerClient(asWorkerPort(fakeClient), makeBudget());
 
     const result = await worker.invoke({
       task: 'test',
@@ -105,7 +130,7 @@ describe('WorkerClient', () => {
       },
     };
     const schema = z.object({ verdict: z.string() });
-    const worker = new WorkerClient(fakeClient as unknown as Anthropic, makeBudget());
+    const worker = new WorkerClient(asWorkerPort(fakeClient), makeBudget());
 
     await expect(
       worker.invoke({
@@ -127,7 +152,7 @@ describe('WorkerClient', () => {
     const schema = z.object({
       verdict: z.enum(['confirmed', 'refuted']),
     });
-    const worker = new WorkerClient(fakeClient as unknown as Anthropic, makeBudget());
+    const worker = new WorkerClient(asWorkerPort(fakeClient), makeBudget());
 
     await expect(
       worker.invoke({
@@ -159,11 +184,7 @@ describe('WorkerClient', () => {
       verdict: z.enum(['confirmed', 'refuted']),
       confidence: z.enum(['high', 'medium', 'low']),
     });
-    const worker = new WorkerClient(
-      fakeClient as unknown as Anthropic,
-      tightBudget,
-      'claude-haiku-4-5',
-    );
+    const worker = new WorkerClient(asWorkerPort(fakeClient), tightBudget, 'claude-haiku-4-5');
 
     // Mocked response has input_tokens=100 (> cap of 50) → addUsage throws.
     // WorkerClient.invoke must let that BudgetError escape; if it caught
@@ -193,7 +214,7 @@ describe('WorkerClient', () => {
       verdict: z.enum(['confirmed', 'refuted']),
       confidence: z.enum(['high', 'medium', 'low']),
     });
-    const worker = new WorkerClient(fakeClient as unknown as Anthropic, budget, 'claude-haiku-4-5');
+    const worker = new WorkerClient(asWorkerPort(fakeClient), budget, 'claude-haiku-4-5');
 
     await worker.invoke({
       task: 'test',

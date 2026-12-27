@@ -1,19 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { inferProviderFromModel } from '../../llm/index.js';
-import { repoRoot } from '../../local/git.js';
+import { inferProviderFromModel } from '../../ports/llm.js';
 import { status } from '../output.js';
-
-/**
- * Resolve the workspace a CLI command operates on — the repository root, not the
- * raw cwd. `runLocalReview` saves run records under the repo-root project slug,
- * so the history commands (`runs list/show`) must read from the same root or a
- * review started in a subdirectory would be invisible to them.
- */
-export function workspace(): string {
-  return repoRoot(process.cwd());
-}
 
 function configUsesOllama(workspaceDir: string, configPath: string): boolean {
   const fullPath = resolve(workspaceDir, configPath);
@@ -76,7 +65,7 @@ export function requireApiKey(opts?: {
     !hasOllamaHost &&
     opts?.provider === undefined &&
     !inferredOllama
-      ? configUsesOllama(opts?.workspaceDir ?? workspace(), opts?.configPath ?? '.vor.yml')
+      ? configUsesOllama(opts?.workspaceDir ?? process.cwd(), opts?.configPath ?? '.vor.yml')
       : false;
   const usesOllama =
     opts?.provider === 'ollama' || inferredOllama || hasOllamaKey || hasOllamaHost || configOllama;

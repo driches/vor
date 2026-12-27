@@ -7,14 +7,12 @@
  * deterministic findings anchor to the exact PR-added line.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
+import type { WorkspaceFsProbe } from '../ports/workspace-fs.js';
 import { isTestFile, matchesGlob, normalizePath } from './glob.js';
 import {
   parsePackageJsonInfo,
-  parsePnpmWorkspacePatterns,
   parsePubspecInfo,
-  parsePyprojectRoots,
   rebaseRepoRelativePath,
   resolveNodeWorkspaceSpecifier,
   resolvePackageHashImport,
@@ -122,6 +120,8 @@ export interface GoWorkInfo {
 
 export interface WorkspaceResolveContext {
   workspaceDir?: string;
+  /** Optional filesystem probe injected by `src/architecture/workspace-resolve.ts`. */
+  fs?: WorkspaceFsProbe;
   knownFiles?: ReadonlySet<string>;
   /** Additional PR-added/modified repo files to treat as present alongside `knownFiles`/`workspaceDir`. */
   extraFiles?: ReadonlySet<string>;
@@ -3010,12 +3010,9 @@ export function parsePubspecName(raw: string): string | undefined {
   return m?.[1]?.trim();
 }
 
-function readOptionalFile(workspaceDir: string, relPath: string): string | null {
-  try {
-    return readFileSync(resolve(workspaceDir, relPath), 'utf-8');
-  } catch {
-    return null; // optional workspace metadata file
-  }
+function readOptionalFile(ctx: WorkspaceResolveContext, relPath: string): string | null {
+  if (!ctx.workspaceDir || !ctx.fs) return null;
+  return ctx.fs.readTextSync(resolve(ctx.workspaceDir, relPath));
 }
 
 const workspaceTsConfigCache = new WeakMap<
@@ -3052,8 +3049,7 @@ export function resolveTsConfigForFile(
   ctx: WorkspaceResolveContext,
 ): TsConfigPaths | undefined {
   let diskCache = ctx.workspaceDir ? workspaceTsConfigCache.get(ctx) : undefined;
-  const readDiskRel = (relPath: string): string | null =>
-    ctx.workspaceDir ? readOptionalFile(ctx.workspaceDir, relPath) : null;
+  const readDiskRel = (relPath: string): string | null => readOptionalFile(ctx, relPath);
 
   for (const dir of listAncestorDirs(sourceFilePath)) {
     if (ctx.tsconfigsByDir?.has(dir)) {
@@ -3081,9 +3077,7 @@ export function resolveTsConfigForFile(
 
     const configRelPath = dir ? `${dir}/tsconfig.json` : 'tsconfig.json';
     const jsConfigRelPath = dir ? `${dir}/jsconfig.json` : 'jsconfig.json';
-    const raw =
-      readOptionalFile(ctx.workspaceDir, configRelPath) ??
-      readOptionalFile(ctx.workspaceDir, jsConfigRelPath);
+    const raw = readOptionalFile(ctx, configRelPath) ?? readOptionalFile(ctx, jsConfigRelPath);
     if (raw === null) {
       diskCache.set(dir, null);
       continue;
@@ -3153,7 +3147,7 @@ function resolveNearestManifestValue(
     }
 
     const relPath = dir ? `${dir}/${manifestName}` : manifestName;
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    const raw = readOptionalFile(ctx, relPath);
     if (raw === null) {
       diskCache.set(dir, null);
       continue;
@@ -3216,7 +3210,7 @@ function resolveGoWorkForFile(
     }
 
     const relPath = dir ? `${dir}/go.work` : 'go.work';
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    const raw = readOptionalFile(ctx, relPath);
     if (raw === null) {
       diskCache.set(dir, null);
       continue;
@@ -3254,7 +3248,7 @@ function resolveGoModuleAtDir(dir: string, ctx: WorkspaceResolveContext): string
   }
 
   const relPath = dir ? `${dir}/go.mod` : 'go.mod';
-  const raw = readOptionalFile(ctx.workspaceDir, relPath);
+  const raw = readOptionalFile(ctx, relPath);
   if (raw === null) {
     diskCache.set(dir, null);
     return undefined;
@@ -3287,7 +3281,7 @@ function resolveGoModReplacesAtDir(
   }
 
   const relPath = dir ? `${dir}/go.mod` : 'go.mod';
-  const raw = readOptionalFile(ctx.workspaceDir, relPath);
+  const raw = readOptionalFile(ctx, relPath);
   const replaces = raw === null ? [] : parseGoModReplaces(raw, dir);
   diskCache.set(dir, replaces);
   return replaces;
@@ -3731,7 +3725,7 @@ function resolveCargoManifestForFile(
     }
 
     const relPath = dir ? `${dir}/Cargo.toml` : 'Cargo.toml';
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    const raw = readOptionalFile(ctx, relPath);
     if (raw === null) {
       diskCache.set(dir, null);
       continue;
@@ -3747,19 +3741,7 @@ function resolveCargoManifestForFile(
   return undefined;
 }
 
-const WORKSPACE_SCAN_SKIP_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'target',
-  '.dart_tool',
-  'dist',
-  'build',
-  '__pycache__',
-  '.venv',
-  'venv',
-]);
-
-function matchesWorkspaceDirGlobs(dir: string, patterns: readonly string[]): boolean {
+export function matchesWorkspaceDirGlobs(dir: string, patterns: readonly string[]): boolean {
   const positives = patterns.filter((p) => !p.startsWith('!')).map((p) => p.replace(/\/+$/, ''));
   if (positives.length === 0 || !positives.some((p) => matchesGlob(dir, p))) {
     return false;
@@ -3771,43 +3753,7 @@ function matchesWorkspaceDirGlobs(dir: string, patterns: readonly string[]): boo
   return !negatives.some((p) => matchesGlob(dir, p));
 }
 
-function discoverDirsMatchingPatterns(
-  workspaceDir: string,
-  patterns: readonly string[],
-  manifestName: string,
-): string[] {
-  const found: string[] = [];
-  const visit = (absDir: string, relDir: string, depth: number): void => {
-    if (depth > 5 || found.length >= 64) return;
-    if (relDir && matchesWorkspaceDirGlobs(relDir, patterns)) {
-      if (existsSync(resolve(absDir, manifestName))) {
-        found.push(relDir);
-      }
-    }
-    let entries;
-    try {
-      entries = readdirSync(absDir, { withFileTypes: true });
-    } catch {
-      // Unreadable/permission-restricted workspace subtree; skip without aborting scan.
-      return;
-    }
-    for (const entry of entries) {
-      if (
-        !entry.isDirectory() ||
-        entry.isSymbolicLink() ||
-        WORKSPACE_SCAN_SKIP_DIRS.has(entry.name)
-      ) {
-        continue;
-      }
-      const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
-      visit(resolve(absDir, entry.name), nextRel, depth + 1);
-    }
-  };
-  visit(workspaceDir, '', 0);
-  return found.sort();
-}
-
-function resolveRustLibTargetFromManifest(
+export function resolveRustLibTargetFromManifest(
   manifest: CargoManifestInfo,
   pkgDir: string,
   existsFn: (repoPath: string) => boolean,
@@ -3859,7 +3805,7 @@ function resolvePackageImportsForFile(
       if (cached) return cached;
     }
     const relPath = dir ? `${dir}/package.json` : 'package.json';
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    const raw = readOptionalFile(ctx, relPath);
     if (raw === null) {
       diskCache.set(dir, null);
       continue;
@@ -3900,7 +3846,7 @@ function resolveDartPubspecForFile(
       if (cached) return { dir, info: cached };
     }
     const relPath = dir ? `${dir}/pubspec.yaml` : 'pubspec.yaml';
-    const raw = readOptionalFile(ctx.workspaceDir, relPath);
+    const raw = readOptionalFile(ctx, relPath);
     if (raw === null) {
       diskCache.set(dir, null);
       continue;
@@ -3951,7 +3897,7 @@ function collectPythonRootsFromKnownFiles(files: ReadonlySet<string>): string[] 
 
 const knownFilesPythonRootsCache = new WeakMap<ReadonlySet<string>, string[]>();
 
-function getPythonRootsFromKnownFiles(files: ReadonlySet<string>): string[] {
+export function getPythonRootsFromKnownFiles(files: ReadonlySet<string>): string[] {
   let cached = knownFilesPythonRootsCache.get(files);
   if (!cached) {
     cached = collectPythonRootsFromKnownFiles(files);
@@ -3960,201 +3906,15 @@ function getPythonRootsFromKnownFiles(files: ReadonlySet<string>): string[] {
   return cached;
 }
 
-export function loadWorkspaceResolveContext(
-  workspaceDir?: string,
-  opts: { knownFiles?: ReadonlySet<string> } = {},
-): WorkspaceResolveContext {
-  const ctx: WorkspaceResolveContext = {
-    ...(workspaceDir !== undefined ? { workspaceDir } : {}),
-    ...(opts.knownFiles !== undefined ? { knownFiles: opts.knownFiles } : {}),
-  };
-
-  if (!workspaceDir) return ctx;
-
-  const tsRaw =
-    readOptionalFile(workspaceDir, 'tsconfig.json') ??
-    readOptionalFile(workspaceDir, 'jsconfig.json');
-  if (tsRaw) {
-    const tsconfig = parseTsConfigContent(tsRaw, (rel) => readOptionalFile(workspaceDir, rel));
-    if (tsconfig) ctx.tsconfig = tsconfig;
-  }
-
-  const goRaw = readOptionalFile(workspaceDir, 'go.mod');
-  if (goRaw) {
-    const goModule = parseGoModModule(goRaw);
-    if (goModule) ctx.goModule = goModule;
-  }
-
-  // Hydrate Node workspaces from root `package.json` and `pnpm-workspace.yaml`.
-  const rootPkgRaw = readOptionalFile(workspaceDir, 'package.json');
-  const rootPkgInfo = rootPkgRaw ? parsePackageJsonInfo(rootPkgRaw) : undefined;
-  const declaredNpm = new Set<string>(rootPkgInfo?.declaredDependencies ?? []);
-  const pnpmRaw = readOptionalFile(workspaceDir, 'pnpm-workspace.yaml');
-  const pnpmPatterns = pnpmRaw ? parsePnpmWorkspacePatterns(pnpmRaw) : [];
-  const wsPatterns = [...(rootPkgInfo?.workspaces ?? []), ...pnpmPatterns];
-  if (
-    wsPatterns.length > 0 ||
-    (opts.knownFiles && [...opts.knownFiles].some((f) => f.endsWith('/package.json')))
-  ) {
-    const memberDirs = new Set<string>();
-    if (opts.knownFiles) {
-      for (const f of opts.knownFiles) {
-        if (f === 'package.json' || !f.endsWith('/package.json')) continue;
-        const dir = posix.dirname(f);
-        if (wsPatterns.length === 0 || matchesWorkspaceDirGlobs(dir, wsPatterns)) {
-          memberDirs.add(dir);
-        }
-      }
-    } else if (wsPatterns.length > 0) {
-      for (const dir of discoverDirsMatchingPatterns(workspaceDir, wsPatterns, 'package.json')) {
-        memberDirs.add(dir);
-      }
-    }
-    const pkgMap = new Map<string, WorkspaceNodePackage>();
-    for (const dir of [...memberDirs].slice(0, 64)) {
-      const memberRaw = readOptionalFile(workspaceDir, `${dir}/package.json`);
-      const parsed = memberRaw ? parsePackageJsonInfo(memberRaw) : undefined;
-      if (parsed?.declaredDependencies) {
-        for (const dep of parsed.declaredDependencies) declaredNpm.add(dep);
-      }
-      if (parsed?.name && !pkgMap.has(parsed.name)) {
-        pkgMap.set(parsed.name, {
-          name: parsed.name,
-          dir,
-          ...(parsed.main ? { main: parsed.main } : {}),
-          ...(parsed.exports ? { exports: parsed.exports } : {}),
-        });
-      }
-    }
-    if (pkgMap.size > 0) ctx.nodeWorkspacePackages = pkgMap;
-  }
-  if (declaredNpm.size > 0) {
-    ctx.declaredNpmPackages = declaredNpm;
-  }
-
-  // Hydrate Cargo workspace / member crates from root `Cargo.toml` and `knownFiles`.
-  const cargoMap = new Map<string, { dir: string; rootFile: string }>();
-  const existsLocal = (p: string) => existsRepoFile(p, ctx);
-  const cargoDirs = new Set<string>();
-  const rootCargoRaw = readOptionalFile(workspaceDir, 'Cargo.toml');
-  const rootCargo = rootCargoRaw ? parseCargoManifest(rootCargoRaw, '') : undefined;
-  if (rootCargo) {
-    const own = resolveRustLibTargetFromManifest(rootCargo, '', existsLocal);
-    if (own) cargoMap.set(own.crateName, { dir: own.dir, rootFile: own.rootFile });
-    for (const dep of rootCargo.pathDeps ?? []) {
-      cargoDirs.add(dep.depDir);
-    }
-    if (rootCargo.workspaceMembers && rootCargo.workspaceMembers.length > 0) {
-      const excludes = rootCargo.workspaceExclude ?? [];
-      if (opts.knownFiles) {
-        for (const f of opts.knownFiles) {
-          if (!f.endsWith('/Cargo.toml')) continue;
-          const dir = posix.dirname(f);
-          if (
-            rootCargo.workspaceMembers.some((p) => matchesGlob(dir, p)) &&
-            !excludes.some((ex) => matchesGlob(dir, ex))
-          ) {
-            cargoDirs.add(dir);
-          }
-        }
-      } else {
-        for (const dir of discoverDirsMatchingPatterns(
-          workspaceDir,
-          [...rootCargo.workspaceMembers, ...excludes.map((e) => `!${e}`)],
-          'Cargo.toml',
-        )) {
-          cargoDirs.add(dir);
-        }
-      }
-    }
-  }
-  if (opts.knownFiles && cargoDirs.size === 0) {
-    for (const f of opts.knownFiles) {
-      if (f.endsWith('/Cargo.toml')) {
-        cargoDirs.add(posix.dirname(f));
-      }
-    }
-  }
-  for (const dir of [...cargoDirs].slice(0, 64)) {
-    const cRaw = readOptionalFile(workspaceDir, dir ? `${dir}/Cargo.toml` : 'Cargo.toml');
-    if (!cRaw) continue;
-    const cInfo = parseCargoManifest(cRaw, dir);
-    const lib = resolveRustLibTargetFromManifest(cInfo, dir, existsLocal);
-    if (lib && !cargoMap.has(lib.crateName)) {
-      cargoMap.set(lib.crateName, { dir: lib.dir, rootFile: lib.rootFile });
-    }
-  }
-  if (cargoMap.size > 0) ctx.cargoWorkspaceCrates = cargoMap;
-
-  // Hydrate Dart workspace packages declared in root `pubspec.yaml` (`workspace:` / `path:`).
-  const dartPkgDirs = new Set<string>();
-  const dartWorkspaceMap = new Map<string, string>();
-  const pubRaw = readOptionalFile(workspaceDir, 'pubspec.yaml');
-  if (pubRaw) {
-    const rootPub = parsePubspecInfo(pubRaw, '');
-    if (rootPub.name) {
-      ctx.dartPackage = rootPub.name;
-      if (rootPub.workspaceDirs.length > 0 || rootPub.pathDeps.length > 0) {
-        dartWorkspaceMap.set(rootPub.name, '');
-      }
-    }
-    for (const d of rootPub.workspaceDirs) dartPkgDirs.add(d);
-    for (const dep of rootPub.pathDeps) {
-      if (!dartWorkspaceMap.has(dep.name)) dartWorkspaceMap.set(dep.name, dep.dir);
-      dartPkgDirs.add(dep.dir);
-    }
-  }
-  for (const dir of [...dartPkgDirs].slice(0, 64)) {
-    const rel = dir ? `${dir}/pubspec.yaml` : 'pubspec.yaml';
-    const dRaw = readOptionalFile(workspaceDir, rel);
-    if (!dRaw) continue;
-    const info = parsePubspecInfo(dRaw, dir);
-    if (info.name && !dartWorkspaceMap.has(info.name)) {
-      dartWorkspaceMap.set(info.name, dir);
-    }
-  }
-  if (dartWorkspaceMap.size > 0) ctx.dartWorkspacePackages = dartWorkspaceMap;
-
-  // Hydrate Python module roots from `pyproject.toml` files and monorepo dirs.
-  const pyRoots = new Set<string>();
-  const rootPyproject = readOptionalFile(workspaceDir, 'pyproject.toml');
-  if (rootPyproject) {
-    for (const r of parsePyprojectRoots(rootPyproject, '')) pyRoots.add(r);
-  }
-  if (opts.knownFiles) {
-    let seenPyprojects = 0;
-    for (const f of opts.knownFiles) {
-      if (f.endsWith('/pyproject.toml') && seenPyprojects < 32) {
-        seenPyprojects += 1;
-        const dir = posix.dirname(f);
-        const raw = readOptionalFile(workspaceDir, f);
-        if (raw) {
-          for (const r of parsePyprojectRoots(raw, dir)) pyRoots.add(r);
-        }
-      }
-    }
-    for (const r of getPythonRootsFromKnownFiles(opts.knownFiles)) {
-      pyRoots.add(r);
-    }
-  }
-  if (pyRoots.size > 0) ctx.pythonRoots = [...pyRoots];
-
-  return ctx;
-}
-
-function existsRepoFile(path: string, ctx: WorkspaceResolveContext): boolean {
+export function existsRepoFile(path: string, ctx: WorkspaceResolveContext): boolean {
   const norm = normalizePath(path);
   if (!norm) return false;
   if (ctx.extraFiles?.has(norm)) return true;
   if (ctx.knownFiles) {
     return ctx.knownFiles.has(norm);
   }
-  if (!ctx.workspaceDir) return false;
-  try {
-    return statSync(resolve(ctx.workspaceDir, norm)).isFile();
-  } catch {
-    return false; // candidate path absent on disk
-  }
+  if (!ctx.workspaceDir || !ctx.fs) return false;
+  return ctx.fs.isFileSync(resolve(ctx.workspaceDir, norm));
 }
 
 const repoPrefixCache = new WeakMap<ReadonlySet<string>, Set<string>>();
@@ -4185,12 +3945,8 @@ function existsRepoPrefix(prefixDir: string, ctx: WorkspaceResolveContext): bool
   if (ctx.knownFiles) {
     return getRepoPrefixSet(ctx.knownFiles).has(norm);
   }
-  if (!ctx.workspaceDir) return false;
-  try {
-    return existsSync(resolve(ctx.workspaceDir, norm));
-  } catch {
-    return false; // directory probe failed
-  }
+  if (!ctx.workspaceDir || !ctx.fs) return false;
+  return ctx.fs.existsSync(resolve(ctx.workspaceDir, norm));
 }
 
 function expandTsJsCandidatePaths(basePath: string): string[] {
@@ -4766,10 +4522,10 @@ function findSingleFileRustTargetsInDir(
     return [...found].sort();
   }
 
-  if (ctx.workspaceDir && normDir !== '..' && !normDir.startsWith('../')) {
+  if (ctx.workspaceDir && ctx.fs && normDir !== '..' && !normDir.startsWith('../')) {
     try {
       const absDir = normDir ? resolve(ctx.workspaceDir, normDir) : resolve(ctx.workspaceDir);
-      for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      for (const entry of ctx.fs.readdirSync(absDir)) {
         if (!entry.isFile()) continue;
         if (entry.name.endsWith('.rs') && entry.name !== 'mod.rs') {
           found.add(normDir ? `${normDir}/${entry.name}` : entry.name);
@@ -5447,7 +5203,7 @@ export function resolveImport(
           let depManifest = ctx.cargoManifestsByDir?.get(pathDep.depDir) ?? undefined;
           if (depManifest === undefined && ctx.workspaceDir) {
             const depRaw = readOptionalFile(
-              ctx.workspaceDir,
+              ctx,
               pathDep.depDir ? `${pathDep.depDir}/Cargo.toml` : 'Cargo.toml',
             );
             if (depRaw !== null) {

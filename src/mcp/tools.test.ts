@@ -3,6 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Octokit } from '@octokit/rest';
+import { parseUnifiedDiff } from '../github/diff-parser.js';
+import { createOctokitRemoteRepoContent } from '../github/source-control-adapter.js';
+import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
+import { buildLocalOctokit } from '../local/git-octokit.js';
+import { createReferenceLoader } from '../references/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
 import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
 import { saveArchBaseline } from '../architecture/loader.js';
@@ -55,6 +61,11 @@ function deps(overrides: Partial<VorToolDeps> = {}): VorToolDeps {
     saveRun: vi.fn(() => '/path/new-run.json'),
     listRuns: vi.fn(() => [record('r1'), record('r2')]),
     getRun: vi.fn((_ws: string, id: string) => (id === 'r1' ? record('r1') : null)),
+    repoRoot,
+    workspaceResolveLoader: loadWorkspaceResolveContext,
+    loadReferences: createReferenceLoader(),
+    parseUnifiedDiff,
+    createDiffOctokit: buildLocalOctokit,
     workspace: '/ws',
     ...overrides,
   };
@@ -310,10 +321,17 @@ describe('MCP tool handlers', () => {
         encoding: 'base64',
       },
     }));
-    const octokit = { rest: { repos: { getContent } } } as unknown as VorToolDeps['octokit'];
+    const octokit = { rest: { repos: { getContent } } } as unknown as Octokit;
+    const remoteRepo = createOctokitRemoteRepoContent(octokit);
 
     try {
-      const h = createHandlers(deps({ workspace: repo, ...(octokit ? { octokit } : {}) }));
+      const h = createHandlers(
+        deps({
+          workspace: repo,
+          loadReferences: createReferenceLoader(),
+          remoteRepo,
+        }),
+      );
       const listed = parse(await h.list_references({})) as {
         docs: Array<{ id: string; kind: string }>;
       };
@@ -513,7 +531,7 @@ describe('MCP tool handlers', () => {
 
     const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
       capturedWorkspace = input.workspace_dir;
-      const octokit = input.octokitFactory!({ auth: 'x' });
+      const octokit = input.octokitFactory!({ auth: 'x' }) as Octokit;
       const fileRes = (await octokit.rest.repos.getContent({
         owner: input.owner,
         repo: input.repo,

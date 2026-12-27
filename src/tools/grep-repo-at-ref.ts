@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { tool } from './tool-helper.js';
 import { z } from 'zod';
 import { jsonResult, type ToolDeps } from './types.js';
-import { runGitGrep } from '../util/git-grep.js';
 
 const HARD_RESULT_CAP = 200;
 const FULL_REPO_MIN_FILES = 20;
@@ -91,8 +90,16 @@ export function makeGrepRepoAtRefTool(deps: ToolDeps) {
       }
 
       const cap = Math.min(args.max_results, HARD_RESULT_CAP);
+      if (!deps.repoSearch) {
+        return jsonResult({
+          matches: [],
+          total: 0,
+          truncated: false,
+          error: 'repoSearch port is not configured',
+        });
+      }
       try {
-        const result = await runGitGrep({
+        const result = await deps.repoSearch.grep({
           pattern: args.pattern,
           cwd: deps.workspaceDir,
           caseSensitive: args.case_sensitive,

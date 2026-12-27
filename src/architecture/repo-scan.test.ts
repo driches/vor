@@ -6,6 +6,7 @@ import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { ConfigError } from '../util/errors.js';
 import { saveArchBaseline } from './loader.js';
 import { resolveArchitectureSpec } from './presets.js';
+import { loadWorkspaceResolveContext } from './workspace-resolve.js';
 import {
   buildRepoArchitectureGraph,
   explainFileArchitecture,
@@ -44,7 +45,11 @@ describe('runRepoArchitectureCheck', () => {
         enabled: true,
         preset: 'hexagonal',
       });
-      const res = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const res = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(res.passed).toBe(true);
       expect(res.violations).toEqual([]);
       expect(res.files_scanned).toBe(4);
@@ -67,14 +72,22 @@ describe('runRepoArchitectureCheck', () => {
         preset: 'hexagonal',
       });
 
-      const failed = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const failed = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(failed.passed).toBe(false);
       expect(failed.violations).toHaveLength(1);
       expect(failed.violations[0]?.rule_id).toBe('arch:layer:domain-to-adapters_out');
 
       // Baseline suppresses pre-existing violation
       saveArchBaseline(ws, '.vor/arch-baseline.json', failed.all_fingerprints);
-      const baselined = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const baselined = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(baselined.passed).toBe(true);
       expect(baselined.suppressed_by_baseline).toBe(1);
 
@@ -85,6 +98,7 @@ describe('runRepoArchitectureCheck', () => {
         `entries:\n  - file: src/domain/order.ts\n    rule: "arch:layer:domain-to-adapters_out"\n    reason: Legacy exception\n`,
       );
       const ignored = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
         workspaceDir: ws,
         spec,
         useBaseline: false,
@@ -110,6 +124,7 @@ describe('runRepoArchitectureCheck', () => {
         severity: 'minor',
       });
       const res = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
         workspaceDir: ws,
         spec,
         failOn: 'important',
@@ -135,7 +150,11 @@ describe('runRepoArchitectureCheck', () => {
         enabled: true,
         preset: 'hexagonal',
       });
-      const res = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const res = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(res.passed).toBe(false);
       expect(res.files_scanned).toBe(4);
       expect(res.violations).toHaveLength(1);
@@ -178,7 +197,11 @@ describe('runRepoArchitectureCheck', () => {
           },
         },
       });
-      const res = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const res = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(res.passed).toBe(false);
       expect(res.violations).toHaveLength(1);
       expect(res.violations[0]?.rule_id).toBe('arch:layer:domain-to-infrastructure');
@@ -201,7 +224,14 @@ describe('explainFileArchitecture', () => {
         enabled: true,
         preset: 'hexagonal',
       });
-      const info = explainFileArchitecture(ws, 'src/domain/order.ts', spec);
+      const info = explainFileArchitecture(
+        ws,
+        'src/domain/order.ts',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(info.layer?.name).toBe('domain');
       expect(info.imports).toHaveLength(1);
       expect(info.imports[0]?.target_layer).toBe('adapters_out');
@@ -219,7 +249,16 @@ describe('explainFileArchitecture', () => {
         enabled: true,
         preset: 'hexagonal',
       });
-      expect(() => explainFileArchitecture(ws, '../outside.ts', spec)).toThrowError(ConfigError);
+      expect(() =>
+        explainFileArchitecture(
+          ws,
+          '../outside.ts',
+          spec,
+          [],
+          undefined,
+          loadWorkspaceResolveContext,
+        ),
+      ).toThrowError(ConfigError);
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
@@ -274,7 +313,14 @@ describe('explainFileArchitecture', () => {
           },
         },
       });
-      const info = explainFileArchitecture(ws, 'src/Domain/Order.cs', spec);
+      const info = explainFileArchitecture(
+        ws,
+        'src/Domain/Order.cs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(info.layer?.name).toBe('domain');
       expect(info.imports).toHaveLength(1);
       expect(info.imports[0]?.resolved_path).toBe('src/Infrastructure');
@@ -333,7 +379,11 @@ describe('explainFileArchitecture', () => {
       expect(explained.imports[1]?.violations).toHaveLength(1);
       expect(explained.imports[1]?.violations[0]?.rule_id).toBe('arch:context-boundary');
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.rule_id).toBe('arch:context-boundary');
@@ -376,7 +426,11 @@ describe('explainFileArchitecture', () => {
       expect(explained.imports[0]?.violations).toHaveLength(1);
       expect(explained.imports[0]?.violations[0]?.rule_id).toBe('arch:context-boundary');
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.rule_id).toBe('arch:context-boundary');
@@ -393,9 +447,16 @@ describe('explainFileArchitecture', () => {
         enabled: true,
         preset: 'hexagonal',
       });
-      expect(() => explainFileArchitecture(ws, 'src/domain/missing.ts', spec)).toThrowError(
-        ConfigError,
-      );
+      expect(() =>
+        explainFileArchitecture(
+          ws,
+          'src/domain/missing.ts',
+          spec,
+          [],
+          undefined,
+          loadWorkspaceResolveContext,
+        ),
+      ).toThrowError(ConfigError);
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
@@ -424,12 +485,23 @@ describe('explainFileArchitecture', () => {
         },
       });
 
-      const explained = explainFileArchitecture(ws, 'contexts/orders/order.go', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'contexts/orders/order.go',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports).toHaveLength(1);
       expect(explained.imports[0]?.resolved_path).toBe('contexts/shared');
       expect(explained.imports[0]?.violations).toEqual([]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(true);
       expect(repoRes.violations).toEqual([]);
     } finally {
@@ -454,7 +526,11 @@ describe('explainFileArchitecture', () => {
         enabled: true,
         preset: 'hexagonal',
       });
-      const res = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const res = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(res.passed).toBe(false);
       expect(res.files_scanned).toBe(4);
       expect(res.violations).toHaveLength(1);
@@ -492,13 +568,24 @@ describe('explainFileArchitecture', () => {
         root: 'packages/app/src',
       });
 
-      const explained = explainFileArchitecture(ws, 'packages/app/src/domain/order.ts', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'packages/app/src/domain/order.ts',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.resolved_path).toBe('packages/app/src/adapters/out/repo.ts');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-adapters_out',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.file_path).toBe('packages/app/src/domain/order.ts');
@@ -528,13 +615,24 @@ describe('explainFileArchitecture', () => {
         preset: 'ddd',
         root: 'services/orders',
       });
-      const goExplained = explainFileArchitecture(ws, 'services/orders/domain/order.go', goSpec);
+      const goExplained = explainFileArchitecture(
+        ws,
+        'services/orders/domain/order.go',
+        goSpec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(goExplained.imports[0]?.resolved_path).toBe('services/orders/infrastructure');
       expect(goExplained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
       ]);
 
-      const goRepoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec: goSpec });
+      const goRepoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec: goSpec,
+      });
       expect(goRepoRes.passed).toBe(false);
       expect(goRepoRes.violations.map((v) => v.file_path)).toContain(
         'services/orders/domain/order.go',
@@ -548,7 +646,14 @@ describe('explainFileArchitecture', () => {
         preset: 'ddd',
         root: 'pyapp',
       });
-      const pyExplained = explainFileArchitecture(ws, 'pyapp/domain/service.py', pySpec);
+      const pyExplained = explainFileArchitecture(
+        ws,
+        'pyapp/domain/service.py',
+        pySpec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(pyExplained.imports.map((i) => ({ spec: i.specifier, line: i.line }))).toEqual([
         { spec: 'os', line: 1 },
         { spec: 'flask', line: 2 },
@@ -587,14 +692,25 @@ describe('explainFileArchitecture', () => {
         root: 'src',
       });
 
-      const explainedOk = explainFileArchitecture(ws, 'src/domain/order.rs', spec);
+      const explainedOk = explainFileArchitecture(
+        ws,
+        'src/domain/order.rs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       const superImport = explainedOk.imports.find(
         (i) => i.specifier === 'super::super::infrastructure::Repo',
       );
       expect(superImport?.resolved_path).toBe('src/domain/infrastructure.rs');
       expect(superImport?.violations).toEqual([]);
 
-      const repoOk = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoOk = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoOk.passed).toBe(true);
       expect(repoOk.violations).toEqual([]);
 
@@ -602,7 +718,14 @@ describe('explainFileArchitecture', () => {
         join(ws, 'src/domain/order.rs'),
         ['mod child {', '    use super::super::super::infrastructure::Repo;', '}'].join('\n'),
       );
-      const explainedBad = explainFileArchitecture(ws, 'src/domain/order.rs', spec);
+      const explainedBad = explainFileArchitecture(
+        ws,
+        'src/domain/order.rs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explainedBad.imports[0]?.resolved_path).toBe('src/infrastructure/mod.rs');
       expect(explainedBad.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
@@ -629,7 +752,14 @@ describe('explainFileArchitecture', () => {
         preset: 'ddd',
         root: 'src',
       });
-      const explained = explainFileArchitecture(ws, 'src/domain/order.ts', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'src/domain/order.ts',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports.map((i) => i.specifier)).toEqual(['../infrastructure/foo']);
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
@@ -651,7 +781,14 @@ describe('explainFileArchitecture', () => {
         preset: 'ddd',
         root: 'app',
       });
-      const explained = explainFileArchitecture(ws, 'app/domain/service.py', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'app/domain/service.py',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports.map((i) => i.specifier)).toEqual(['flask']);
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:forbidden-package:domain',
@@ -680,13 +817,24 @@ describe('explainFileArchitecture', () => {
         root: 'src',
       });
 
-      const explained = explainFileArchitecture(ws, 'src/domain/order.rs', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'src/domain/order.rs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.resolved_path).toBe('src/infrastructure/repo.rs');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.rule_id).toBe('arch:layer:domain-to-infrastructure');
@@ -719,13 +867,24 @@ describe('explainFileArchitecture', () => {
         root: 'src/bin/worker',
       });
 
-      const explained = explainFileArchitecture(ws, 'src/bin/worker/domain/mod.rs', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'src/bin/worker/domain/mod.rs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.resolved_path).toBe('src/bin/worker/infrastructure/mod.rs');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.file_path).toBe('src/bin/worker/domain/mod.rs');
@@ -756,14 +915,25 @@ describe('explainFileArchitecture', () => {
         root: 'src',
       });
 
-      const explained = explainFileArchitecture(ws, 'src/domain/order.rs', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'src/domain/order.rs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.specifier).toBe('crate::infrastructure::Repo');
       expect(explained.imports[0]?.resolved_path).toBe('src/infrastructure/mod.rs');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.rule_id).toBe('arch:layer:domain-to-infrastructure');
@@ -793,14 +963,25 @@ describe('explainFileArchitecture', () => {
         root: 'src',
       });
 
-      const explained = explainFileArchitecture(ws, 'src/bin/worker/domain/mod.rs', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'src/bin/worker/domain/mod.rs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.package_name).toBeUndefined();
       expect(explained.imports[0]?.resolved_path).toBe('src/infrastructure/mod.rs');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.file_path).toBe('src/bin/worker/domain/mod.rs');
@@ -837,14 +1018,25 @@ describe('explainFileArchitecture', () => {
         preset: 'ddd',
       });
 
-      const explained = explainFileArchitecture(ws, 'app/domain/order.go', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'app/domain/order.go',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.resolved_path).toBe('storage/infrastructure');
       expect(explained.imports[0]?.target_layer).toBe('infrastructure');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infrastructure',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.file_path).toBe('app/domain/order.go');
@@ -878,7 +1070,14 @@ describe('explainFileArchitecture', () => {
         root: 'src',
       });
 
-      const explained = explainFileArchitecture(ws, 'src/domain/OrderRepository.cs', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'src/domain/OrderRepository.cs',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports).toHaveLength(5);
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:forbidden-package:domain',
@@ -895,7 +1094,11 @@ describe('explainFileArchitecture', () => {
       // Unrelated package whose name merely starts with "Dapper" must not trigger.
       expect(explained.imports[4]?.violations).toEqual([]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(4);
       expect(repoRes.violations.every((v) => v.rule_id === 'arch:forbidden-package:domain')).toBe(
@@ -938,7 +1141,14 @@ describe('explainFileArchitecture', () => {
         root: 'src',
       });
 
-      const explained = explainFileArchitecture(ws, 'src/shared/money.ts', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'src/shared/money.ts',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.layer?.name).toBe('shared');
       expect(explained.imports.map((i) => i.target_layer)).toEqual(['modules', 'modules']);
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
@@ -948,7 +1158,11 @@ describe('explainFileArchitecture', () => {
         'arch:layer:shared-to-modules',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(2);
       expect(repoRes.violations.every((v) => v.file_path === 'src/shared/money.ts')).toBe(true);
@@ -982,14 +1196,25 @@ describe('explainFileArchitecture', () => {
         preset: 'modular-monolith',
       });
 
-      const explained = explainFileArchitecture(ws, 'apps/a/modules/users/index.ts', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'apps/a/modules/users/index.ts',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.resolved_path).toBe('apps/b/modules/users/internal.ts');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:context-boundary',
       ]);
       expect(explained.imports[1]?.violations).toEqual([]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.file_path).toBe('apps/a/modules/users/index.ts');
@@ -1032,13 +1257,24 @@ describe('explainFileArchitecture', () => {
         },
       });
 
-      const explained = explainFileArchitecture(ws, 'packages/domain/src/order.ts', spec);
+      const explained = explainFileArchitecture(
+        ws,
+        'packages/domain/src/order.ts',
+        spec,
+        [],
+        undefined,
+        loadWorkspaceResolveContext,
+      );
       expect(explained.imports[0]?.resolved_path).toBe('packages/infra/src/index.ts');
       expect(explained.imports[0]?.violations.map((v) => v.rule_id)).toEqual([
         'arch:layer:domain-to-infra',
       ]);
 
-      const repoRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const repoRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(repoRes.passed).toBe(false);
       expect(repoRes.violations).toHaveLength(1);
       expect(repoRes.violations[0]?.rule_id).toBe('arch:layer:domain-to-infra');
@@ -1080,7 +1316,11 @@ describe('explainFileArchitecture', () => {
         preset: 'modular-monolith',
         root: 'src',
       });
-      const modRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec: modSpec });
+      const modRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec: modSpec,
+      });
       expect(modRes.violations.some((v) => v.rule_id === 'arch:cycle:context')).toBe(true);
 
       // ignore_type_imports suppresses context cycle created via `import type`
@@ -1092,6 +1332,7 @@ describe('explainFileArchitecture', () => {
         cycles: { contexts: true, ignore_type_imports: true },
       });
       const typeSafeModRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
         workspaceDir: ws,
         spec: typeSafeModSpec,
       });
@@ -1109,6 +1350,7 @@ describe('explainFileArchitecture', () => {
         cycles: { layers: true, files: true },
       });
       const fullCycleRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
         workspaceDir: ws,
         spec: fullCycleSpec,
       });
@@ -1149,6 +1391,7 @@ describe('explainFileArchitecture', () => {
         },
       };
       const depth1 = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
         workspaceDir: ws,
         spec: resolveArchitectureSpec({ ...baseCfg, barrel_depth: 1, unmapped_policy: 'warn' }),
       });
@@ -1158,6 +1401,7 @@ describe('explainFileArchitecture', () => {
       expect(depth1.warnings?.some((w) => w.includes('2 source file(s)'))).toBe(true);
 
       const depth2Strict = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
         workspaceDir: ws,
         spec: resolveArchitectureSpec({ ...baseCfg, barrel_depth: 2, strict_layers: true }),
       });
@@ -1172,6 +1416,7 @@ describe('explainFileArchitecture', () => {
 
       // 0-layer match emits explicit warning
       const zeroLayerRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
         workspaceDir: ws,
         spec: resolveArchitectureSpec({
           ...DEFAULT_CONFIG.architecture,
@@ -1206,7 +1451,11 @@ describe('explainFileArchitecture', () => {
         },
         exclude: ['generated/**', 'src/**'],
       });
-      const csRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec: csSpec });
+      const csRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec: csSpec,
+      });
       expect(csRes.violations.some((v) => v.rule_id === 'arch:layer:domain-to-infra')).toBe(true);
     } finally {
       rmSync(ws, { recursive: true, force: true });
@@ -1241,7 +1490,11 @@ describe('explainFileArchitecture', () => {
         root: 'src',
         barrel_depth: 1,
       });
-      const validFacadeRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const validFacadeRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(validFacadeRes.violations).toEqual([]);
 
       // Now add unmapped helper barrel laundering billing's internal module into orders
@@ -1254,7 +1507,11 @@ describe('explainFileArchitecture', () => {
         "import { Invoice } from '../../helpers/launder';\nexport const s = Invoice;\n",
       );
 
-      const launderRes = await runRepoArchitectureCheck({ workspaceDir: ws, spec });
+      const launderRes = await runRepoArchitectureCheck({
+        workspaceResolveLoader: loadWorkspaceResolveContext,
+        workspaceDir: ws,
+        spec,
+      });
       expect(launderRes.violations).toHaveLength(1);
       expect(launderRes.violations[0]?.rule_id).toBe('arch:context-boundary');
       expect(launderRes.violations[0]?.file_path).toBe('src/modules/orders/sneaky.ts');

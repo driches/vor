@@ -11,7 +11,7 @@
  * importing `src/local/store.ts` so `dist/index.js` stays isolated from `src/local/`.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
@@ -28,8 +28,12 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
-import { isSafeRelativePath } from '../architecture/loader.js';
+import type { CacheLookupResult } from '../ports/references.js';
+import { isSafeRelativePath } from '../util/path-safety.js';
+import { sha256Hex } from '../util/hash.js';
 import { logger } from '../util/logger.js';
+
+export { sha256Hex, type CacheLookupResult };
 
 export interface ReferenceCacheMeta {
   version: 1;
@@ -82,15 +86,6 @@ const cacheMetaSchema = z.object({
   byte_length: z.number().int().nonnegative(),
   headings: z.array(z.string()),
 });
-
-export type CacheLookupResult =
-  | { status: 'hit'; meta: ReferenceCacheMeta; content: string }
-  | { status: 'stale'; meta: ReferenceCacheMeta; content: string }
-  | { status: 'miss' };
-
-export function sha256Hex(value: string): string {
-  return createHash('sha256').update(value, 'utf-8').digest('hex');
-}
 
 function defaultCacheDir(): string {
   const cacheOverride = process.env.VOR_CACHE_DIR?.trim();

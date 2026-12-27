@@ -32,13 +32,13 @@ import { poetryLockParser } from './parsers/poetry-lock.js';
 import { goSumParser } from './parsers/go-sum.js';
 import { cargoLockParser } from './parsers/cargo-lock.js';
 import type { LockfileParser, ParsedDependency } from './parsers/types.js';
-import {
-  createOsvClient,
-  type OsvBatchHit,
-  type OsvClient,
-  type OsvQuery,
-  type OsvVuln,
-} from './osv-client.js';
+import type {
+  OsvBatchHit,
+  OsvClient,
+  OsvClientFactory,
+  OsvQuery,
+  OsvVuln,
+} from '../ports/security.js';
 import { logger as defaultLogger } from '../util/logger.js';
 
 /**
@@ -84,6 +84,7 @@ const DEFAULT_PARSERS: readonly LockfileParser[] = [
 export interface DependencyCveScannerOptions {
   /** Override the OSV client — primarily a DI hook for tests. */
   osvClient?: OsvClient;
+  osvClientFactory?: OsvClientFactory;
   /** Override the parser set — primarily a DI hook for tests. */
   parsers?: readonly LockfileParser[];
   /** Override the logger — primarily a DI hook for tests. */
@@ -560,7 +561,14 @@ export function createDependencyCveScanner(options?: DependencyCveScannerOptions
   // (applies() === false) doesn't even allocate a fetch wrapper.
   let osvClient = options?.osvClient;
   function getOsvClient(): OsvClient {
-    if (!osvClient) osvClient = createOsvClient();
+    if (!osvClient) {
+      if (!options?.osvClientFactory) {
+        throw new Error(
+          'dependency-cve scanner requires osvClient or osvClientFactory to be injected.',
+        );
+      }
+      osvClient = options.osvClientFactory();
+    }
     return osvClient;
   }
   const log = options?.logger ?? defaultLogger;

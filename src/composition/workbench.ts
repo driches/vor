@@ -11,6 +11,7 @@
 
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
 import type { DashboardDeps, ReviewJob } from '../dashboard/api.js';
 import { createOctokit } from '../github/client.js';
 import { repoRoot } from '../local/git.js';
@@ -85,6 +86,7 @@ export function createLocalDashboardDeps(
     listRuns,
     getRun,
     workspace: resolvedWorkspace,
+    workspaceResolveLoader: loadWorkspaceResolveContext,
     ...(opts?.trustPrCode === true ? { trustPrCode: true } : {}),
     prService: createPrService({
       workspace: resolvedWorkspace,

@@ -382,6 +382,7 @@ vi.mock('./scanners/osv-client.js', () => {
 // statements and only lets it close over variables named `mock*`.
 let mockOcrText = '';
 vi.mock('./ocr/recognize.js', () => ({
+  recognizeOnce: async () => ({ text: mockOcrText, confidence: 90 }),
   createTesseractEngine: () => ({
     recognize: async () => ({ text: mockOcrText, confidence: 90 }),
     terminate: async () => {},

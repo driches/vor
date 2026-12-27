@@ -17,8 +17,8 @@
  * lookup reports at most `maxRefsPerSymbol` distinct referencing files.
  */
 
+import type { RepoSearchPort } from '../ports/runtime.js';
 import type { ChangedFile } from '../types.js';
-import { runGitGrep } from '../util/git-grep.js';
 
 export interface BlastRadiusRef {
   path: string;
@@ -46,6 +46,7 @@ export interface ComputeBlastRadiusInput {
   workspaceDir: string;
   maxSymbols: number;
   maxRefsPerSymbol: number;
+  repoSearch?: RepoSearchPort;
 }
 
 /** Bound the per-symbol git grep so a common name can't return thousands of
@@ -104,6 +105,10 @@ export async function computeBlastRadius(input: ComputeBlastRadiusInput): Promis
   const cappedSymbols = symbols.slice(0, input.maxSymbols);
   let truncated = symbols.length > cappedSymbols.length;
 
+  if (!input.repoSearch) {
+    return { entries: [], truncated: false };
+  }
+
   const entries: BlastRadiusEntry[] = [];
   for (const sym of cappedSymbols) {
     // Per-symbol resilience: a single failing grep (or a workspace that isn't
@@ -113,7 +118,7 @@ export async function computeBlastRadius(input: ComputeBlastRadiusInput): Promis
     // the extra context, never the review.
     let result;
     try {
-      result = await runGitGrep({
+      result = await input.repoSearch.grep({
         pattern: sym.name,
         cwd: input.workspaceDir,
         caseSensitive: true,

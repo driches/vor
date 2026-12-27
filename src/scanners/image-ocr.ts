@@ -41,7 +41,7 @@ import { expiredIgnoreNotice } from './ignore-list.js';
 import { maskSecret } from './secrets.js';
 import { DEFAULT_SECRET_PATTERNS, type SecretPattern } from './secrets-patterns.js';
 import type { ChangedFile, ScannerId } from '../types.js';
-import { createTesseractEngine, type OcrEngine } from '../ocr/recognize.js';
+import type { OcrEngine } from '../ports/llm.js';
 
 const SCANNER_ID: ScannerId = 'image-ocr';
 
@@ -70,6 +70,12 @@ export type Logger = Pick<typeof defaultLogger, 'debug' | 'notice' | 'warn'>;
 export interface ImageOcrScannerOptions {
   /** Override the OCR engine — the DI hook tests use to avoid WASM. */
   engine?: OcrEngine;
+  /** Lazy OCR engine factory supplied by the composition root. */
+  engineFactory?: (opts?: {
+    maxImageBytes?: number;
+    languages?: readonly string[];
+    logger?: Logger;
+  }) => OcrEngine;
   /** Override the pattern set (test hook). Defaults to {@link DEFAULT_SECRET_PATTERNS}. */
   patterns?: readonly SecretPattern[];
   /** Skip images larger than this many bytes. Forwarded to the default engine. */
@@ -150,11 +156,20 @@ export function createImageOcrScanner(options: ImageOcrScannerOptions = {}): Sca
   let engine = options.engine;
   const getEngine = (): OcrEngine => {
     if (engine === undefined) {
-      engine = createTesseractEngine({
-        ...(options.maxImageBytes !== undefined ? { maxImageBytes: options.maxImageBytes } : {}),
-        ...(options.languages !== undefined ? { languages: options.languages } : {}),
-        logger: log,
-      });
+      if (!options.engineFactory) {
+        engine = {
+          recognize: async () => ({ text: '', confidence: 0 }),
+          terminate: async () => {
+            /* noop when no OCR engine factory is wired */
+          },
+        };
+      } else {
+        engine = options.engineFactory({
+          ...(options.maxImageBytes !== undefined ? { maxImageBytes: options.maxImageBytes } : {}),
+          ...(options.languages !== undefined ? { languages: options.languages } : {}),
+          logger: log,
+        });
+      }
     }
     return engine;
   };

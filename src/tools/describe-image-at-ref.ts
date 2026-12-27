@@ -18,8 +18,8 @@
 import { z } from 'zod';
 import { tool } from './tool-helper.js';
 import { jsonResult, type ToolDeps } from './types.js';
-import { recognizeOnce, recognizeWithLimit, type RecognizeLimit } from '../ocr/recognize.js';
-import { mediaTypeForPath } from '../vision/describe-image.js';
+import { mediaTypeForPath } from '../ports/llm.js';
+import { recognizeWithLimit, type RecognizeLimit } from '../util/ocr-limit.js';
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
@@ -88,7 +88,9 @@ export function makeDescribeImageAtRefTool(deps: ToolDeps) {
       };
       const ocr = deps.ocrEngine
         ? await recognizeWithLimit(deps.ocrEngine, bytes, limit)
-        : await recognizeOnce(bytes, limit);
+        : deps.ocrRecognizeOnce
+          ? await deps.ocrRecognizeOnce(bytes, limit)
+          : { text: '', confidence: 0 };
 
       // Visual understanding is optional (config-gated) and best-effort — a
       // failure here resolves to an empty description, never an error. The

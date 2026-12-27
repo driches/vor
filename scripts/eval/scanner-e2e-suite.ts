@@ -10,7 +10,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { Octokit } from '@octokit/rest';
 import { DEFAULT_CONFIG } from '../../src/config/defaults.js';
 import type { FileReader } from '../../src/github/file-reader.js';
 import type { OcrEngine } from '../../src/ocr/recognize.js';
@@ -70,7 +69,6 @@ function makeScannerDeps(
   fileReader?: FileReader,
 ): ScannerDeps {
   return {
-    octokit: {} as Octokit,
     owner: 'eval',
     repo: 'scanner-e2e',
     pull_number: 1,

@@ -21,86 +21,24 @@ import type {
 } from './types.js';
 import { inputTokensFullRateFor } from './types.js';
 
-export const DEFAULT_OLLAMA_LOCAL_BASE_URL = 'http://localhost:11434/v1';
-export const DEFAULT_OLLAMA_CLOUD_BASE_URL = 'https://ollama.com/v1';
+import {
+  DEFAULT_OLLAMA_CLOUD_BASE_URL,
+  DEFAULT_OLLAMA_LOCAL_BASE_URL,
+  isOllamaCloudUrl,
+  normalizeOllamaBaseUrl,
+  resolveOllamaBaseUrl,
+} from '../ports/llm.js';
+
+export {
+  DEFAULT_OLLAMA_CLOUD_BASE_URL,
+  DEFAULT_OLLAMA_LOCAL_BASE_URL,
+  isOllamaCloudUrl,
+  normalizeOllamaBaseUrl,
+  resolveOllamaBaseUrl,
+};
 export const DEFAULT_OLLAMA_TIMEOUT_MS = 300_000;
 /** Per-request completion cap so high cumulative budgets don't exceed server limits. */
 export const OLLAMA_MAX_PER_REQUEST_TOKENS = 32_768;
-
-/**
- * Normalize an Ollama host or base URL to an OpenAI-compatible `/v1` base URL.
- * Rejects non-HTTP(S) schemes so credentialed configs cannot target file/other protocols.
- */
-export function normalizeOllamaBaseUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    throw new Error('Ollama base URL cannot be empty.');
-  }
-  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`;
-  let parsed: URL;
-  try {
-    parsed = new URL(withScheme);
-  } catch (err) {
-    throw new Error(`Invalid Ollama base URL "${raw}": ${(err as Error).message}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(
-      `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`,
-    );
-  }
-  let pathname = parsed.pathname.replace(/\/+$/, '');
-  if (pathname.endsWith('/api')) {
-    pathname = `${pathname.slice(0, -4)}/v1`;
-  } else if (!pathname.endsWith('/v1')) {
-    pathname = `${pathname}/v1`;
-  }
-  parsed.pathname = pathname || '/v1';
-  parsed.search = '';
-  parsed.hash = '';
-  return parsed.toString().replace(/\/+$/, '');
-}
-
-/** True when a normalized Ollama URL targets hosted Ollama Cloud (`https://ollama.com/...`). */
-export function isOllamaCloudUrl(baseUrl: string): boolean {
-  try {
-    const parsed = new URL(normalizeOllamaBaseUrl(baseUrl));
-    return (
-      parsed.protocol === 'https:' &&
-      (parsed.hostname === 'ollama.com' || parsed.hostname.endsWith('.ollama.com'))
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Resolve the effective Ollama OpenAI-compatible base URL:
- *   1. Explicit `baseUrl` (`providers.ollama.base_url` / `--ollama-host` / `INPUT_OLLAMA_HOST`)
- *   2. `cloud === true` → `https://ollama.com/v1`
- *   3. `envHost` (`OLLAMA_HOST`)
- *   4. Non-empty `apiKey` (`OLLAMA_API_KEY`) unless `cloud === false` → `https://ollama.com/v1`
- *   5. Local default `http://localhost:11434/v1`
- */
-export function resolveOllamaBaseUrl(opts: {
-  baseUrl?: string;
-  cloud?: boolean;
-  envHost?: string;
-  apiKey?: string;
-}): string {
-  if (opts.baseUrl?.trim()) {
-    return normalizeOllamaBaseUrl(opts.baseUrl);
-  }
-  if (opts.cloud === true) {
-    return DEFAULT_OLLAMA_CLOUD_BASE_URL;
-  }
-  if (opts.envHost?.trim()) {
-    return normalizeOllamaBaseUrl(opts.envHost);
-  }
-  if (opts.cloud !== false && opts.apiKey?.trim()) {
-    return DEFAULT_OLLAMA_CLOUD_BASE_URL;
-  }
-  return DEFAULT_OLLAMA_LOCAL_BASE_URL;
-}
 
 export function canonicalMessagesToChatMessages(
   messages: readonly CanonicalMessage[],

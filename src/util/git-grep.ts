@@ -10,49 +10,11 @@
  */
 
 import { spawn } from 'node:child_process';
+import type { GrepMatch, GrepResult, RepoSearchOptions, RepoSearchPort } from '../ports/runtime.js';
 import { killChild } from './child-process.js';
 
-export interface GrepMatch {
-  path: string;
-  line: number;
-  text: string;
-}
-
-export interface GrepResult {
-  matches: GrepMatch[];
-  total: number;
-  truncated: boolean;
-}
-
-export interface GitGrepOptions {
-  /** The search pattern. Interpreted as ERE (git grep -E) unless `fixedString`
-   *  is set, in which case it's matched literally (git grep -F). */
-  pattern: string;
-  /** Directory to run git grep in (the checkout root). */
-  cwd: string;
-  caseSensitive?: boolean;
-  /** Match whole words only (git grep -w). */
-  wholeWord?: boolean;
-  /** Treat `pattern` as a literal fixed string (git grep -F) instead of a
-   *  regex. Use this when the pattern is a raw identifier that may contain
-   *  regex metacharacters — e.g. a JS symbol like `$http` or `foo$`, where
-   *  `$` under `-E` would be an end-of-line anchor and match nothing. */
-  fixedString?: boolean;
-  /** Path glob to restrict the search, e.g. "src/**​/*.ts". */
-  pathGlob?: string;
-  /** Paths/dirs to exclude, applied as git `:(exclude,literal)` pathspecs so
-   *  the match cap is spent on candidates that survive — not on hits in, say,
-   *  the defining file or `node_modules/` that a caller would filter out
-   *  anyway. Matched literally (no glob), so a real path containing pathspec
-   *  metacharacters — e.g. a Next.js route `app/[id]/page.tsx` — excludes only
-   *  itself, not `app/i/page.tsx`. Leading-directory matching still applies, so
-   *  a bare dir name like `node_modules` excludes everything under it. */
-  excludePaths?: string[];
-  /** Cap on returned matches. */
-  maxResults: number;
-  /** Spawn timeout. Defaults to DEFAULT_TIMEOUT_MS. */
-  timeoutMs?: number;
-}
+export type { GrepResult };
+export type GitGrepOptions = RepoSearchOptions;
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -151,3 +113,8 @@ export function parseGrepOutput(out: string, cap: number): GrepResult {
     truncated: lines.length > cap,
   };
 }
+
+/** Outbound `RepoSearchPort` adapter backed by local `git grep`. */
+export const gitGrepRepoSearch: RepoSearchPort = {
+  grep: runGitGrep,
+};

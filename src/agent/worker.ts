@@ -1,46 +1,26 @@
 /**
- * Worker client — single-shot Haiku calls invoked by Sonnet's tool handlers.
+ * Worker client — single-shot structured calls invoked by the agent's tool
+ * handlers via the core-owned {@link StructuredWorkerPort}.
  *
  * Workers do ONE thing: receive text, return JSON. No tool loop, no nested
- * delegation. The simplicity is load-bearing — a worker with its own agentic
- * surface re-creates the failure modes we localize Sonnet to handle (Haiku
- * tested at 28% recall as a drop-in main agent, so it's NOT a decision-maker;
- * it's a fact-extractor).
- *
- * All worker spend is recorded against the same `Budget` instance the parent
- * uses, so a Sonnet+Haiku run's cap behavior is unchanged from a Sonnet-only
- * run — the input cap counts billable input across both models.
- *
- * Verification discipline (the "Sonnet checks the work" half of the design)
- * lives in src/agent/validate-comment.ts, not here. This module only produces
- * structured hints that Sonnet may or may not act on.
+ * delegation. Zero vendor SDK imports (`@anthropic-ai/sdk`).
  */
 
-import type Anthropic from '@anthropic-ai/sdk';
 import type { z } from 'zod';
+import type {
+  StructuredWorkerClient,
+  StructuredWorkerPort,
+  WorkerInvocation,
+  WorkerResult,
+} from '../ports/llm.js';
 import type { Budget } from '../util/budget.js';
 import { logger } from '../util/logger.js';
 
-export interface WorkerInvocation<Schema extends z.ZodTypeAny> {
-  /** Identifier used in logs only — does not affect prompting. */
-  task: string;
-  systemPrompt: string;
-  userPrompt: string;
-  /** Cap on the worker's response. 1024 is plenty for structured JSON. */
-  maxTokens: number;
-  /** Zod schema the response JSON must match. Validation failure → throw. */
-  responseSchema: Schema;
-}
+export type { WorkerInvocation, WorkerResult };
 
-export interface WorkerResult<T> {
-  parsed: T;
-  rawText: string;
-  usage: Anthropic.Message['usage'];
-}
-
-export class WorkerClient {
+export class WorkerClient implements StructuredWorkerClient {
   constructor(
-    private readonly client: Anthropic,
+    private readonly port: StructuredWorkerPort,
     private readonly budget: Budget,
     private readonly model = 'claude-haiku-4-5',
   ) {}
@@ -48,24 +28,26 @@ export class WorkerClient {
   async invoke<Schema extends z.ZodTypeAny>(
     inv: WorkerInvocation<Schema>,
   ): Promise<WorkerResult<z.infer<Schema>>> {
-    const response = await this.client.messages.create({
+    const response = await this.port.completeText({
       model: this.model,
-      max_tokens: inv.maxTokens,
-      // Workers do bounded structured analysis. Determinism > variety here —
-      // they should produce the same JSON for the same input.
+      maxTokens: inv.maxTokens,
       temperature: 0,
       system: inv.systemPrompt,
-      messages: [{ role: 'user', content: inv.userPrompt }],
+      user: inv.userPrompt,
     });
 
-    this.budget.addUsage(this.model, response.usage);
+    this.budget.addUsage(this.model, {
+      input_tokens: response.usage.input_tokens,
+      output_tokens: response.usage.output_tokens,
+      cache_read_input_tokens: response.usage.cache_read_tokens ?? 0,
+      cache_creation_input_tokens: response.usage.cache_creation_tokens ?? 0,
+    });
 
-    const textBlock = response.content.find((b): b is Anthropic.TextBlock => b.type === 'text');
-    if (textBlock === undefined) {
+    if (response.text === null) {
       throw new Error(`Worker '${inv.task}' returned no text block`);
     }
 
-    const rawText = textBlock.text;
+    const rawText = response.text;
     const json = stripJsonFence(rawText);
 
     let unvalidated: unknown;
@@ -93,9 +75,7 @@ export class WorkerClient {
 }
 
 /**
- * Strips a leading ```json fence and trailing ``` from worker output. Haiku
- * sometimes wraps its JSON in a fenced block even when the prompt says
- * "return ONLY JSON" — being tolerant here avoids spurious parse failures.
+ * Strips a leading ```json fence and trailing ``` from worker output.
  */
 function stripJsonFence(text: string): string {
   let s = text.trim();

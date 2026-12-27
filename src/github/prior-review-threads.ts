@@ -16,59 +16,14 @@
  */
 
 import type { Octokit } from '@octokit/rest';
+import type {
+  PriorReviewReply,
+  PriorReviewThread,
+  PriorThreadsRef,
+} from '../ports/source-control.js';
 import { AGENT_REVIEW_MARKER, INTERACTIVE_REVIEW_MARKER } from './prior-reviews.js';
 
-export interface PriorReviewReply {
-  /** GitHub login of the reply author (PR author or another reviewer). */
-  author: string;
-  /** Trimmed, truncated body of the reply. */
-  excerpt: string;
-}
-
-export interface PriorReviewThread {
-  file_path: string;
-  /**
-   * Current-HEAD line of the finding. Falls back to `original_line` when GitHub
-   * marks the comment outdated (the author pushed past it). `null` when neither
-   * is known.
-   */
-  line: number | null;
-  /** True when GitHub no longer anchors the root comment to a current line. */
-  outdated: boolean;
-  /** First-line excerpt of the agent's original finding (severity tag + title). */
-  finding_excerpt: string;
-  /**
-   * True when the originating review's state is CHANGES_REQUESTED or APPROVED —
-   * the states `dismissPriorAgentReviews` dismisses. Such a finding loses its
-   * active (blocking) state IF the sticky step runs this turn, so the
-   * orchestrator must not blanket-suppress it then; see the filter at the call
-   * site. (Config-dependent: only matters when `review.sticky` is on.)
-   */
-  from_dismissable_review: boolean;
-  /**
-   * True when the originating review's state is already DISMISSED (a prior
-   * sticky run superseded it). Such a finding has no active backing regardless
-   * of the current `review.sticky` setting, so it must never blanket-suppress a
-   * still-valid finding on a rerun.
-   */
-  already_dismissed: boolean;
-  /**
-   * True when at least one reply REJECTS the finding (matches the pushback
-   * phrases the agent prompt names — "won't fix", "by design", etc.). Distinct
-   * from "has any reply": an acknowledgement like "good catch" or "fixed in
-   * next push" is a reply but NOT pushback. Used to decide whether a thread
-   * that loses its active backing is worth keeping in the dedup block.
-   */
-  has_pushback: boolean;
-  /** Author replies on the thread, oldest first. */
-  replies: PriorReviewReply[];
-}
-
-export interface PriorThreadsRef {
-  owner: string;
-  repo: string;
-  pull_number: number;
-}
+export type { PriorReviewReply, PriorReviewThread, PriorThreadsRef };
 
 /**
  * Subset of the `pulls.listReviewComments` item shape we read. GitHub returns

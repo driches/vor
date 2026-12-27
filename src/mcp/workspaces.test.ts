@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { repoRoot } from '../local/git.js';
 import { createWorkspaceRegistry, parseListEnv } from './workspaces.js';
 
 describe('parseListEnv', () => {
@@ -25,7 +26,10 @@ describe('createWorkspaceRegistry', () => {
     execFileSync('git', ['init', '-q'], { cwd: repo });
     mkdirSync(join(repo, 'packages/app'), { recursive: true });
     try {
-      const reg = createWorkspaceRegistry({ defaultWorkspace: join(repo, 'packages/app') });
+      const reg = createWorkspaceRegistry({
+        defaultWorkspace: join(repo, 'packages/app'),
+        repoRoot,
+      });
       const realRepo = realpathSync(repo);
       expect(reg.defaultWorkspace).toBe(realRepo);
       expect(reg.allowedRoots).toEqual([realRepo]);
@@ -48,7 +52,7 @@ describe('createWorkspaceRegistry', () => {
     execFileSync('git', ['init', '-q'], { cwd: repoA });
     execFileSync('git', ['init', '-q'], { cwd: repoB });
     try {
-      const reg = createWorkspaceRegistry({ allowedWorkspaces: [repoA, repoB] });
+      const reg = createWorkspaceRegistry({ allowedWorkspaces: [repoA, repoB], repoRoot });
       const realA = realpathSync(repoA);
       const realB = realpathSync(repoB);
       expect(reg.defaultWorkspace).toBe(realA);
@@ -68,7 +72,7 @@ describe('createWorkspaceRegistry', () => {
     const child = join(parentRepo, 'allowed-subdir');
     mkdirSync(child, { recursive: true });
     try {
-      const reg = createWorkspaceRegistry({ allowedWorkspaces: [child] });
+      const reg = createWorkspaceRegistry({ allowedWorkspaces: [child], repoRoot });
       const realChild = realpathSync(child);
       expect(reg.defaultWorkspace).toBe(realChild);
       expect(() => reg.resolveWorkspace()).toThrow(/outside the allowed workspace roots/i);
@@ -84,7 +88,7 @@ describe('createWorkspaceRegistry', () => {
   it('allows a standalone non-git directory within the allowlist', () => {
     const nonGitDir = mkdtempSync(join(tmpdir(), 'vor-ws-nongit-'));
     try {
-      const reg = createWorkspaceRegistry({ allowedWorkspaces: [nonGitDir] });
+      const reg = createWorkspaceRegistry({ allowedWorkspaces: [nonGitDir], repoRoot });
       const realDir = realpathSync(nonGitDir);
       expect(reg.defaultWorkspace).toBe(realDir);
       expect(reg.resolveWorkspace()).toBe(realDir);
