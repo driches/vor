@@ -58,18 +58,12 @@ on:
   issue_comment:
     types: [created]
 
-permissions:
-  contents: read
-  pull-requests: write
+permissions: {}
 
 jobs:
-  # Two gates: who may trigger (author_association), and whether the PR's code
-  # is safe to run. Vor's SAST scanners run your repo's own linters from the
-  # checkout (e.g. node_modules/.bin/eslint — on by default), so checking out
-  # a fork PR's HEAD with secrets in scope would execute attacker-controlled
-  # code on the runner. The guard skips forks; same-repo branches with write
-  # access are trusted.
   guard:
+    permissions:
+      pull-requests: read
     if: >
       github.event.issue.pull_request &&
       contains(github.event.comment.body, '/review') &&
@@ -95,26 +89,27 @@ jobs:
     needs: guard
     if: needs.guard.outputs.same_repo == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
-      # Safe to check out PR HEAD: the guard confirmed it's a same-repo (trusted)
-      # branch. grep_repo_at_ref and the SAST linters run against this checkout.
-      - uses: actions/checkout@v4
+      # issue_comment supplies the default branch commit. Vor reads the PR
+      # diff through the API using pr_number.
+      - uses: actions/checkout@v5
         with:
-          ref: refs/pull/${{ github.event.issue.number }}/head
           fetch-depth: 0
+          persist-credentials: false
       - uses: driches/vor@v0
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           pr_number: ${{ github.event.issue.number }}
 ```
 
-Anyone with write access types `/review` on a PR **from a branch in your repo** to start or refresh a review against current HEAD. Swap `/review` for `@vor` in the comment body check if you prefer — no bot account required.
+An owner, member or collaborator can type `/review` on a same-repository PR to request a review. The guard limits who can spend review credits and skips forks.
 
-### Security — why the fork guard
+### Which code runs
 
-`issue_comment` runs in your base repo with secrets and a write token in scope. Vor's SAST scanners run your repo's own linters resolved from the checkout — e.g. `node_modules/.bin/eslint` — so pointing this at a **fork** PR's HEAD would execute attacker-controlled code on the runner (a "pwn request"). The guard ensures the review only runs when the PR head is in your own repo.
-
-`author_association` gates *who can trigger*, not whether the code is safe.
+An `issue_comment` job can access repository secrets and post reviews. A PR branch can change between the comment and checkout, so the example keeps the default branch commit selected by GitHub. Vor reads the PR diff over the API. Local searches and linters see the default branch. To run those checks against a trusted branch, select it when you dispatch the manual workflow above.
 
 ### Reviewing external fork PRs
 

@@ -1,0 +1,45 @@
+version: 2
+updates:
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    groups:
+      root-security:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+      root-maintenance:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+  - package-ecosystem: 'npm'
+    directory: '/site'
+    schedule:
+      interval: 'weekly'
+    groups:
+      site-security:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+      site-maintenance:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    # The self-hosted test job requires a matching workflow digest.
+    # Coordinate updates to this file with the runner owner.
+    exclude-paths:
+      - '.github/workflows/ci.yml'
+    schedule:
+      interval: 'weekly'
+    groups:
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']
+      actions-maintenance:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: ['minor', 'patch']

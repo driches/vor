@@ -20,6 +20,12 @@ export default defineConfig({
       },
       favicon: '/favicon.svg',
       customCss: ['./src/styles/custom.css'],
+      head: [
+        {
+          tag: 'meta',
+          attrs: { name: 'referrer', content: 'strict-origin-when-cross-origin' },
+        },
+      ],
       social: [
         {
           icon: 'github',
