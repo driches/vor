@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     postPrComment,
     replyToThread,
@@ -61,14 +62,28 @@
     return `${idx}:${f.kind}:${f.file_path}:${f.rule_id}:${f.title}`;
   }
 
+  let lastPrNumber: number | null = null;
+
   $effect(() => {
-    const _prNum = pr.number;
-    void _prNum;
-    selectedFilePath = pr.files[0]?.path ?? '';
-    message = null;
-    newComment = '';
-    reviewBody = '';
-    reviewEvent = 'COMMENT';
+    const prNum = pr.number;
+    const files = pr.files;
+    if (lastPrNumber !== prNum) {
+      lastPrNumber = prNum;
+      selectedFilePath = files[0]?.path ?? '';
+      message = null;
+      newComment = '';
+      reviewBody = '';
+      reviewEvent = 'COMMENT';
+      replyDrafts = {};
+      return;
+    }
+    // Preserve composer drafts and selected file across same-PR refreshes;
+    // only fall back if the selected file disappeared from the updated diff.
+    // addressing #5066730631 (Codex review).
+    const currentPath = untrack(() => selectedFilePath);
+    if (!currentPath || !files.some((f) => f.path === currentPath)) {
+      selectedFilePath = files[0]?.path ?? '';
+    }
   });
 
   const statusKind = $derived(

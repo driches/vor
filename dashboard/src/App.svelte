@@ -363,7 +363,10 @@
 
   async function openPr(number: number) {
     const seq = ++prLoadSeq;
-    loadingPrDetail = true;
+    // Keep the current workspace mounted on same-PR refreshes so unpublished
+    // review/reply drafts survive comment, reply, and manual refreshes.
+    // addressing #5066730631 (Codex review).
+    loadingPrDetail = selectedPr?.number !== number;
     error = null;
     try {
       const detail = await getPrDetail(number);
