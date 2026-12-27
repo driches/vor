@@ -5,18 +5,21 @@
  */
 
 export function openExternalUrl(url: string): void {
+  if (!URL.canParse(url)) return;
+  const destination = new URL(url);
+  if (!['http:', 'https:'].includes(destination.protocol)) return;
   import('node:child_process')
     .then(({ spawn }) => {
       const cmd =
         process.platform === 'darwin'
           ? 'open'
           : process.platform === 'win32'
-            ? 'start'
+            ? 'explorer.exe'
             : 'xdg-open';
-      const child = spawn(cmd, [url], {
+      const child = spawn(cmd, [destination.href], {
         stdio: 'ignore',
         detached: true,
-        shell: process.platform === 'win32',
+        shell: false,
       });
       child.on('error', () => {
         /* no browser available — ignore */
@@ -24,6 +27,6 @@ export function openExternalUrl(url: string): void {
       child.unref();
     })
     .catch(() => {
-      /* ignore */
+      /* Opening a browser is optional on headless systems. */
     });
 }

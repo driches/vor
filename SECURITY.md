@@ -6,8 +6,8 @@ Thanks for helping keep this project and its users safe.
 
 | Version | Supported |
 |---|---|
-| `v0.x` (current) | ✅ |
-| `< v0.1` | ❌ |
+| `v0.x` (current) | Supported |
+| `< v0.1` | Unsupported |
 
 Once `v1.0.0` ships, the previous major will receive security fixes for six months.
 
@@ -27,9 +27,11 @@ Use **[GitHub Security Advisories](https://github.com/driches/vor/security/advis
 ### What's in scope
 
 This action runs inside `actions/runner` with access to:
-- `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY` (passed via `inputs.anthropic_api_key` / `inputs.openai_api_key`, depending on the resolved provider)
+- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and/or `OLLAMA_API_KEY` (depending on the resolved provider)
 - `GITHUB_TOKEN` (defaults to the workflow token with `pull-requests: write`)
 - The full PR diff and any files the agent reads via `read_file_at_ref` / `read_repo_context_file`
+
+The local dashboard (`vor dashboard`) and Streamable HTTP MCP server (`vor mcp --transport http`) are also in scope, including authentication, Host/Origin validation, CSRF protection, path confinement, and HTTP security headers.
 
 Anything that could leak those secrets, escalate the token's permissions, exfiltrate repo contents to an unintended destination, or cause the agent to perform a destructive action on the repo is in scope. So is anything that could trick the agent into executing untrusted PR content as instructions (prompt injection via diff or context files) in a way that causes one of the above.
 

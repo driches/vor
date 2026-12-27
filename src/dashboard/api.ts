@@ -38,6 +38,7 @@ import type {
 import type { WorkspaceResolveLoader } from '../ports/runtime.js';
 import { CATEGORIES, type PostedComment, type SummaryOnlyFinding } from '../types.js';
 import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
+import { redact } from '../util/secrets.js';
 
 export type ReviewJob =
   | {
@@ -101,18 +102,25 @@ export interface ApiResponse {
 
 const providerSchema = z.enum(['anthropic', 'openai', 'ollama']);
 
+const safeGitRefSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((ref) => !ref.startsWith('-'), 'Git ref must not start with "-"')
+  .refine((ref) => !/[\s\0-\x1f\x7f]/.test(ref), 'Git ref must not contain whitespace or control chars');
+
 const reviewBody = z.object({
   target: z.enum(['auto', 'working-tree', 'range']).optional(),
-  base: z.string().optional(),
-  head: z.string().optional(),
-  model: z.string().optional(),
+  base: safeGitRefSchema.optional(),
+  head: safeGitRefSchema.optional(),
+  model: z.string().min(1).max(128).optional(),
   provider: providerSchema.optional(),
   ollamaHost: z.string().optional(),
   async: z.boolean().optional(),
 });
 
 const prReviewBody = z.object({
-  model: z.string().optional(),
+  model: z.string().min(1).max(128).optional(),
   provider: providerSchema.optional(),
   ollamaHost: z.string().optional(),
   maxTurns: z.number().int().positive().max(100).optional(),
@@ -236,6 +244,10 @@ function skippedErrorCode(err: Error): string {
   return 'review_skipped';
 }
 
+function publicErrorMessage(err: unknown): string {
+  return err instanceof Error ? redact(err.message) : 'Internal error';
+}
+
 function errorStatusForPr(err: Error): number {
   if (err instanceof ReviewSkippedError) return 400;
   if (/No GitHub (repository|token)/i.test(err.message)) return 400;
@@ -277,7 +289,16 @@ export async function handleApi(
 
   const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
   if (method === 'GET' && runMatch) {
-    const record = deps.getRun(deps.workspace, decodeURIComponent(runMatch[1]!));
+    let runId: string;
+    try {
+      runId = decodeURIComponent(runMatch[1]!);
+    } catch {
+      return {
+        status: 400,
+        body: { error: 'invalid_run_id', message: 'Invalid run identifier.' },
+      };
+    }
+    const record = deps.getRun(deps.workspace, runId);
     if (!record) return notFound();
     return { status: 200, body: summarizeRun(record) };
   }
@@ -295,7 +316,13 @@ export async function handleApi(
 
   const jobMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/);
   if (method === 'GET' && jobMatch) {
-    const job = jobs.get(decodeURIComponent(jobMatch[1]!));
+    let jobId: string;
+    try {
+      jobId = decodeURIComponent(jobMatch[1]!);
+    } catch {
+      return { status: 400, body: { error: 'invalid_job_id', message: 'Invalid job identifier.' } };
+    }
+    const job = jobs.get(jobId);
     if (!job) return notFound();
     return { status: 200, body: job };
   }
@@ -325,7 +352,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: 500,
-        body: { error: 'architecture_failed', message: (err as Error).message },
+        body: { error: 'architecture_failed', message: publicErrorMessage(err) },
       };
     }
   }
@@ -356,7 +383,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: 500,
-        body: { error: 'references_failed', message: (err as Error).message },
+        body: { error: 'references_failed', message: publicErrorMessage(err) },
       };
     }
   }
@@ -427,7 +454,7 @@ export async function handleApi(
             startedAt,
             finishedAt: new Date().toISOString(),
             logs,
-            error: err.message,
+            error: publicErrorMessage(err),
             code:
               err instanceof NothingToReviewError
                 ? 'nothing_to_review'
@@ -453,12 +480,15 @@ export async function handleApi(
       return { status: 200, body: summarizeRun(record) };
     } catch (err) {
       if (err instanceof NothingToReviewError) {
-        return { status: 422, body: { error: 'nothing_to_review', message: err.message } };
+        return { status: 422, body: { error: 'nothing_to_review', message: publicErrorMessage(err) } };
       }
       if (err instanceof ReviewSkippedError) {
-        return { status: 400, body: { error: 'no_api_key', message: err.message } };
+        return { status: 400, body: { error: 'no_api_key', message: publicErrorMessage(err) } };
       }
-      return { status: 500, body: { error: 'review_failed', message: (err as Error).message } };
+      return {
+        status: 500,
+        body: { error: 'review_failed', message: publicErrorMessage(err) },
+      };
     }
   }
 
@@ -495,7 +525,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: errorStatusForPr(err as Error),
-        body: { error: 'prs_list_failed', message: (err as Error).message },
+        body: { error: 'prs_list_failed', message: publicErrorMessage(err) },
       };
     }
   }
@@ -513,7 +543,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: errorStatusForPr(err as Error),
-        body: { error: 'pr_detail_failed', message: (err as Error).message },
+        body: { error: 'pr_detail_failed', message: publicErrorMessage(err) },
       };
     }
   }
@@ -579,7 +609,7 @@ export async function handleApi(
             startedAt,
             finishedAt: new Date().toISOString(),
             logs,
-            error: err.message,
+            error: publicErrorMessage(err),
             code: err instanceof ReviewSkippedError ? skippedErrorCode(err) : 'review_failed',
           });
         });
@@ -591,11 +621,11 @@ export async function handleApi(
       return { status: 200, body: result };
     } catch (err) {
       if (err instanceof ReviewSkippedError) {
-        return { status: 400, body: { error: skippedErrorCode(err), message: err.message } };
+        return { status: 400, body: { error: skippedErrorCode(err), message: publicErrorMessage(err) } };
       }
       return {
         status: errorStatusForPr(err as Error),
-        body: { error: 'review_failed', message: (err as Error).message },
+        body: { error: 'review_failed', message: publicErrorMessage(err) },
       };
     }
   }
@@ -626,7 +656,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: 400,
-        body: { error: 'submit_failed', message: (err as Error).message },
+        body: { error: 'submit_failed', message: publicErrorMessage(err) },
       };
     }
   }
@@ -656,7 +686,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: errorStatusForPr(err as Error),
-        body: { error: 'reply_failed', message: (err as Error).message },
+        body: { error: 'reply_failed', message: publicErrorMessage(err) },
       };
     }
   }
@@ -681,7 +711,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: errorStatusForPr(err as Error),
-        body: { error: 'comment_failed', message: (err as Error).message },
+        body: { error: 'comment_failed', message: publicErrorMessage(err) },
       };
     }
   }

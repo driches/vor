@@ -153,4 +153,11 @@ describe('local git helpers', () => {
     expect(authorFromHead(repo, baseSha)).toBe('Test');
     expect(bodyFromHead(repo, baseSha)).toBe('');
   });
+
+  it('rejects leading-dash and control-character git refs', () => {
+    expect(() => resolveRef(repo, '--help')).toThrow(/Invalid git ref/);
+    expect(() => resolveRef(repo, '-n')).toThrow(/Invalid git ref/);
+    expect(() => resolveRef(repo, 'HEAD\n--flag')).toThrow(/Invalid git ref/);
+    expect(() => fileContentAtRef(repo, '--all', 'keep.ts')).toThrow(/Invalid git ref/);
+  });
 });

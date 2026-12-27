@@ -51791,6 +51791,25 @@ function inferProviderFromModel(model) {
 }
 var DEFAULT_OLLAMA_LOCAL_BASE_URL = "http://localhost:11434/v1";
 var DEFAULT_OLLAMA_CLOUD_BASE_URL = "https://ollama.com/v1";
+var BLOCKED_OLLAMA_METADATA_HOSTS = /* @__PURE__ */ new Set([
+  "169.254.169.254",
+  "169.254.170.2",
+  "metadata.google.internal",
+  "metadata.goog",
+  "100.100.100.200"
+]);
+function isBlockedOllamaHost(hostname3) {
+  const unbracketed = hostname3.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const literal2 = unbracketed.split("%")[0] ?? unbracketed;
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(literal2);
+  const high = mapped ? Number.parseInt(mapped[1], 16) : 0;
+  const low = mapped ? Number.parseInt(mapped[2], 16) : 0;
+  const host = mapped ? `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}` : literal2;
+  if (BLOCKED_OLLAMA_METADATA_HOSTS.has(host)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
 function normalizeOllamaBaseUrl(raw) {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -51800,13 +51819,19 @@ function normalizeOllamaBaseUrl(raw) {
   let parsed;
   try {
     parsed = new URL(withScheme);
-  } catch (err) {
-    throw new Error(`Invalid Ollama base URL "${raw}": ${err.message}`);
+  } catch {
+    throw new Error("Invalid Ollama base URL.");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error(
       `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`
     );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Embedded credentials in Ollama base URL are not allowed.");
+  }
+  if (isBlockedOllamaHost(parsed.hostname)) {
+    throw new Error(`Blocked Ollama host "${parsed.hostname}".`);
   }
   let pathname = parsed.pathname.replace(/\/+$/, "");
   if (pathname.endsWith("/api")) {
@@ -95987,12 +96012,14 @@ function deepPartial2(schema) {
 var partialConfigSchema = deepPartial2(configSchema);
 
 // src/config/loader.ts
+var UNSAFE_MERGE_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
 function deepMerge(base, override) {
   if (override === void 0 || override === null) return base;
   if (Array.isArray(base) || Array.isArray(override)) return override;
   if (typeof base !== "object" || typeof override !== "object") return override;
   const result = { ...base };
   for (const [key, value] of Object.entries(override)) {
+    if (UNSAFE_MERGE_KEYS.has(key)) continue;
     result[key] = deepMerge(base[key], value);
   }
   return result;

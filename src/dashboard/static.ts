@@ -5,12 +5,16 @@
  * there, so the served assets live alongside the rest of VOR's local state.
  */
 
-import { cpSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
-import { join, normalize, resolve, sep } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { vorHome } from '../util/vor-home.js';
+import {
+  DASHBOARD_ASSET_SECURITY_HEADERS,
+  DASHBOARD_HTML_SECURITY_HEADERS,
+  buildSecurityHeaders,
+} from '../local/http/headers.js';
 
 /**
  * Directory of this module. In the shipped CJS bundle (dist/cli.js) `__dirname`
@@ -97,24 +101,57 @@ export function materializeDashboard(version: string): string {
 }
 
 /** Serve a file from `rootDir`, falling back to index.html for SPA routes. */
-export function serveStatic(res: ServerResponse, rootDir: string, urlPath: string): void {
-  const rel = urlPath === '/' || urlPath === '' ? 'index.html' : urlPath.replace(/^\/+/, '');
-  // Resolve and confine to rootDir — reject any path that escapes it.
-  const resolved = normalize(join(rootDir, rel));
-  const root = normalize(rootDir);
-  let filePath = resolved;
-  if (!resolved.startsWith(root + sep) && resolved !== root) {
-    filePath = join(rootDir, 'index.html'); // traversal attempt → SPA shell
-  } else if (!existsSync(resolved) || !statSync(resolved).isFile()) {
-    filePath = join(rootDir, 'index.html'); // unknown route → SPA shell
+export function serveStatic(
+  res: ServerResponse,
+  rootDir: string,
+  urlPath: string,
+  req?: IncomingMessage,
+): void {
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(urlPath);
+  } catch {
+    decodedPath = '/';
   }
+  const hasNullByte = decodedPath.includes('\0');
+  const rel =
+    hasNullByte || decodedPath === '/' || decodedPath === ''
+      ? 'index.html'
+      : decodedPath.replace(/^\/+/, '');
+  // Apply the same lexical, realpath and regular-file confinement to the
+  // requested asset and to the SPA fallback. An invalid index must never be
+  // read via the fallback path.
+  const root = resolve(rootDir);
+  const confinedFile = (candidate: string): string | undefined => {
+    try {
+      const path = resolve(root, candidate);
+      if (!path.startsWith(root + sep)) return undefined;
+      const realRoot = realpathSync(root);
+      const realPath = realpathSync(path);
+      if (!realPath.startsWith(realRoot + sep) || !statSync(realPath).isFile()) {
+        return undefined;
+      }
+      return realPath;
+    } catch {
+      return undefined;
+    }
+  };
 
   try {
+    const filePath =
+      (!hasNullByte ? confinedFile(rel) : undefined) ?? confinedFile('index.html');
+    if (!filePath) throw new Error('No confined static asset or SPA index');
     const data = readFileSync(filePath);
-    res.writeHead(200, { 'Content-Type': contentTypeFor(filePath) });
+    const contentType = contentTypeFor(filePath);
+    const baseHeaders = contentType.startsWith('text/html')
+      ? DASHBOARD_HTML_SECURITY_HEADERS
+      : DASHBOARD_ASSET_SECURITY_HEADERS;
+    const headers = buildSecurityHeaders(baseHeaders, req);
+    res.writeHead(200, { ...headers, 'Content-Type': contentType });
     res.end(data);
   } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    const headers = buildSecurityHeaders(DASHBOARD_ASSET_SECURITY_HEADERS, req);
+    res.writeHead(404, { ...headers, 'Content-Type': 'text/plain' });
     res.end('Not found');
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CONFIG } from './defaults.js';
-import { loadConfigFromString, loadConfigStrict } from './loader.js';
+import { deepMerge, loadConfigFromString, loadConfigStrict } from './loader.js';
 import { configSchema, partialConfigSchema } from './schema.js';
 import { ConfigError } from '../util/errors.js';
 import { logger } from '../util/logger.js';
@@ -570,5 +570,12 @@ providers:
     expect(cfg.providers.ollama?.cloud).toBe(true);
     expect(cfg.providers.ollama?.base_url).toBe('https://ollama.com/v1');
     expect(cfg.providers.ollama?.timeout_ms).toBe(180_000);
+  });
+
+  it('ignores prototype-pollution keys in deepMerge', () => {
+    const polluted = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"bad":true}}');
+    const merged = deepMerge({ ok: true }, polluted);
+    expect(merged).toEqual({ ok: true });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });

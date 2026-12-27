@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { Agent, request as httpRequest } from 'node:http';
+import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -288,5 +289,139 @@ describe('startHttpMcpServer', () => {
     };
     const payload = JSON.parse(body.result.content[0]!.text) as { default_workspace: string };
     expect(payload.default_workspace).toBe(repo);
+  });
+
+  it('sets strict security headers on all responses and HSTS only over HTTPS', async () => {
+    const repo = createTestRepo();
+    const handle = await startHttpMcpServer({
+      host: '127.0.0.1',
+      port: 0,
+      deps: makeDeps(repo),
+    });
+    handles.push(handle);
+
+    const httpRes = await fetch(handle.healthUrl);
+    expect(httpRes.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(httpRes.headers.get('content-security-policy')).not.toContain('unsafe-inline');
+    expect(httpRes.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(httpRes.headers.get('x-frame-options')).toBe('DENY');
+    expect(httpRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(httpRes.headers.get('permissions-policy')).toContain('camera=()');
+    expect(httpRes.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+    expect(httpRes.headers.get('cache-control')).toBe('no-store');
+    expect(httpRes.headers.get('strict-transport-security')).toBeNull();
+
+    const httpsRes = await fetch(handle.healthUrl, {
+      headers: { 'X-Forwarded-Proto': 'https' },
+    });
+    expect(httpsRes.headers.get('strict-transport-security')).toBe(
+      'max-age=63072000; includeSubDomains',
+    );
+  });
+
+  it('rejects non-JSON POST requests with 415', async () => {
+    const repo = createTestRepo();
+    const handle = await startHttpMcpServer({
+      host: '127.0.0.1',
+      port: 0,
+      deps: makeDeps(repo),
+    });
+    handles.push(handle);
+
+    const res = await fetch(handle.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+    });
+    expect(res.status).toBe(415);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('omits version on /healthz when token auth is configured and request is unauthenticated', async () => {
+    const repo = createTestRepo();
+    const token = 'healthz-secret-token-12345';
+    const handle = await startHttpMcpServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      deps: makeDeps(repo),
+    });
+    handles.push(handle);
+
+    const anonRes = await fetch(handle.healthUrl);
+    expect(anonRes.status).toBe(200);
+    const anonBody = (await anonRes.json()) as { status: string; version?: string };
+    expect(anonBody.status).toBe('ok');
+    expect(anonBody.version).toBeUndefined();
+
+    const authRes = await fetch(handle.healthUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(authRes.status).toBe(200);
+    const authBody = (await authRes.json()) as { status: string; version?: string };
+    expect(authBody.status).toBe('ok');
+    expect(typeof authBody.version).toBe('string');
+  });
+
+  it('rate-limits repeated failed Bearer authentication attempts with 429', async () => {
+    const repo = createTestRepo();
+    const token = 'rate-limit-secret-token-12345';
+    const handle = await startHttpMcpServer({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      stateless: true,
+      authFailureLimit: 2,
+      authFailureWindowMs: 60_000,
+      deps: makeDeps(repo),
+    });
+    handles.push(handle);
+
+    // Force all attempts onto the same connection, reproducing a shared
+    // loopback / proxy socket address rather than isolated clients.
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    let firstSocket: Socket | undefined;
+    const send = (authorization: string): Promise<{ status: number; retryAfter?: string }> =>
+      new Promise((resolve, reject) => {
+        const req = httpRequest(
+          handle.url,
+          {
+            agent,
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/event-stream',
+              Authorization: `Bearer ${authorization}`,
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () =>
+              resolve({
+                status: res.statusCode ?? 0,
+                retryAfter: res.headers['retry-after'],
+              }),
+            );
+          },
+        );
+        req.on('socket', (socket) => {
+          if (!firstSocket) firstSocket = socket;
+          else if (socket !== firstSocket) reject(new Error('Expected the same HTTP socket'));
+        });
+        req.on('error', reject);
+        req.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+      });
+
+    try {
+      expect((await send('wrong-token')).status).toBe(401);
+      expect((await send('wrong-token')).status).toBe(401);
+      const throttled = await send('wrong-token');
+      expect(throttled.status).toBe(429);
+      expect(throttled.retryAfter).toBeTruthy();
+      expect((await send(token)).status).toBe(200);
+      expect((await send('wrong-token')).status).toBe(429);
+    } finally {
+      agent.destroy();
+    }
   });
 });
