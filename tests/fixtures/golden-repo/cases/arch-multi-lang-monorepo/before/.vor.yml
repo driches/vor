@@ -1,0 +1,23 @@
+architecture:
+  enabled: true
+  preset: custom
+  llm_enforcement: false
+  deterministic_enforcement: true
+  layers:
+    domain:
+      paths:
+        - "services/py/domain/**"
+        - "services/go/domain/**"
+        - "services/rs/src/domain/**"
+        - "packages/domain/src/**"
+      can_import: [domain]
+      allow_type_imports: true
+    adapters:
+      paths:
+        - "services/py/adapters/**"
+        - "services/go/adapters/**"
+        - "services/rs/src/adapters/**"
+        - "packages/adapters/src/**"
+      can_import: [adapters, domain]
+security:
+  enabled: false

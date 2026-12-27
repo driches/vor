@@ -35,7 +35,7 @@ Notable support modules:
 - `src/architecture/` loads and resolves architecture specs (`.vor.yml` or `.vor/architecture.yml`), extracts multi-language imports, evaluates layer/context/custom rules, renders prompt guidance, and runs whole-repo boundary scans.
 - `src/references/` loads repo, HTTP/HTTPS URL, and cross-repo `github:` docs with two-layer caching (content-addressed disk/ETag store plus deterministic system-prompt packing) and full-text snippet search.
 - `src/local/` builds git-backed PR context, runs the production orchestrator against a range or working tree, and persists local run history for the CLI, dashboard, and MCP server.
-- `src/mcp/` exposes local review, run history, configuration, architecture checks (`check_architecture`), and cached references (`list_references`, `read_reference`) over a stdio MCP server.
+- `src/mcp/` exposes local review, remote PR review (`review_pr`), submitted-diff review (`review_diff`), multi-workspace discovery (`list_workspaces`), run history, configuration, architecture checks (`check_architecture`), and cached references (`list_references`, `read_reference`) over both stdio and Streamable HTTP (local loopback / Tailscale Serve or Bearer-authenticated bind).
 - `src/ocr/` provides offline Tesseract text extraction for the image scanner and image-reading agent tool.
 - `src/vision/` provides the optional model-backed visual description used by `describe_image_at_ref`.
 

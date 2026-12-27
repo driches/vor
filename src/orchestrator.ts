@@ -15,7 +15,7 @@ import {
 } from './agent/system-prompt.js';
 import { buildUserPrompt } from './agent/user-prompt.js';
 import { loadConfigWithRawFromString, type LoadedConfigWithRaw } from './config/loader.js';
-import { DEFAULT_CONFIG } from './config/defaults.js';
+import { DEFAULT_CONFIG, OLLAMA_DEFAULT_BUDGET } from './config/defaults.js';
 import type { ReviewConfig } from './config/types.js';
 import type { Octokit } from '@octokit/rest';
 import { createOctokit } from './github/client.js';
@@ -24,7 +24,17 @@ import { fetchPRContext } from './github/pr-context.js';
 import { dismissPriorAgentReviews } from './github/prior-reviews.js';
 import { fetchPriorReviewThreads, type PriorReviewThread } from './github/prior-review-threads.js';
 import { postReview } from './github/review-poster.js';
-import { inferProviderFromModel, type LLMProvider, type ProviderId } from './llm/index.js';
+import {
+  inferProviderFromModel,
+  type LLMProvider,
+  type OllamaCompleteOptions,
+  type ProviderId,
+} from './llm/index.js';
+import {
+  isOllamaCloudUrl,
+  normalizeOllamaBaseUrl,
+  resolveOllamaBaseUrl,
+} from './llm/ollama-provider.js';
 import { ReviewAggregator } from './output/aggregator.js';
 import { logDryRunReview } from './output/dry-run-logger.js';
 import { filterComments } from './output/filter.js';
@@ -71,6 +81,7 @@ const SCANNER_CONFIG_KEY = {
   debris: 'debris',
   'migration-safety': 'migration_safety',
   'dependency-hygiene': 'dependency_hygiene',
+  conventions: 'conventions',
   'image-ocr': 'image_ocr',
 } as const satisfies Record<Exclude<ScannerId, 'architecture'>, string>;
 
@@ -133,6 +144,10 @@ export interface OrchestratorInput {
   anthropic_api_key: string;
   /** OpenAI API key. Empty string when not configured (fork-PR / Claude-only setups). */
   openai_api_key: string;
+  /** Ollama Cloud API key. Empty string for local Ollama daemons or unconfigured setups. */
+  ollama_api_key?: string;
+  /** Optional Ollama host / base URL override (local or cloud). */
+  ollama_host?: string;
   github_token: string;
   model_override?: string;
   /**
@@ -146,6 +161,12 @@ export interface OrchestratorInput {
   dry_run: boolean;
   workspace_dir: string;
   /**
+   * When `false`, force-disable code-executing scanners (`sast`,
+   * `coverage_delta`) regardless of `.vor.yml` / `config_yaml`. Used for
+   * untrusted client-supplied diffs over MCP (addressing #5066704996).
+   */
+  allow_exec_scanners?: boolean;
+  /**
    * Optional override forwarded to `runAgent`. Production omits this and the
    * runner uses the real `createProvider`. The eval harness
    * (`scripts/eval/orchestrator-adapter.ts`) passes a stub here so it can
@@ -156,6 +177,7 @@ export interface OrchestratorInput {
     modelId: string;
     apiKey: string;
     providerHint?: ProviderId;
+    ollama?: OllamaCompleteOptions;
   }) => LLMProvider;
   /**
    * Optional override for Octokit instantiation. Production omits this and
@@ -209,9 +231,11 @@ export interface OrchestratorOutput {
 function assertValidProviderOverride(
   value: string | undefined,
 ): asserts value is ProviderId | undefined {
-  if (value === undefined || value === 'anthropic' || value === 'openai') return;
+  if (value === undefined || value === 'anthropic' || value === 'openai' || value === 'ollama') {
+    return;
+  }
   throw new Error(
-    `Invalid provider_override "${value}". Must be "anthropic" or "openai" (or omit to infer from model id).`,
+    `Invalid provider_override "${value}". Must be "anthropic", "openai", or "ollama" (or omit to infer from model id).`,
   );
 }
 
@@ -236,6 +260,10 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   if (input.openai_api_key) {
     registerSecret(input.openai_api_key);
     await logger.setSecret(input.openai_api_key);
+  }
+  if (input.ollama_api_key) {
+    registerSecret(input.ollama_api_key);
+    await logger.setSecret(input.ollama_api_key);
   }
 
   await logger.info(
@@ -292,14 +320,56 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // that surfaces as an orchestrator failure, which is the right loud signal.
   const resolvedProvider: ProviderId =
     input.provider_override ?? config.provider ?? inferProviderFromModel(config.model);
-  const apiKey = resolvedProvider === 'anthropic' ? input.anthropic_api_key : input.openai_api_key;
+  const rawOllamaApiKey = input.ollama_api_key?.trim() ?? '';
+  const trustedOllamaHost =
+    input.ollama_host?.trim() || process.env.OLLAMA_HOST?.trim() || undefined;
+  const ollamaBaseUrl =
+    resolvedProvider === 'ollama'
+      ? resolveOllamaBaseUrl({
+          baseUrl: input.ollama_host ?? config.providers.ollama?.base_url,
+          cloud: config.providers.ollama?.cloud,
+          envHost: process.env.OLLAMA_HOST?.trim() || undefined,
+          apiKey: rawOllamaApiKey,
+        })
+      : undefined;
+  // Never forward the operator's OLLAMA_API_KEY to an untrusted URL supplied
+  // via PR `.vor.yml` or MCP `config_yaml`. Only Ollama Cloud or an operator-
+  // supplied host (`input.ollama_host` / `OLLAMA_HOST`) may receive the key.
+  let trustedOllamaDestination = false;
+  if (ollamaBaseUrl !== undefined) {
+    if (isOllamaCloudUrl(ollamaBaseUrl)) {
+      trustedOllamaDestination = true;
+    } else if (trustedOllamaHost !== undefined) {
+      try {
+        trustedOllamaDestination = normalizeOllamaBaseUrl(trustedOllamaHost) === ollamaBaseUrl;
+      } catch {
+        trustedOllamaDestination = false;
+      }
+    }
+  }
+  let ollamaApiKey = rawOllamaApiKey;
+  if (resolvedProvider === 'ollama' && rawOllamaApiKey && !trustedOllamaDestination) {
+    await logger.warn(
+      `Withholding OLLAMA_API_KEY for untrusted Ollama base URL "${ollamaBaseUrl}". ` +
+        `Use ollama_host / OLLAMA_HOST to trust a custom credential-bearing endpoint.`,
+    );
+    ollamaApiKey = '';
+  }
+  const ollamaRequiresKey =
+    resolvedProvider === 'ollama' &&
+    (config.providers.ollama?.cloud === true ||
+      (ollamaBaseUrl !== undefined && isOllamaCloudUrl(ollamaBaseUrl)));
+  const apiKey =
+    resolvedProvider === 'anthropic'
+      ? input.anthropic_api_key
+      : resolvedProvider === 'openai'
+        ? input.openai_api_key
+        : ollamaApiKey;
 
   // Fork-PR safety: a PR opened from a fork doesn't see the upstream secrets,
-  // so the resolved-provider's API key is empty. Exit cleanly (no failure)
-  // with a notice so reviewers see why no review appeared. Mirrors the
-  // 'skipped_draft' shape above; informative `ended` suffix lets telemetry
-  // distinguish the two missing-key paths.
-  if (!apiKey) {
+  // so the resolved-provider's API key is empty. Local Ollama requires no key;
+  // Ollama Cloud (`cloud: true` or `https://ollama.com`) requires `OLLAMA_API_KEY`.
+  if (!apiKey && (resolvedProvider !== 'ollama' || ollamaRequiresKey)) {
     await logger.notice(
       `No API key set for provider ${resolvedProvider} (model ${config.model}). ` +
         `Skipping review (this is expected on PRs from forks unless you have ` +
@@ -318,7 +388,8 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   await logger.info(
     `Config: model=${config.model}, provider=${resolvedProvider}, max_turns=${config.max_turns}, ` +
       `severity_floor=${config.severity.floor}, sticky=${config.review.sticky}, ` +
-      `event=${config.review.event}`,
+      `event=${config.review.event}` +
+      (ollamaBaseUrl !== undefined ? `, ollama_url=${ollamaBaseUrl}` : ''),
   );
 
   // Resolve optional external architecture config (.vor/architecture.yml) when enabled.
@@ -509,6 +580,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       ...((referenceCorpus?.on_demand_docs.length ?? 0) > 0
         ? { has_on_demand_references: true }
         : {}),
+      ...((referenceCorpus?.docs.length ?? 0) > 0 ? { has_references: true } : {}),
       ...(findings.length > 0
         ? {
             scanner_findings: findings,
@@ -535,7 +607,28 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // Build aggregator + scanner pipeline. The agent and scanners share the
   // same aggregator so the filter pipeline applies uniformly to both.
   const aggregator = new ReviewAggregator();
-  const scanners = buildEnabledScanners(config.security);
+  // Copy rather than mutate `config.security` because `loadConfig` can return
+  // `DEFAULT_CONFIG` by reference when no `.vor.yml` is found.
+  const effectiveSecurityConfig =
+    input.allow_exec_scanners === false
+      ? {
+          ...config.security,
+          scanners: {
+            ...config.security.scanners,
+            sast: { ...config.security.scanners.sast, enabled: false },
+            coverage_delta: { ...config.security.scanners.coverage_delta, enabled: false },
+          },
+        }
+      : config.security;
+  if (
+    input.allow_exec_scanners === false &&
+    (config.security.scanners.sast.enabled || config.security.scanners.coverage_delta.enabled)
+  ) {
+    await logger.notice(
+      'Disabled code-executing scanners (sast, coverage_delta) because allow_exec_scanners is false.',
+    );
+  }
+  const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner =
     archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   // Top-level scanner-side abort controller. Held outside ScannerDeps so we
@@ -659,11 +752,30 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
           userPrompt: finalUserPrompt,
           model: config.model,
           maxTurns: config.max_turns,
-          maxInputTokens: config.budget.max_input_tokens,
-          maxOutputTokens: config.budget.max_output_tokens,
+          // Reasoning/thinking Ollama models emit substantially more output tokens
+          // per turn than paid-API defaults, so raise the cumulative cap unless
+          // the operator explicitly configured a budget override in `.vor.yml`.
+          maxInputTokens:
+            resolvedProvider === 'ollama' &&
+            config.budget.max_input_tokens === DEFAULT_CONFIG.budget.max_input_tokens
+              ? OLLAMA_DEFAULT_BUDGET.max_input_tokens
+              : config.budget.max_input_tokens,
+          maxOutputTokens:
+            resolvedProvider === 'ollama' &&
+            config.budget.max_output_tokens === DEFAULT_CONFIG.budget.max_output_tokens
+              ? OLLAMA_DEFAULT_BUDGET.max_output_tokens
+              : config.budget.max_output_tokens,
           apiKey,
           openai: effectiveOpenAI,
           ...(effectiveAnthropic ? { anthropic: effectiveAnthropic } : {}),
+          ...(resolvedProvider === 'ollama' && ollamaBaseUrl !== undefined
+            ? {
+                ollama: {
+                  ...config.providers.ollama,
+                  base_url: ollamaBaseUrl,
+                },
+              }
+            : {}),
           // Always pass the resolved provider — same string we already computed
           // above. Skips one redundant inferProviderFromModel() call inside the
           // runner and pins routing even for model ids that match no known prefix
@@ -944,6 +1056,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     draft: aggregator.snapshot(),
     keptComments: filtered.kept,
     truncatedCount: filtered.dropped,
+    truncatedBySeverity: filtered.droppedBySeverity,
     configEvent: config.review.event,
     modelName: config.model,
     agentEnded: result.ended,

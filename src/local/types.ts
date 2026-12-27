@@ -2,6 +2,7 @@
  * Shared types for the local-review surface (CLI, dashboard, MCP).
  */
 
+import type { ProviderId } from '../llm/types.js';
 import type { OrchestratorOutput } from '../orchestrator.js';
 
 /** What `vor review` should diff. `auto` picks working-tree when the tree is
@@ -47,8 +48,11 @@ export interface LocalReviewOptions {
   /** Head ref for range mode. Defaults to `HEAD`. */
   head?: string;
   model?: string;
+  provider?: ProviderId;
   configPath?: string;
   anthropicApiKey?: string;
   openaiApiKey?: string;
+  ollamaApiKey?: string;
+  ollamaHost?: string;
   githubToken?: string;
 }

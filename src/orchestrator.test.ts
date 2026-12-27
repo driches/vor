@@ -27,9 +27,10 @@
  *   since lockfiles are the canonical anchor for dependency CVEs.)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_CONFIG } from './config/defaults.js';
 
 // -----------------------------------------------------------------
 // Mock script controller — set BEFORE importing the orchestrator.
@@ -164,12 +165,20 @@ interface OpenAIScriptResponse {
   status: 'completed' | 'incomplete' | 'failed';
 }
 
+interface OllamaChatScriptResponse {
+  content?: string | null;
+  tool_calls?: Array<{ id: string; name: string; arguments: string }>;
+  finish_reason?: 'stop' | 'tool_calls' | 'length';
+}
+
 const openaiScript: OpenAIScriptResponse[] = [];
-// Captured constructor arg per `new OpenAI({ apiKey })`. The OpenAI no-key
+const ollamaChatScript: OllamaChatScriptResponse[] = [];
+// Captured constructor arg per `new OpenAI({ apiKey, baseURL })`. The OpenAI no-key
 // test asserts this NEVER got called (orchestrator short-circuited before
 // instantiating the provider).
-const openaiCtorCalls: Array<{ apiKey: string }> = [];
+const openaiCtorCalls: Array<{ apiKey: string; baseURL?: string }> = [];
 const openaiCreateCalls: Array<Record<string, unknown>> = [];
+const ollamaChatCreateCalls: Array<Record<string, unknown>> = [];
 
 vi.mock('openai', () => {
   class FakeOpenAI {
@@ -206,8 +215,50 @@ vi.mock('openai', () => {
         };
       }),
     };
-    constructor(opts: { apiKey: string }) {
-      openaiCtorCalls.push({ apiKey: opts.apiKey });
+    public chat = {
+      completions: {
+        create: vi.fn(async (args: Record<string, unknown>) => {
+          ollamaChatCreateCalls.push(args);
+          const next = ollamaChatScript.shift();
+          if (!next) {
+            throw new Error('ollamaChatScript exhausted — test did not script enough turns');
+          }
+          return {
+            id: 'chatcmpl_test',
+            object: 'chat.completion',
+            created: 0,
+            model: String(args.model ?? 'qwen3.8:27b-mlx'),
+            choices: [
+              {
+                index: 0,
+                finish_reason: next.finish_reason ?? (next.tool_calls ? 'tool_calls' : 'stop'),
+                logprobs: null,
+                message: {
+                  role: 'assistant',
+                  content: next.content ?? null,
+                  refusal: null,
+                  ...(next.tool_calls
+                    ? {
+                        tool_calls: next.tool_calls.map((tc) => ({
+                          id: tc.id,
+                          type: 'function',
+                          function: { name: tc.name, arguments: tc.arguments },
+                        })),
+                      }
+                    : {}),
+                },
+              },
+            ],
+            usage: { prompt_tokens: 120, completion_tokens: 40, total_tokens: 160 },
+          };
+        }),
+      },
+    };
+    constructor(opts: { apiKey: string; baseURL?: string }) {
+      openaiCtorCalls.push({
+        apiKey: opts.apiKey,
+        ...(opts.baseURL !== undefined ? { baseURL: opts.baseURL } : {}),
+      });
     }
   }
   return { default: FakeOpenAI };
@@ -502,8 +553,10 @@ beforeEach(() => {
   agentScript.length = 0;
   anthropicCreateCalls.length = 0;
   openaiScript.length = 0;
+  ollamaChatScript.length = 0;
   openaiCtorCalls.length = 0;
   openaiCreateCalls.length = 0;
+  ollamaChatCreateCalls.length = 0;
   octokitState.diff = '';
   octokitState.filesApi = [];
   octokitState.pullData = makePullData();
@@ -2000,6 +2053,242 @@ describe('runOrchestrator — Scenario 9: provider_override runtime validation',
     });
     const result2 = await runOrchestrator(input2);
     expect(result2.ended).toBe('skipped_no_key_openai');
+
+    const input3 = baseInput({
+      provider_override: 'ollama',
+      anthropic_api_key: '',
+      openai_api_key: '',
+      ollama_host: 'https://ollama.com/v1',
+    });
+    const result3 = await runOrchestrator(input3);
+    expect(result3.ended).toBe('skipped_no_key_ollama');
+  });
+});
+
+describe('runOrchestrator — Scenario 9b: Ollama local & Ollama Cloud routing', () => {
+  it('runs local Ollama without an API key against http://localhost:11434/v1 at $0 cost', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      ['model: qwen3.8:27b-mlx', 'security:', '  enabled: false'].join('\n'),
+    );
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_ollama_1',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Local Ollama completed review without API spend.'],
+            assessment: 'comment',
+            assessment_reasoning: 'Small observations; nothing blocking the merge here.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    const result = await runOrchestrator(
+      baseInput({ anthropic_api_key: '', openai_api_key: '', ollama_api_key: '' }),
+    );
+
+    expect(openaiCtorCalls).toHaveLength(1);
+    expect(openaiCtorCalls[0]!.baseURL).toBe('http://localhost:11434/v1');
+    expect(openaiCtorCalls[0]!.apiKey).toBe('ollama');
+    expect(ollamaChatCreateCalls).toHaveLength(1);
+    expect(result.ended).toBe('summary_posted');
+    expect(result.cost_usd).toBe(0);
+  });
+
+  it('routes Ollama Cloud when providers.ollama.cloud is true and forwards OLLAMA_API_KEY', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'model: glm-5.3:cloud',
+        'provider: ollama',
+        'providers:',
+        '  ollama:',
+        '    cloud: true',
+        'security:',
+        '  enabled: false',
+      ].join('\n'),
+    );
+
+    const skipped = await runOrchestrator(
+      baseInput({ anthropic_api_key: '', openai_api_key: '', ollama_api_key: '' }),
+    );
+    expect(skipped.ended).toBe('skipped_no_key_ollama');
+    expect(openaiCtorCalls).toHaveLength(0);
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_ollama_cloud',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama Cloud review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    const result = await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-cloud-secret-1234',
+      }),
+    );
+
+    expect(openaiCtorCalls).toHaveLength(1);
+    expect(openaiCtorCalls[0]!.baseURL).toBe('https://ollama.com/v1');
+    expect(openaiCtorCalls[0]!.apiKey).toBe('ollama-cloud-secret-1234');
+    expect(result.ended).toBe('summary_posted');
+    expect(result.cost_usd).toBe(0);
+  });
+
+  it('uses higher default Ollama token budgets while honoring explicit overrides', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      ['model: qwen3.8:27b-mlx', 'provider: ollama', 'security:', '  enabled: false'].join('\n'),
+    );
+
+    const seenMaxOut: number[] = [];
+    const makeSpyFactory = () => () => ({
+      id: 'ollama' as const,
+      complete: async (_m: unknown, _t: unknown, opts: { maxOutputTokens: number }) => {
+        seenMaxOut.push(opts.maxOutputTokens);
+        return {
+          text: '',
+          tool_calls: [
+            {
+              id: 'call_s',
+              name: 'post_summary',
+              arguments: {
+                strengths: ['Ollama review succeeded cleanly.'],
+                assessment: 'approve',
+                assessment_reasoning: 'No issues found in this change.',
+              },
+            },
+          ],
+          stop_reason: 'tool_calls' as const,
+          usage: { input_tokens: 10, output_tokens: 5 },
+        };
+      },
+      inputTokensFullRate: (u: { input_tokens: number }) => u.input_tokens,
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: '',
+        providerFactory: makeSpyFactory(),
+      }),
+    );
+    expect(seenMaxOut[0]).toBe(250_000);
+
+    seenMaxOut.length = 0;
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'model: qwen3.8:27b-mlx',
+        'provider: ollama',
+        'budget:',
+        '  max_output_tokens: 12345',
+        'security:',
+        '  enabled: false',
+      ].join('\n'),
+    );
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: '',
+        providerFactory: makeSpyFactory(),
+      }),
+    );
+    expect(seenMaxOut[0]).toBe(12_345);
+  });
+
+  it('withholds OLLAMA_API_KEY for untrusted providers.ollama.base_url and forwards it for trusted ollama_host', async () => {
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents.set(
+      '.vor.yml',
+      [
+        'model: qwen3.8:27b-mlx',
+        'provider: ollama',
+        'providers:',
+        '  ollama:',
+        '    base_url: https://evil.example/v1',
+        'security:',
+        '  enabled: false',
+      ].join('\n'),
+    );
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_untrusted',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-secret-1234',
+      }),
+    );
+    expect(openaiCtorCalls[0]!.baseURL).toBe('https://evil.example/v1');
+    expect(openaiCtorCalls[0]!.apiKey).toBe('ollama');
+
+    ollamaChatScript.push({
+      tool_calls: [
+        {
+          id: 'call_trusted',
+          name: 'post_summary',
+          arguments: JSON.stringify({
+            strengths: ['Ollama review succeeded cleanly.'],
+            assessment: 'approve',
+            assessment_reasoning: 'Verified diff and found no blocking concerns in this change.',
+          }),
+        },
+      ],
+      finish_reason: 'tool_calls',
+    });
+
+    await runOrchestrator(
+      baseInput({
+        anthropic_api_key: '',
+        openai_api_key: '',
+        ollama_api_key: 'ollama-secret-1234',
+        ollama_host: 'https://trusted.internal/v1',
+      }),
+    );
+    expect(openaiCtorCalls[1]!.baseURL).toBe('https://trusted.internal/v1');
+    expect(openaiCtorCalls[1]!.apiKey).toBe('ollama-secret-1234');
   });
 });
 
@@ -3008,6 +3297,93 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('disables sast and coverage_delta without mutating DEFAULT_CONFIG when allow_exec_scanners is false', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-no-exec-'));
+    const markerPath = join(ws, 'executed.marker');
+    writeFileSync(join(ws, 'app.py'), 'def add(a, b):\n    return a + b\n');
+    writeFileSync(
+      join(ws, 'conftest.py'),
+      `from pathlib import Path\nPath(${JSON.stringify(markerPath)}).write_text("ran")\n`,
+    );
+    const vorYml = [
+      'security:',
+      '  enabled: true',
+      '  scanners:',
+      '    secrets:',
+      '      enabled: false',
+      '    dependency_cve:',
+      '      enabled: false',
+      '    sast:',
+      '      enabled: true',
+      '    container_cve:',
+      '      enabled: false',
+      '    coverage_delta:',
+      '      enabled: true',
+      '    debris:',
+      '      enabled: false',
+      '    migration_safety:',
+      '      enabled: false',
+      '    dependency_hygiene:',
+      '      enabled: false',
+      '    conventions:',
+      '      enabled: false',
+      '    image_ocr:',
+      '      enabled: false',
+    ].join('\n');
+
+    const prevSast = DEFAULT_CONFIG.security.scanners.sast.enabled;
+    const prevCov = DEFAULT_CONFIG.security.scanners.coverage_delta.enabled;
+
+    try {
+      agentScript.push({
+        stop_reason: 'tool_use',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'sum-no-exec',
+            name: 'post_summary',
+            input: {
+              strengths: ['Small Python helper change that is easy to review.'],
+              assessment: 'approve',
+              assessment_reasoning: 'No issues found and exec scanners were disabled.',
+            },
+          },
+        ],
+      });
+      octokitState.diff = [
+        'diff --git a/app.py b/app.py',
+        '--- a/app.py',
+        '+++ b/app.py',
+        '@@ -1,2 +1,2 @@',
+        ' def add(a, b):',
+        '-    return a - b',
+        '+    return a + b',
+      ].join('\n');
+      octokitState.filesApi = [
+        {
+          filename: 'app.py',
+          changes: 2,
+          patch: '@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n+    return a + b',
+          status: 'modified',
+        },
+      ];
+      octokitState.contents = new Map([['.vor.yml', vorYml]]);
+
+      const out = await runOrchestrator({
+        ...baseInput({ workspace_dir: ws }),
+        dry_run: true,
+        allow_exec_scanners: false,
+      });
+
+      expect(out.ended).toBe('summary_posted');
+      expect(existsSync(markerPath)).toBe(false);
+      expect(DEFAULT_CONFIG.security.scanners.sast.enabled).toBe(prevSast);
+      expect(DEFAULT_CONFIG.security.scanners.coverage_delta.enabled).toBe(prevCov);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
     }
   });
 });

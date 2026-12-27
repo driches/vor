@@ -1,10 +1,11 @@
 import type { Command } from 'commander';
+import type { ProviderId } from '../../llm/types.js';
 import { NothingToReviewError, ReviewSkippedError, runLocalReview } from '../../local/review.js';
 import { saveRun } from '../../local/store.js';
 import type { ReviewTarget } from '../../local/types.js';
 import { out, status } from '../output.js';
 import { renderRunRecord } from '../render.js';
-import { requireApiKey } from './shared.js';
+import { requireApiKey, workspace } from './shared.js';
 
 interface ReviewFlags {
   base?: string;
@@ -12,6 +13,8 @@ interface ReviewFlags {
   workingTree?: boolean;
   range?: boolean;
   model?: string;
+  provider?: ProviderId;
+  ollamaHost?: string;
   config?: string;
   json?: boolean;
   save: boolean; // commander sets this false for --no-save
@@ -26,11 +29,19 @@ export function registerReview(program: Command): void {
     .option('--base <ref>', 'Base ref for range mode (default: origin/main)')
     .option('--head <ref>', 'Head ref for range mode (default: HEAD)')
     .option('--model <id>', 'Override the review model')
+    .option('--provider <id>', 'Override the LLM provider (anthropic | openai | ollama)')
+    .option('--ollama-host <url>', 'Override the Ollama base URL (local or Ollama Cloud)')
     .option('--config <path>', 'Path to .vor.yml (default: .vor.yml)')
     .option('--json', 'Emit the full run record as JSON on stdout')
     .option('--no-save', 'Do not persist this run to ~/.vor/runs')
     .action(async (flags: ReviewFlags) => {
-      requireApiKey();
+      requireApiKey({
+        ...(flags.provider !== undefined ? { provider: flags.provider } : {}),
+        ...(flags.model !== undefined ? { model: flags.model } : {}),
+        ...(flags.ollamaHost !== undefined ? { ollamaHost: flags.ollamaHost } : {}),
+        ...(flags.config !== undefined ? { configPath: flags.config } : {}),
+        workspaceDir: workspace(),
+      });
 
       const target: ReviewTarget = flags.workingTree
         ? 'working-tree'
@@ -45,6 +56,8 @@ export function registerReview(program: Command): void {
           ...(flags.base !== undefined ? { base: flags.base } : {}),
           ...(flags.head !== undefined ? { head: flags.head } : {}),
           ...(flags.model !== undefined ? { model: flags.model } : {}),
+          ...(flags.provider !== undefined ? { provider: flags.provider } : {}),
+          ...(flags.ollamaHost !== undefined ? { ollamaHost: flags.ollamaHost } : {}),
           ...(flags.config !== undefined ? { configPath: flags.config } : {}),
         });
 

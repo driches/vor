@@ -13,15 +13,21 @@ inputs:
   openai_api_key:
     description: 'OpenAI API key. Required when using a GPT or o-series model.'
     required: false
+  ollama_api_key:
+    description: 'Ollama Cloud API key (`OLLAMA_API_KEY`). Required when connecting to https://ollama.com; optional for local Ollama daemons.'
+    required: false
+  ollama_host:
+    description: 'Optional Ollama host / base URL override (e.g. http://localhost:11434/v1 or https://ollama.com/v1).'
+    required: false
   provider:
-    description: 'LLM provider override (anthropic | openai). Inferred from `model` when omitted.'
+    description: 'LLM provider override (anthropic | openai | ollama). Inferred from `model` when omitted.'
     required: false
   github_token:
     description: 'GitHub token with pull-requests:write. Defaults to the workflow token.'
     required: true
     default: ${{ github.token }}
   model:
-    description: 'Model ID — Claude (claude-sonnet-4-6, claude-haiku-4-5, claude-opus-4-7) or OpenAI (gpt-5.6-sol, gpt-4.1, gpt-4o-mini, o4-mini, …). Overrides `model` in .vor.yml when set. When neither is set: claude-sonnet-4-6.'
+    description: 'Model ID — Claude (claude-sonnet-4-6, claude-haiku-4-5, claude-opus-4-7), OpenAI (gpt-5.6-sol, gpt-4.1, gpt-4o-mini, o4-mini, …), or Ollama (qwen3.8:27b-mlx, glm-5.3:cloud, …). Overrides `model` in .vor.yml when set. When neither is set: claude-sonnet-4-6.'
     required: false
   max_turns:
     description: 'Maximum agent turns per review. Larger PRs may need more. Overrides `max_turns` in .vor.yml when set. When neither is set: 40.'
@@ -50,7 +56,7 @@ outputs:
     description: 'Number of inline comments posted.'
     value: ${{ steps.run.outputs.comment_count }}
   ended:
-    description: 'How the review ended (summary_posted | max_turns | output_truncated | budget_exceeded | aborted | error | skipped_draft | skipped_no_key_anthropic | skipped_no_key_openai).'
+    description: 'How the review ended (summary_posted | max_turns | output_truncated | budget_exceeded | aborted | error | skipped_draft | skipped_no_key_anthropic | skipped_no_key_openai | skipped_no_key_ollama).'
     value: ${{ steps.run.outputs.ended }}
   cost_usd:
     description: "Estimated API cost in USD using Vor's pricing catalog."
@@ -71,6 +77,8 @@ runs:
       env:
         ANTHROPIC_API_KEY: ${{ inputs.anthropic_api_key }}
         OPENAI_API_KEY: ${{ inputs.openai_api_key }}
+        OLLAMA_API_KEY: ${{ inputs.ollama_api_key }}
+        INPUT_OLLAMA_HOST: ${{ inputs.ollama_host }}
         GITHUB_TOKEN: ${{ inputs.github_token }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_PROVIDER: ${{ inputs.provider }}

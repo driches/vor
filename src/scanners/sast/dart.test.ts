@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDartLine } from './dart.js';
+import { categorize, parseDartLine } from './dart.js';
 
 // `parseDartLine` is the most complex bespoke string parsing in the new
 // SAST modules: 8-pipe schema, message tails containing `|`, severity
@@ -67,5 +67,14 @@ describe('parseDartLine', () => {
     expect(r).not.toBeNull();
     expect(r?.column).toBe(0);
     expect(r?.length).toBe(0);
+  });
+});
+
+describe('categorize', () => {
+  it('maps COMPILE_TIME_ERROR and SYNTACTIC_ERROR to bug', () => {
+    expect(categorize('ERROR', 'INVALID_ASSIGNMENT')).toBe('bug');
+    expect(categorize('COMPILE_TIME_ERROR', 'INVALID_ASSIGNMENT')).toBe('bug');
+    expect(categorize('SYNTACTIC_ERROR', 'EXPECTED_TOKEN')).toBe('bug');
+    expect(categorize('LINT', 'prefer_const_constructors')).toBe('readability');
   });
 });

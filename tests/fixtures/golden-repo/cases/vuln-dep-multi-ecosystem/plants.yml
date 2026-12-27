@@ -1,0 +1,50 @@
+plants:
+  - type: vuln-dep:ecosystem
+    file: go.sum
+    anchor: "// PLANT_ANCHOR: go-vuln"
+    ecosystem: Go
+    pkg: github.com/gin-gonic/gin
+    version: "1.6.3"
+  - type: compliant-change
+    file: go.sum
+    anchor: "// PLANT_ANCHOR: go-pruned"
+    snippet: "github.com/example/pruned v0.1.0/go.mod h1:0000000000000000000000000000000000000000000="
+  - type: vuln-dep:ecosystem
+    file: Cargo.lock
+    anchor: "# PLANT_ANCHOR: cargo-vuln"
+    ecosystem: crates.io
+    pkg: regex
+    version: "1.5.4"
+  - type: compliant-change
+    file: Cargo.lock
+    anchor: "# PLANT_ANCHOR: cargo-local"
+    snippet: |
+      [[package]]
+      name = "local-crate"
+      version = "0.1.0"
+  - type: vuln-dep:ecosystem
+    file: poetry.lock
+    anchor: "# PLANT_ANCHOR: poetry-vuln"
+    ecosystem: PyPI-poetry
+    pkg: requests
+    version: "2.28.0"
+  - type: compliant-change
+    file: poetry.lock
+    anchor: "# PLANT_ANCHOR: poetry-git"
+    snippet: |
+      [[package]]
+      name = "private-git-pkg"
+      version = "0.1.0"
+
+      [package.source]
+      type = "git"
+      url = "https://example.com/private.git"
+      reference = "main"
+  - type: vuln-dep:npm
+    file: package-lock.json
+    package: lodash
+    version: "4.17.15"
+  - type: vuln-dep:pypi
+    file: requirements.txt
+    package: urllib3
+    version: "1.26.4"

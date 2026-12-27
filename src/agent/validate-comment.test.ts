@@ -181,6 +181,50 @@ describe('validateInlineComment', () => {
     const r = validateInlineComment(makeInput(), makeCtx({ postedComments: [existing] }));
     expect(r.ok).toBe(true);
   });
+
+  it('rejects intra-file near-duplicate comments on adjacent lines (#171)', () => {
+    const existing: PostedComment = {
+      severity: 'important',
+      file_path: 'src/foo.ts',
+      line: 11,
+      side: 'RIGHT',
+      category: 'bug',
+      title: 'Method uses legacy typing Set[Tuple[str, ...]] mismatching base',
+      why_it_matters: 'Runtime mismatch with base class signature.',
+      confidence: 'high',
+    };
+    const secondary = makeInput({
+      line: 13,
+      category: 'architecture',
+      title: 'Method signature uses Set[Tuple[str, ...]] instead of set[tuple[str, ...]]',
+      why_it_matters: 'Legacy typing syntax mismatching the base class.',
+    });
+    const r = validateInlineComment(secondary, makeCtx({ postedComments: [existing] }));
+    expect(r.ok).toBe(false);
+    if (r.ok) throw new Error('unreachable');
+    expect(r.reason).toContain('near-duplicate');
+  });
+
+  it('allows distinct findings within 2 lines when titles/reasons differ', () => {
+    const existing: PostedComment = {
+      severity: 'important',
+      file_path: 'src/foo.ts',
+      line: 10,
+      side: 'RIGHT',
+      category: 'security',
+      title: 'Missing Idempotency-Key header on payment charge request',
+      why_it_matters: 'Retries without an idempotency key double-charge customers.',
+      confidence: 'high',
+    };
+    const distinct = makeInput({
+      line: 11,
+      category: 'bug',
+      title: 'Unchecked null response from gateway timeout',
+      why_it_matters: 'Dereferencing undefined response body throws TypeError.',
+    });
+    const r = validateInlineComment(distinct, makeCtx({ postedComments: [existing] }));
+    expect(r.ok).toBe(true);
+  });
 });
 
 describe('nearestPath', () => {

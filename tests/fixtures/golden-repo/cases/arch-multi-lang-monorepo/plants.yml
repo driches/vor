@@ -1,0 +1,27 @@
+plants:
+  - type: arch-layer-import
+    file: services/py/domain/order.py
+    anchor: "# PLANT_ANCHOR: py-violation"
+    import_stmt: "from services.py.adapters.sql_repo import save_order"
+    bug_type: arch:layer:domain-to-adapters
+  - type: compliant-change
+    file: services/py/domain/types.py
+    anchor: "# PLANT_ANCHOR: py-type-checking"
+    snippet: |
+      if TYPE_CHECKING:
+          from services.py.adapters.sql_repo import SqlRepo
+  - type: arch-layer-import
+    file: services/go/domain/order.go
+    anchor: "// PLANT_ANCHOR: go-violation"
+    import_stmt: 'import "example.com/acme/adapters"'
+    bug_type: arch:layer:domain-to-adapters
+  - type: arch-layer-import
+    file: services/rs/src/domain/order.rs
+    anchor: "// PLANT_ANCHOR: rs-violation"
+    import_stmt: "use crate::adapters::sql_repo::save_order;"
+    bug_type: arch:layer:domain-to-adapters
+  - type: arch-layer-import
+    file: packages/domain/src/order.ts
+    anchor: "// PLANT_ANCHOR: ts-alias-violation"
+    import_stmt: "import { saveOrder } from '@acme/adapters/sql-repo';"
+    bug_type: arch:layer:domain-to-adapters

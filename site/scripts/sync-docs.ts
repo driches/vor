@@ -37,7 +37,7 @@ const PAGES: Page[] = [
     out: 'overview.md',
     title: 'Overview',
     description:
-      'AI-powered PR code review with parallel vulnerability scanning — inline comments anchored to real diff lines.',
+      'AI code review, security scanning, and architecture enforcement across local CLI, dashboard, MCP (stdio & Tailscale HTTP), and GitHub Actions — Claude, OpenAI, or Ollama.',
   },
   {
     src: 'docs/configuration.md',
@@ -77,7 +77,15 @@ const PAGES: Page[] = [
     src: 'docs/local.md',
     out: 'local.md',
     title: 'Local usage',
-    description: 'CLI commands, dashboard, and MCP server for reviewing changes before you push.',
+    description:
+      'CLI commands, local Ollama reviews, web dashboard, architecture checks, reference cache, and MCP server.',
+  },
+  {
+    src: 'docs/mcp.md',
+    out: 'mcp.md',
+    title: 'MCP server',
+    description:
+      'Run Vor as an MCP server over stdio or Streamable HTTP (local or Tailscale) with multi-workspace and remote review tools.',
   },
   {
     src: 'docs/how-it-works.md',

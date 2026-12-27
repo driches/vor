@@ -53,6 +53,7 @@ export type ScannerId =
   | 'debris'
   | 'migration-safety'
   | 'dependency-hygiene'
+  | 'conventions'
   | 'image-ocr'
   | 'architecture';
 

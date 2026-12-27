@@ -66,11 +66,21 @@ function makeDeps(
   over: Partial<ScannerDeps> & {
     workspaceDir: string;
     customRulesPath?: string;
+    autoConfig?: boolean;
   },
 ): ScannerDeps {
   // Minimal deps shape — semgrep only reads `workspaceDir`, `signal`,
-  // and `config.scanners.sast.semgrep.custom_rules_path`. Everything else
+  // and `config.scanners.sast.semgrep`. Everything else
   // is unused by the module under test.
+  const semgrepCfg =
+    over.customRulesPath !== undefined || over.autoConfig !== undefined
+      ? {
+          ...(over.customRulesPath !== undefined
+            ? { custom_rules_path: over.customRulesPath }
+            : {}),
+          ...(over.autoConfig !== undefined ? { auto_config: over.autoConfig } : {}),
+        }
+      : undefined;
   return {
     workspaceDir: over.workspaceDir,
     signal: new AbortController().signal,
@@ -82,10 +92,7 @@ function makeDeps(
         secrets: { enabled: false, include_generic_entropy: false },
         sast: {
           enabled: true,
-          semgrep:
-            over.customRulesPath !== undefined
-              ? { custom_rules_path: over.customRulesPath }
-              : undefined,
+          semgrep: semgrepCfg,
         },
         container_cve: { enabled: false },
       },
@@ -257,6 +264,50 @@ describe('semgrepLinter — custom_rules_path integration', () => {
       // semgrep finding — the custom-rules code path doesn't reshape
       // severity at all.
       expect(result.findings[0]!.severity).toBe('minor');
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('runs strictly offline with --metrics=off and networkCalls=0 when auto_config is false', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'semgrep-offline-'));
+    try {
+      const rulesDir = join(workspace, '.vor/semgrep-rules');
+      mkdirSync(rulesDir, { recursive: true });
+      writeFileSync(join(rulesDir, 'rule.yml'), 'rules: []\n', 'utf-8');
+
+      const deps = makeDeps({
+        workspaceDir: workspace,
+        customRulesPath: '.vor/semgrep-rules',
+        autoConfig: false,
+      });
+
+      const result = await semgrepLinter.run(deps, [makeFile()]);
+      expect(spawnCalls).toHaveLength(1);
+      const args = spawnCalls[0]!.args;
+      expect(args).not.toContain('--config=auto');
+      expect(args).toContain('--metrics=off');
+      expect(args).toContain('--config');
+      expect(result.networkCalls).toBe(0);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it('skips without spawning semgrep when auto_config is false and custom_rules_path is missing', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'semgrep-offline-skip-'));
+    try {
+      const deps = makeDeps({
+        workspaceDir: workspace,
+        customRulesPath: '.vor/missing-rules',
+        autoConfig: false,
+      });
+
+      const result = await semgrepLinter.run(deps, [makeFile()]);
+      expect(spawnCalls).toHaveLength(0);
+      expect(result.findings).toHaveLength(0);
+      expect(result.skipped).toBeUndefined();
+      expect(result.networkCalls).toBe(0);
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }

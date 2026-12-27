@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { renderSummaryReport } from './report.js';
+import { renderCapabilityScorecard, renderSummaryReport } from './report.js';
+import { buildSuiteAccuracyReport } from './scoring.js';
 import type { ScoreResult } from './types.js';
 
 function score(over: Partial<ScoreResult> & { config_name: string }): ScoreResult {
@@ -255,5 +256,52 @@ describe('renderSummaryReport', () => {
     expect(md).toContain(
       '| arch-deterministic-hexagonal | sonnet-only | 100% | 67% | 0 | 100% | 50% | 100% |',
     );
+  });
+});
+
+describe('renderCapabilityScorecard', () => {
+  it('renders totals, domain accuracy matrix, and case breakdown without decorative emoji', () => {
+    const report = buildSuiteAccuracyReport({
+      timestamp: '2026-12-08T16:00:00Z',
+      suite: 'deterministic',
+      model: 'deterministic-only',
+      scores: [
+        score({
+          case_id: 'single-aws-key',
+          config_name: 'det',
+          tp: 1,
+          fn: 0,
+          fp: 0,
+          recall: 1,
+          precision: 1,
+          f1: 1,
+          cost: { ...score({ config_name: 'det' }).cost, cost_usd: 0, cache_read_input_tokens: 50 },
+        }),
+        score({
+          case_id: 'clean-pr-negative-control',
+          config_name: 'det',
+          tp: 0,
+          fn: 0,
+          fp: 0,
+          recall: 1,
+          precision: 1,
+          f1: 1,
+          cost: { ...score({ config_name: 'det' }).cost, cost_usd: 0 },
+        }),
+      ],
+      domainOf: (id) => (id.includes('negative') ? 'negative-control' : 'secrets'),
+    });
+
+    const md = renderCapabilityScorecard(report, (id) =>
+      id.includes('negative') ? 'negative-control' : 'secrets',
+    );
+    expect(md).toContain('# Vor Capability Accuracy Scorecard (deterministic)');
+    expect(md).toContain('## Capability Accuracy Matrix');
+    expect(md).toContain('| secrets | 1 | 1 | 0 | 0 | 100% | 100% | 100% | 0.00 | $0.0000 |');
+    expect(md).toContain(
+      '| negative-control | 1 | 0 | 0 | 0 | 100% | 100% | 100% | 0.00 | $0.0000 |',
+    );
+    expect(md).toContain('## Case Breakdown');
+    expect(md).not.toMatch(/[🟢🟡🔴⚪]/u);
   });
 });

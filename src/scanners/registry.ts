@@ -32,6 +32,7 @@ import { createCoverageDeltaScanner } from './coverage-delta.js';
 import { createDebrisScanner } from './debris.js';
 import { createMigrationSafetyScanner } from './migration-safety.js';
 import { createDependencyHygieneScanner } from './dependency-hygiene.js';
+import { createConventionsScanner } from './conventions.js';
 import { createImageOcrScanner } from './image-ocr.js';
 import { createOsvClient } from './osv-client.js';
 
@@ -137,6 +138,11 @@ export function buildEnabledScanners(
   if (config.scanners.dependency_hygiene.enabled) {
     const factory: () => Scanner =
       overrides['dependency-hygiene'] ?? (() => createDependencyHygieneScanner());
+    out.push(factory());
+  }
+
+  if (config.scanners.conventions.enabled) {
+    const factory: () => Scanner = overrides.conventions ?? (() => createConventionsScanner());
     out.push(factory());
   }
 

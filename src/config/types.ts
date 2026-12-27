@@ -1,5 +1,5 @@
 import type { ProviderId } from '../llm/types.js';
-import type { Severity, ReviewEvent } from '../types.js';
+import type { Category, Severity, ReviewEvent } from '../types.js';
 
 export interface ReviewConfig {
   model: string;
@@ -227,8 +227,18 @@ export interface BlastRadiusConfig {
   max_refs_per_symbol: number;
 }
 
+export interface OllamaProviderConfig {
+  /** Override base URL (e.g. `http://localhost:11434/v1`, `https://ollama.com/v1`, or a self-hosted host). */
+  base_url?: string;
+  /** Route to Ollama Cloud (`https://ollama.com/v1`) and require `OLLAMA_API_KEY`. */
+  cloud?: boolean;
+  /** Request timeout in milliseconds for slow local models. */
+  timeout_ms?: number;
+}
+
 export interface ProviderConfig {
   openai: OpenAIProviderConfig;
+  ollama?: OllamaProviderConfig;
 }
 
 /**
@@ -351,6 +361,12 @@ export interface SecurityConfig {
      */
     dependency_hygiene: ScannerConfig;
     /**
+     * Custom, zero-dependency conventions scanner. Enforces deterministic
+     * max line lengths, file-naming regexes on added/renamed paths, and
+     * regex rules on PR-added lines without spending LLM turns. Off by default.
+     */
+    conventions: ConventionsScannerConfig;
+    /**
      * Deterministic OCR scanner. Reads image files added by the PR, OCRs them
      * with bundled tesseract.js, and runs the same secret patterns the text
      * `secrets` scanner uses over the extracted text — catching credentials
@@ -361,6 +377,37 @@ export interface SecurityConfig {
   };
   cache: { enabled: boolean };
   persistence: { enabled: boolean };
+}
+
+export interface ConventionMaxLineLengthConfig {
+  limit: number;
+  paths?: string[];
+  exclude?: string[];
+  ignore_urls?: boolean;
+  severity?: Severity;
+}
+
+export interface ConventionRuleConfig {
+  id: string;
+  paths?: string[];
+  exclude?: string[];
+  /** Regex that forbidden file paths match (evaluated on added/renamed files). */
+  forbid_path_regex?: string;
+  /** Regex that matching file paths MUST satisfy (evaluated on added/renamed files). */
+  require_path_regex?: string;
+  /** Regex checked against each PR-added line in matching files. */
+  added_line_regex?: string;
+  /** Optional exemption regex: if matched on the same added line, skip the finding. */
+  unless_regex?: string;
+  severity?: Severity;
+  category?: Category;
+  title?: string;
+  message: string;
+}
+
+export interface ConventionsScannerConfig extends ScannerConfig {
+  max_line_length?: ConventionMaxLineLengthConfig;
+  rules?: ConventionRuleConfig[];
 }
 
 export interface ImageOcrConfig extends ScannerConfig {
@@ -387,9 +434,10 @@ export interface SemgrepConfig {
   /**
    * Path (relative to the workspace root, or absolute) to a directory of
    * custom Semgrep rule YAMLs that should be loaded *in addition to* the
-   * built-in `--config=auto` ruleset. When set and present on disk, the
-   * orchestrator appends `--config <abs_path>` to the semgrep invocation;
-   * Semgrep merges multiple `--config` flags into a single rule set.
+   * built-in `--config=auto` ruleset (or standalone when `auto_config: false`).
+   * When set and present on disk, the orchestrator appends `--config <abs_path>`
+   * to the semgrep invocation; Semgrep merges multiple `--config` flags into
+   * a single rule set.
    *
    * Resolves silently when the path is unset OR is configured but missing
    * on disk — repos that don't ship rules just get the default ruleset.
@@ -397,4 +445,11 @@ export interface SemgrepConfig {
    * location the action's bundled rule pack ships at.
    */
   custom_rules_path?: string;
+  /**
+   * When `true` (default when omitted), includes `--config=auto` (registry
+   * rule fetch + metrics). When `false`, runs strictly offline using only
+   * `custom_rules_path` with `--metrics=off` (`networkCalls: 0`), quietly
+   * skipping if no custom rules path exists on disk.
+   */
+  auto_config?: boolean;
 }

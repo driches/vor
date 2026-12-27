@@ -122,6 +122,8 @@ function renderProvenanceTag(c: PostedComment): string {
       return '\n\n_via migration safety scan_';
     case 'dependency-hygiene':
       return '\n\n_via dependency hygiene scan_';
+    case 'conventions':
+      return '\n\n_via conventions scan_';
     case 'image-ocr':
       return '\n\n_via image OCR scan_';
     case 'architecture':

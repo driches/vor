@@ -12,7 +12,7 @@ export default defineConfig({
     starlight({
       title: 'Vor',
       description:
-        'AI-powered PR code review with parallel vulnerability scanning, architecture enforcement, and cached reference docs. Inline comments anchored to real diff lines — Claude or OpenAI.',
+        'AI code review, security scanning, and architecture enforcement across local CLI, dashboard, MCP (stdio & Tailscale HTTP), and GitHub Actions — Claude, OpenAI, or Ollama.',
       logo: {
         light: './src/assets/logo.svg',
         dark: './src/assets/logo-dark.svg',
@@ -37,6 +37,7 @@ export default defineConfig({
             { label: 'Overview', link: '/overview/' },
             { label: 'Trigger options', link: '/triggers/' },
             { label: 'Local usage', link: '/local/' },
+            { label: 'MCP server', link: '/mcp/' },
           ],
         },
         {

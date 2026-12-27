@@ -11,6 +11,9 @@ import { logger } from './util/logger.js';
 async function main(): Promise<void> {
   const anthropic_api_key = process.env.ANTHROPIC_API_KEY?.trim() ?? '';
   const openai_api_key = process.env.OPENAI_API_KEY?.trim() ?? '';
+  const ollama_api_key = process.env.OLLAMA_API_KEY?.trim() ?? '';
+  const ollama_host =
+    process.env.INPUT_OLLAMA_HOST?.trim() || process.env.OLLAMA_HOST?.trim() || undefined;
   const github_token = process.env.GITHUB_TOKEN?.trim() ?? '';
   const dry_run = (process.env.INPUT_DRY_RUN ?? 'false').toLowerCase() === 'true';
   const model_override = process.env.INPUT_MODEL?.trim() || undefined;
@@ -21,9 +24,14 @@ async function main(): Promise<void> {
   // any programmatic caller — but the env-var path is the common one
   // and deserves a dedicated, specific error message.
   const raw_provider = process.env.INPUT_PROVIDER?.trim() || undefined;
-  if (raw_provider !== undefined && raw_provider !== 'anthropic' && raw_provider !== 'openai') {
+  if (
+    raw_provider !== undefined &&
+    raw_provider !== 'anthropic' &&
+    raw_provider !== 'openai' &&
+    raw_provider !== 'ollama'
+  ) {
     await logger.error(
-      `Invalid INPUT_PROVIDER "${raw_provider}". Must be "anthropic" or "openai" (or omit to infer from model id).`,
+      `Invalid INPUT_PROVIDER "${raw_provider}". Must be "anthropic", "openai", or "ollama" (or omit to infer from model id).`,
     );
     process.exitCode = 1;
     return;
@@ -134,6 +142,8 @@ async function main(): Promise<void> {
       pull_number,
       anthropic_api_key,
       openai_api_key,
+      ...(ollama_api_key ? { ollama_api_key } : {}),
+      ...(ollama_host !== undefined ? { ollama_host } : {}),
       github_token,
       ...(model_override !== undefined ? { model_override } : {}),
       ...(provider_override !== undefined ? { provider_override } : {}),

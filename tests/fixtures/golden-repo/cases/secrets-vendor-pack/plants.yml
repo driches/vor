@@ -1,0 +1,25 @@
+plants:
+  - type: secret:vendor-token
+    file: src/ai-keys.ts
+    anchor: "// PLANT_ANCHOR: anthropic"
+    vendor: anthropic
+  - type: secret:vendor-token
+    file: src/ai-keys.ts
+    anchor: "// PLANT_ANCHOR: openai"
+    vendor: openai
+  - type: secret:vendor-token
+    file: src/ai-keys.ts
+    anchor: "// PLANT_ANCHOR: stripe"
+    vendor: stripe
+  - type: secret:vendor-token
+    file: src/saas-keys.ts
+    anchor: "// PLANT_ANCHOR: slack"
+    vendor: slack
+  - type: secret:vendor-token
+    file: src/saas-keys.ts
+    anchor: "// PLANT_ANCHOR: gitlab"
+    vendor: gitlab
+  - type: secret:vendor-token
+    file: src/saas-keys.ts
+    anchor: "// PLANT_ANCHOR: sendgrid"
+    vendor: sendgrid

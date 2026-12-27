@@ -48,4 +48,5 @@ npm-debug.log*
 /golden-dataset/
 /vor-golden/
 /eval-reports/
+/eval-datasets/
 *.golden.json

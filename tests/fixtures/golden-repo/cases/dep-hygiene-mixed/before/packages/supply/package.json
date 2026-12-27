@@ -1,0 +1,9 @@
+{
+  "name": "@eval/supply",
+  "version": "1.0.0",
+  "dependencies": {
+    // PLANT_ANCHOR: git-dep
+    // PLANT_ANCHOR: wildcard-dep
+    "ms": "^2.1.3"
+  }
+}

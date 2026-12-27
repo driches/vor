@@ -1,0 +1,32 @@
+plants:
+  - type: semantic-bug
+    file: src/pricing/discount.ts
+    anchor: "// PLANT_ANCHOR: discount-unit-change"
+    bug_type: breaking-unit-contract
+    severity: critical
+    category: [bug, api-design]
+    code: |
+      export function parseDiscountRate(pct: string): number {
+        const parsed = Number.parseFloat(pct);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+          throw new Error(`Invalid discount percentage: ${pct}`);
+        }
+        return parsed;
+      }
+  - type: semantic-bug
+    file: src/auth/session-guard.ts
+    anchor: "// PLANT_ANCHOR: session-null-return"
+    bug_type: breaking-error-contract
+    severity: critical
+    category: [bug, security, api-design]
+    code: |
+      export async function requireActiveSession(
+        token: string,
+        lookup: (tok: string) => Promise<{ userId: string; tenantId: string; revoked: boolean } | null>,
+      ): Promise<ActiveSession | null> {
+        const session = await lookup(token);
+        if (!session || session.revoked) {
+          return null;
+        }
+        return { userId: session.userId, tenantId: session.tenantId };
+      }
