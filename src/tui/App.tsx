@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, useApp, useInput } from 'ink';
 import type {
   LocalWorkspaceStatus,
@@ -72,6 +72,18 @@ type ModalState =
 
 const STATE_CYCLE: readonly PrStateFilter[] = ['open', 'closed', 'all'];
 const EVENT_CYCLE: readonly ReviewEvent[] = ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'];
+
+type InputHandler = Parameters<typeof useInput>[0];
+
+function useCommittedInput(handler: InputHandler): void {
+  // Ink refreshes its listener in a passive effect. A key can arrive after
+  // the frame is visible but before that effect, submitting stale text.
+  const latest = useRef(handler);
+  useLayoutEffect(() => {
+    latest.current = handler;
+  }, [handler]);
+  useInput(useCallback<InputHandler>((input, key) => latest.current(input, key), []));
+}
 
 export function App({
   service,
@@ -490,7 +502,7 @@ export function App({
     }
   }, [activePrDetail, loadPrDetail, modal, service, showToast]);
 
-  useInput((input, key) => {
+  useCommittedInput((input, key) => {
     if (key.ctrl && input === 'c') {
       doQuit();
       return;

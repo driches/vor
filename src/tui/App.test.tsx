@@ -275,12 +275,20 @@ describe('TUI App', () => {
     await vi.waitFor(() => expect(getOutput()).toContain('Submit GitHub Review'), {
       timeout: 2000,
     });
+    // Submit as soon as the last character appears, before passive effects
+    // have a chance to replace the previous frame's input handler.
+    const submitWhenVisible = (chunk: Buffer) => {
+      if (!chunk.toString('utf8').includes('Fix 2 bugs')) return;
+      stdout.off('data', submitWhenVisible);
+      process.nextTick(() => writeInput('\x13')); // Ctrl+S
+    };
+    stdout.on('data', submitWhenVisible);
+    let typed = '';
     for (const ch of 'Fix 2 bugs') {
+      typed += ch;
       writeInput(ch);
-      await new Promise((r) => setTimeout(r, 15));
+      await vi.waitFor(() => expect(getOutput()).toContain(typed), { timeout: 2000 });
     }
-    await vi.waitFor(() => expect(getOutput()).toContain('Fix 2 bugs'), { timeout: 2000 });
-    writeInput('\x13'); // Ctrl+S
     await vi.waitFor(
       () =>
         expect(submitPrReview).toHaveBeenCalledWith(
