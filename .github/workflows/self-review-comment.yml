@@ -43,7 +43,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      same_repo: ${{ steps.head.outputs.same_repo }}
+      head_sha: ${{ steps.head.outputs.head_sha }}
     steps:
       - name: Require PR head to be in this repo (not a fork)
         id: head
@@ -51,32 +51,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.issue.number }}
+        shell: bash
         run: |
-          head_repo="$(gh api "repos/$REPO/pulls/$PR" --jq '.head.repo.full_name')"
-          if [ "$head_repo" = "$REPO" ]; then
-            echo "same_repo=true" >> "$GITHUB_OUTPUT"
+          head_sha="$(gh api "repos/$REPO/pulls/$PR" |
+            jq -r --arg repo "$REPO" 'select(.head.repo.full_name == $repo) | .head.sha // empty')"
+          if [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           else
-            echo "same_repo=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping comment-triggered review: PR #$PR head is a fork ($head_repo). This workflow builds and runs the PR's code with repo secrets, so it only runs on same-repo PRs. Review fork PRs with 'gh workflow run self-review.yml --ref <trusted-branch> -f pr_number=$PR -R $REPO', which runs trusted action code against the PR over the API."
+            echo "::notice::Skipping review of PR #$PR without a verified same-repository commit. For forks, dispatch self-review.yml on a trusted branch."
           fi
 
   review:
     needs: guard
-    if: needs.guard.outputs.same_repo == 'true'
+    if: needs.guard.outputs.head_sha != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
     steps:
-      # Safe to build/run PR HEAD: the guard confirmed it's a same-repo branch,
-      # which requires write access to push — i.e. already-trusted code. We need
-      # HEAD because grep_repo_at_ref greps the local checkout and `uses: ./`
-      # must run the PR's action code, not main's (the point of dogfooding).
-      # refs/pull/<n>/head is the comment-event equivalent of §4's --ref.
-      # persist-credentials: false keeps the checkout token out of the workspace.
+      # Build exactly the commit checked by the guard. A PR ref could move
+      # between the API read and the checkout in this privileged job.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: refs/pull/${{ github.event.issue.number }}/head
+          ref: ${{ needs.guard.outputs.head_sha }}
           fetch-depth: 0
           persist-credentials: false
 
