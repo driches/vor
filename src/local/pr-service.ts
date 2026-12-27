@@ -665,34 +665,38 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
     async getPullRequestDetail(pullNumber: number): Promise<PrDetail> {
       const { repo, octokit } = requireGitHub();
       const ref = { owner: repo.owner, repo: repo.repo, pull_number: pullNumber };
-      // Fetch comments/reviews in parallel with `fetchPRContext`, then validate
-      // `pulls.get` AFTER `fetchPRContext` completes (sandwiches the diff fetch
-      // between pre- and post-metadata checks). Retry once if head/base moved
-      // during loading. addressing #5062179376, #5066809943, #5066901016 (Codex review).
+      // Fetch comments/reviews alongside the snapshot, and refetch review
+      // comments inside `fetchSnapshot` so retries never pair a new diff with
+      // pre-push thread coordinates. Validate `pulls.get` AFTER `fetchPRContext`
+      // completes (sandwiching the diff fetch between pre- and post-metadata
+      // checks) and retry once if head/base moved during loading.
+      // addressing #5062179376, #5066809943, #5066901016, #5066951914 (Codex review).
       const fetchSnapshot = async () => {
-        const ctx = await fetchPRContext(octokit, ref);
-        const postGetRes = await octokit.rest.pulls.get(ref);
-        return { ctx, prData: postGetRes.data };
-      };
-      const [initialSnapshot, reviewsData, reviewCommentsData, issueCommentsData] =
-        await Promise.all([
-          fetchSnapshot(),
-          paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
+        const [ctx, reviewComments] = await Promise.all([
+          fetchPRContext(octokit, ref),
           paginateAll((page) =>
             octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page }),
           ),
-          paginateAll((page) =>
-            octokit.rest.issues.listComments({
-              owner: repo.owner,
-              repo: repo.repo,
-              issue_number: pullNumber,
-              per_page: 100,
-              page,
-            }),
-          ),
         ]);
+        const postGetRes = await octokit.rest.pulls.get(ref);
+        return { ctx, reviewComments, prData: postGetRes.data };
+      };
+      const [initialSnapshot, reviewsData, issueCommentsData] = await Promise.all([
+        fetchSnapshot(),
+        paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
+        paginateAll((page) =>
+          octokit.rest.issues.listComments({
+            owner: repo.owner,
+            repo: repo.repo,
+            issue_number: pullNumber,
+            per_page: 100,
+            page,
+          }),
+        ),
+      ]);
 
       let activePrContext = initialSnapshot.ctx;
+      let activeReviewComments = initialSnapshot.reviewComments;
       let activePrData = initialSnapshot.prData;
       if (
         activePrContext.metadata.head_sha !== activePrData.head.sha ||
@@ -700,6 +704,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
       ) {
         const retrySnapshot = await fetchSnapshot();
         activePrContext = retrySnapshot.ctx;
+        activeReviewComments = retrySnapshot.reviewComments;
         activePrData = retrySnapshot.prData;
         if (
           activePrContext.metadata.head_sha !== activePrData.head.sha ||
@@ -711,6 +716,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         }
       }
       const prData = activePrData;
+      const reviewCommentsData = activeReviewComments;
       const vorReviewIds = new Set<number>();
       const reviews: PrReviewSummaryItem[] = reviewsData.map((r) => {
         const body = r.body ?? '';

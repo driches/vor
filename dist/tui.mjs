@@ -139182,16 +139182,18 @@ function createPrService(opts = {}) {
       const { repo, octokit } = requireGitHub();
       const ref = { owner: repo.owner, repo: repo.repo, pull_number: pullNumber };
       const fetchSnapshot = async () => {
-        const ctx = await fetchPRContext(octokit, ref);
+        const [ctx, reviewComments] = await Promise.all([
+          fetchPRContext(octokit, ref),
+          paginateAll(
+            (page) => octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page })
+          )
+        ]);
         const postGetRes = await octokit.rest.pulls.get(ref);
-        return { ctx, prData: postGetRes.data };
+        return { ctx, reviewComments, prData: postGetRes.data };
       };
-      const [initialSnapshot, reviewsData, reviewCommentsData, issueCommentsData] = await Promise.all([
+      const [initialSnapshot, reviewsData, issueCommentsData] = await Promise.all([
         fetchSnapshot(),
         paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
-        paginateAll(
-          (page) => octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page })
-        ),
         paginateAll(
           (page) => octokit.rest.issues.listComments({
             owner: repo.owner,
@@ -139203,10 +139205,12 @@ function createPrService(opts = {}) {
         )
       ]);
       let activePrContext = initialSnapshot.ctx;
+      let activeReviewComments = initialSnapshot.reviewComments;
       let activePrData = initialSnapshot.prData;
       if (activePrContext.metadata.head_sha !== activePrData.head.sha || activePrContext.metadata.base_sha !== activePrData.base.sha) {
         const retrySnapshot = await fetchSnapshot();
         activePrContext = retrySnapshot.ctx;
+        activeReviewComments = retrySnapshot.reviewComments;
         activePrData = retrySnapshot.prData;
         if (activePrContext.metadata.head_sha !== activePrData.head.sha || activePrContext.metadata.base_sha !== activePrData.base.sha) {
           throw new Error(
@@ -139215,6 +139219,7 @@ function createPrService(opts = {}) {
         }
       }
       const prData = activePrData;
+      const reviewCommentsData = activeReviewComments;
       const vorReviewIds = /* @__PURE__ */ new Set();
       const reviews = reviewsData.map((r2) => {
         const body = r2.body ?? "";

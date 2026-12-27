@@ -1206,6 +1206,7 @@ describe('createPrService', () => {
 
     const detail = await service.getPullRequestDetail(42);
     expect(detail.headSha).toBe('sha-2222222');
+    expect(octokit.rest.pulls.listReviewComments).toHaveBeenCalledTimes(2);
     expect(sequence).toEqual([
       'meta:sha-1111111',
       'diff',
