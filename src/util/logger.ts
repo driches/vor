@@ -8,7 +8,7 @@
 
 import { redact } from './secrets.js';
 
-export type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error';
+type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error';
 
 export interface LogSink {
   debug: (m: string) => void;

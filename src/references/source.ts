@@ -55,7 +55,7 @@ export function hasGlobMeta(value: string): boolean {
   return value.includes('*') || value.includes('?') || value.includes('{');
 }
 
-export function parseGithubSpec(raw: string): {
+function parseGithubSpec(raw: string): {
   owner: string;
   repo: string;
   path: string;

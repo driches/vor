@@ -17,7 +17,7 @@ import { dismissPriorAgentReviews } from './prior-reviews.js';
 import { fetchPriorReviewThreads } from './prior-review-threads.js';
 import { postReview } from './review-poster.js';
 
-export function createOctokitRepoTree(octokit: Octokit): RepoTreePort {
+function createOctokitRepoTree(octokit: Octokit): RepoTreePort {
   return {
     async listTree(params): Promise<RepoTreeResult | null> {
       if (typeof octokit?.rest?.git?.getTree !== 'function') {

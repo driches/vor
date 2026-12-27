@@ -61,24 +61,19 @@ export interface ReferenceCacheMeta {
   headings: string[];
 }
 
-export interface ReferenceCacheEntry {
-  meta: ReferenceCacheMeta;
-  content: string;
-}
-
-export type CacheLookupResult =
-  | { status: 'hit'; meta: ReferenceCacheMeta; content: string }
-  | { status: 'stale'; meta: ReferenceCacheMeta; content: string }
-  | { status: 'miss' };
-
-export interface ReferenceCachePruneOptions {
+type ReferenceCachePruneOptions = {
   nowMs?: number;
   stale?: boolean;
   maxAgeSeconds?: number;
   activeKeys?: ReadonlySet<string>;
   isActive?: (meta: ReferenceCacheMeta) => boolean;
   dryRun?: boolean;
-}
+};
+
+export type CacheLookupResult =
+  | { status: 'hit'; meta: ReferenceCacheMeta; content: string }
+  | { status: 'stale'; meta: ReferenceCacheMeta; content: string }
+  | { status: 'miss' };
 
 export interface ReferenceCachePruneResult {
   removed_entries: number;
@@ -96,7 +91,7 @@ export interface ReferenceCachePort {
   prune(options?: ReferenceCachePruneOptions): ReferenceCachePruneResult;
 }
 
-export interface LoadReferencesPortInput {
+interface LoadReferencesPortInput {
   config: ReferencesConfig;
   owner?: string;
   repo?: string;

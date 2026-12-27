@@ -24,7 +24,7 @@ import {
   type VorToolDeps,
 } from './tools.js';
 
-export function buildMcpServer(deps: VorToolDeps): McpServer {
+function buildMcpServer(deps: VorToolDeps): McpServer {
   const server = new McpServer({ name: 'vor', version: '1.0.0' });
   const handlers = createHandlers(deps);
 

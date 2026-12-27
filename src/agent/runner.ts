@@ -116,7 +116,7 @@ export interface RunAgentInput {
    * inject a scripted `FakeProvider` here instead of mocking the underlying
    * vendor SDK at module scope — same shape works for any provider.
    */
-  providerFactory?: LLMProviderFactory;
+  providerFactory: LLMProviderFactory;
   workerFactory?: StructuredWorkerFactory;
   visionFactory?: VisionClientFactory;
 }
@@ -138,11 +138,6 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     maxOutputTokens: input.maxOutputTokens,
   });
 
-  if (!input.providerFactory) {
-    throw new AgentError(
-      'runAgent requires providerFactory to be supplied by the composition root.',
-    );
-  }
   const provider = input.providerFactory({
     modelId: input.model,
     apiKey: input.apiKey,
@@ -182,6 +177,10 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     await logger.warn(
       `experimental.worker_delegation.enabled is true but resolved provider is ${provider.id}. Worker delegation is Anthropic-only; disabling for this run.`,
     );
+  } else if (workerConfig.enabled) {
+    await logger.warn(
+      'experimental.worker_delegation.enabled is true but no workerFactory was provided; disabling worker delegation for this run.',
+    );
   }
 
   const visionConfig = input.deps.config.image_understanding;
@@ -197,6 +196,10 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     await logger.warn(
       `image_understanding.enabled is true but resolved provider is ${provider.id}. ` +
         'Visual understanding is Anthropic-only; describe_image_at_ref will return OCR only.',
+    );
+  } else if (visionConfig.enabled) {
+    await logger.warn(
+      'image_understanding.enabled is true but no visionFactory was provided; describe_image_at_ref will return OCR only.',
     );
   }
 

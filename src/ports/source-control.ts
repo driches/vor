@@ -58,7 +58,7 @@ export interface FileReadRef {
   ref: string;
 }
 
-export interface FileRangeResult {
+interface FileRangeResult {
   content: string;
   total_lines: number;
   returned_range: [number, number];
@@ -85,7 +85,7 @@ export interface RepoFileReaderPort {
   readBinary(ref: FileReadRef): Promise<Buffer | null>;
 }
 
-export interface RepoTreeEntry {
+interface RepoTreeEntry {
   path: string;
   type: 'blob' | 'tree';
 }

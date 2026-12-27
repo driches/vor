@@ -29,9 +29,12 @@ import type {
   ReferenceCacheStatus,
   ReferenceLoaderPort,
 } from '../ports/references.js';
-import type { RemoteRepoContentPort, RepoTreePort } from '../ports/source-control.js';
+import type {
+  RemoteRepoContentPort,
+  RepoFileReaderPort,
+  RepoTreePort,
+} from '../ports/source-control.js';
 import type { ReferenceMode, ReferencesConfig } from '../config/types.js';
-import type { FileReader } from '../github/file-reader.js';
 import {
   DiskReferenceCache,
   resolveReferenceCacheDir,
@@ -73,7 +76,7 @@ export interface LoadReferencesInput {
   repo?: string;
   ref?: string;
   workspaceDir?: string;
-  fileReader?: FileReader;
+  fileReader?: RepoFileReaderPort;
   octokit?: Octokit;
   /**
    * Optional client for fetching cross-repository `github:` reference sources.
@@ -2175,9 +2178,7 @@ export function createReferenceLoader(): ReferenceLoaderPort {
       ...(input.repo !== undefined ? { repo: input.repo } : {}),
       ...(input.ref !== undefined ? { ref: input.ref } : {}),
       ...(input.workspaceDir !== undefined ? { workspaceDir: input.workspaceDir } : {}),
-      ...(input.fileReader !== undefined
-        ? { fileReader: input.fileReader as unknown as FileReader }
-        : {}),
+      ...(input.fileReader !== undefined ? { fileReader: input.fileReader } : {}),
       ...(input.repoTree !== undefined ? { octokit: repoTreeToOctokitShim(input.repoTree) } : {}),
       ...(input.remoteRepo === null
         ? { githubOctokit: null }

@@ -14,7 +14,7 @@ export interface DashboardOptions {
   port: number;
   host?: string;
   open?: boolean;
-  /** Injected dashboard deps from the composition root (`createLocalDashboardDeps`) or tests. */
+  /** Injected dashboard deps from the composition root (`createCliDeps().createDashboardDeps`) or tests. */
   deps: DashboardDeps;
 }
 

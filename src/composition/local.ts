@@ -51,7 +51,7 @@ function createOptionalRemoteRepo(): RemoteRepoContentPort | null {
   return createOctokitRemoteRepoContent(createOctokit({ auth: token }));
 }
 
-export function createLocalDashboardDeps(workspace?: string): DashboardDeps {
+function createLocalDashboardDeps(workspace?: string): DashboardDeps {
   return {
     runLocalReview,
     saveRun,
@@ -61,7 +61,7 @@ export function createLocalDashboardDeps(workspace?: string): DashboardDeps {
   };
 }
 
-export function createLocalMcpDeps(workspace?: string): VorToolDeps {
+function createLocalMcpDeps(workspace?: string): VorToolDeps {
   return {
     runLocalReview,
     saveRun,

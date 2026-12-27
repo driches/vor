@@ -90204,16 +90204,12 @@ async function runPreflight(input2) {
     );
     return null;
   }
-  try {
-    input2.budget.addUsage(input2.model, {
-      input_tokens: response.usage.input_tokens,
-      output_tokens: response.usage.output_tokens,
-      cache_read_input_tokens: response.usage.cache_read_tokens ?? 0,
-      cache_creation_input_tokens: response.usage.cache_creation_tokens ?? 0
-    });
-  } catch (err) {
-    throw err;
-  }
+  input2.budget.addUsage(input2.model, {
+    input_tokens: response.usage.input_tokens,
+    output_tokens: response.usage.output_tokens,
+    cache_read_input_tokens: response.usage.cache_read_tokens ?? 0,
+    cache_creation_input_tokens: response.usage.cache_creation_tokens ?? 0
+  });
   if (response.text === null) {
     await logger.warn("Pre-flight returned no text block. Continuing without pre-analysis.");
     return null;
@@ -90374,11 +90370,6 @@ async function runAgent(input2) {
     maxInputTokens: input2.maxInputTokens,
     maxOutputTokens: input2.maxOutputTokens
   });
-  if (!input2.providerFactory) {
-    throw new AgentError(
-      "runAgent requires providerFactory to be supplied by the composition root."
-    );
-  }
   const provider = input2.providerFactory({
     modelId: input2.model,
     apiKey: input2.apiKey,
@@ -90405,6 +90396,10 @@ async function runAgent(input2) {
     await logger.warn(
       `experimental.worker_delegation.enabled is true but resolved provider is ${provider.id}. Worker delegation is Anthropic-only; disabling for this run.`
     );
+  } else if (workerConfig.enabled) {
+    await logger.warn(
+      "experimental.worker_delegation.enabled is true but no workerFactory was provided; disabling worker delegation for this run."
+    );
   }
   const visionConfig = input2.deps.config.image_understanding;
   let visionClient;
@@ -90418,6 +90413,10 @@ async function runAgent(input2) {
   } else if (visionConfig.enabled && provider.id !== "anthropic") {
     await logger.warn(
       `image_understanding.enabled is true but resolved provider is ${provider.id}. Visual understanding is Anthropic-only; describe_image_at_ref will return OCR only.`
+    );
+  } else if (visionConfig.enabled) {
+    await logger.warn(
+      "image_understanding.enabled is true but no visionFactory was provided; describe_image_at_ref will return OCR only."
     );
   }
   const fullDeps = {

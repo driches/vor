@@ -6,7 +6,7 @@
 import * as core from '@actions/core';
 import { setLogSink, type LogSink } from '../util/logger.js';
 
-export function createActionsLogSink(): LogSink {
+function createActionsLogSink(): LogSink {
   return {
     debug: core.debug,
     info: core.info,

@@ -9,15 +9,9 @@ import {
   runReviewOrchestrator,
   type OrchestratorInput,
   type OrchestratorOutput,
-  type OrchestratorPorts,
 } from './orchestrator-core.js';
 
-export {
-  runReviewOrchestrator,
-  type OrchestratorInput,
-  type OrchestratorOutput,
-  type OrchestratorPorts,
-};
+export { type OrchestratorInput, type OrchestratorOutput };
 
 export async function runOrchestrator(input: OrchestratorInput): Promise<OrchestratorOutput> {
   return runReviewOrchestrator(input, createActionOrchestratorPorts(input));

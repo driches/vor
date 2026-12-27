@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process';
 import type { GrepMatch, GrepResult, RepoSearchOptions, RepoSearchPort } from '../ports/runtime.js';
 import { killChild } from './child-process.js';
 
-export type { GrepMatch, GrepResult };
+export type { GrepResult };
 export type GitGrepOptions = RepoSearchOptions;
 
 const DEFAULT_TIMEOUT_MS = 10_000;

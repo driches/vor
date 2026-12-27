@@ -169,16 +169,14 @@ export async function runPreflight(input: {
     return null;
   }
 
-  try {
-    input.budget.addUsage(input.model, {
-      input_tokens: response.usage.input_tokens,
-      output_tokens: response.usage.output_tokens,
-      cache_read_input_tokens: response.usage.cache_read_tokens ?? 0,
-      cache_creation_input_tokens: response.usage.cache_creation_tokens ?? 0,
-    });
-  } catch (err) {
-    throw err;
-  }
+  // Let BudgetError propagate directly to the runner's outer handler so it
+  // flips `ended` to 'budget_exceeded'.
+  input.budget.addUsage(input.model, {
+    input_tokens: response.usage.input_tokens,
+    output_tokens: response.usage.output_tokens,
+    cache_read_input_tokens: response.usage.cache_read_tokens ?? 0,
+    cache_creation_input_tokens: response.usage.cache_creation_tokens ?? 0,
+  });
 
   if (response.text === null) {
     await logger.warn('Pre-flight returned no text block. Continuing without pre-analysis.');

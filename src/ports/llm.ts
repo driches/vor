@@ -227,12 +227,6 @@ export interface OcrEngine {
   terminate(): Promise<void>;
 }
 
-export type OcrEngineFactory = (opts?: {
-  assetsDir?: string;
-  languages?: readonly string[];
-  maxImageBytes?: number;
-}) => OcrEngine;
-
 export type OcrOnceFn = (
   image: Buffer,
   options?: {

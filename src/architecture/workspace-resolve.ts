@@ -39,7 +39,7 @@ const WORKSPACE_SCAN_SKIP_DIRS = new Set([
   'venv',
 ]);
 
-export const nodeWorkspaceFs: WorkspaceFsProbe = {
+const nodeWorkspaceFs: WorkspaceFsProbe = {
   readTextSync(absPath: string): string | null {
     try {
       return readFileSync(absPath, 'utf-8');

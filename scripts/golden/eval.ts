@@ -35,7 +35,8 @@ import {
   type CaseMeta,
 } from '../../src/eval/local-deps.js';
 import { renderReport, type CaseReport } from '../../src/eval/report.js';
-import { inferProviderFromModel, type ProviderId } from '../../src/llm/index.js';
+import { createAnthropicSupportFactories } from '../../src/llm/anthropic-worker.js';
+import { createProvider, inferProviderFromModel, type ProviderId } from '../../src/llm/index.js';
 import { filterComments } from '../../src/output/filter.js';
 import { renderSummary } from '../../src/output/formatter.js';
 import { logger } from '../../src/util/logger.js';
@@ -122,6 +123,8 @@ async function main(): Promise<void> {
       maxOutputTokens: deps.config.budget.max_output_tokens,
       apiKey,
       providerHint: provider,
+      providerFactory: createProvider,
+      ...createAnthropicSupportFactories(),
       openai: deps.config.providers.openai,
     });
 
