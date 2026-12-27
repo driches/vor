@@ -121,11 +121,23 @@
   const totalSelectedCount = $derived(selectedFindings.length + selectedSummaryFindings.length);
 
   // Anchor reviews (including approvals and summary-only reviews) to the commit
-  // SHA actually reviewed. addressing #5062179370, #5063380501 (Codex review).
+  // SHA actually reviewed, and detect base-only retargets too.
+  // addressing #5062179370, #5063380501, #5068466434 (Codex review).
   const submissionCommitSha = $derived(reviewResult?.headSha ?? pr.headSha);
-  const shaMismatch = $derived(
+  const headMismatch = $derived(
     Boolean(reviewResult?.headSha && reviewResult.headSha !== pr.headSha),
   );
+  const baseMismatch = $derived(
+    Boolean(reviewResult?.baseSha && reviewResult.baseSha !== pr.baseSha),
+  );
+  const comparisonMatches = $derived(
+    Boolean(
+      reviewResult &&
+        reviewResult.headSha === pr.headSha &&
+        (!reviewResult.baseSha || reviewResult.baseSha === pr.baseSha),
+    ),
+  );
+  const shaMismatch = $derived(headMismatch || baseMismatch);
 
   const severityCounts = $derived(
     (['critical', 'important', 'minor', 'nit'] as const).map((sev) => ({
@@ -404,13 +416,13 @@
       </aside>
     </div>
   {:else if tab === 'diff'}
-    <!-- Restrict inline diff annotations to the reviewed revision so refreshed
-         diffs never display stale findings on unrelated code.
-         addressing #5063473530 (Codex review). -->
+    <!-- Restrict inline diff annotations to the reviewed head and base revision
+         so refreshed or retargeted diffs never display stale findings.
+         addressing #5063473530, #5068466434 (Codex review). -->
     <DiffViewer
       files={pr.files}
       bind:selectedFilePath
-      findings={reviewResult && reviewResult.headSha === pr.headSha ? reviewResult.findings : []}
+      findings={comparisonMatches ? reviewResult!.findings : []}
       threads={pr.threads}
     />
   {:else if tab === 'threads'}
@@ -630,8 +642,13 @@
         </div>
         {#if shaMismatch}
           <div class="toast error" style="margin-bottom:0.75rem;">
-            Reviewed commit {submissionCommitSha.slice(0, 7)} differs from displayed PR head
-            {pr.headSha.slice(0, 7)}. Review will be anchored to {submissionCommitSha.slice(0, 7)}.
+            {#if headMismatch}
+              Reviewed commit {submissionCommitSha.slice(0, 7)} differs from displayed PR head
+              {pr.headSha.slice(0, 7)}. Review will be anchored to {submissionCommitSha.slice(0, 7)}.
+            {:else}
+              Base changed from {reviewResult?.baseSha?.slice(0, 7)} to {pr.baseSha.slice(0, 7)} —
+              re-run review before submitting.
+            {/if}
           </div>
         {/if}
         <div class="segmented" style="margin-bottom:0.75rem;">

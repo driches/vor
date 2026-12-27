@@ -33,6 +33,7 @@ import {
   clearAllFindings,
   clearAllSummaryFindings,
   doesLocalRunMatchWorkspace,
+  doesPrReviewMatchDetail,
   filterPrs,
   initSummaryTriageSelection,
   initTriageSelection,
@@ -288,9 +289,13 @@ export function App({
         [activePrNumber]: initSummaryTriageSelection(result.summaryFindings ?? []),
       }));
       setFindingIndex(0);
-      if (activePrDetail && result.headSha !== activePrDetail.headSha) {
-        // Refresh PR detail when a push landed between initial load and review.
-        // addressing #5062179370 (Codex review).
+      if (
+        activePrDetail &&
+        (result.headSha !== activePrDetail.headSha ||
+          (result.baseSha && result.baseSha !== activePrDetail.baseSha))
+      ) {
+        // Refresh PR detail when head or base moved between initial load and review.
+        // addressing #5062179370, #5068466434 (Codex review).
         void loadPrDetail(activePrNumber, true);
       }
       const totalFindings = result.findings.length + (result.summaryFindings?.length ?? 0);
@@ -859,10 +864,9 @@ export function App({
               const targetFile = activePrDetail.files[targetFileIdx]!;
               setPrFileIndex(targetFileIdx);
               const parsedLines = parseDiffLines(targetFile.patch);
-              const fileFindings =
-                activeReviewResult.headSha === activePrDetail.headSha
-                  ? findings.filter((item) => item.file_path === targetFile.path)
-                  : [];
+              const fileFindings = doesPrReviewMatchDetail(activeReviewResult, activePrDetail)
+                ? findings.filter((item) => item.file_path === targetFile.path)
+                : [];
               const fileThreads = activePrDetail.threads.filter(
                 (t) => t.path === targetFile.path && t.line !== null,
               );
@@ -1012,6 +1016,15 @@ export function App({
                 activePrDetail.headSha,
                 activeReviewResult?.headSha ?? null,
               );
+              const baseMismatch = Boolean(
+                activeReviewResult?.baseSha &&
+                activeReviewResult.baseSha !== activePrDetail.baseSha,
+              );
+              const warning = shaMismatch
+                ? `Reviewed ${commitId.slice(0, 7)} (displayed detail is ${activePrDetail.headSha.slice(0, 7)}). Anchoring to ${commitId.slice(0, 7)}.`
+                : baseMismatch
+                  ? `Base changed from ${activeReviewResult!.baseSha!.slice(0, 7)} to ${activePrDetail.baseSha.slice(0, 7)} — re-run review before submitting.`
+                  : undefined;
               return (
                 <SubmitReviewModal
                   prNumber={activePrDetail.number}
@@ -1021,11 +1034,7 @@ export function App({
                   selectedSummaryCount={chosenSummary.length}
                   submitting={modal.submitting}
                   width={columns}
-                  {...(shaMismatch
-                    ? {
-                        shaWarning: `Reviewed ${commitId.slice(0, 7)} (displayed detail is ${activePrDetail.headSha.slice(0, 7)}). Anchoring to ${commitId.slice(0, 7)}.`,
-                      }
-                    : {})}
+                  {...(warning ? { shaWarning: warning } : {})}
                 />
               );
             })()

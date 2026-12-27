@@ -119,9 +119,13 @@
               ...activeJobsByPr,
               [pullNumber]: { jobId, running: false, logs: job.logs },
             };
-            if (selectedPr?.number === pullNumber && res.headSha !== selectedPr.headSha) {
-              // Refresh PR detail when HEAD moved before review ran.
-              // addressing #5062179370 (Codex review).
+            if (
+              selectedPr?.number === pullNumber &&
+              (res.headSha !== selectedPr.headSha ||
+                (res.baseSha && res.baseSha !== selectedPr.baseSha))
+            ) {
+              // Refresh PR detail when head or base moved before review ran.
+              // addressing #5062179370, #5068466434 (Codex review).
               await openPr(pullNumber);
             }
           } else if (job.status === 'error') {

@@ -139402,6 +139402,7 @@ function createPrService(opts = {}) {
               // so findings anchor to the reviewed revision if a push landed mid-flight.
               // addressing #5063349427 (Codex review).
               headSha: result.head_sha ?? activeHeadSha,
+              baseSha: activeBaseSha,
               ranAt,
               ended: result.ended,
               turns: result.turns,
@@ -139981,6 +139982,11 @@ function resolveSubmissionCommitSha(prHeadSha, reviewHeadSha) {
     };
   }
   return { commitId: prHeadSha, shaMismatch: false };
+}
+function doesPrReviewMatchDetail(review, pr2) {
+  return Boolean(
+    review && review.headSha === pr2.headSha && (!review.baseSha || review.baseSha === pr2.baseSha)
+  );
 }
 function doesLocalRunMatchWorkspace(run, status) {
   if (!run || !status) return false;
@@ -140791,7 +140797,7 @@ function PrDetailPane({
             scrollOffset,
             width: innerWidth,
             height: bodyHeight,
-            findings: reviewResult && reviewResult.headSha === pr2.headSha ? reviewResult.findings : EMPTY_FINDINGS,
+            findings: doesPrReviewMatchDetail(reviewResult, pr2) ? reviewResult.findings : EMPTY_FINDINGS,
             threads: pr2.threads
           }
         ) : subTab === "threads" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
@@ -141632,7 +141638,7 @@ function App2({
         [activePrNumber]: initSummaryTriageSelection(result.summaryFindings ?? [])
       }));
       setFindingIndex(0);
-      if (activePrDetail && result.headSha !== activePrDetail.headSha) {
+      if (activePrDetail && (result.headSha !== activePrDetail.headSha || result.baseSha && result.baseSha !== activePrDetail.baseSha)) {
         void loadPrDetail(activePrNumber, true);
       }
       const totalFindings = result.findings.length + (result.summaryFindings?.length ?? 0);
@@ -142153,7 +142159,7 @@ function App2({
               const targetFile = activePrDetail.files[targetFileIdx];
               setPrFileIndex(targetFileIdx);
               const parsedLines = parseDiffLines(targetFile.patch);
-              const fileFindings = activeReviewResult.headSha === activePrDetail.headSha ? findings.filter((item) => item.file_path === targetFile.path) : [];
+              const fileFindings = doesPrReviewMatchDetail(activeReviewResult, activePrDetail) ? findings.filter((item) => item.file_path === targetFile.path) : [];
               const fileThreads = activePrDetail.threads.filter(
                 (t2) => t2.path === targetFile.path && t2.line !== null
               );
@@ -142282,6 +142288,10 @@ function App2({
             activePrDetail.headSha,
             activeReviewResult?.headSha ?? null
           );
+          const baseMismatch = Boolean(
+            activeReviewResult?.baseSha && activeReviewResult.baseSha !== activePrDetail.baseSha
+          );
+          const warning2 = shaMismatch ? `Reviewed ${commitId.slice(0, 7)} (displayed detail is ${activePrDetail.headSha.slice(0, 7)}). Anchoring to ${commitId.slice(0, 7)}.` : baseMismatch ? `Base changed from ${activeReviewResult.baseSha.slice(0, 7)} to ${activePrDetail.baseSha.slice(0, 7)} \u2014 re-run review before submitting.` : void 0;
           return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             SubmitReviewModal,
             {
@@ -142292,9 +142302,7 @@ function App2({
               selectedSummaryCount: chosenSummary.length,
               submitting: modal.submitting,
               width: columns,
-              ...shaMismatch ? {
-                shaWarning: `Reviewed ${commitId.slice(0, 7)} (displayed detail is ${activePrDetail.headSha.slice(0, 7)}). Anchoring to ${commitId.slice(0, 7)}.`
-              } : {}
+              ...warning2 ? { shaWarning: warning2 } : {}
             }
           );
         })() : modal.kind === "reply" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(

@@ -32,8 +32,11 @@ function createMockStreams({ columns = 120, rows = 30 } = {}) {
   };
 
   let output = '';
+  let lastFrame = '';
   rawStdout.on('data', (chunk: Buffer) => {
-    output += chunk.toString('utf-8');
+    const text = chunk.toString('utf-8');
+    output += text;
+    lastFrame = text;
   });
 
   // PassThrough implements the TTY stream subset Ink's render() reads
@@ -48,6 +51,7 @@ function createMockStreams({ columns = 120, rows = 30 } = {}) {
     stdin,
     writeInput: (chunk: string) => rawStdin.write(chunk),
     getOutput: () => output,
+    getLastFrame: () => lastFrame,
   };
 }
 
@@ -171,7 +175,7 @@ describe('TUI App', () => {
   });
 
   it('handles keyboard navigation for Help, Vor Review, Local, and Runs views', async () => {
-    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const { stdout, stdin, writeInput, getOutput, getLastFrame } = createMockStreams();
     const service = mockService();
 
     const instance = render(<App service={service} />, {
@@ -190,7 +194,9 @@ describe('TUI App', () => {
     await vi.waitFor(() => expect(getOutput()).toContain('Keyboard Shortcuts'), { timeout: 2000 });
 
     writeInput('\x1b'); // Esc closes help modal
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => expect(getLastFrame()).not.toContain('Keyboard Shortcuts'), {
+      timeout: 2000,
+    });
 
     writeInput('v');
     await vi.waitFor(() => expect(getOutput()).toContain('Press R to run deterministic scanners'), {
@@ -1768,6 +1774,94 @@ describe('TUI App', () => {
       },
       { timeout: 2000 },
     );
+
+    instance.unmount();
+  });
+
+  it('does not annotate PR diff when only the reviewed base SHA changed', async () => {
+    const { stdout, stdin, writeInput, getOutput, getLastFrame } = createMockStreams();
+    const runPrReview = vi.fn(async () => ({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 77,
+      headSha: 'head-same',
+      baseSha: 'base-old',
+      ranAt: '2026-06-01T00:00:00Z',
+      ended: 'summary_posted',
+      turns: 1,
+      costUsd: 0.01,
+      findings: [
+        {
+          severity: 'important' as const,
+          file_path: 'src/base.ts',
+          line: 1,
+          side: 'LEFT' as const,
+          category: 'bug' as const,
+          title: 'STALE_BASE_ANNOTATION',
+          why_it_matters: 'Belongs to the old base comparison.',
+          confidence: 'high' as const,
+        },
+      ],
+      summaryFindings: [],
+      logs: [],
+    }));
+    const service = mockService({
+      runPrReview,
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Base retarget PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base-new',
+        headSha: 'head-same',
+        labels: [],
+        additions: 1,
+        deletions: 1,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [
+          {
+            path: 'src/base.ts',
+            status: 'modified' as const,
+            additions: 1,
+            deletions: 1,
+            isBinary: false,
+            language: 'typescript',
+            isGenerated: false,
+            reviewableLines: [],
+            patch: '@@ -1,1 +1,1 @@\n-export const oldVal = 1;\n+export const newVal = 2;',
+          },
+        ],
+        threads: [],
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await vi.waitFor(() => expect(getOutput()).toContain('Base retarget PR'), { timeout: 2000 });
+    writeInput('R');
+    await vi.waitFor(() => expect(runPrReview).toHaveBeenCalledOnce(), { timeout: 2000 });
+    await vi.waitFor(() => expect(getOutput()).toContain('STALE_BASE_ANNOTATION'), {
+      timeout: 2000,
+    });
+    writeInput('f');
+    await vi.waitFor(() => expect(getLastFrame()).toContain('oldVal'), { timeout: 2000 });
+    expect(getLastFrame()).not.toContain('STALE_BASE_ANNOTATION');
 
     instance.unmount();
   });

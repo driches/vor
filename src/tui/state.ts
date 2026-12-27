@@ -531,6 +531,15 @@ export function resolveSubmissionCommitSha(
  * edits with identical aggregate totals never display stale findings.
  * addressing #5063423623, #5063450440 (Codex review).
  */
+export function doesPrReviewMatchDetail(
+  review: { headSha: string; baseSha?: string } | null | undefined,
+  pr: { headSha: string; baseSha: string },
+): boolean {
+  return Boolean(
+    review && review.headSha === pr.headSha && (!review.baseSha || review.baseSha === pr.baseSha),
+  );
+}
+
 export function doesLocalRunMatchWorkspace(
   run: LocalRunRecord | null,
   status: LocalWorkspaceStatus | null,

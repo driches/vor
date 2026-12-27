@@ -3,6 +3,7 @@ import type { PrDetail, PrReviewResult, ReviewLogEntry } from '../../ports/pr-wo
 import {
   SEVERITY_ORDER,
   computeViewportWindow,
+  doesPrReviewMatchDetail,
   findingKey,
   formatRelativeTime,
   formatShortTime,
@@ -155,13 +156,11 @@ export function PrDetailPane({
           scrollOffset={scrollOffset}
           width={innerWidth}
           height={bodyHeight}
-          // Use a stable empty array so DiffView's useMemo cache stays warm
-          // across scroll updates on unreviewed PRs.
-          // addressing #5066925067 (Codex review).
+          // Match both head and base SHA so retargeted PRs never show stale
+          // LEFT-side annotations on unrelated deleted lines.
+          // addressing #5066925067, #5068466434 (Codex review).
           findings={
-            reviewResult && reviewResult.headSha === pr.headSha
-              ? reviewResult.findings
-              : EMPTY_FINDINGS
+            doesPrReviewMatchDetail(reviewResult, pr) ? reviewResult!.findings : EMPTY_FINDINGS
           }
           threads={pr.threads}
         />

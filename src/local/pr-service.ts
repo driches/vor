@@ -751,6 +751,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
               // so findings anchor to the reviewed revision if a push landed mid-flight.
               // addressing #5063349427 (Codex review).
               headSha: result.head_sha ?? activeHeadSha,
+              baseSha: activeBaseSha,
               ranAt,
               ended: result.ended,
               turns: result.turns,

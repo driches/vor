@@ -148,6 +148,7 @@ export interface PrReviewResult {
   repo: string;
   pullNumber: number;
   headSha: string;
+  baseSha?: string;
   ranAt: string;
   ended: string;
   turns: number;
