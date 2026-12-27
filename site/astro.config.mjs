@@ -12,7 +12,7 @@ export default defineConfig({
     starlight({
       title: 'Vor',
       description:
-        'AI code review, security scanning, and architecture enforcement across local CLI, dashboard, MCP (stdio & Tailscale HTTP), and GitHub Actions — Claude, OpenAI, or Ollama.',
+        'Grounded like a scanner, adaptive like a reviewer. Deterministic security and architecture checks paired with an agentic LLM (Claude, OpenAI, or Ollama) across CLI, dashboard, MCP, and GitHub Actions.',
       logo: {
         light: './src/assets/logo.svg',
         dark: './src/assets/logo-dark.svg',

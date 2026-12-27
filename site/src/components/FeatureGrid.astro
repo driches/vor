@@ -4,53 +4,48 @@ type Feature = { title: string; body: string; icon: string };
 // Inline icon paths (Lucide-style, 24x24, currentColor stroke).
 const features: Feature[] = [
   {
-    title: 'Run anywhere',
-    body: 'One orchestrator powers the local CLI, web dashboard, MCP server, and GitHub Action — using the same .vor.yml config.',
-    icon: 'M4 17l6-6-6-6M12 19h8',
+    title: 'Investigates beyond the diff',
+    body: 'Maps cross-file blast radius before reviewing, then uses constrained read and grep tools to inspect callers, shared modules, and definitions outside the patch.',
+    icon: 'M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z',
   },
   {
-    title: 'MCP server (stdio & Tailscale)',
-    body: 'Expose 10 tools to coding agents over local stdio or Streamable HTTP with Bearer auth, multi-workspace allowlisting, review_pr, and review_diff.',
-    icon: 'M8 9l3 3-3 3M13 15h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
-  },
-  {
-    title: 'Claude, OpenAI, or Ollama',
-    body: 'Use Anthropic Claude, OpenAI Responses API, or local/cloud Ollama models (including $0 offline reviews) — provider inferred from model id.',
-    icon: 'M12 2a10 10 0 100 20 10 10 0 000-20zM2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20',
-  },
-  {
-    title: 'Anchored lines, zero hallucinations',
-    body: 'Every finding is validated against the real diff before emission, returning valid line ranges on rejection so the agent self-corrects.',
-    icon: 'M9 12l2 2 4-4M12 3a9 9 0 100 18 9 9 0 000-18z',
-  },
-  {
-    title: 'Dependency CVEs & hygiene',
-    body: 'OSV.dev CVE scanning for npm, PyPI, Go, and Cargo lockfiles alongside npm manifest drift, wildcard range, and non-registry checks.',
-    icon: 'M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-4z',
-  },
-  {
-    title: 'Secret detection & image OCR',
-    body: '21 high-confidence credential patterns across added lines (masked before output), plus opt-in OCR secret scanning inside screenshots.',
-    icon: 'M12 1a4 4 0 00-4 4v4H6a2 2 0 00-2 2v9h16v-9a2 2 0 00-2-2h-2V5a4 4 0 00-4-4z',
-  },
-  {
-    title: 'SAST, debris & migrations',
-    body: 'Runs ESLint, tsc, knip, Ruff, dart analyze, golangci-lint, actionlint, and offline Semgrep alongside conflict-marker and SQL DDL checks.',
-    icon: 'M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4',
-  },
-  {
-    title: 'Architecture standards',
-    body: 'Enforce hexagonal, DDD, clean, layered, modular-monolith, or custom boundaries on diffs and across whole repos via vor arch check.',
+    title: 'Your architecture, enforced automatically',
+    body: 'Catches layer, cycle, and bounded-context violations deterministically at zero token cost (vor arch check) — and teaches the LLM your design principles so subtle leaks do not slip through.',
     icon: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
   },
   {
-    title: 'Cached reference docs',
-    body: 'Load ADRs, style guides, and runbooks from repo files, URLs, or GitHub repos with persistent disk/ETag and LLM prompt caching.',
+    title: 'Reviews that actually know your ADRs',
+    body: "Loads repo docs, URLs, and cross-repo github: specs with two-layer disk and prompt caching so the reviewer enforces your team's real standards and cites the exact [doc-id].",
     icon: 'M4 19.5A2.5 2.5 0 016.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z',
   },
   {
-    title: 'Noise control & sticky reviews',
-    body: 'Severity floors, per-file/global caps (preserving critical findings), Scanner coverage notices, and sticky PR updates keep signal high.',
+    title: 'Zero-token security scanning',
+    body: 'Dependency CVEs via OSV.dev, lockfile drift, destructive SQL migrations, and debris checks run in parallel before the LLM spends a single token.',
+    icon: 'M12 2l8 4v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6l8-4z',
+  },
+  {
+    title: 'Stop leaked secrets — even in screenshots',
+    body: 'Scans added lines against 21 high-confidence credential patterns (masked before output), plus opt-in offline OCR to catch API keys hidden inside uploaded images.',
+    icon: 'M12 1a4 4 0 00-4 4v4H6a2 2 0 00-2 2v9h16v-9a2 2 0 00-2-2h-2V5a4 4 0 00-4-4z',
+  },
+  {
+    title: 'Your linters, wired in inline',
+    body: 'Surfaces ESLint, tsc, knip, Ruff, dart analyze, golangci-lint, actionlint, and strictly offline Semgrep findings in the same unified review — zero duplicate bot comments.',
+    icon: 'M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4',
+  },
+  {
+    title: 'No third-party SaaS. No per-seat tax.',
+    body: 'Code goes straight to Claude, OpenAI, or your own local Ollama daemon at $0 API cost — never through a code-review vendor. MIT-licensed with per-run cost metering.',
+    icon: 'M12 2a10 10 0 100 20 10 10 0 000-20zM2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20',
+  },
+  {
+    title: 'Terminal, PR workbench, MCP, or CI',
+    body: 'One engine and one .vor.yml power pre-push CLI reviews, the interactive terminal PR dashboard (vor), the local web PR workbench, an MCP server (stdio & Tailscale HTTP), and GitHub Actions.',
+    icon: 'M4 17l6-6-6-6M12 19h8',
+  },
+  {
+    title: 'High signal, zero bot fatigue',
+    body: 'Diff-validated inline suggestions you can apply in one click, severity floors, caps that never drop criticals, sticky updates, and prior-thread awareness so it stops nagging on "won\'t fix".',
     icon: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
   },
 ];
