@@ -61,12 +61,13 @@ export function RunsPane({
     });
     detailLines.push({ text: '' });
 
-    if (activeRun.result.kept_comments.length === 0) {
+    const summaryFindings = activeRun.result.summary_findings ?? [];
+    if (activeRun.result.kept_comments.length === 0 && summaryFindings.length === 0) {
       detailLines.push({ text: '✓ No findings.', color: TUI_THEME.green });
     } else {
       // Wrap finding titles, explanations, remediation, and suggestions into
       // viewport rows before slicing so full saved details remain scrollable.
-      // addressing #5063423629 (Codex review).
+      // addressing #5063423629, #5066869318 (Codex review).
       for (const sev of SEVERITY_ORDER) {
         const group = activeRun.result.kept_comments.filter((c) => c.severity === sev);
         if (group.length === 0) continue;
@@ -107,6 +108,32 @@ export function RunsPane({
           }
         }
       }
+      if (summaryFindings.length > 0) {
+        detailLines.push({ text: '' });
+        detailLines.push({
+          text: `SUMMARY-ONLY FINDINGS (${summaryFindings.length})`,
+          bold: true,
+          color: TUI_THEME.brand,
+        });
+        for (const sf of summaryFindings) {
+          for (const wrapped of wrapTerminalLines(
+            `[${sf.severity}] ${sf.title} (${sf.file_path})`,
+            titleWrapWidth,
+          )) {
+            detailLines.push({
+              text: `  ${wrapped}`,
+              bold: true,
+              color: severityBadgeColor(sf.severity),
+            });
+          }
+          for (const para of sf.description.split(/\r?\n/)) {
+            if (!para.trim()) continue;
+            for (const wrapped of wrapTerminalLines(para, bodyWrapWidth)) {
+              detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.muted });
+            }
+          }
+        }
+      }
     }
   }
 
@@ -136,7 +163,7 @@ export function RunsPane({
           runs.slice(win.start, win.end).map((r, idx) => {
             const actual = win.start + idx;
             const isSel = actual === safeIdx;
-            const count = r.result.kept_comments.length;
+            const count = r.result.kept_comments.length + (r.result.summary_findings?.length ?? 0);
             const label = `${formatShortTime(r.timestamp)} · ${count === 0 ? 'clean' : `${count}f`} · $${r.result.cost_usd.toFixed(3)}`;
             return (
               <Box

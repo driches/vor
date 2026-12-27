@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Box, Text } from 'ink';
 import type { PrFileDiff, PrReviewThread } from '../../local/pr-service.js';
 import type { PostedComment } from '../../types.js';
@@ -41,7 +42,109 @@ export function DiffView({
   findings = [],
   threads = [],
 }: DiffViewProps) {
-  if (files.length === 0) {
+  const safeIdx = files.length > 0 ? Math.min(Math.max(fileIndex, 0), files.length - 1) : 0;
+  const file = files[safeIdx] ?? null;
+  const filePath = file?.path ?? '';
+  const filePatch = file?.patch ?? '';
+  const maxTextWidth = computeDiffTextWidth(width);
+
+  // Cache parsed, annotated, and grapheme-wrapped rows across scroll updates
+  // so single-line scrolling only slices the visible viewport.
+  // addressing #5066869320 (Codex review).
+  const rows = useMemo(() => {
+    if (!file) return [];
+    const lines = parseDiffLines(filePatch);
+    const fileFindings = findings.filter((f) => f.file_path === filePath);
+    const fileThreads = threads.filter((t) => t.path === filePath && t.line !== null);
+
+    // Reuse buildWrappedAnnotatedDiffRows so DiffView wraps full source lines
+    // without dropping trailing characters and shares exact row indices with
+    // finding jump navigation. addressing #5063218855, #5063450446 (Codex review).
+    const wrappedRows = buildWrappedAnnotatedDiffRows(
+      lines,
+      fileFindings,
+      fileThreads,
+      maxTextWidth,
+    );
+    return wrappedRows.map((entry) => {
+      if (entry.kind === 'line') {
+        const l = entry.line;
+        const oldNum =
+          !entry.isContinuation && l.oldLine !== null ? String(l.oldLine).padStart(4, ' ') : '    ';
+        const newNum =
+          !entry.isContinuation && l.newLine !== null ? String(l.newLine).padStart(4, ' ') : '    ';
+        const prefix = entry.isContinuation
+          ? '↳'
+          : l.kind === 'add'
+            ? '+'
+            : l.kind === 'del'
+              ? '-'
+              : ' ';
+        const color =
+          l.kind === 'add'
+            ? '#b7f5c4'
+            : l.kind === 'del'
+              ? '#ffc1be'
+              : l.kind === 'hunk'
+                ? TUI_THEME.brandBright
+                : l.kind === 'header'
+                  ? TUI_THEME.dim
+                  : TUI_THEME.muted;
+        const bg =
+          l.kind === 'add'
+            ? TUI_THEME.addBg
+            : l.kind === 'del'
+              ? TUI_THEME.delBg
+              : l.kind === 'hunk'
+                ? TUI_THEME.hunkBg
+                : undefined;
+        return {
+          key: `l-${entry.lineIndex}-${entry.chunkIndex}`,
+          oldNum,
+          newNum,
+          prefix,
+          text: entry.text,
+          color,
+          ...(bg ? { bg } : {}),
+          gutterColor: entry.isContinuation
+            ? TUI_THEME.dim
+            : l.kind === 'add'
+              ? TUI_THEME.green
+              : l.kind === 'del'
+                ? TUI_THEME.red
+                : TUI_THEME.dim,
+        };
+      }
+
+      if (entry.kind === 'finding') {
+        const f = entry.finding;
+        return {
+          key: `f-${entry.lineIndex}-${entry.findingIndex}-${entry.chunkIndex}`,
+          oldNum: '    ',
+          newNum: '    ',
+          prefix: entry.isContinuation ? '↳' : '◈',
+          text: entry.text,
+          color: severityBadgeColor(f.severity),
+          bg: TUI_THEME.rowHighlightBg,
+          gutterColor: severityBadgeColor(f.severity),
+        };
+      }
+
+      const t = entry.thread;
+      return {
+        key: `t-${entry.lineIndex}-${entry.threadIndex}-${entry.chunkIndex}`,
+        oldNum: '    ',
+        newNum: '    ',
+        prefix: entry.isContinuation ? '↳' : '◈',
+        text: entry.text,
+        color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
+        bg: TUI_THEME.rowHighlightBg,
+        gutterColor: TUI_THEME.brand,
+      };
+    });
+  }, [file, filePatch, filePath, findings, threads, maxTextWidth]);
+
+  if (!file) {
     return (
       <Box padding={1}>
         <Text color={TUI_THEME.muted}>No changed files to display.</Text>
@@ -49,104 +152,7 @@ export function DiffView({
     );
   }
 
-  const safeIdx = Math.min(Math.max(fileIndex, 0), files.length - 1);
-  const file = files[safeIdx]!;
   const badge = statusLetter(file.status);
-  const maxTextWidth = computeDiffTextWidth(width);
-  const lines = parseDiffLines(file.patch);
-
-  const fileFindings = findings.filter((f) => f.file_path === file.path);
-  const fileThreads = threads.filter((t) => t.path === file.path && t.line !== null);
-
-  // Reuse buildWrappedAnnotatedDiffRows so DiffView wraps full source lines
-  // without dropping trailing characters and shares exact row indices with
-  // finding jump navigation. addressing #5063218855, #5063450446 (Codex review).
-  const wrappedRows = buildWrappedAnnotatedDiffRows(lines, fileFindings, fileThreads, maxTextWidth);
-  const rows: Array<{
-    key: string;
-    oldNum: string;
-    newNum: string;
-    prefix: string;
-    text: string;
-    color: string;
-    bg?: string;
-    gutterColor: string;
-  }> = wrappedRows.map((entry) => {
-    if (entry.kind === 'line') {
-      const l = entry.line;
-      const oldNum =
-        !entry.isContinuation && l.oldLine !== null ? String(l.oldLine).padStart(4, ' ') : '    ';
-      const newNum =
-        !entry.isContinuation && l.newLine !== null ? String(l.newLine).padStart(4, ' ') : '    ';
-      const prefix = entry.isContinuation
-        ? '↳'
-        : l.kind === 'add'
-          ? '+'
-          : l.kind === 'del'
-            ? '-'
-            : ' ';
-      const color =
-        l.kind === 'add'
-          ? '#b7f5c4'
-          : l.kind === 'del'
-            ? '#ffc1be'
-            : l.kind === 'hunk'
-              ? TUI_THEME.brandBright
-              : l.kind === 'header'
-                ? TUI_THEME.dim
-                : TUI_THEME.muted;
-      const bg =
-        l.kind === 'add'
-          ? TUI_THEME.addBg
-          : l.kind === 'del'
-            ? TUI_THEME.delBg
-            : l.kind === 'hunk'
-              ? TUI_THEME.hunkBg
-              : undefined;
-      return {
-        key: `l-${entry.lineIndex}-${entry.chunkIndex}`,
-        oldNum,
-        newNum,
-        prefix,
-        text: entry.text,
-        color,
-        ...(bg ? { bg } : {}),
-        gutterColor: entry.isContinuation
-          ? TUI_THEME.dim
-          : l.kind === 'add'
-            ? TUI_THEME.green
-            : l.kind === 'del'
-              ? TUI_THEME.red
-              : TUI_THEME.dim,
-      };
-    }
-
-    if (entry.kind === 'finding') {
-      const f = entry.finding;
-      return {
-        key: `f-${entry.lineIndex}-${entry.findingIndex}-${entry.chunkIndex}`,
-        oldNum: '    ',
-        newNum: '    ',
-        prefix: entry.isContinuation ? '↳' : '◈',
-        text: entry.text,
-        color: severityBadgeColor(f.severity),
-        bg: TUI_THEME.rowHighlightBg,
-        gutterColor: severityBadgeColor(f.severity),
-      };
-    }
-
-    const t = entry.thread;
-    return {
-      key: `t-${entry.lineIndex}-${entry.threadIndex}-${entry.chunkIndex}`,
-      oldNum: '    ',
-      newNum: '    ',
-      prefix: entry.isContinuation ? '↳' : '◈',
-      text: entry.text,
-      color: t.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
-      bg: TUI_THEME.rowHighlightBg,
-      gutterColor: TUI_THEME.brand,
-    };
-  });
 
   const viewportRows = Math.max(1, height - 3);
   const maxScroll = Math.max(0, rows.length - viewportRows);

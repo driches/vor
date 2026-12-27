@@ -139563,7 +139563,7 @@ ${combinedBody || "VOR interactive review"}`,
 }
 
 // src/tui/App.tsx
-var import_react30 = __toESM(require_react(), 1);
+var import_react31 = __toESM(require_react(), 1);
 
 // src/tui/theme.ts
 var TUI_THEME = {
@@ -140069,6 +140069,9 @@ function HeaderBar({
   );
 }
 
+// src/tui/components/DiffView.tsx
+var import_react29 = __toESM(require_react(), 1);
+
 // src/tui/diff-lines.ts
 var HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/;
 function parseDiffLines(patch) {
@@ -140230,61 +140233,71 @@ function DiffView({
   findings = [],
   threads = []
 }) {
-  if (files.length === 0) {
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { padding: 1, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: TUI_THEME.muted, children: "No changed files to display." }) });
-  }
-  const safeIdx = Math.min(Math.max(fileIndex, 0), files.length - 1);
-  const file2 = files[safeIdx];
-  const badge = statusLetter(file2.status);
+  const safeIdx = files.length > 0 ? Math.min(Math.max(fileIndex, 0), files.length - 1) : 0;
+  const file2 = files[safeIdx] ?? null;
+  const filePath = file2?.path ?? "";
+  const filePatch = file2?.patch ?? "";
   const maxTextWidth = computeDiffTextWidth(width);
-  const lines = parseDiffLines(file2.patch);
-  const fileFindings = findings.filter((f2) => f2.file_path === file2.path);
-  const fileThreads = threads.filter((t2) => t2.path === file2.path && t2.line !== null);
-  const wrappedRows = buildWrappedAnnotatedDiffRows(lines, fileFindings, fileThreads, maxTextWidth);
-  const rows = wrappedRows.map((entry) => {
-    if (entry.kind === "line") {
-      const l2 = entry.line;
-      const oldNum = !entry.isContinuation && l2.oldLine !== null ? String(l2.oldLine).padStart(4, " ") : "    ";
-      const newNum = !entry.isContinuation && l2.newLine !== null ? String(l2.newLine).padStart(4, " ") : "    ";
-      const prefix = entry.isContinuation ? "\u21B3" : l2.kind === "add" ? "+" : l2.kind === "del" ? "-" : " ";
-      const color = l2.kind === "add" ? "#b7f5c4" : l2.kind === "del" ? "#ffc1be" : l2.kind === "hunk" ? TUI_THEME.brandBright : l2.kind === "header" ? TUI_THEME.dim : TUI_THEME.muted;
-      const bg = l2.kind === "add" ? TUI_THEME.addBg : l2.kind === "del" ? TUI_THEME.delBg : l2.kind === "hunk" ? TUI_THEME.hunkBg : void 0;
+  const rows = (0, import_react29.useMemo)(() => {
+    if (!file2) return [];
+    const lines = parseDiffLines(filePatch);
+    const fileFindings = findings.filter((f2) => f2.file_path === filePath);
+    const fileThreads = threads.filter((t2) => t2.path === filePath && t2.line !== null);
+    const wrappedRows = buildWrappedAnnotatedDiffRows(
+      lines,
+      fileFindings,
+      fileThreads,
+      maxTextWidth
+    );
+    return wrappedRows.map((entry) => {
+      if (entry.kind === "line") {
+        const l2 = entry.line;
+        const oldNum = !entry.isContinuation && l2.oldLine !== null ? String(l2.oldLine).padStart(4, " ") : "    ";
+        const newNum = !entry.isContinuation && l2.newLine !== null ? String(l2.newLine).padStart(4, " ") : "    ";
+        const prefix = entry.isContinuation ? "\u21B3" : l2.kind === "add" ? "+" : l2.kind === "del" ? "-" : " ";
+        const color = l2.kind === "add" ? "#b7f5c4" : l2.kind === "del" ? "#ffc1be" : l2.kind === "hunk" ? TUI_THEME.brandBright : l2.kind === "header" ? TUI_THEME.dim : TUI_THEME.muted;
+        const bg = l2.kind === "add" ? TUI_THEME.addBg : l2.kind === "del" ? TUI_THEME.delBg : l2.kind === "hunk" ? TUI_THEME.hunkBg : void 0;
+        return {
+          key: `l-${entry.lineIndex}-${entry.chunkIndex}`,
+          oldNum,
+          newNum,
+          prefix,
+          text: entry.text,
+          color,
+          ...bg ? { bg } : {},
+          gutterColor: entry.isContinuation ? TUI_THEME.dim : l2.kind === "add" ? TUI_THEME.green : l2.kind === "del" ? TUI_THEME.red : TUI_THEME.dim
+        };
+      }
+      if (entry.kind === "finding") {
+        const f2 = entry.finding;
+        return {
+          key: `f-${entry.lineIndex}-${entry.findingIndex}-${entry.chunkIndex}`,
+          oldNum: "    ",
+          newNum: "    ",
+          prefix: entry.isContinuation ? "\u21B3" : "\u25C8",
+          text: entry.text,
+          color: severityBadgeColor(f2.severity),
+          bg: TUI_THEME.rowHighlightBg,
+          gutterColor: severityBadgeColor(f2.severity)
+        };
+      }
+      const t2 = entry.thread;
       return {
-        key: `l-${entry.lineIndex}-${entry.chunkIndex}`,
-        oldNum,
-        newNum,
-        prefix,
-        text: entry.text,
-        color,
-        ...bg ? { bg } : {},
-        gutterColor: entry.isContinuation ? TUI_THEME.dim : l2.kind === "add" ? TUI_THEME.green : l2.kind === "del" ? TUI_THEME.red : TUI_THEME.dim
-      };
-    }
-    if (entry.kind === "finding") {
-      const f2 = entry.finding;
-      return {
-        key: `f-${entry.lineIndex}-${entry.findingIndex}-${entry.chunkIndex}`,
+        key: `t-${entry.lineIndex}-${entry.threadIndex}-${entry.chunkIndex}`,
         oldNum: "    ",
         newNum: "    ",
         prefix: entry.isContinuation ? "\u21B3" : "\u25C8",
         text: entry.text,
-        color: severityBadgeColor(f2.severity),
+        color: t2.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
         bg: TUI_THEME.rowHighlightBg,
-        gutterColor: severityBadgeColor(f2.severity)
+        gutterColor: TUI_THEME.brand
       };
-    }
-    const t2 = entry.thread;
-    return {
-      key: `t-${entry.lineIndex}-${entry.threadIndex}-${entry.chunkIndex}`,
-      oldNum: "    ",
-      newNum: "    ",
-      prefix: entry.isContinuation ? "\u21B3" : "\u25C8",
-      text: entry.text,
-      color: t2.isVorFinding ? TUI_THEME.brandBright : TUI_THEME.coral,
-      bg: TUI_THEME.rowHighlightBg,
-      gutterColor: TUI_THEME.brand
-    };
-  });
+    });
+  }, [file2, filePatch, filePath, findings, threads, maxTextWidth]);
+  if (!file2) {
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { padding: 1, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: TUI_THEME.muted, children: "No changed files to display." }) });
+  }
+  const badge = statusLetter(file2.status);
   const viewportRows = Math.max(1, height - 3);
   const maxScroll = Math.max(0, rows.length - viewportRows);
   const clampedScroll = Math.min(Math.max(scrollOffset, 0), maxScroll);
@@ -140332,6 +140345,8 @@ function LocalPane({
   const win = computeViewportWindow(files.length, fileIndex, Math.max(1, height - 7));
   const bar = status ? renderDiffBar(status.additions, status.deletions, 10) : null;
   const matchingRun = doesLocalRunMatchWorkspace(lastRun, status) ? lastRun : null;
+  const matchingSummaryFindings = matchingRun?.result.summary_findings ?? [];
+  const matchingFindingCount = (matchingRun?.result.kept_comments.length ?? 0) + matchingSummaryFindings.length;
   const innerDetailWidth = Math.max(20, detailWidth - 4);
   const reviewLines = [];
   if (matchingRun) {
@@ -140346,7 +140361,7 @@ function LocalPane({
       });
     }
     reviewLines.push({
-      text: `${matchingRun.result.kept_comments.length} finding(s) \xB7 ${matchingRun.result.turns} turns \xB7 $${matchingRun.result.cost_usd.toFixed(4)} \xB7 ${matchingRun.result.ended}`,
+      text: `${matchingFindingCount} finding(s) \xB7 ${matchingRun.result.turns} turns \xB7 $${matchingRun.result.cost_usd.toFixed(4)} \xB7 ${matchingRun.result.ended}`,
       color: TUI_THEME.text
     });
     for (const f2 of matchingRun.result.kept_comments) {
@@ -140379,6 +140394,28 @@ function LocalPane({
           first = false;
           for (const wrapped of wrapTerminalLines(label, Math.max(10, innerDetailWidth - 2))) {
             reviewLines.push({ text: `  ${wrapped}`, color: TUI_THEME.green });
+          }
+        }
+      }
+    }
+    if (matchingSummaryFindings.length > 0) {
+      reviewLines.push({ text: "", color: TUI_THEME.text });
+      reviewLines.push({
+        text: `SUMMARY-ONLY FINDINGS (${matchingSummaryFindings.length})`,
+        color: TUI_THEME.brand,
+        bold: true
+      });
+      for (const sf of matchingSummaryFindings) {
+        for (const wrapped of wrapTerminalLines(
+          `[${sf.severity}] ${sf.title} (${sf.file_path})`,
+          innerDetailWidth
+        )) {
+          reviewLines.push({ text: wrapped, color: severityBadgeColor(sf.severity), bold: true });
+        }
+        for (const para of sf.description.split(/\r?\n/)) {
+          if (!para.trim()) continue;
+          for (const wrapped of wrapTerminalLines(para, Math.max(10, innerDetailWidth - 2))) {
+            reviewLines.push({ text: `  ${wrapped}`, color: TUI_THEME.muted });
           }
         }
       }
@@ -140469,7 +140506,7 @@ function LocalPane({
                 bold: subTab === "review",
                 color: subTab === "review" ? TUI_THEME.brandBright : TUI_THEME.dim,
                 underline: subTab === "review",
-                children: `[v] Vor Review (${matchingRun?.result.kept_comments.length ?? 0})`
+                children: `[v] Vor Review (${matchingFindingCount})`
               }
             )
           ] }),
@@ -141193,7 +141230,8 @@ function RunsPane({
       color: TUI_THEME.dim
     });
     detailLines.push({ text: "" });
-    if (activeRun.result.kept_comments.length === 0) {
+    const summaryFindings = activeRun.result.summary_findings ?? [];
+    if (activeRun.result.kept_comments.length === 0 && summaryFindings.length === 0) {
       detailLines.push({ text: "\u2713 No findings.", color: TUI_THEME.green });
     } else {
       for (const sev of SEVERITY_ORDER) {
@@ -141236,6 +141274,32 @@ function RunsPane({
           }
         }
       }
+      if (summaryFindings.length > 0) {
+        detailLines.push({ text: "" });
+        detailLines.push({
+          text: `SUMMARY-ONLY FINDINGS (${summaryFindings.length})`,
+          bold: true,
+          color: TUI_THEME.brand
+        });
+        for (const sf of summaryFindings) {
+          for (const wrapped of wrapTerminalLines(
+            `[${sf.severity}] ${sf.title} (${sf.file_path})`,
+            titleWrapWidth
+          )) {
+            detailLines.push({
+              text: `  ${wrapped}`,
+              bold: true,
+              color: severityBadgeColor(sf.severity)
+            });
+          }
+          for (const para of sf.description.split(/\r?\n/)) {
+            if (!para.trim()) continue;
+            for (const wrapped of wrapTerminalLines(para, bodyWrapWidth)) {
+              detailLines.push({ text: `    ${wrapped}`, color: TUI_THEME.muted });
+            }
+          }
+        }
+      }
     }
   }
   const maxRows = Math.max(1, height - 3);
@@ -141259,7 +141323,7 @@ function RunsPane({
           runs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TUI_THEME.muted, children: "No saved runs in ~/.vor/runs yet." }) : runs.slice(win.start, win.end).map((r2, idx) => {
             const actual = win.start + idx;
             const isSel = actual === safeIdx;
-            const count = r2.result.kept_comments.length;
+            const count = r2.result.kept_comments.length + (r2.result.summary_findings?.length ?? 0);
             const label = `${formatShortTime(r2.timestamp)} \xB7 ${count === 0 ? "clean" : `${count}f`} \xB7 $${r2.result.cost_usd.toFixed(3)}`;
             return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
               Box_default,
@@ -141304,14 +141368,14 @@ function RunsPane({
 }
 
 // src/tui/hooks/useTerminalSize.ts
-var import_react29 = __toESM(require_react(), 1);
+var import_react30 = __toESM(require_react(), 1);
 function useTerminalSize() {
   const { stdout } = use_stdout_default();
-  const [size, setSize2] = (0, import_react29.useState)(() => ({
+  const [size, setSize2] = (0, import_react30.useState)(() => ({
     columns: stdout.columns && stdout.columns > 0 ? stdout.columns : 120,
     rows: stdout.rows && stdout.rows > 0 ? stdout.rows : 36
   }));
-  (0, import_react29.useEffect)(() => {
+  (0, import_react30.useEffect)(() => {
     const onResize = () => {
       setSize2({
         columns: stdout.columns && stdout.columns > 0 ? stdout.columns : 120,
@@ -141357,61 +141421,61 @@ function App2({
 }) {
   const { exit } = use_app_default();
   const { columns, rows } = useTerminalSize();
-  const context = (0, import_react30.useMemo)(() => service.getContext(), [service]);
+  const context = (0, import_react31.useMemo)(() => service.getContext(), [service]);
   const configured = context.repo !== null && context.auth.authenticated;
-  const [mode, setMode] = (0, import_react30.useState)(configured ? "prs" : "local");
-  const [focus, setFocus] = (0, import_react30.useState)("list");
-  const [modal, setModal] = (0, import_react30.useState)({ kind: "none" });
-  const [toast, setToast] = (0, import_react30.useState)(
+  const [mode, setMode] = (0, import_react31.useState)(configured ? "prs" : "local");
+  const [focus, setFocus] = (0, import_react31.useState)("list");
+  const [modal, setModal] = (0, import_react31.useState)({ kind: "none" });
+  const [toast, setToast] = (0, import_react31.useState)(
     null
   );
-  const toastTimer = (0, import_react30.useRef)(null);
-  const activeReviewAbortsRef = (0, import_react30.useRef)(/* @__PURE__ */ new Set());
-  const quitPendingRef = (0, import_react30.useRef)(false);
-  const showToast = (0, import_react30.useCallback)((text, tone = "info") => {
+  const toastTimer = (0, import_react31.useRef)(null);
+  const activeReviewAbortsRef = (0, import_react31.useRef)(/* @__PURE__ */ new Set());
+  const quitPendingRef = (0, import_react31.useRef)(false);
+  const showToast = (0, import_react31.useCallback)((text, tone = "info") => {
     setToast({ text, tone });
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 4e3);
   }, []);
-  const [stateFilter, setStateFilter] = (0, import_react30.useState)(initialState);
-  const [prs, setPrs] = (0, import_react30.useState)([]);
-  const [prsLoading, setPrsLoading] = (0, import_react30.useState)(configured);
-  const [prsError, setPrsError] = (0, import_react30.useState)(null);
-  const [searchActive, setSearchActive] = (0, import_react30.useState)(false);
-  const [searchQuery, setSearchQuery] = (0, import_react30.useState)("");
-  const [prListIndex, setPrListIndex] = (0, import_react30.useState)(0);
-  const [selectedPrNumber, setSelectedPrNumber] = (0, import_react30.useState)(initialPr);
-  const filteredPrs = (0, import_react30.useMemo)(() => filterPrs(prs, searchQuery), [prs, searchQuery]);
+  const [stateFilter, setStateFilter] = (0, import_react31.useState)(initialState);
+  const [prs, setPrs] = (0, import_react31.useState)([]);
+  const [prsLoading, setPrsLoading] = (0, import_react31.useState)(configured);
+  const [prsError, setPrsError] = (0, import_react31.useState)(null);
+  const [searchActive, setSearchActive] = (0, import_react31.useState)(false);
+  const [searchQuery, setSearchQuery] = (0, import_react31.useState)("");
+  const [prListIndex, setPrListIndex] = (0, import_react31.useState)(0);
+  const [selectedPrNumber, setSelectedPrNumber] = (0, import_react31.useState)(initialPr);
+  const filteredPrs = (0, import_react31.useMemo)(() => filterPrs(prs, searchQuery), [prs, searchQuery]);
   const matchedFilteredIndex = selectedPrNumber !== void 0 ? filteredPrs.findIndex((p2) => p2.number === selectedPrNumber) : -1;
   const activePrListIndex = matchedFilteredIndex >= 0 ? matchedFilteredIndex : clampIndex(prListIndex, filteredPrs.length);
-  const [prSubTab, setPrSubTab] = (0, import_react30.useState)("overview");
-  const [prDetailCache, setPrDetailCache] = (0, import_react30.useState)({});
-  const [prDetailLoading, setPrDetailLoading] = (0, import_react30.useState)(false);
-  const [prDetailError, setPrDetailError] = (0, import_react30.useState)(null);
-  const latestDetailReqRef = (0, import_react30.useRef)(0);
-  const [detailScroll, setDetailScroll] = (0, import_react30.useState)(0);
-  const [prFileIndex, setPrFileIndex] = (0, import_react30.useState)(0);
-  const [threadIndex, setThreadIndex] = (0, import_react30.useState)(0);
-  const [findingIndex, setFindingIndex] = (0, import_react30.useState)(0);
-  const [prReviews, setPrReviews] = (0, import_react30.useState)({});
-  const [prTriage, setPrTriage] = (0, import_react30.useState)({});
-  const [prSummaryTriage, setPrSummaryTriage] = (0, import_react30.useState)(
+  const [prSubTab, setPrSubTab] = (0, import_react31.useState)("overview");
+  const [prDetailCache, setPrDetailCache] = (0, import_react31.useState)({});
+  const [prDetailLoading, setPrDetailLoading] = (0, import_react31.useState)(false);
+  const [prDetailError, setPrDetailError] = (0, import_react31.useState)(null);
+  const latestDetailReqRef = (0, import_react31.useRef)(0);
+  const [detailScroll, setDetailScroll] = (0, import_react31.useState)(0);
+  const [prFileIndex, setPrFileIndex] = (0, import_react31.useState)(0);
+  const [threadIndex, setThreadIndex] = (0, import_react31.useState)(0);
+  const [findingIndex, setFindingIndex] = (0, import_react31.useState)(0);
+  const [prReviews, setPrReviews] = (0, import_react31.useState)({});
+  const [prTriage, setPrTriage] = (0, import_react31.useState)({});
+  const [prSummaryTriage, setPrSummaryTriage] = (0, import_react31.useState)(
     {}
   );
-  const [trustPrCode, setTrustPrCode] = (0, import_react30.useState)(defaultTrustPrCode);
-  const [prReviewRunning, setPrReviewRunning] = (0, import_react30.useState)(null);
-  const [prReviewLogs, setPrReviewLogs] = (0, import_react30.useState)([]);
-  const [localStatus, setLocalStatus] = (0, import_react30.useState)(null);
-  const [localSubTab, setLocalSubTab] = (0, import_react30.useState)("diff");
-  const [localFileIndex, setLocalFileIndex] = (0, import_react30.useState)(0);
-  const [localScroll, setLocalScroll] = (0, import_react30.useState)(0);
-  const [localReviewRunning, setLocalReviewRunning] = (0, import_react30.useState)(false);
-  const [localReviewLogs, setLocalReviewLogs] = (0, import_react30.useState)([]);
-  const [localLastRun, setLocalLastRun] = (0, import_react30.useState)(null);
-  const [runs, setRuns] = (0, import_react30.useState)([]);
-  const [runIndex, setRunIndex] = (0, import_react30.useState)(0);
-  const [runScroll, setRunScroll] = (0, import_react30.useState)(0);
-  const loadPrs = (0, import_react30.useCallback)(
+  const [trustPrCode, setTrustPrCode] = (0, import_react31.useState)(defaultTrustPrCode);
+  const [prReviewRunning, setPrReviewRunning] = (0, import_react31.useState)(null);
+  const [prReviewLogs, setPrReviewLogs] = (0, import_react31.useState)([]);
+  const [localStatus, setLocalStatus] = (0, import_react31.useState)(null);
+  const [localSubTab, setLocalSubTab] = (0, import_react31.useState)("diff");
+  const [localFileIndex, setLocalFileIndex] = (0, import_react31.useState)(0);
+  const [localScroll, setLocalScroll] = (0, import_react31.useState)(0);
+  const [localReviewRunning, setLocalReviewRunning] = (0, import_react31.useState)(false);
+  const [localReviewLogs, setLocalReviewLogs] = (0, import_react31.useState)([]);
+  const [localLastRun, setLocalLastRun] = (0, import_react31.useState)(null);
+  const [runs, setRuns] = (0, import_react31.useState)([]);
+  const [runIndex, setRunIndex] = (0, import_react31.useState)(0);
+  const [runScroll, setRunScroll] = (0, import_react31.useState)(0);
+  const loadPrs = (0, import_react31.useCallback)(
     async (state) => {
       if (!configured) return;
       setPrsLoading(true);
@@ -141428,7 +141492,7 @@ function App2({
     },
     [configured, service]
   );
-  const loadPrDetail = (0, import_react30.useCallback)(
+  const loadPrDetail = (0, import_react31.useCallback)(
     async (pullNumber, force = false) => {
       if (!configured) return;
       const reqId = ++latestDetailReqRef.current;
@@ -141454,7 +141518,7 @@ function App2({
     },
     [configured, prDetailCache, service]
   );
-  const loadLocal = (0, import_react30.useCallback)(() => {
+  const loadLocal = (0, import_react31.useCallback)(() => {
     try {
       const nextStatus = service.getLocalWorkspaceStatus();
       setLocalStatus(nextStatus);
@@ -141463,7 +141527,7 @@ function App2({
       showToast(err.message, "error");
     }
   }, [service, showToast]);
-  const loadRuns = (0, import_react30.useCallback)(() => {
+  const loadRuns = (0, import_react31.useCallback)(() => {
     try {
       const list = service.listLocalRuns(50);
       setRuns(list);
@@ -141472,13 +141536,13 @@ function App2({
       showToast(err.message, "error");
     }
   }, [service, showToast]);
-  (0, import_react30.useEffect)(() => {
+  (0, import_react31.useEffect)(() => {
     void loadPrs(stateFilter);
   }, [loadPrs, stateFilter]);
-  (0, import_react30.useEffect)(() => {
+  (0, import_react31.useEffect)(() => {
     loadRuns();
   }, [loadRuns]);
-  (0, import_react30.useEffect)(() => {
+  (0, import_react31.useEffect)(() => {
     if (mode === "local" && !localStatus) {
       const timer = setTimeout(() => loadLocal(), 0);
       return () => clearTimeout(timer);
@@ -141486,7 +141550,7 @@ function App2({
     return void 0;
   }, [loadLocal, localStatus, mode]);
   const activePrNumber = selectedPrNumber;
-  (0, import_react30.useEffect)(() => {
+  (0, import_react31.useEffect)(() => {
     if (mode === "prs" && configured && activePrNumber !== void 0) {
       void loadPrDetail(activePrNumber);
     }
@@ -141495,7 +141559,7 @@ function App2({
   const activeReviewResult = activePrNumber !== void 0 ? prReviews[activePrNumber] ?? null : null;
   const activeTriage = activePrNumber !== void 0 ? prTriage[activePrNumber] ?? {} : {};
   const activeSummaryTriage = activePrNumber !== void 0 ? prSummaryTriage[activePrNumber] ?? {} : {};
-  const triggerPrReview = (0, import_react30.useCallback)(async () => {
+  const triggerPrReview = (0, import_react31.useCallback)(async () => {
     if (!activePrNumber || prReviewRunning !== null) return;
     const controller = new AbortController();
     activeReviewAbortsRef.current.add(controller);
@@ -141560,7 +141624,7 @@ function App2({
     showToast,
     trustPrCode
   ]);
-  const triggerLocalReview = (0, import_react30.useCallback)(async () => {
+  const triggerLocalReview = (0, import_react31.useCallback)(async () => {
     if (localReviewRunning) return;
     const controller = new AbortController();
     activeReviewAbortsRef.current.add(controller);
@@ -141610,7 +141674,7 @@ function App2({
     service,
     showToast
   ]);
-  const doQuit = (0, import_react30.useCallback)(() => {
+  const doQuit = (0, import_react31.useCallback)(() => {
     if (activeReviewAbortsRef.current.size > 0 || prReviewRunning !== null || localReviewRunning) {
       quitPendingRef.current = true;
       for (const controller of activeReviewAbortsRef.current) {
@@ -141623,7 +141687,7 @@ function App2({
     onExit?.();
     exit();
   }, [exit, localReviewRunning, onExit, prReviewRunning, showToast]);
-  const submitReview = (0, import_react30.useCallback)(async () => {
+  const submitReview = (0, import_react31.useCallback)(async () => {
     if (modal.kind !== "submit" || !activePrDetail || modal.submitting) return;
     const chosen = activeReviewResult ? selectedFindings(activeReviewResult.findings, activeTriage) : [];
     const chosenSummary = activeReviewResult ? selectedSummaryFindings(activeReviewResult.summaryFindings ?? [], activeSummaryTriage) : [];
@@ -141662,7 +141726,7 @@ function App2({
     service,
     showToast
   ]);
-  const submitReply = (0, import_react30.useCallback)(async () => {
+  const submitReply = (0, import_react31.useCallback)(async () => {
     if (modal.kind !== "reply" || !activePrDetail || modal.submitting) return;
     if (!modal.value.trim()) {
       showToast("Reply cannot be empty.", "error");
@@ -141683,7 +141747,7 @@ function App2({
       showToast(err.message, "error");
     }
   }, [activePrDetail, loadPrDetail, modal, service, showToast]);
-  const submitComment = (0, import_react30.useCallback)(async () => {
+  const submitComment = (0, import_react31.useCallback)(async () => {
     if (modal.kind !== "comment" || !activePrDetail || modal.submitting) return;
     if (!modal.value.trim()) {
       showToast("Comment cannot be empty.", "error");

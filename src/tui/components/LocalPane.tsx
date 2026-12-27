@@ -46,6 +46,9 @@ export function LocalPane({
   const win = computeViewportWindow(files.length, fileIndex, Math.max(1, height - 7));
   const bar = status ? renderDiffBar(status.additions, status.deletions, 10) : null;
   const matchingRun = doesLocalRunMatchWorkspace(lastRun, status) ? lastRun : null;
+  const matchingSummaryFindings = matchingRun?.result.summary_findings ?? [];
+  const matchingFindingCount =
+    (matchingRun?.result.kept_comments.length ?? 0) + matchingSummaryFindings.length;
   const innerDetailWidth = Math.max(20, detailWidth - 4);
   const reviewLines: Array<{ text: string; color: string; bold?: boolean }> = [];
   if (matchingRun) {
@@ -60,7 +63,7 @@ export function LocalPane({
       });
     }
     reviewLines.push({
-      text: `${matchingRun.result.kept_comments.length} finding(s) · ${matchingRun.result.turns} turns · $${matchingRun.result.cost_usd.toFixed(4)} · ${matchingRun.result.ended}`,
+      text: `${matchingFindingCount} finding(s) · ${matchingRun.result.turns} turns · $${matchingRun.result.cost_usd.toFixed(4)} · ${matchingRun.result.ended}`,
       color: TUI_THEME.text,
     });
     for (const f of matchingRun.result.kept_comments) {
@@ -93,6 +96,31 @@ export function LocalPane({
           first = false;
           for (const wrapped of wrapTerminalLines(label, Math.max(10, innerDetailWidth - 2))) {
             reviewLines.push({ text: `  ${wrapped}`, color: TUI_THEME.green });
+          }
+        }
+      }
+    }
+    // Include summary-only findings (e.g., OCR / unanchored renames) so local
+    // runs never appear clean when actionable results exist.
+    // addressing #5066869318 (Codex review).
+    if (matchingSummaryFindings.length > 0) {
+      reviewLines.push({ text: '', color: TUI_THEME.text });
+      reviewLines.push({
+        text: `SUMMARY-ONLY FINDINGS (${matchingSummaryFindings.length})`,
+        color: TUI_THEME.brand,
+        bold: true,
+      });
+      for (const sf of matchingSummaryFindings) {
+        for (const wrapped of wrapTerminalLines(
+          `[${sf.severity}] ${sf.title} (${sf.file_path})`,
+          innerDetailWidth,
+        )) {
+          reviewLines.push({ text: wrapped, color: severityBadgeColor(sf.severity), bold: true });
+        }
+        for (const para of sf.description.split(/\r?\n/)) {
+          if (!para.trim()) continue;
+          for (const wrapped of wrapTerminalLines(para, Math.max(10, innerDetailWidth - 2))) {
+            reviewLines.push({ text: `  ${wrapped}`, color: TUI_THEME.muted });
           }
         }
       }
@@ -188,7 +216,7 @@ export function LocalPane({
             color={subTab === 'review' ? TUI_THEME.brandBright : TUI_THEME.dim}
             underline={subTab === 'review'}
           >
-            {`[v] Vor Review (${matchingRun?.result.kept_comments.length ?? 0})`}
+            {`[v] Vor Review (${matchingFindingCount})`}
           </Text>
         </Box>
 

@@ -1645,4 +1645,69 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('includes summary-only findings in RunsPane counts and detail view', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const service = mockService({
+      listLocalRuns: () => [
+        {
+          id: 'run-summary-only',
+          timestamp: '2026-06-01T00:00:00Z',
+          target: 'working-tree',
+          base: { ref: 'HEAD', sha: 'abc1234' },
+          head: { ref: 'working-tree', sha: null },
+          workspace: '/tmp/ws',
+          project_slug: 'vor',
+          config_path: '.vor.yml',
+          files: 1,
+          additions: 0,
+          deletions: 0,
+          result: {
+            comment_count: 0,
+            ended: 'summary_posted',
+            turns: 1,
+            cost_usd: 0.01,
+            dry_run: true,
+            kept_comments: [],
+            summary_findings: [
+              {
+                kind: 'binary',
+                scanner: 'image-ocr',
+                severity: 'critical',
+                category: 'security',
+                file_path: 'docs/screenshot.png',
+                rule_id: 'ocr-secret',
+                title: 'Secret exposed in screenshot',
+                description: 'OCR_SECRET_BODY_VISIBLE',
+                confidence: 'high',
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('3');
+    await vi.waitFor(
+      () => {
+        const out = getOutput();
+        expect(out).toContain('1f');
+        expect(out).toContain('Secret exposed in screenshot');
+        expect(out).toContain('OCR_SECRET_BODY_VISIBLE');
+        expect(out).not.toContain('No findings.');
+      },
+      { timeout: 2000 },
+    );
+
+    instance.unmount();
+  });
 });
