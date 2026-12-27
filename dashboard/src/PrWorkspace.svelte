@@ -344,23 +344,34 @@
           {:else}
             <div class="kv-list">
               {#each pr.reviews as r (r.id)}
-                <div class="kv-row">
-                  <span style="display:flex;align-items:center;gap:0.4rem;">
-                    <span class={`avatar ${r.isVor ? 'vor' : ''}`}>{r.author.slice(0, 1)}</span>
-                    <span style="font-size:0.78rem;">@{r.author}</span>
-                    {#if r.isVor}<span class="badge vor">VOR</span>{/if}
-                  </span>
-                  <span
-                    class={`badge ${
-                      r.state === 'APPROVED'
-                        ? 'approved'
-                        : r.state === 'CHANGES_REQUESTED'
-                          ? 'changes'
-                          : ''
-                    }`}
-                  >
-                    {r.state}
-                  </span>
+                <!-- Render non-empty submitted review bodies beneath each header so
+                     summary-only approvals and change requests remain readable.
+                     addressing #5066836758 (Codex review). -->
+                <div>
+                  <div class="kv-row">
+                    <span style="display:flex;align-items:center;gap:0.4rem;">
+                      <span class={`avatar ${r.isVor ? 'vor' : ''}`}>{r.author.slice(0, 1)}</span>
+                      <span style="font-size:0.78rem;">@{r.author}</span>
+                      {#if r.isVor}<span class="badge vor">VOR</span>{/if}
+                    </span>
+                    <span
+                      class={`badge ${
+                        r.state === 'APPROVED'
+                          ? 'approved'
+                          : r.state === 'CHANGES_REQUESTED'
+                            ? 'changes'
+                            : ''
+                      }`}
+                    >
+                      {r.state}
+                    </span>
+                  </div>
+                  {#if r.body.trim()}
+                    <div class="md-prose" style="margin-top:0.35rem;font-size:0.78rem;">
+                      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                      {@html renderMarkdown(r.body)}
+                    </div>
+                  {/if}
                 </div>
               {/each}
             </div>
