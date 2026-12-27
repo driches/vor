@@ -21,6 +21,8 @@ describe('createOctokitSourceControl / createOctokitRemoteRepoContent', () => {
         ],
       },
     }));
+    // Partial Octokit test double: `repoTree.listTree` / `remoteRepo.getTree`
+    // only read `rest.git.getTree`, so casting avoids stubbing unrelated endpoints.
     const octokit = { rest: { git: { getTree } } } as unknown as Octokit;
     const sc = createOctokitSourceControl(octokit);
 
@@ -80,6 +82,8 @@ describe('createOctokitSourceControl / createOctokitRemoteRepoContent', () => {
         size: payload.length,
       },
     }));
+    // Partial Octokit test double: `remoteRepo.getFileContent` only invokes
+    // `rest.repos.getContent` and `rest.git.getBlob` on `encoding: 'none'` responses.
     const octokit = { rest: { repos: { getContent }, git: { getBlob } } } as unknown as Octokit;
     const remote = createOctokitRemoteRepoContent(octokit);
 
@@ -126,6 +130,8 @@ describe('createOctokitSourceControl / createOctokitRemoteRepoContent', () => {
       headers: {},
     }));
     const getBlob = vi.fn();
+    // Partial Octokit test double: `remoteRepo.getFileContent` only invokes
+    // `rest.repos.getContent` and `rest.git.getBlob` on `encoding: 'none'` responses.
     const octokit = { rest: { repos: { getContent }, git: { getBlob } } } as unknown as Octokit;
     const remote = createOctokitRemoteRepoContent(octokit);
 
