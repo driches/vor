@@ -61,9 +61,26 @@ export function RunsPane({
     });
     detailLines.push({ text: '' });
 
+    const isIncomplete = activeRun.result.ended !== 'summary_posted';
+    if (isIncomplete) {
+      // Never present an incomplete saved run (budget/turn limit/error) as clean.
+      // addressing #5068422387 (Codex review).
+      for (const wrapped of wrapTerminalLines(
+        `! Review ended early (${activeRun.result.ended}) — coverage may be incomplete.`,
+        innerWidth,
+      )) {
+        detailLines.push({ text: wrapped, color: TUI_THEME.amber, bold: true });
+      }
+      detailLines.push({ text: '' });
+    }
+
     const summaryFindings = activeRun.result.summary_findings ?? [];
     if (activeRun.result.kept_comments.length === 0 && summaryFindings.length === 0) {
-      detailLines.push({ text: '✓ No findings.', color: TUI_THEME.green });
+      detailLines.push(
+        isIncomplete
+          ? { text: 'No findings recorded before review ended early.', color: TUI_THEME.amber }
+          : { text: '✓ No findings.', color: TUI_THEME.green },
+      );
     } else {
       // Wrap finding titles, explanations, remediation, and suggestions into
       // viewport rows before slicing so full saved details remain scrollable.
@@ -164,7 +181,14 @@ export function RunsPane({
             const actual = win.start + idx;
             const isSel = actual === safeIdx;
             const count = r.result.kept_comments.length + (r.result.summary_findings?.length ?? 0);
-            const label = `${formatShortTime(r.timestamp)} · ${count === 0 ? 'clean' : `${count}f`} · $${r.result.cost_usd.toFixed(3)}`;
+            const incomplete = r.result.ended !== 'summary_posted';
+            const statusLabel =
+              count === 0
+                ? incomplete
+                  ? 'incomplete'
+                  : 'clean'
+                : `${count}f${incomplete ? '!' : ''}`;
+            const label = `${formatShortTime(r.timestamp)} · ${statusLabel} · $${r.result.cost_usd.toFixed(3)}`;
             return (
               <Box
                 key={r.id}

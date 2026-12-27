@@ -1711,4 +1711,56 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('distinguishes incomplete saved reviews from clean runs in RunsPane', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const service = mockService({
+      listLocalRuns: () => [
+        {
+          id: 'run-incomplete',
+          timestamp: '2026-06-01T00:00:00Z',
+          target: 'working-tree',
+          base: { ref: 'HEAD', sha: 'abc1234' },
+          head: { ref: 'working-tree', sha: null },
+          workspace: '/tmp/ws',
+          project_slug: 'vor',
+          config_path: '.vor.yml',
+          files: 1,
+          additions: 1,
+          deletions: 0,
+          result: {
+            comment_count: 0,
+            ended: 'budget_exceeded',
+            turns: 10,
+            cost_usd: 0.42,
+            dry_run: true,
+            kept_comments: [],
+          },
+        },
+      ],
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('3');
+    await vi.waitFor(
+      () => {
+        const out = getOutput();
+        expect(out).toContain('incomplete');
+        expect(out).toContain('budget_exceeded');
+        expect(out).not.toContain('· clean ·');
+        expect(out).not.toContain('No findings.');
+      },
+      { timeout: 2000 },
+    );
+
+    instance.unmount();
+  });
 });

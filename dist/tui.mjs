@@ -141273,9 +141273,21 @@ function RunsPane({
       color: TUI_THEME.dim
     });
     detailLines.push({ text: "" });
+    const isIncomplete = activeRun.result.ended !== "summary_posted";
+    if (isIncomplete) {
+      for (const wrapped of wrapTerminalLines(
+        `! Review ended early (${activeRun.result.ended}) \u2014 coverage may be incomplete.`,
+        innerWidth
+      )) {
+        detailLines.push({ text: wrapped, color: TUI_THEME.amber, bold: true });
+      }
+      detailLines.push({ text: "" });
+    }
     const summaryFindings = activeRun.result.summary_findings ?? [];
     if (activeRun.result.kept_comments.length === 0 && summaryFindings.length === 0) {
-      detailLines.push({ text: "\u2713 No findings.", color: TUI_THEME.green });
+      detailLines.push(
+        isIncomplete ? { text: "No findings recorded before review ended early.", color: TUI_THEME.amber } : { text: "\u2713 No findings.", color: TUI_THEME.green }
+      );
     } else {
       for (const sev of SEVERITY_ORDER) {
         const group2 = activeRun.result.kept_comments.filter((c2) => c2.severity === sev);
@@ -141367,7 +141379,9 @@ function RunsPane({
             const actual = win.start + idx;
             const isSel = actual === safeIdx;
             const count = r2.result.kept_comments.length + (r2.result.summary_findings?.length ?? 0);
-            const label = `${formatShortTime(r2.timestamp)} \xB7 ${count === 0 ? "clean" : `${count}f`} \xB7 $${r2.result.cost_usd.toFixed(3)}`;
+            const incomplete = r2.result.ended !== "summary_posted";
+            const statusLabel = count === 0 ? incomplete ? "incomplete" : "clean" : `${count}f${incomplete ? "!" : ""}`;
+            const label = `${formatShortTime(r2.timestamp)} \xB7 ${statusLabel} \xB7 $${r2.result.cost_usd.toFixed(3)}`;
             return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
               Box_default,
               {
