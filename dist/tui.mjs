@@ -120593,6 +120593,13 @@ function useTerminalSize() {
 var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
 var STATE_CYCLE = ["open", "closed", "all"];
 var EVENT_CYCLE = ["COMMENT", "APPROVE", "REQUEST_CHANGES"];
+function useCommittedInput(handler2) {
+  const latest = (0, import_react31.useRef)(handler2);
+  (0, import_react31.useLayoutEffect)(() => {
+    latest.current = handler2;
+  }, [handler2]);
+  use_input_default((0, import_react31.useCallback)((input2, key) => latest.current(input2, key), []));
+}
 function App2({
   service,
   initialPr,
@@ -120953,7 +120960,7 @@ function App2({
       showToast(err.message, "error");
     }
   }, [activePrDetail, loadPrDetail, modal, service, showToast]);
-  use_input_default((input2, key) => {
+  useCommittedInput((input2, key) => {
     if (key.ctrl && input2 === "c") {
       doQuit();
       return;
