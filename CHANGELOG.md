@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **GitHub Action setup.** Vor still runs on Node 20. It pins `actions/setup-node` to v7.2.0 and leaves npm caching to the caller so repositories without a lockfile can run reviews.
+
 - **Dashboard and MCP request limits.** `vor dashboard --port` now accepts only integers from 1 to 65535. Dashboard POST bodies are limited to 1 MiB. Dashboard and MCP clients must send `Content-Type: application/json` for POST requests and finish uploads within 30 seconds. When Bearer authentication is configured, anonymous MCP health checks omit the version and repeated failed authentication returns `429` with `Retry-After`.
 - **Ollama and local review inputs.** Ollama URLs reject embedded credentials, link-local addresses and known cloud metadata hosts. Set `OLLAMA_API_KEY` separately for authenticated requests. Git refs beginning with a dash or containing whitespace or control characters are rejected. Dashboard and MCP error messages mask registered secrets.
 
