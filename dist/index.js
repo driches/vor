@@ -100276,10 +100276,10 @@ ${base}` : base;
     path: config2.security.ignore_file
   });
   const aggregator = new ReviewAggregator();
-  const untrustedWorkspace = input2.allow_workspace_execution === false;
+  const disableExecScanners = input2.allow_workspace_execution === false || input2.allow_exec_scanners === false;
   const untrustedSkippedScanners = [];
   let effectiveSecurityConfig = config2.security;
-  if (untrustedWorkspace) {
+  if (disableExecScanners) {
     const disableSast = config2.security.enabled && config2.security.scanners.sast.enabled;
     const disableCoverage = config2.security.enabled && config2.security.scanners.coverage_delta.enabled;
     if (disableSast || disableCoverage) {
@@ -100291,11 +100291,11 @@ ${base}` : base;
           coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
         }
       };
-      const reason = "disabled in untrusted PR mode (pass --trust-pr-code to enable)";
+      const reason = input2.allow_workspace_execution === false ? "disabled in untrusted PR mode (pass --trust-pr-code to enable)" : "disabled because allow_exec_scanners is false";
       if (disableSast) untrustedSkippedScanners.push({ name: "sast", reason });
       if (disableCoverage) untrustedSkippedScanners.push({ name: "coverage-delta", reason });
       await logger.notice(
-        `Untrusted PR mode: skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s2) => s2.name).join(", ")}). Pass --trust-pr-code to enable.`
+        `Skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s2) => s2.name).join(", ")}): ${reason}.`
       );
     }
   }

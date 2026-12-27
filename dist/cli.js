@@ -118843,10 +118843,10 @@ ${base}` : base;
     path: config2.security.ignore_file
   });
   const aggregator = new ReviewAggregator();
-  const untrustedWorkspace = input2.allow_workspace_execution === false;
+  const disableExecScanners = input2.allow_workspace_execution === false || input2.allow_exec_scanners === false;
   const untrustedSkippedScanners = [];
   let effectiveSecurityConfig = config2.security;
-  if (untrustedWorkspace) {
+  if (disableExecScanners) {
     const disableSast = config2.security.enabled && config2.security.scanners.sast.enabled;
     const disableCoverage = config2.security.enabled && config2.security.scanners.coverage_delta.enabled;
     if (disableSast || disableCoverage) {
@@ -118858,11 +118858,11 @@ ${base}` : base;
           coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
         }
       };
-      const reason = "disabled in untrusted PR mode (pass --trust-pr-code to enable)";
+      const reason = input2.allow_workspace_execution === false ? "disabled in untrusted PR mode (pass --trust-pr-code to enable)" : "disabled because allow_exec_scanners is false";
       if (disableSast) untrustedSkippedScanners.push({ name: "sast", reason });
       if (disableCoverage) untrustedSkippedScanners.push({ name: "coverage-delta", reason });
       await logger.notice(
-        `Untrusted PR mode: skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s2) => s2.name).join(", ")}). Pass --trust-pr-code to enable.`
+        `Skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s2) => s2.name).join(", ")}): ${reason}.`
       );
     }
   }
@@ -133136,7 +133136,8 @@ function createHandlers(deps) {
           ...args.max_turns !== void 0 ? { max_turns_override: args.max_turns } : {},
           config_path: configPath,
           dry_run: args.dry_run ?? true,
-          workspace_dir: tempDir
+          workspace_dir: tempDir,
+          allow_exec_scanners: false
         });
         if (result.ended.startsWith("skipped_no_key_")) {
           const provider = result.ended.slice("skipped_no_key_".length);
@@ -133258,6 +133259,7 @@ function createHandlers(deps) {
           config_path: ".vor.yml",
           dry_run: true,
           workspace_dir: tempDir,
+          allow_exec_scanners: false,
           octokitFactory: () => octokit,
           referenceOctokitFactory: creds.githubToken ? createOctokit : () => null
         });

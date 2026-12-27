@@ -574,6 +574,7 @@ export function createHandlers(deps: VorToolDeps) {
           config_path: configPath,
           dry_run: args.dry_run ?? true,
           workspace_dir: tempDir,
+          allow_exec_scanners: false,
         });
         if (result.ended.startsWith('skipped_no_key_')) {
           const provider = result.ended.slice('skipped_no_key_'.length);
@@ -701,6 +702,7 @@ export function createHandlers(deps: VorToolDeps) {
           config_path: '.vor.yml',
           dry_run: true,
           workspace_dir: tempDir,
+          allow_exec_scanners: false,
           octokitFactory: () => octokit,
           referenceOctokitFactory: creds.githubToken ? createOctokit : () => null,
         });

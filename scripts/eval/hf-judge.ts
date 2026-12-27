@@ -71,16 +71,40 @@ function scoreByLocationOverlap(
   fp: number;
   matched: Array<{ truth_id: string; finding_index: number }>;
 } {
-  const matchedFindings = new Set<number>();
-  const matched: Array<{ truth_id: string; finding_index: number }> = [];
+  // Use Kuhn's maximum bipartite matching so finding order cannot suppress
+  // valid disjoint matches under overlapping line-slack windows (#5066638899).
+  const adj: number[][] = truths.map((t) => {
+    const candidates: number[] = [];
+    for (let i = 0; i < findings.length; i++) {
+      if (locationOverlaps(findings[i]!, t, lineSlack, allowLeftSide)) {
+        candidates.push(i);
+      }
+    }
+    return candidates;
+  });
 
-  for (const t of truths) {
-    const idx = findings.findIndex(
-      (f, i) => !matchedFindings.has(i) && locationOverlaps(f, t, lineSlack, allowLeftSide),
-    );
-    if (idx >= 0) {
-      matchedFindings.add(idx);
-      matched.push({ truth_id: t.id, finding_index: idx });
+  const findingToTruth = new Array<number>(findings.length).fill(-1);
+  const tryAugment = (truthIdx: number, visited: boolean[]): boolean => {
+    for (const findingIdx of adj[truthIdx]!) {
+      if (visited[findingIdx]) continue;
+      visited[findingIdx] = true;
+      if (findingToTruth[findingIdx] === -1 || tryAugment(findingToTruth[findingIdx]!, visited)) {
+        findingToTruth[findingIdx] = truthIdx;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (let t = 0; t < truths.length; t++) {
+    tryAugment(t, new Array<boolean>(findings.length).fill(false));
+  }
+
+  const matched: Array<{ truth_id: string; finding_index: number }> = [];
+  for (let f = 0; f < findings.length; f++) {
+    const t = findingToTruth[f]!;
+    if (t >= 0) {
+      matched.push({ truth_id: truths[t]!.id, finding_index: f });
     }
   }
   const tp = matched.length;

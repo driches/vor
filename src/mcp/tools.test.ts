@@ -649,6 +649,7 @@ describe('MCP tool handlers', () => {
     await h.review_diff({ diff: sampleDiff, ollama_host: 'http://127.0.0.1:9999/v1' });
     expect(seenOrchestratorInputs[0]?.ollama_host).toBe('http://127.0.0.1:9999/v1');
     expect(seenOrchestratorInputs[0]?.ollama_api_key).toBeUndefined();
+    expect(seenOrchestratorInputs[0]?.allow_exec_scanners).toBe(false);
 
     await h.review_diff({ diff: sampleDiff });
     expect(seenOrchestratorInputs[1]?.ollama_host).toBe('http://trusted.internal:11434');
@@ -668,6 +669,7 @@ describe('MCP tool handlers', () => {
     });
     expect(seenOrchestratorInputs[4]?.ollama_host).toBe('http://127.0.0.1:9999/v1');
     expect(seenOrchestratorInputs[4]?.ollama_api_key).toBeUndefined();
+    expect(seenOrchestratorInputs[4]?.allow_exec_scanners).toBe(false);
 
     await h.review_pr({ owner: 'org', repo: 'app', pull_number: 1 });
     expect(seenOrchestratorInputs[5]?.ollama_api_key).toBe('server-ollama-secret');

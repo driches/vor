@@ -184,6 +184,12 @@ export interface OrchestratorInput {
    */
   allow_workspace_execution?: boolean;
   /**
+   * When `false`, force-disable code-executing scanners (`sast`,
+   * `coverage_delta`) regardless of `.vor.yml` / `config_yaml`. Used for
+   * untrusted client-supplied diffs over MCP (addressing #5066704996).
+   */
+  allow_exec_scanners?: boolean;
+  /**
    * Optional override forwarded to `runAgent`. Production omits this and the
    * runner uses the real `createProvider`. The eval harness
    * (`scripts/eval/orchestrator-adapter.ts`) passes a stub here so it can
@@ -643,14 +649,17 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // Build aggregator + scanner pipeline. The agent and scanners share the
   // same aggregator so the filter pipeline applies uniformly to both.
   const aggregator = new ReviewAggregator();
-  const untrustedWorkspace = input.allow_workspace_execution === false;
+  const disableExecScanners =
+    input.allow_workspace_execution === false || input.allow_exec_scanners === false;
   const untrustedSkippedScanners: Array<{ name: string; reason: string }> = [];
+  // Copy rather than mutate `config.security` because `loadConfig` can return
+  // `DEFAULT_CONFIG` by reference when no `.vor.yml` is found.
   let effectiveSecurityConfig = config.security;
-  if (untrustedWorkspace) {
+  if (disableExecScanners) {
     // `sast` spawns workspace-local binaries and loads contributor JS/TS/Python
     // configs; `coverage-delta` executes test runners in `workspace_dir`.
-    // Disable both when PR checkout trust is not granted.
-    // addressing #5062882280 (Codex review).
+    // Disable both when PR checkout trust is not granted or MCP disallows exec.
+    // addressing #5062882280, #5066704996 (Codex review).
     const disableSast = config.security.enabled && config.security.scanners.sast.enabled;
     const disableCoverage =
       config.security.enabled && config.security.scanners.coverage_delta.enabled;
@@ -663,11 +672,14 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
           coverage_delta: { ...config.security.scanners.coverage_delta, enabled: false },
         },
       };
-      const reason = 'disabled in untrusted PR mode (pass --trust-pr-code to enable)';
+      const reason =
+        input.allow_workspace_execution === false
+          ? 'disabled in untrusted PR mode (pass --trust-pr-code to enable)'
+          : 'disabled because allow_exec_scanners is false';
       if (disableSast) untrustedSkippedScanners.push({ name: 'sast', reason });
       if (disableCoverage) untrustedSkippedScanners.push({ name: 'coverage-delta', reason });
       await logger.notice(
-        `Untrusted PR mode: skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s) => s.name).join(', ')}). Pass --trust-pr-code to enable.`,
+        `Skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s) => s.name).join(', ')}): ${reason}.`,
       );
     }
   }
