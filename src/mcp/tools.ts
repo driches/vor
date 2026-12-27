@@ -22,6 +22,7 @@ import { architecturePresetSchema } from '../config/schema.js';
 import type { ReferencesConfig } from '../config/types.js';
 import { createOctokit } from '../github/client.js';
 import { parseUnifiedDiff } from '../github/diff-parser.js';
+import { isOllamaCloudUrl, normalizeOllamaBaseUrl } from '../llm/ollama-provider.js';
 import { buildLocalOctokit } from '../local/git-octokit.js';
 import { runLocalReview as defaultRunLocalReview } from '../local/review.js';
 import {
@@ -238,6 +239,34 @@ export function createHandlers(deps: VorToolDeps) {
     return { githubToken, anthropicApiKey, openaiApiKey, ollamaApiKey, ollamaHost };
   };
 
+  // Never forward the server's OLLAMA_API_KEY to an untrusted client-supplied
+  // ollama_host. Only Ollama Cloud or a host matching the operator-configured
+  // server host may receive the credential (addressing #5062875537).
+  const resolveMcpOllamaAuth = (
+    clientHost: string | undefined,
+    serverHost: string | undefined,
+    serverApiKey: string,
+  ): { ollamaHost: string | undefined; ollamaApiKey: string } => {
+    const trimmedClientHost = clientHost?.trim() || undefined;
+    if (trimmedClientHost === undefined) {
+      return { ollamaHost: serverHost, ollamaApiKey: serverApiKey };
+    }
+    let trustedHost = isOllamaCloudUrl(trimmedClientHost);
+    if (!trustedHost && serverHost !== undefined) {
+      try {
+        trustedHost =
+          normalizeOllamaBaseUrl(trimmedClientHost) === normalizeOllamaBaseUrl(serverHost);
+      } catch {
+        /* invalid URL is untrusted */
+        trustedHost = false;
+      }
+    }
+    return {
+      ollamaHost: trimmedClientHost,
+      ollamaApiKey: trustedHost ? serverApiKey : '',
+    };
+  };
+
   const readWorkspaceConfig = (workspace: string, configPath?: string) => {
     // config_path is client-supplied; confine it to the workspace so `../`
     // can't coax tools into reading (and returning) a file outside the
@@ -316,6 +345,12 @@ export function createHandlers(deps: VorToolDeps) {
     review_local_changes: async (args: ReviewArgs): Promise<ToolResult> => {
       const wsResult = resolveWs(args.workspace);
       if (!wsResult.ok) return wsResult.res;
+      const creds = resolveCredentials();
+      const ollamaAuth = resolveMcpOllamaAuth(
+        args.ollama_host,
+        creds.ollamaHost,
+        creds.ollamaApiKey,
+      );
       try {
         const record = await deps.runLocalReview({
           workspace: wsResult.ws,
@@ -324,7 +359,10 @@ export function createHandlers(deps: VorToolDeps) {
           ...(args.head !== undefined ? { head: args.head } : {}),
           ...(args.model !== undefined ? { model: args.model } : {}),
           ...(args.provider !== undefined ? { provider: args.provider } : {}),
-          ...(args.ollama_host !== undefined ? { ollamaHost: args.ollama_host } : {}),
+          ...(ollamaAuth.ollamaHost !== undefined ? { ollamaHost: ollamaAuth.ollamaHost } : {}),
+          ...(args.ollama_host !== undefined || ollamaAuth.ollamaApiKey
+            ? { ollamaApiKey: ollamaAuth.ollamaApiKey }
+            : {}),
         });
         if (args.save !== false) deps.saveRun(record);
         return ok(summarizeRun(record));
@@ -512,7 +550,11 @@ export function createHandlers(deps: VorToolDeps) {
       if (!isSafeRelativeConfigPath(configPath)) {
         return fail(`Invalid config_path "${configPath}". Must be a safe relative path.`);
       }
-      const ollamaHost = args.ollama_host ?? creds.ollamaHost;
+      const ollamaAuth = resolveMcpOllamaAuth(
+        args.ollama_host,
+        creds.ollamaHost,
+        creds.ollamaApiKey,
+      );
       // Isolate remote PR reviews from the host checkout so local files and
       // `.vor.yml` never bleed into a GitHub PR review.
       const tempDir = mkdtempSync(join(tmpdir(), 'vor-mcp-pr-'));
@@ -523,8 +565,8 @@ export function createHandlers(deps: VorToolDeps) {
           pull_number: args.pull_number,
           anthropic_api_key: creds.anthropicApiKey,
           openai_api_key: creds.openaiApiKey,
-          ...(creds.ollamaApiKey ? { ollama_api_key: creds.ollamaApiKey } : {}),
-          ...(ollamaHost !== undefined ? { ollama_host: ollamaHost } : {}),
+          ...(ollamaAuth.ollamaApiKey ? { ollama_api_key: ollamaAuth.ollamaApiKey } : {}),
+          ...(ollamaAuth.ollamaHost !== undefined ? { ollama_host: ollamaAuth.ollamaHost } : {}),
           github_token: creds.githubToken,
           ...(args.model !== undefined ? { model_override: args.model } : {}),
           ...(args.provider !== undefined ? { provider_override: args.provider } : {}),
@@ -596,7 +638,11 @@ export function createHandlers(deps: VorToolDeps) {
       }
 
       const creds = resolveCredentials();
-      const ollamaHost = args.ollama_host ?? creds.ollamaHost;
+      const ollamaAuth = resolveMcpOllamaAuth(
+        args.ollama_host,
+        creds.ollamaHost,
+        creds.ollamaApiKey,
+      );
       const additions = parsedFiles.reduce((sum, f) => sum + f.additions, 0);
       const deletions = parsedFiles.reduce((sum, f) => sum + f.deletions, 0);
 
@@ -646,8 +692,8 @@ export function createHandlers(deps: VorToolDeps) {
           pull_number: 0,
           anthropic_api_key: creds.anthropicApiKey,
           openai_api_key: creds.openaiApiKey,
-          ...(creds.ollamaApiKey ? { ollama_api_key: creds.ollamaApiKey } : {}),
-          ...(ollamaHost !== undefined ? { ollama_host: ollamaHost } : {}),
+          ...(ollamaAuth.ollamaApiKey ? { ollama_api_key: ollamaAuth.ollamaApiKey } : {}),
+          ...(ollamaAuth.ollamaHost !== undefined ? { ollama_host: ollamaAuth.ollamaHost } : {}),
           github_token: creds.githubToken || 'remote-diff-placeholder-token',
           ...(args.model !== undefined ? { model_override: args.model } : {}),
           ...(args.provider !== undefined ? { provider_override: args.provider } : {}),

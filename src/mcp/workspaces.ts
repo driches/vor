@@ -83,24 +83,28 @@ export function createWorkspaceRegistry(opts: WorkspaceRegistryOptions = {}): Wo
   const allowedRoots: readonly string[] = dedupedRoots;
 
   const resolveWorkspace = (requested?: string): string => {
-    if (requested === undefined || requested.trim() === '') {
-      return defaultWorkspace;
-    }
-    const rawTarget = isAbsolute(requested) ? requested : resolve(defaultWorkspace, requested);
-    const canonicalTarget = canonicalPath(rawTarget);
+    const canonicalTarget =
+      requested === undefined || requested.trim() === ''
+        ? defaultWorkspace
+        : canonicalPath(isAbsolute(requested) ? requested : resolve(defaultWorkspace, requested));
     if (!allowedRoots.some((root) => isContained(root, canonicalTarget))) {
       throw new Error(
-        `Workspace "${requested}" is outside the allowed workspace roots. ` +
+        `Workspace "${requested ?? defaultWorkspace}" is outside the allowed workspace roots. ` +
           'Start `vor mcp` with --workspace <dir> to allow additional roots.',
       );
     }
     const gitRoot = canonicalPath(repoRoot(canonicalTarget));
-    // Keep git-root normalization inside the allowlist so a non-git folder
-    // nested inside an allowed root cannot climb up to a parent repo outside it.
-    if (allowedRoots.some((root) => isContained(root, gitRoot))) {
-      return gitRoot;
+    // Reject workspaces whose enclosing Git repo escapes the allowlist so
+    // downstream `repoRoot()` calls (e.g. `runLocalReview`) cannot climb out
+    // to a parent repository outside the configured roots (addressing #5062875535).
+    if (!allowedRoots.some((root) => isContained(root, gitRoot))) {
+      throw new Error(
+        `Workspace "${requested ?? defaultWorkspace}" is inside Git repository "${gitRoot}", ` +
+          'which is outside the allowed workspace roots. ' +
+          'Start `vor mcp` with --workspace <dir> to allow additional roots.',
+      );
     }
-    return canonicalTarget;
+    return gitRoot;
   };
 
   return {
