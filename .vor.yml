@@ -39,3 +39,6 @@ references:
     enabled: true
     anthropic_ttl: 5m
     auto_openai_cache_key: true
+
+experimental:
+  scanner_findings_in_user_prompt: true
