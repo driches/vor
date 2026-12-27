@@ -66,6 +66,8 @@ layers:
       - 'src/visualization/mermaid.ts'
       - 'src/local/types.ts'
       - 'src/local/summary.ts'
+      - '.github/scripts/codex-review-gate/domain.mjs'
+      - '.github/scripts/codex-review-gate/domain.d.mts'
     can_import: [domain, ports]
     cannot_import: [application, adapters_in, adapters_out, composition]
     forbid_packages:
@@ -87,6 +89,7 @@ layers:
   ports:
     paths:
       - 'src/ports/**'
+      - '.github/scripts/codex-review-gate/ports.d.mts'
     can_import: [ports, domain]
     cannot_import: [application, adapters_in, adapters_out, composition]
     forbid_packages:
@@ -122,6 +125,8 @@ layers:
       - 'src/visualization/graph-builder.ts'
       - 'src/visualization/semantic-flow.ts'
       - 'src/visualization/publish.ts'
+      - '.github/scripts/codex-review-gate/use-case.mjs'
+      - '.github/scripts/codex-review-gate/use-case.d.mts'
     can_import: [application, domain, ports]
     cannot_import: [adapters_in, adapters_out, composition]
     forbid_packages:
@@ -171,6 +176,10 @@ layers:
       - 'src/local/store.ts'
       - 'src/visualization/pr-comment.ts'
       - 'src/visualization/workspace-adapter.ts'
+      - '.github/scripts/codex-review-gate/github-adapter.mjs'
+      - '.github/scripts/codex-review-gate/github-adapter.d.mts'
+      - '.github/scripts/codex-review-gate/step-summary-adapter.mjs'
+      - '.github/scripts/codex-review-gate/step-summary-adapter.d.mts'
     can_import: [adapters_out, ports, domain]
     cannot_import: [adapters_in, application, composition]
     description: Driven/outbound adapters implementing core ports over vendor SDKs, GitHub, git, fs, HTTP, and subprocesses.
@@ -186,6 +195,8 @@ layers:
       - 'src/cli/index.ts'
       - 'src/tui/launch.tsx'
       - 'src/visualization/index.ts'
+      - '.github/scripts/codex-review-gate.mjs'
+      - '.github/scripts/codex-review-gate.d.mts'
     can_import: [composition, adapters_in, adapters_out, application, ports, domain]
     description: Composition roots wiring concrete outbound adapters into application use cases and driving adapters.
 

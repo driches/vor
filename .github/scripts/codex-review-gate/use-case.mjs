@@ -1,0 +1,168 @@
+import {
+  DEFAULT_MAX_PAGES,
+  FULL_SHA_RE,
+  MAX_SHARED_HEAD_PRS,
+  STATUS_CONTEXT,
+  aggregateHeadDecisions,
+  evaluateCodexGate,
+  truncateStatusDescription,
+} from './domain.mjs';
+
+export async function runCodexGateUseCase(config, ports) {
+  const {
+    owner,
+    repo,
+    pullNumber,
+    token,
+    targetBaseBranch,
+    apiUrl,
+    graphqlUrl,
+    targetUrl,
+    eventAction,
+    fallbackHeadSha,
+  } = config;
+  const maxPages = ports.maxPages ?? DEFAULT_MAX_PAGES;
+  const { sourceControl, summarySink, logger } = ports;
+
+  let resolvedMeta = null;
+  let postingStatus = false;
+
+  try {
+    const snapshot = await sourceControl.fetchPullRequestSnapshot({
+      owner,
+      repo,
+      pullNumber,
+      token,
+      graphqlUrl,
+      maxPages,
+      onHeadResolved: (meta) => {
+        resolvedMeta = meta;
+      },
+    });
+
+    const primaryDecision = evaluateCodexGate(snapshot, {
+      eventAction,
+      targetBaseBranch,
+    });
+
+    if (primaryDecision.action === 'skip') {
+      logger.info(
+        `codex-review-gate: skipped PR #${pullNumber} (${primaryDecision.reason}): ${primaryDecision.description}`,
+      );
+      summarySink.writeSummary([
+        `### Codex Review Gate (PR #${pullNumber})`,
+        '',
+        `- Action: skipped (\`${primaryDecision.reason}\`)`,
+        `- Detail: ${primaryDecision.description}`,
+      ]);
+      return { decision: primaryDecision, snapshot, posted: false };
+    }
+
+    if (primaryDecision.reason === 'invalid_head_sha') {
+      throw new Error(primaryDecision.description);
+    }
+
+    let decision = primaryDecision;
+    const sharedPrsResult = await sourceControl.listOpenPullRequestsForHead({
+      owner,
+      repo,
+      sha: snapshot.headRefOid,
+      targetBaseBranch,
+      token,
+      apiUrl,
+      maxPages,
+    });
+
+    const siblingPrNumbers = sharedPrsResult.pullNumbers.filter((num) => num !== pullNumber);
+    if (sharedPrsResult.truncated || siblingPrNumbers.length > MAX_SHARED_HEAD_PRS) {
+      decision = {
+        action: 'status',
+        state: 'failure',
+        reason: 'shared_head_limit_exceeded',
+        description: truncateStatusDescription(
+          `Codex gate failed: too many open PRs share head ${snapshot.headRefOid.slice(0, 10)}.`,
+        ),
+      };
+    } else if (siblingPrNumbers.length > 0) {
+      const evaluations = [{ pullNumber, decision: primaryDecision }];
+      for (const siblingNumber of siblingPrNumbers) {
+        const siblingSnapshot = await sourceControl.fetchPullRequestSnapshot({
+          owner,
+          repo,
+          pullNumber: siblingNumber,
+          token,
+          graphqlUrl,
+          maxPages,
+        });
+        // Sibling PRs are evaluated without the triggering PR's transient EVENT_ACTION.
+        const siblingDecision = evaluateCodexGate(siblingSnapshot, {
+          eventAction: '',
+          targetBaseBranch,
+        });
+        evaluations.push({ pullNumber: siblingNumber, decision: siblingDecision });
+      }
+      decision = aggregateHeadDecisions(evaluations);
+    }
+
+    postingStatus = true;
+    await sourceControl.postCommitStatus({
+      owner,
+      repo,
+      sha: snapshot.headRefOid,
+      state: decision.state,
+      description: decision.description,
+      targetUrl,
+      context: STATUS_CONTEXT,
+      token,
+      apiUrl,
+    });
+    postingStatus = false;
+
+    logger.info(
+      `codex-review-gate: PR #${pullNumber} head ${snapshot.headRefOid} -> ${decision.state} (${decision.reason}): ${decision.description}`,
+    );
+    summarySink.writeSummary([
+      `### Codex Review Gate (PR #${pullNumber})`,
+      '',
+      `- Head commit: \`${snapshot.headRefOid}\``,
+      `- Fork PR: \`${String(snapshot.isCrossRepository)}\``,
+      `- Status: \`${decision.state}\` (\`${decision.reason}\`)`,
+      `- Detail: ${decision.description}`,
+    ]);
+    return { decision, snapshot, posted: true };
+  } catch (error) {
+    if (!postingStatus) {
+      const resolvedOpenMain =
+        resolvedMeta !== null &&
+        resolvedMeta.state === 'OPEN' &&
+        resolvedMeta.baseRefName === targetBaseBranch &&
+        typeof resolvedMeta.headRefOid === 'string' &&
+        FULL_SHA_RE.test(resolvedMeta.headRefOid.toLowerCase());
+
+      const targetSha = resolvedOpenMain
+        ? resolvedMeta.headRefOid
+        : resolvedMeta === null && fallbackHeadSha !== null && FULL_SHA_RE.test(fallbackHeadSha)
+          ? fallbackHeadSha
+          : null;
+
+      if (targetSha !== null) {
+        try {
+          await sourceControl.postCommitStatus({
+            owner,
+            repo,
+            sha: targetSha,
+            state: 'error',
+            description: `Codex gate error: ${error instanceof Error ? error.message : String(error)}`,
+            targetUrl,
+            context: STATUS_CONTEXT,
+            token,
+            apiUrl,
+          });
+        } catch {
+          /* Preserve the original failure when best-effort error status reporting also fails. */
+        }
+      }
+    }
+    throw error;
+  }
+}
