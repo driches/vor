@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createLocalDashboardDeps } from '../composition/workbench.js';
 import type { LocalRunRecord } from '../local/types.js';
-import { NothingToReviewError, ReviewSkippedError } from '../local/review.js';
-import { handleApi, type DashboardDeps } from './api.js';
+import type { PrService } from '../ports/pr-workbench.js';
+import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
+import { handleApi, type DashboardDeps, type ReviewJob } from './api.js';
 
 function record(id: string): LocalRunRecord {
   return {
@@ -139,10 +141,178 @@ describe('dashboard API', () => {
     }
   });
 
+  it('returns empty prs gracefully when GitHub auth or repo is missing', async () => {
+    // Partial stub implements only the methods exercised by /api/context and /api/prs.
+    const prService = {
+      getContext: () => ({
+        workspace: '/ws',
+        repo: null,
+        auth: { authenticated: false, source: null },
+        trustPrCodeDefault: false,
+      }),
+      getLocalWorkspaceStatus: () => ({
+        branch: 'main',
+        headSha: 'abc',
+        dirty: false,
+        files: [],
+        additions: 0,
+        deletions: 0,
+      }),
+    } as unknown as PrService;
+
+    const ctxRes = await handleApi('GET', '/api/context', undefined, deps({ prService }));
+    expect(ctxRes.status).toBe(200);
+    expect((ctxRes.body as { localStatus: { branch: string } }).localStatus.branch).toBe('main');
+    expect((ctxRes.body as { trustPrCodeDefault: boolean }).trustPrCodeDefault).toBe(false);
+
+    const trustedCtxRes = await handleApi(
+      'GET',
+      '/api/context',
+      undefined,
+      deps({ prService, trustPrCode: true }),
+    );
+    expect((trustedCtxRes.body as { trustPrCodeDefault: boolean }).trustPrCodeDefault).toBe(true);
+
+    const prsRes = await handleApi('GET', '/api/prs', undefined, deps({ prService }));
+    expect(prsRes.status).toBe(200);
+    expect((prsRes.body as { prs: unknown[] }).prs).toEqual([]);
+  });
+
+  it('serves PR list, detail, async review job, submit, reply, and comment routes', async () => {
+    const jobs = new Map<string, ReviewJob>();
+    // Partial stub omits unrelated local-workspace methods not hit by these routes.
+    const prService = {
+      getContext: () => ({
+        workspace: '/ws',
+        repo: { owner: 'driches', repo: 'vor' },
+        auth: { authenticated: true, source: 'GITHUB_TOKEN' as const },
+      }),
+      getLocalWorkspaceStatus: () => ({
+        branch: 'feat/tui',
+        headSha: 'abc',
+        dirty: true,
+        files: [],
+        additions: 2,
+        deletions: 1,
+      }),
+      listPullRequests: vi.fn(async () => [{ number: 5, title: 'Demo PR' }]),
+      getPullRequestDetail: vi.fn(async () => ({ number: 5, title: 'Demo PR', files: [] })),
+      runPrReview: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        pullNumber: 5,
+        headSha: 'sha',
+        ranAt: '2026-06-07T00:00:00.000Z',
+        ended: 'summary_posted',
+        turns: 2,
+        costUsd: 0.01,
+        findings: [],
+        summaryFindings: [],
+        logs: [],
+      })),
+      submitPrReview: vi.fn(async () => ({ reviewId: 99, commentCount: 0 })),
+      replyToReviewThread: vi.fn(async () => ({ id: 12, body: 'reply' })),
+      postIssueComment: vi.fn(async () => ({ id: 34, body: 'comment' })),
+    } as unknown as PrService;
+
+    const d = deps({ prService, jobs });
+
+    const listRes = await handleApi(
+      'GET',
+      '/api/prs',
+      undefined,
+      d,
+      new URLSearchParams('state=all&limit=10'),
+    );
+    expect(listRes.status).toBe(200);
+    expect((listRes.body as { prs: Array<{ number: number }> }).prs[0]?.number).toBe(5);
+
+    const detailRes = await handleApi('GET', '/api/prs/5', undefined, d);
+    expect(detailRes.status).toBe(200);
+
+    const asyncRes = await handleApi('POST', '/api/prs/5/review', { async: true }, d);
+    expect(asyncRes.status).toBe(202);
+    const jobId = (asyncRes.body as { jobId: string }).jobId;
+    await new Promise((r) => setTimeout(r, 20));
+    const jobRes = await handleApi('GET', `/api/jobs/${jobId}`, undefined, d);
+    expect(jobRes.status).toBe(200);
+    expect((jobRes.body as ReviewJob).status).toBe('done');
+
+    const submitRes = await handleApi(
+      'POST',
+      '/api/prs/5/submit',
+      { commitId: 'sha', event: 'APPROVE', body: 'LGTM', comments: [] },
+      d,
+    );
+    expect(submitRes.status).toBe(200);
+
+    const replyRes = await handleApi(
+      'POST',
+      '/api/prs/5/threads/10/reply',
+      { body: 'Fixed!' },
+      d,
+    );
+    expect(replyRes.status).toBe(200);
+
+    const commentRes = await handleApi('POST', '/api/prs/5/comments', { body: 'Note' }, d);
+    expect(commentRes.status).toBe(200);
+  });
+
+  it('forwards trustPrCode, returns skipped_draft error code, and validates summaryFindings', async () => {
+    const runPrReview = vi
+      .fn()
+      .mockRejectedValueOnce(new ReviewSkippedError('Review skipped: PR #5 is a draft.'));
+    const submitPrReview = vi.fn(async () => ({ reviewId: 101, commentCount: 0 }));
+    // Partial stub implements only the methods exercised by /review and /submit.
+    const prService = {
+      runPrReview,
+      submitPrReview,
+    } as unknown as PrService;
+
+    const d = deps({ prService });
+    const draftRes = await handleApi('POST', '/api/prs/5/review', { trustPrCode: true }, d);
+    expect(runPrReview).toHaveBeenCalledWith(5, expect.objectContaining({ trustPrCode: true }));
+    expect(draftRes.status).toBe(400);
+    expect((draftRes.body as { error: string }).error).toBe('skipped_draft');
+
+    const summaryFinding = {
+      kind: 'binary' as const,
+      scanner: 'image-ocr' as const,
+      rule_id: 'ocr:secret',
+      file_path: 'docs/screen.png',
+      severity: 'critical' as const,
+      category: 'security' as const,
+      title: 'Secret in screenshot',
+      description: 'Found token in image.',
+      confidence: 'high' as const,
+    };
+    const submitRes = await handleApi(
+      'POST',
+      '/api/prs/5/submit',
+      {
+        commitId: 'sha',
+        event: 'COMMENT',
+        body: '',
+        comments: [],
+        summaryFindings: [summaryFinding],
+      },
+      d,
+    );
+    expect(submitRes.status).toBe(200);
+    expect(submitPrReview).toHaveBeenCalledWith(
+      expect.objectContaining({ summaryFindings: [summaryFinding] }),
+    );
+  });
+
   it('serves GET /api/architecture (disabled and enabled without all_fingerprints)', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'vor-dash-arch-'));
     try {
-      const disabled = await handleApi('GET', '/api/architecture', undefined, deps({ workspace: ws }));
+      const disabled = await handleApi(
+        'GET',
+        '/api/architecture',
+        undefined,
+        deps({ workspace: ws }),
+      );
       expect(disabled.status).toBe(200);
       expect(disabled.body).toEqual({ enabled: false });
 
@@ -155,7 +325,12 @@ describe('dashboard API', () => {
       );
       writeFileSync(join(ws, '.vor.yml'), 'architecture:\n  enabled: true\n  preset: hexagonal\n');
 
-      const enabled = await handleApi('GET', '/api/architecture', undefined, deps({ workspace: ws }));
+      const enabled = await handleApi(
+        'GET',
+        '/api/architecture',
+        undefined,
+        deps({ workspace: ws }),
+      );
       expect(enabled.status).toBe(200);
       const body = enabled.body as {
         enabled: boolean;
@@ -175,7 +350,12 @@ describe('dashboard API', () => {
     const ws = mkdtempSync(join(tmpdir(), 'vor-dash-refs-'));
     const cacheDir = mkdtempSync(join(tmpdir(), 'vor-dash-refcache-'));
     try {
-      const disabled = await handleApi('GET', '/api/references', undefined, deps({ workspace: ws }));
+      const disabled = await handleApi(
+        'GET',
+        '/api/references',
+        undefined,
+        deps({ workspace: ws }),
+      );
       expect(disabled.status).toBe(200);
       expect(disabled.body).toEqual({ enabled: false, docs: [] });
 
@@ -186,7 +366,17 @@ describe('dashboard API', () => {
         `references:\n  enabled: true\n  sources:\n    - docs/std.md\n  cache:\n    dir: "${cacheDir}"\n`,
       );
 
-      const enabled = await handleApi('GET', '/api/references', undefined, deps({ workspace: ws }));
+      const enabled = await handleApi(
+        'GET',
+        '/api/references',
+        undefined,
+        deps({
+          workspace: ws,
+          ...(createLocalDashboardDeps(ws).loadReferences
+            ? { loadReferences: createLocalDashboardDeps(ws).loadReferences }
+            : {}),
+        }),
+      );
       expect(enabled.status).toBe(200);
       const body = enabled.body as {
         enabled: boolean;
@@ -237,7 +427,11 @@ describe('dashboard API', () => {
         undefined,
         deps({ workspace: ws, listRuns: vi.fn(() => [richRec]) }),
       );
-      const firstRun = (runsRes.body as { runs: Array<{ architecture_findings?: number; reference_docs_read?: number }> }).runs[0];
+      const firstRun = (
+        runsRes.body as {
+          runs: Array<{ architecture_findings?: number; reference_docs_read?: number }>;
+        }
+      ).runs[0];
       expect(firstRun?.architecture_findings).toBe(1);
       expect(firstRun?.reference_docs_read).toBe(1);
     } finally {

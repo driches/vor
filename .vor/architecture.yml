@@ -26,6 +26,25 @@ layers:
       - 'src/types.ts'
     can_import: [types]
     description: Top-level shared type definitions.
+  ports:
+    paths:
+      - 'src/ports/**'
+    can_import: [ports, types, util, config, local_types]
+    forbid_packages:
+      - '@octokit/rest'
+      - '@anthropic-ai/sdk'
+      - 'openai'
+      - '@actions/core'
+      - 'commander'
+      - '@modelcontextprotocol/sdk'
+      - 'tesseract.js'
+      - 'node:fs'
+      - 'node:http'
+      - 'node:https'
+      - 'node:net'
+      - 'node:dns'
+      - 'node:child_process'
+    description: Core-owned hexagonal port interfaces and DTO contracts (zero I/O, zero vendor SDKs).
   adapters:
     paths:
       - 'src/llm/**'
@@ -72,14 +91,37 @@ layers:
       - 'commander'
       - '@modelcontextprotocol/sdk'
     description: Action entry point, orchestrator, LLM agent loop, and validated agent tools.
+  local_types:
+    paths:
+      - 'src/local/types.ts'
+      - 'src/local/summary.ts'
+    # Type-only references to ProviderId/OrchestratorOutput until PR #188 moves
+    # them into src/ports/llm.ts and src/types.ts.
+    can_import: [local_types, types, adapters, agent_runtime]
+    description: Pure local-surface DTOs and run-summary projection (zero I/O).
   local_surfaces:
     paths:
       - 'src/local/**'
+      - '!src/local/types.ts'
+      - '!src/local/summary.ts'
       - 'src/cli/**'
       - 'src/mcp/**'
       - 'src/dashboard/**'
-    can_import: [local_surfaces, agent_runtime, domain_engines, config, adapters, types, util]
-    description: Local CLI, git-backed FakeOctokit, dashboard server, and stdio MCP server (excluded from dist/index.js).
+      - 'src/tui/**'
+      - 'src/composition/**'
+    can_import:
+      [
+        local_surfaces,
+        local_types,
+        ports,
+        agent_runtime,
+        domain_engines,
+        config,
+        adapters,
+        types,
+        util,
+      ]
+    description: Local CLI, git-backed FakeOctokit, dashboard server, TUI, composition roots, and stdio MCP server (excluded from dist/index.js).
   dashboard_ui:
     paths:
       - 'dashboard/src/**'
@@ -106,15 +148,50 @@ layers:
 rules:
   - id: no-eval-in-production
     from:
-      [util, types, adapters, config, domain_engines, agent_runtime, local_surfaces, dashboard_ui]
+      [
+        util,
+        types,
+        ports,
+        adapters,
+        config,
+        domain_engines,
+        agent_runtime,
+        local_surfaces,
+        dashboard_ui,
+      ]
     forbid_imports: [eval]
     severity: critical
     reason: The eval harness is local-only and must never ship in dist/index.js or dist/cli.js (AGENTS.md §0.5).
   - id: no-local-surfaces-in-action
     from: [util, types, adapters, config, domain_engines, agent_runtime]
-    forbid_imports: [local_surfaces]
+    forbid_imports: [local_surfaces, local_types, 'src/ports/pr-workbench.ts']
     severity: critical
-    reason: CLI, dashboard, MCP, and local git modules must never leak into the GitHub Action bundle (dist/index.js).
+    reason: CLI, dashboard, MCP, TUI, composition roots, and local git modules must never leak into the GitHub Action bundle (dist/index.js).
+  - id: hexagonal-workbench-inbound-ports-only
+    from:
+      - 'src/tui/App.tsx'
+      - 'src/tui/state.ts'
+      - 'src/tui/diff-lines.ts'
+      - 'src/tui/theme.ts'
+      - 'src/tui/hooks/**'
+      - 'src/tui/components/**'
+      - 'src/dashboard/**'
+      - 'src/cli/commands/tui.ts'
+      - 'src/cli/commands/dashboard.ts'
+    forbid_imports:
+      - 'src/github/**'
+      - 'src/llm/**'
+      - 'src/local/pr-service.ts'
+      - 'src/local/github-auth.ts'
+      - 'src/local/git.ts'
+      - 'src/local/store.ts'
+      - 'src/local/review.ts'
+      - 'src/local/open-url.ts'
+      - 'src/references/loader.ts'
+      - 'src/tui/launch.tsx'
+      - 'src/composition/**'
+    severity: critical
+    reason: Inbound PR workbench adapters must depend on core ports (src/ports/pr-workbench.ts) and pure utilities, matching the hexagonal architecture in PR #188.
   - id: no-llm-in-scanners
     from:
       - 'src/scanners/**'

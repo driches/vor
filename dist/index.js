@@ -63609,6 +63609,16 @@ function redact(input2) {
 // src/util/logger.ts
 var coreImpl = null;
 var stderrOnly = false;
+var customSink = null;
+var logListeners = /* @__PURE__ */ new Set();
+function notifyListeners(level, safeMessage) {
+  for (const listener of logListeners) {
+    try {
+      listener(level, safeMessage);
+    } catch {
+    }
+  }
+}
 async function getCore() {
   if (coreImpl) return coreImpl;
   try {
@@ -63643,6 +63653,11 @@ async function getCore() {
 }
 async function log(level, message) {
   const safe = redact(message);
+  notifyListeners(level, safe);
+  if (customSink !== null) {
+    customSink(level, safe);
+    return;
+  }
   if (stderrOnly) {
     process.stderr.write(`${level === "info" ? "" : `[${level}] `}${safe}
 `);
@@ -63659,24 +63674,30 @@ var logger = {
   error: (m2) => log("error", m2),
   /** Tells GitHub Actions to mask this string in all subsequent logs. */
   setSecret: async (s2) => {
-    if (stderrOnly) return;
+    if (stderrOnly || customSink !== null) return;
     const core = await getCore();
     core.setSecret(s2);
   },
   setOutput: async (k2, v2) => {
-    if (stderrOnly) return;
+    if (stderrOnly || customSink !== null) return;
     const core = await getCore();
     core.setOutput(k2, v2);
   },
   setFailed: async (m2) => {
+    const safe = redact(m2);
+    notifyListeners("error", safe);
+    if (customSink !== null) {
+      customSink("error", safe);
+      return;
+    }
     if (stderrOnly) {
-      process.stderr.write(`[error] ${redact(m2)}
+      process.stderr.write(`[error] ${safe}
 `);
       process.exitCode = 1;
       return;
     }
     const core = await getCore();
-    core.setFailed(redact(m2));
+    core.setFailed(safe);
   }
 };
 
@@ -89403,6 +89424,7 @@ async function fetchPRFiles(octokit, ref) {
 
 // src/github/prior-reviews.ts
 var AGENT_REVIEW_MARKER = "<!-- driches/vor: agent-review v1 -->";
+var INTERACTIVE_REVIEW_MARKER = "<!-- vor-interactive-review -->";
 async function dismissPriorAgentReviews(octokit, ref, newHeadSha) {
   let page = 1;
   let dismissed = 0;
@@ -89487,13 +89509,14 @@ async function fetchPriorReviewThreads(octokit, ref) {
       excerpt: excerpt(r2.body)
     }));
     const has_pushback = rawReplies.some((r2) => isRejectionReply(r2.body));
-    const state = agentReviewStates.get(c2.pull_request_review_id) ?? "";
+    const reviewMeta = agentReviewStates.get(c2.pull_request_review_id);
+    const state = reviewMeta?.state ?? "";
     threads.push({
       file_path: c2.path,
       line: c2.line ?? c2.original_line ?? null,
       outdated: c2.line == null,
       finding_excerpt: excerpt(c2.body),
-      from_dismissable_review: DISMISSABLE_STATES.has(state),
+      from_dismissable_review: !(reviewMeta?.isInteractive ?? false) && DISMISSABLE_STATES.has(state),
       already_dismissed: state === "DISMISSED",
       has_pushback,
       replies
@@ -89513,7 +89536,12 @@ async function collectAgentReviewStates(octokit, ref) {
       page
     });
     for (const review of r2.data) {
-      if ((review.body ?? "").includes(AGENT_REVIEW_MARKER)) states.set(review.id, review.state);
+      const body = review.body ?? "";
+      const isAgent = body.includes(AGENT_REVIEW_MARKER);
+      const isInteractive = !isAgent && body.includes(INTERACTIVE_REVIEW_MARKER);
+      if (isAgent || isInteractive) {
+        states.set(review.id, { state: review.state, isInteractive });
+      }
     }
     if (r2.data.length < 100) break;
     page += 1;
@@ -100248,22 +100276,40 @@ ${base}` : base;
     path: config2.security.ignore_file
   });
   const aggregator = new ReviewAggregator();
-  const effectiveSecurityConfig = input2.allow_exec_scanners === false ? {
-    ...config2.security,
-    scanners: {
-      ...config2.security.scanners,
-      sast: { ...config2.security.scanners.sast, enabled: false },
-      coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
+  const disableExecScanners = input2.allow_workspace_execution === false || input2.allow_exec_scanners === false;
+  const untrustedSkippedScanners = [];
+  let effectiveSecurityConfig = config2.security;
+  if (disableExecScanners) {
+    const disableSast = config2.security.enabled && config2.security.scanners.sast.enabled;
+    const disableCoverage = config2.security.enabled && config2.security.scanners.coverage_delta.enabled;
+    if (disableSast || disableCoverage) {
+      effectiveSecurityConfig = {
+        ...config2.security,
+        scanners: {
+          ...config2.security.scanners,
+          sast: { ...config2.security.scanners.sast, enabled: false },
+          coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
+        }
+      };
+      const reason = input2.allow_workspace_execution === false ? "disabled in untrusted PR mode (pass --trust-pr-code to enable)" : "disabled because allow_exec_scanners is false";
+      if (disableSast) untrustedSkippedScanners.push({ name: "sast", reason });
+      if (disableCoverage) untrustedSkippedScanners.push({ name: "coverage-delta", reason });
+      await logger.notice(
+        `Skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s2) => s2.name).join(", ")}): ${reason}.`
+      );
     }
-  } : config2.security;
-  if (input2.allow_exec_scanners === false && (config2.security.scanners.sast.enabled || config2.security.scanners.coverage_delta.enabled)) {
-    await logger.notice(
-      "Disabled code-executing scanners (sast, coverage_delta) because allow_exec_scanners is false."
-    );
   }
   const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner = archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   const orchestratorAbort = new AbortController();
+  const onExternalAbort = () => {
+    orchestratorAbort.abort();
+  };
+  if (input2.signal?.aborted) {
+    orchestratorAbort.abort();
+  } else {
+    input2.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  }
   const scannerDeps = {
     octokit,
     owner: input2.owner,
@@ -100278,10 +100324,10 @@ ${base}` : base;
     // OSV/lockfile lookups are NOT deduped within a single run. Default is
     // true (caching on); operators who explicitly opt out for debugging or
     // forced refresh get the behavior they configured.
-    cache: config2.security.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
+    cache: effectiveSecurityConfig.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
     ignoreList,
     fileReader,
-    config: config2.security,
+    config: effectiveSecurityConfig,
     signal: orchestratorAbort.signal
   };
   const hasReferences = Boolean(referenceCorpus && referenceCorpus.docs.length > 0);
@@ -100342,7 +100388,8 @@ ${base}` : base;
     providerHint: resolvedProvider,
     // Forward an optional providerFactory override. Production callers omit
     // this; the eval harness injects a scripted FakeProvider here.
-    ...input2.providerFactory !== void 0 ? { providerFactory: input2.providerFactory } : {}
+    ...input2.providerFactory !== void 0 ? { providerFactory: input2.providerFactory } : {},
+    abortController: orchestratorAbort
   });
   const injectFindings = config2.experimental.scanner_findings_in_user_prompt;
   let archPrepassResult = null;
@@ -100357,38 +100404,44 @@ ${base}` : base;
   }
   let agentOutcome;
   let scanOutcome;
-  if (injectFindings) {
-    await logger.info(
-      "Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent."
-    );
-    scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then((r2) => r2[0]);
-    const rawFindings = [
-      ...archPrepassResult?.findings ?? [],
-      ...scanOutcome.status === "fulfilled" ? scanOutcome.value.findings : []
-    ];
-    const findings = filterScannerFindingsForPrompt(rawFindings, config2, prContext.files);
-    await logger.info(
-      `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`
-    );
-    userPrompt = buildPrompt(findings);
-    agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r2) => r2[0]);
-  } else {
-    if (archPrepassResult && archPrepassResult.findings.length > 0) {
-      const archFindings = filterScannerFindingsForPrompt(
-        archPrepassResult.findings,
-        config2,
-        prContext.files
+  try {
+    if (injectFindings) {
+      await logger.info(
+        "Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent."
       );
-      if (archFindings.length > 0) {
-        userPrompt = buildPrompt(archFindings);
+      scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then(
+        (r2) => r2[0]
+      );
+      const rawFindings = [
+        ...archPrepassResult?.findings ?? [],
+        ...scanOutcome.status === "fulfilled" ? scanOutcome.value.findings : []
+      ];
+      const findings = filterScannerFindingsForPrompt(rawFindings, config2, prContext.files);
+      await logger.info(
+        `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`
+      );
+      userPrompt = buildPrompt(findings);
+      agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r2) => r2[0]);
+    } else {
+      if (archPrepassResult && archPrepassResult.findings.length > 0) {
+        const archFindings = filterScannerFindingsForPrompt(
+          archPrepassResult.findings,
+          config2,
+          prContext.files
+        );
+        if (archFindings.length > 0) {
+          userPrompt = buildPrompt(archFindings);
+        }
       }
+      const agentPromise = makeAgentPromise(userPrompt);
+      const scannerPromise = runScanners(scanners, scannerDeps);
+      agentPromise.catch(() => {
+        orchestratorAbort.abort();
+      });
+      [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
     }
-    const agentPromise = makeAgentPromise(userPrompt);
-    const scannerPromise = runScanners(scanners, scannerDeps);
-    agentPromise.catch(() => {
-      orchestratorAbort.abort();
-    });
-    [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
+  } finally {
+    input2.signal?.removeEventListener("abort", onExternalAbort);
   }
   if (agentOutcome.status === "rejected") {
     if (scanOutcome.status === "fulfilled") {
@@ -100505,8 +100558,41 @@ ${base}` : base;
     ) : scanRunResult.perScanner.flatMap(
       (r2) => r2.errors.map((e2) => ({ scanner: r2.scanner, message: e2.message }))
     ),
-    skipped: scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])
+    skipped: [
+      ...untrustedSkippedScanners,
+      ...scanRunResult.perScanner.flatMap((r2) => r2.skipped ?? [])
+    ]
   };
+  const summaryFindings = [
+    ...binaryFindings.map(
+      (f2) => ({
+        kind: "binary",
+        scanner: f2.scanner,
+        rule_id: f2.rule_id,
+        file_path: f2.file_path,
+        ...f2.line !== void 0 ? { line: f2.line } : {},
+        severity: f2.severity,
+        category: f2.category,
+        title: f2.title,
+        description: f2.description,
+        confidence: f2.confidence
+      })
+    ),
+    ...unanchoredFindings.map(
+      (f2) => ({
+        kind: "unanchored_rename",
+        scanner: f2.scanner,
+        rule_id: f2.rule_id,
+        file_path: f2.file_path,
+        ...f2.line !== void 0 ? { line: f2.line } : {},
+        severity: f2.severity,
+        category: f2.category,
+        title: f2.title,
+        description: f2.description,
+        confidence: f2.confidence
+      })
+    )
+  ];
   const rendered = renderSummary({
     draft: aggregator.snapshot(),
     keptComments: filtered.kept,
@@ -100552,6 +100638,9 @@ ${base}` : base;
       cost_usd: result.costUsd,
       dry_run: true,
       kept_comments: filtered.kept,
+      summary_findings: summaryFindings,
+      summary_body: summaryBody,
+      head_sha: prContext.metadata.head_sha,
       telemetry
     };
   }
@@ -100589,6 +100678,9 @@ ${base}` : base;
     cost_usd: result.costUsd,
     dry_run: false,
     kept_comments: filtered.kept,
+    summary_findings: summaryFindings,
+    summary_body: summaryBody,
+    head_sha: prContext.metadata.head_sha,
     telemetry
   };
 }
@@ -100639,7 +100731,7 @@ async function loadConfig(input2, fileReader, headSha) {
     );
   }
   try {
-    const localPath = (0, import_node_path29.resolve)(input2.workspace_dir, input2.config_path);
+    const localPath = (0, import_node_path29.resolve)(input2.config_fallback_dir ?? input2.workspace_dir, input2.config_path);
     const content = await (0, import_promises2.readFile)(localPath, "utf-8");
     return loadConfigWithRawFromString(content);
   } catch {

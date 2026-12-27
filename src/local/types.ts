@@ -37,6 +37,8 @@ export interface LocalRunRecord {
   files: number;
   additions: number;
   deletions: number;
+  /** SHA-256 fingerprint of the reviewed unified diff (paths and patch content). */
+  diff_fingerprint?: string;
   result: OrchestratorOutput;
 }
 
@@ -55,4 +57,5 @@ export interface LocalReviewOptions {
   ollamaApiKey?: string;
   ollamaHost?: string;
   githubToken?: string;
+  signal?: AbortSignal;
 }

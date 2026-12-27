@@ -63,6 +63,7 @@ import type {
   RunAgentResult,
   ScannerId,
   Severity,
+  SummaryOnlyFinding,
 } from './types.js';
 import { registerSecret } from './util/secrets.js';
 import { logger } from './util/logger.js';
@@ -158,8 +159,30 @@ export interface OrchestratorInput {
   provider_override?: ProviderId;
   max_turns_override?: number;
   config_path: string;
+  /**
+   * Optional directory used for the local filesystem config fallback when
+   * `config_path` is not present on the PR HEAD. Interactive PR reviews run
+   * scanners in an isolated temp dir (`workspace_dir`), so this preserves
+   * explicit local `--config` files without trusting PR code.
+   * addressing #5063177107 (Codex review).
+   */
+  config_fallback_dir?: string;
   dry_run: boolean;
   workspace_dir: string;
+  /**
+   * Optional cancellation signal forwarded from interactive callers (such as
+   * `vor tui` shutdown) so in-flight agent turns and scanners abort cleanly.
+   * addressing #5063266788 (Codex review).
+   */
+  signal?: AbortSignal;
+  /**
+   * Whether scanners that execute binaries or load contributor-controlled
+   * configs from `workspace_dir` (`sast`, `coverage-delta`) may run. Defaults
+   * to `true` for trusted environments (GitHub Actions, local working-tree
+   * reviews); interactive PR review sets this to `false` unless explicitly opted
+   * into via `--trust-pr-code`. addressing #5062882280 (Codex review).
+   */
+  allow_workspace_execution?: boolean;
   /**
    * When `false`, force-disable code-executing scanners (`sast`,
    * `coverage_delta`) regardless of `.vor.yml` / `config_yaml`. Used for
@@ -213,6 +236,25 @@ export interface OrchestratorOutput {
    * ground-truth set without needing a side channel into the aggregator.
    */
   kept_comments: ReadonlyArray<PostedComment>;
+  /**
+   * Non-inline scanner findings (binary OCR secrets, pure-rename architecture
+   * violations) that cannot be anchored on a diff line and are therefore
+   * omitted from `kept_comments`. Exposed so interactive PR workbenches can
+   * display and include them on submission. addressing #5062882287 (Codex review).
+   */
+  summary_findings?: ReadonlyArray<SummaryOnlyFinding>;
+  /**
+   * Rendered markdown summary body produced by `renderSummary` (empty when
+   * `review.post_summary` is false).
+   */
+  summary_body?: string;
+  /**
+   * The exact PR head SHA fetched and reviewed by the orchestrator. Exposed so
+   * interactive callers anchor submitted comments to the reviewed revision
+   * even if a push landed between pre-flight metadata lookup and review start.
+   * addressing #5063349427 (Codex review).
+   */
+  head_sha?: string;
   /**
    * Additive token, prompt-cache, cost, and tool-call telemetry populated on
    * completed review runs (both live post and dry run).
@@ -607,26 +649,39 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // Build aggregator + scanner pipeline. The agent and scanners share the
   // same aggregator so the filter pipeline applies uniformly to both.
   const aggregator = new ReviewAggregator();
+  const disableExecScanners =
+    input.allow_workspace_execution === false || input.allow_exec_scanners === false;
+  const untrustedSkippedScanners: Array<{ name: string; reason: string }> = [];
   // Copy rather than mutate `config.security` because `loadConfig` can return
   // `DEFAULT_CONFIG` by reference when no `.vor.yml` is found.
-  const effectiveSecurityConfig =
-    input.allow_exec_scanners === false
-      ? {
-          ...config.security,
-          scanners: {
-            ...config.security.scanners,
-            sast: { ...config.security.scanners.sast, enabled: false },
-            coverage_delta: { ...config.security.scanners.coverage_delta, enabled: false },
-          },
-        }
-      : config.security;
-  if (
-    input.allow_exec_scanners === false &&
-    (config.security.scanners.sast.enabled || config.security.scanners.coverage_delta.enabled)
-  ) {
-    await logger.notice(
-      'Disabled code-executing scanners (sast, coverage_delta) because allow_exec_scanners is false.',
-    );
+  let effectiveSecurityConfig = config.security;
+  if (disableExecScanners) {
+    // `sast` spawns workspace-local binaries and loads contributor JS/TS/Python
+    // configs; `coverage-delta` executes test runners in `workspace_dir`.
+    // Disable both when PR checkout trust is not granted or MCP disallows exec.
+    // addressing #5062882280, #5066704996 (Codex review).
+    const disableSast = config.security.enabled && config.security.scanners.sast.enabled;
+    const disableCoverage =
+      config.security.enabled && config.security.scanners.coverage_delta.enabled;
+    if (disableSast || disableCoverage) {
+      effectiveSecurityConfig = {
+        ...config.security,
+        scanners: {
+          ...config.security.scanners,
+          sast: { ...config.security.scanners.sast, enabled: false },
+          coverage_delta: { ...config.security.scanners.coverage_delta, enabled: false },
+        },
+      };
+      const reason =
+        input.allow_workspace_execution === false
+          ? 'disabled in untrusted PR mode (pass --trust-pr-code to enable)'
+          : 'disabled because allow_exec_scanners is false';
+      if (disableSast) untrustedSkippedScanners.push({ name: 'sast', reason });
+      if (disableCoverage) untrustedSkippedScanners.push({ name: 'coverage-delta', reason });
+      await logger.notice(
+        `Skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s) => s.name).join(', ')}): ${reason}.`,
+      );
+    }
   }
   const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner =
@@ -640,6 +695,14 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // Operators wanting a hard top-level deadline can wire one in by `abort()`-ing
   // this controller from a custom timer (v2 work).
   const orchestratorAbort = new AbortController();
+  const onExternalAbort = () => {
+    orchestratorAbort.abort();
+  };
+  if (input.signal?.aborted) {
+    orchestratorAbort.abort();
+  } else {
+    input.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const scannerDeps: ScannerDeps = {
     octokit,
     owner: input.owner,
@@ -654,10 +717,10 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     // OSV/lockfile lookups are NOT deduped within a single run. Default is
     // true (caching on); operators who explicitly opt out for debugging or
     // forced refresh get the behavior they configured.
-    cache: config.security.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
+    cache: effectiveSecurityConfig.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
     ignoreList,
     fileReader,
-    config: config.security,
+    config: effectiveSecurityConfig,
     signal: orchestratorAbort.signal,
   };
 
@@ -786,6 +849,7 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
           ...(input.providerFactory !== undefined
             ? { providerFactory: input.providerFactory }
             : {}),
+          abortController: orchestratorAbort,
         });
 
   const injectFindings = config.experimental.scanner_findings_in_user_prompt;
@@ -806,56 +870,62 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   let agentOutcome: PromiseSettledResult<Awaited<ReturnType<typeof makeAgentPromise>>>;
   let scanOutcome: PromiseSettledResult<Awaited<ReturnType<typeof runScanners>>>;
 
-  if (injectFindings) {
-    // Sequential mode: scanners first, inject findings into user prompt,
-    // then run agent. Adds wall-clock latency (~scanner duration) but the
-    // agent sees what's already covered so it should skip redundant work
-    // and focus on what scanners can't catch. Opt-in via
-    // `experimental.scanner_findings_in_user_prompt: true`.
-    await logger.info(
-      'Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent.',
-    );
-    scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then((r) => r[0]!);
-    const rawFindings = [
-      ...(archPrepassResult?.findings ?? []),
-      ...(scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : []),
-    ];
-    const findings = filterScannerFindingsForPrompt(rawFindings, config, prContext.files);
-    await logger.info(
-      `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`,
-    );
-    userPrompt = buildPrompt(findings);
-    agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r) => r[0]!);
-  } else {
-    if (archPrepassResult && archPrepassResult.findings.length > 0) {
-      const archFindings = filterScannerFindingsForPrompt(
-        archPrepassResult.findings,
-        config,
-        prContext.files,
+  try {
+    if (injectFindings) {
+      // Sequential mode: scanners first, inject findings into user prompt,
+      // then run agent. Adds wall-clock latency (~scanner duration) but the
+      // agent sees what's already covered so it should skip redundant work
+      // and focus on what scanners can't catch. Opt-in via
+      // `experimental.scanner_findings_in_user_prompt: true`.
+      await logger.info(
+        'Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent.',
       );
-      if (archFindings.length > 0) {
-        userPrompt = buildPrompt(archFindings);
+      scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then(
+        (r) => r[0]!,
+      );
+      const rawFindings = [
+        ...(archPrepassResult?.findings ?? []),
+        ...(scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : []),
+      ];
+      const findings = filterScannerFindingsForPrompt(rawFindings, config, prContext.files);
+      await logger.info(
+        `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`,
+      );
+      userPrompt = buildPrompt(findings);
+      agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r) => r[0]!);
+    } else {
+      if (archPrepassResult && archPrepassResult.findings.length > 0) {
+        const archFindings = filterScannerFindingsForPrompt(
+          archPrepassResult.findings,
+          config,
+          prContext.files,
+        );
+        if (archFindings.length > 0) {
+          userPrompt = buildPrompt(archFindings);
+        }
       }
+      // Parallel mode (default): fire agent + scanners concurrently and let
+      // them settle independently. Lower wall-clock latency; agent never sees
+      // remaining scanner output. See above comments for the abort / Promise.allSettled
+      // pairing.
+      const agentPromise = makeAgentPromise(userPrompt);
+      const scannerPromise = runScanners(scanners, scannerDeps);
+
+      // Fire the abort the moment the agent rejects — synchronously, before we
+      // even reach `await Promise.allSettled(...)` below. Without this, the abort
+      // can ONLY fire after the await tuple resolves, which means the scanner
+      // branch has already settled (or hit its own per-scanner timeout) and the
+      // signal can no longer cancel anything in flight. Attaching the .catch
+      // here doesn't change rejection semantics — allSettled never propagates
+      // rejection — but it gives us the synchronous side-effect we need.
+      agentPromise.catch(() => {
+        orchestratorAbort.abort();
+      });
+
+      [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
     }
-    // Parallel mode (default): fire agent + scanners concurrently and let
-    // them settle independently. Lower wall-clock latency; agent never sees
-    // remaining scanner output. See above comments for the abort / Promise.allSettled
-    // pairing.
-    const agentPromise = makeAgentPromise(userPrompt);
-    const scannerPromise = runScanners(scanners, scannerDeps);
-
-    // Fire the abort the moment the agent rejects — synchronously, before we
-    // even reach `await Promise.allSettled(...)` below. Without this, the abort
-    // can ONLY fire after the await tuple resolves, which means the scanner
-    // branch has already settled (or hit its own per-scanner timeout) and the
-    // signal can no longer cancel anything in flight. Attaching the .catch
-    // here doesn't change rejection semantics — allSettled never propagates
-    // rejection — but it gives us the synchronous side-effect we need.
-    agentPromise.catch(() => {
-      orchestratorAbort.abort();
-    });
-
-    [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
+  } finally {
+    input.signal?.removeEventListener('abort', onExternalAbort);
   }
   if (agentOutcome.status === 'rejected') {
     if (scanOutcome.status === 'fulfilled') {
@@ -1049,8 +1119,42 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
         : scanRunResult.perScanner.flatMap((r) =>
             r.errors.map((e) => ({ scanner: r.scanner, message: e.message })),
           ),
-    skipped: scanRunResult.perScanner.flatMap((r) => r.skipped ?? []),
+    skipped: [
+      ...untrustedSkippedScanners,
+      ...scanRunResult.perScanner.flatMap((r) => r.skipped ?? []),
+    ],
   };
+
+  const summaryFindings: SummaryOnlyFinding[] = [
+    ...binaryFindings.map(
+      (f): SummaryOnlyFinding => ({
+        kind: 'binary',
+        scanner: f.scanner,
+        rule_id: f.rule_id,
+        file_path: f.file_path,
+        ...(f.line !== undefined ? { line: f.line } : {}),
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        description: f.description,
+        confidence: f.confidence,
+      }),
+    ),
+    ...unanchoredFindings.map(
+      (f): SummaryOnlyFinding => ({
+        kind: 'unanchored_rename',
+        scanner: f.scanner,
+        rule_id: f.rule_id,
+        file_path: f.file_path,
+        ...(f.line !== undefined ? { line: f.line } : {}),
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        description: f.description,
+        confidence: f.confidence,
+      }),
+    ),
+  ];
 
   const rendered = renderSummary({
     draft: aggregator.snapshot(),
@@ -1111,6 +1215,9 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
       cost_usd: result.costUsd,
       dry_run: true,
       kept_comments: filtered.kept,
+      summary_findings: summaryFindings,
+      summary_body: summaryBody,
+      head_sha: prContext.metadata.head_sha,
       telemetry,
     };
   }
@@ -1154,6 +1261,9 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
     cost_usd: result.costUsd,
     dry_run: false,
     kept_comments: filtered.kept,
+    summary_findings: summaryFindings,
+    summary_body: summaryBody,
+    head_sha: prContext.metadata.head_sha,
     telemetry,
   };
 }
@@ -1215,9 +1325,9 @@ async function loadConfig(
     );
   }
 
-  // Fallback: local file in workspace (useful for local testing)
+  // Fallback: local file in config_fallback_dir (or workspace_dir)
   try {
-    const localPath = resolve(input.workspace_dir, input.config_path);
+    const localPath = resolve(input.config_fallback_dir ?? input.workspace_dir, input.config_path);
     const content = await readFile(localPath, 'utf-8');
     return loadConfigWithRawFromString(content);
   } catch {

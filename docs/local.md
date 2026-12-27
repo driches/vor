@@ -33,12 +33,18 @@ vor review --range --base origin/main --head HEAD
 # Run fully locally with Ollama (no API key required)
 vor review --provider ollama --model qwen3.8:27b-mlx
 
-# Target a custom Ollama host (local LAN/Tailscale or Ollama Cloud)
+# Run against Ollama Cloud (requires OLLAMA_API_KEY)
+OLLAMA_API_KEY=... vor review --provider ollama --model kimi-k3.1-pro
+
+# Target a custom Ollama host (local LAN/Tailscale or force local when OLLAMA_API_KEY is exported)
+vor review --provider ollama --ollama-host http://localhost:11434 --model qwen3.8:27b-mlx
 vor review --provider ollama --ollama-host http://100.x.y.z:11434/v1 --model qwen3.8:27b-mlx
 
 # Use a specific config file, skip saving history, or emit JSON
 vor review --config .vor.yml --no-save --json
 ```
+
+If `OLLAMA_API_KEY` is exported globally in your shell, Vor defaults `--provider ollama` to Ollama Cloud (`https://ollama.com/v1`). Pass `--ollama-host http://localhost:11434` or set `providers.ollama.cloud: false` in `.vor.yml` to pin a local daemon. See [Recommended models](https://driches.github.io/vor/configuration/#recommended-models) for benchmark-backed picks across cloud and local models.
 
 ## Run history
 

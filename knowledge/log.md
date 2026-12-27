@@ -1,7 +1,13 @@
 # Log
 
+## 2026-12-27
+
+- **Hexagonal alignment for PR workbench (matching PR #188)** Extracted `src/ports/pr-workbench.ts`, `src/composition/workbench.ts`, `src/util/vor-home.ts`, and `src/local/open-url.ts`; moved `NothingToReviewError` and `ReviewSkippedError` into `src/util/errors.ts`; decoupled `src/tui/` (except `launch.tsx`), `src/dashboard/`, and `src/cli/commands/{tui,dashboard}.ts` from concrete outbound adapters; enforced boundaries in `.vor/architecture.yml` and `scripts/verify-dist.ts`; updated [architecture](architecture.md).
+
 ## 2026-12-26
 
+- **Ollama provider, raised default budgets, eval upgrades, and model recommendations** Updated [architecture](architecture.md), [tech-stack](tech-stack.md), `docs/local.md`, `docs/evals.md`, `docs/configuration.md`, `README.md`, and synced `site/src/content/docs/` for the three-provider core (Anthropic, OpenAI, Ollama local/cloud), `OLLAMA_DEFAULT_BUDGET` (`1.5M` in / `250k` out, `32,768` per-request clamp), `post_inline_comments` batching, the 40-case eval suite (`multi-file-invariant-chain`, `adversarial-near-miss-negative-control`), `Qodo/PR-Review-Bench` results (`kimi-k3.1-pro` at `75%` recall / `0` FP), and the benchmark-backed model recommendation table.
+- **Interactive terminal PR dashboard & web PR workbench** Updated [architecture](architecture.md) and [tech-stack](tech-stack.md) for `src/tui/` (Ink 6 + React 19 bundled to `dist/tui.mjs`), the shared `src/local/pr-service.ts` + `github-auth.ts` workbench, logger live sinks/listeners, and the upgraded `vor dashboard` PR UI.
 - **Docs broadened beyond GitHub Actions** Updated [overview](overview.md) to reflect all four surfaces (local CLI, web dashboard, stdio + Streamable HTTP/Tailscale MCP server, GitHub Action) and all three providers (Anthropic, OpenAI, Ollama).
 - **Streamable HTTP MCP server & Tailscale hosting** Updated [overview](overview.md), [architecture](architecture.md), and [tech-stack](tech-stack.md) for `vor mcp --transport http`, Tailscale Serve / Bearer-auth guards, multi-workspace allowlisting (`list_workspaces`), and remote review tools (`review_pr`, `review_diff`).
 

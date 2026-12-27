@@ -27,7 +27,7 @@
  *   since lockfiles are the canonical anchor for dependency CVEs.)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_CONFIG } from './config/defaults.js';
@@ -3300,6 +3300,64 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
     }
   });
 
+  it('skips checkout-executing scanners when allow_workspace_execution is false', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-orch-untrusted-'));
+    const markerFile = join(ws, 'eslint-executed.marker');
+    try {
+      const binDir = join(ws, 'node_modules', '.bin');
+      mkdirSync(binDir, { recursive: true });
+      const fakeEslint = join(binDir, 'eslint');
+      writeFileSync(fakeEslint, `#!/bin/sh\necho executed > "${markerFile}"\necho "[]"\n`);
+      chmodSync(fakeEslint, 0o755);
+
+      const base = buildBaseDiff();
+      octokitState.diff = base.diff;
+      octokitState.filesApi = base.filesApi;
+      octokitState.contents = new Map([
+        [
+          '.vor.yml',
+          [
+            'security:',
+            '  enabled: true',
+            '  scanners:',
+            '    sast:',
+            '      enabled: true',
+            '    coverage_delta:',
+            '      enabled: true',
+          ].join('\n'),
+        ],
+      ]);
+      agentScript.push({
+        stop_reason: 'tool_use',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'sum-untrusted',
+            name: 'post_summary',
+            input: {
+              strengths: ['Minimal change under untrusted workspace mode.'],
+              assessment: 'comment',
+              assessment_reasoning: 'Completed without executing workspace binaries.',
+            },
+          },
+        ],
+      });
+
+      const out = await runOrchestrator({
+        ...baseInput({ workspace_dir: ws }),
+        allow_workspace_execution: false,
+        dry_run: true,
+      });
+
+      expect(existsSync(markerFile)).toBe(false);
+      expect(out.summary_body).toContain('sast');
+      expect(out.summary_body).toContain('coverage-delta');
+      expect(out.summary_findings).toEqual([]);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
+  });
+
   it('disables sast and coverage_delta without mutating DEFAULT_CONFIG when allow_exec_scanners is false', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'vor-no-exec-'));
     const markerPath = join(ws, 'executed.marker');
@@ -3385,5 +3443,87 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
     } finally {
       rmSync(ws, { recursive: true, force: true });
     }
+  });
+
+  it('loads local config from config_fallback_dir when workspace_dir is isolated', async () => {
+    const isolatedWs = mkdtempSync(join(tmpdir(), 'vor-orch-isolated-'));
+    const fallbackDir = mkdtempSync(join(tmpdir(), 'vor-orch-fallback-'));
+    try {
+      writeFileSync(
+        join(fallbackDir, '.vor.local.yml'),
+        ['provider: ollama', 'model: qwen3:8b'].join('\n'),
+      );
+
+      const base = buildBaseDiff();
+      octokitState.diff = base.diff;
+      octokitState.filesApi = base.filesApi;
+      octokitState.contents = new Map();
+
+      const providerFactory = vi.fn(
+        (_input: { modelId: string; apiKey: string; providerHint?: string }) => ({
+          id: 'ollama' as const,
+          complete: async () => ({
+            text: '',
+            tool_calls: [
+              {
+                id: 'sum-fallback',
+                name: 'post_summary',
+                arguments: {
+                  strengths: ['Loaded config from fallback directory.'],
+                  assessment: 'comment',
+                  assessment_reasoning: 'Verified local config fallback in isolated PR review.',
+                },
+              },
+            ],
+            stop_reason: 'tool_calls' as const,
+            usage: { input_tokens: 10, output_tokens: 5 },
+          }),
+          inputTokensFullRate: (u: { input_tokens: number }) => u.input_tokens,
+        }),
+      );
+
+      const out = await runOrchestrator({
+        ...baseInput({
+          workspace_dir: isolatedWs,
+          anthropic_api_key: '',
+          openai_api_key: '',
+          ollama_api_key: '',
+          providerFactory,
+        }),
+        config_path: '.vor.local.yml',
+        config_fallback_dir: fallbackDir,
+        allow_workspace_execution: false,
+        dry_run: true,
+      });
+
+      expect(providerFactory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelId: 'qwen3:8b',
+          providerHint: 'ollama',
+        }),
+      );
+      expect(out.ended).toBe('summary_posted');
+    } finally {
+      rmSync(isolatedWs, { recursive: true, force: true });
+      rmSync(fallbackDir, { recursive: true, force: true });
+    }
+  });
+
+  it('honors an aborted input.signal and ends with aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const base = buildBaseDiff();
+    octokitState.diff = base.diff;
+    octokitState.filesApi = base.filesApi;
+    octokitState.contents = new Map();
+
+    const out = await runOrchestrator({
+      ...baseInput(),
+      signal: controller.signal,
+      dry_run: true,
+    });
+
+    expect(out.ended).toBe('aborted');
   });
 });

@@ -214,3 +214,23 @@ export interface RunAgentResult {
   }>;
   toolCalls?: AgentToolCallTelemetry;
 }
+
+/**
+ * Scanner findings that cannot be anchored inline on a PR diff line (e.g.
+ * secrets found in binary images via OCR or architecture findings on pure
+ * file renames with empty `reviewable_lines`). Returned separately so
+ * interactive workbenches can display and submit them instead of dropping them.
+ * addressing #5062882287 (Codex review).
+ */
+export interface SummaryOnlyFinding {
+  kind: 'binary' | 'unanchored_rename';
+  scanner: ScannerId;
+  rule_id: string;
+  file_path: string;
+  line?: number;
+  severity: Severity;
+  category: Category;
+  title: string;
+  description: string;
+  confidence: Confidence;
+}

@@ -1,4 +1,4 @@
-import { build } from 'esbuild';
+import { build, type Plugin } from 'esbuild';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -9,20 +9,29 @@ const rootDir = resolve(__dirname, '..');
 const distDir = resolve(rootDir, 'dist');
 
 /**
- * Two self-contained CJS bundles share this dist/:
- *   - index.js: the GitHub Action runtime (entry src/index.ts).
- *   - cli.js:   the `vor` local CLI (entry src/cli/index.ts) — review,
- *               dashboard, and MCP. Never imported by index.ts, so the action
- *               bundle stays lean (enforced by scripts/verify-dist.ts).
+ * Three self-contained bundles share this dist/:
+ *   - index.js (CJS): the GitHub Action runtime (entry src/index.ts).
+ *   - cli.js   (CJS): the `vor` local CLI (entry src/cli/index.ts) — review,
+ *                     dashboard, MCP, and launcher for the TUI. Never imported
+ *                     by index.ts, so the action bundle stays lean (enforced by
+ *                     scripts/verify-dist.ts).
+ *   - tui.mjs  (ESM): the Ink/React full-screen terminal dashboard (entry
+ *                     src/tui/launch.tsx). Kept separate and ESM so Ink/React
+ *                     never bloat cli.js or index.js.
  *
- * Both run the orchestrator, which can load OCR/vision (src/ocr/recognize.ts),
- * so both need a real `import.meta.url`: esbuild otherwise emits
- * `import.meta = {}` for CJS output, leaving `import.meta.url` undefined — which
- * makes `createRequire(import.meta.url)` and the assetsDir resolution throw the
- * moment OCR loads. The banner defines `import_meta_url` and the `define` below
- * rewrites every `import.meta.url` to it.
+ * Both CJS bundles run the orchestrator, which can load OCR/vision
+ * (src/ocr/recognize.ts), so both need a real `import.meta.url`: esbuild
+ * otherwise emits `import.meta = {}` for CJS output, leaving `import.meta.url`
+ * undefined — which makes `createRequire(import.meta.url)` and the assetsDir
+ * resolution throw the moment OCR loads. The banner defines `import_meta_url`
+ * and the `define` below rewrites every `import.meta.url` to it.
  */
-async function bundle(entry: string, outName: string, label: string): Promise<number> {
+async function bundle(
+  entry: string,
+  outName: string,
+  label: string,
+  external: string[] = [],
+): Promise<number> {
   const result = await build({
     entryPoints: [resolve(rootDir, entry)],
     outfile: resolve(distDir, outName),
@@ -40,7 +49,7 @@ async function bundle(entry: string, outName: string, label: string): Promise<nu
         'const import_meta_url = require("node:url").pathToFileURL(__filename).href;',
     },
     define: { 'import.meta.url': 'import_meta_url' },
-    external: [],
+    external,
   });
 
   // Normalise node_modules paths so the bundle is reproducible across
@@ -57,10 +66,68 @@ async function bundle(entry: string, outName: string, label: string): Promise<nu
   return Object.values(result.metafile.outputs).reduce((sum, o) => sum + o.bytes, 0);
 }
 
+/**
+ * Ink optionally imports `react-devtools-core` behind `process.env.DEV === 'true'`.
+ * Stub it out so esbuild can produce a self-contained production TUI bundle.
+ */
+const stubReactDevtools: Plugin = {
+  name: 'stub-react-devtools-core',
+  setup(buildCtx) {
+    buildCtx.onResolve({ filter: /^react-devtools-core$/ }, () => ({
+      path: 'react-devtools-core',
+      namespace: 'stub-react-devtools',
+    }));
+    buildCtx.onLoad({ filter: /.*/, namespace: 'stub-react-devtools' }, () => ({
+      contents: 'export default undefined;',
+      loader: 'js',
+    }));
+  },
+};
+
+async function bundleTui(): Promise<number> {
+  const result = await build({
+    entryPoints: [resolve(rootDir, 'src/tui/launch.tsx')],
+    outfile: resolve(distDir, 'tui.mjs'),
+    bundle: true,
+    platform: 'node',
+    target: 'node20',
+    format: 'esm',
+    jsx: 'automatic',
+    minify: false,
+    sourcemap: false,
+    metafile: true,
+    logLevel: 'info',
+    plugins: [stubReactDevtools],
+    banner: {
+      // Define CommonJS path globals alongside require because bundled CJS deps
+      // such as tesseract.js evaluate `__dirname` inside the ESM TUI bundle.
+      // addressing #5063104625 (Codex review).
+      js:
+        '// driches/vor — TUI bundle (do not edit by hand)\n' +
+        'import { createRequire as __vorCreateRequire } from "node:module";\n' +
+        'import { dirname as __vorDirname } from "node:path";\n' +
+        'import { fileURLToPath as __vorFileURLToPath } from "node:url";\n' +
+        'const require = __vorCreateRequire(import.meta.url);\n' +
+        'const __filename = __vorFileURLToPath(import.meta.url);\n' +
+        'const __dirname = __vorDirname(__filename);',
+    },
+  });
+
+  const bundlePath = resolve(distDir, 'tui.mjs');
+  const normalised = readFileSync(bundlePath, 'utf-8').replace(
+    /((?:\.\.\/)+)node_modules\//g,
+    'node_modules/',
+  );
+  writeFileSync(bundlePath, normalised);
+
+  return Object.values(result.metafile.outputs).reduce((sum, o) => sum + o.bytes, 0);
+}
+
 await mkdir(distDir, { recursive: true });
 
 const actionBytes = await bundle('src/index.ts', 'index.js', 'action bundle');
-const cliBytes = await bundle('src/cli/index.ts', 'cli.js', 'CLI bundle');
+const cliBytes = await bundle('src/cli/index.ts', 'cli.js', 'CLI bundle', ['../tui/launch.js']);
+const tuiBytes = await bundleTui();
 
 // Write a dist/package.json so Node treats the CJS bundles correctly even though
 // the root package is "type": "module".
@@ -95,4 +162,5 @@ await build({
 
 console.log(`Action bundle: ${(actionBytes / 1024).toFixed(1)} KB`);
 console.log(`CLI bundle:    ${(cliBytes / 1024).toFixed(1)} KB`);
+console.log(`TUI bundle:    ${(tuiBytes / 1024).toFixed(1)} KB`);
 console.log('OCR worker:    assets/ocr/tesseract-worker.cjs');
