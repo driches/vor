@@ -78,6 +78,8 @@ const FORBIDDEN_MARKERS = [
   'src/mcp/',
   'src/local/',
   'src/tui/',
+  'src/composition/workbench',
+  'src/ports/pr-workbench',
   'node_modules/ink/',
   'node_modules/react/',
 ];

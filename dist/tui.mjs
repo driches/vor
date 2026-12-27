@@ -851,8 +851,8 @@ var require_react_development = __commonJS({
       function lazyInitializer(payload) {
         if (-1 === payload._status) {
           var resolveDebugValue = null, rejectDebugValue = null, ioInfo = payload._ioInfo;
-          null != ioInfo && (ioInfo.start = ioInfo.end = performance.now(), ioInfo.value = new Promise(function(resolve10, reject) {
-            resolveDebugValue = resolve10;
+          null != ioInfo && (ioInfo.start = ioInfo.end = performance.now(), ioInfo.value = new Promise(function(resolve11, reject) {
+            resolveDebugValue = resolve11;
             rejectDebugValue = reject;
           }));
           ioInfo = payload._result;
@@ -968,21 +968,21 @@ var require_react_development = __commonJS({
         );
         actScopeDepth = prevActScopeDepth;
       }
-      function recursivelyFlushAsyncActWork(returnValue, resolve10, reject) {
+      function recursivelyFlushAsyncActWork(returnValue, resolve11, reject) {
         var queue = ReactSharedInternals.actQueue;
         if (null !== queue)
           if (0 !== queue.length)
             try {
               flushActQueue(queue);
               enqueueTask(function() {
-                return recursivelyFlushAsyncActWork(returnValue, resolve10, reject);
+                return recursivelyFlushAsyncActWork(returnValue, resolve11, reject);
               });
               return;
             } catch (error63) {
               ReactSharedInternals.thrownErrors.push(error63);
             }
           else ReactSharedInternals.actQueue = null;
-        0 < ReactSharedInternals.thrownErrors.length ? (queue = aggregateErrors(ReactSharedInternals.thrownErrors), ReactSharedInternals.thrownErrors.length = 0, reject(queue)) : resolve10(returnValue);
+        0 < ReactSharedInternals.thrownErrors.length ? (queue = aggregateErrors(ReactSharedInternals.thrownErrors), ReactSharedInternals.thrownErrors.length = 0, reject(queue)) : resolve11(returnValue);
       }
       function flushActQueue(queue) {
         if (!isFlushing) {
@@ -1170,7 +1170,7 @@ var require_react_development = __commonJS({
             ));
           });
           return {
-            then: function(resolve10, reject) {
+            then: function(resolve11, reject) {
               didAwaitActCall = true;
               thenable.then(
                 function(returnValue) {
@@ -1180,7 +1180,7 @@ var require_react_development = __commonJS({
                       flushActQueue(queue), enqueueTask(function() {
                         return recursivelyFlushAsyncActWork(
                           returnValue,
-                          resolve10,
+                          resolve11,
                           reject
                         );
                       });
@@ -1194,7 +1194,7 @@ var require_react_development = __commonJS({
                       ReactSharedInternals.thrownErrors.length = 0;
                       reject(_thrownError);
                     }
-                  } else resolve10(returnValue);
+                  } else resolve11(returnValue);
                 },
                 function(error63) {
                   popActScope(prevActQueue, prevActScopeDepth);
@@ -1216,15 +1216,15 @@ var require_react_development = __commonJS({
         if (0 < ReactSharedInternals.thrownErrors.length)
           throw callback = aggregateErrors(ReactSharedInternals.thrownErrors), ReactSharedInternals.thrownErrors.length = 0, callback;
         return {
-          then: function(resolve10, reject) {
+          then: function(resolve11, reject) {
             didAwaitActCall = true;
             0 === prevActScopeDepth ? (ReactSharedInternals.actQueue = queue, enqueueTask(function() {
               return recursivelyFlushAsyncActWork(
                 returnValue$jscomp$0,
-                resolve10,
+                resolve11,
                 reject
               );
-            })) : resolve10(returnValue$jscomp$0);
+            })) : resolve11(returnValue$jscomp$0);
           }
         };
       };
@@ -3300,8 +3300,8 @@ var require_react_reconciler_production = __commonJS({
           currentEntangledActionThenable = {
             status: "pending",
             value: void 0,
-            then: function(resolve10) {
-              entangledListeners.push(resolve10);
+            then: function(resolve11) {
+              entangledListeners.push(resolve11);
             }
           };
         }
@@ -3324,8 +3324,8 @@ var require_react_reconciler_production = __commonJS({
           status: "pending",
           value: null,
           reason: null,
-          then: function(resolve10) {
-            listeners.push(resolve10);
+          then: function(resolve11) {
+            listeners.push(resolve11);
           }
         };
         thenable.then(
@@ -12924,8 +12924,8 @@ var require_react_reconciler_development = __commonJS({
           currentEntangledActionThenable = {
             status: "pending",
             value: void 0,
-            then: function(resolve10) {
-              entangledListeners.push(resolve10);
+            then: function(resolve11) {
+              entangledListeners.push(resolve11);
             }
           };
         }
@@ -12948,8 +12948,8 @@ var require_react_reconciler_development = __commonJS({
           status: "pending",
           value: null,
           reason: null,
-          then: function(resolve10) {
-            listeners.push(resolve10);
+          then: function(resolve11) {
+            listeners.push(resolve11);
           }
         };
         thenable.then(
@@ -29148,8 +29148,8 @@ var require_light = __commonJS({
           return this.Promise.resolve();
         }
         yieldLoop(t2 = 0) {
-          return new this.Promise(function(resolve10, reject) {
-            return setTimeout(resolve10, t2);
+          return new this.Promise(function(resolve11, reject) {
+            return setTimeout(resolve11, t2);
           });
         }
         computePenalty() {
@@ -29360,15 +29360,15 @@ var require_light = __commonJS({
           return this._queue.length === 0;
         }
         async _tryToRun() {
-          var args, cb, error63, reject, resolve10, returned, task;
+          var args, cb, error63, reject, resolve11, returned, task;
           if (this._running < 1 && this._queue.length > 0) {
             this._running++;
-            ({ task, args, resolve: resolve10, reject } = this._queue.shift());
+            ({ task, args, resolve: resolve11, reject } = this._queue.shift());
             cb = await (async function() {
               try {
                 returned = await task(...args);
                 return function() {
-                  return resolve10(returned);
+                  return resolve11(returned);
                 };
               } catch (error1) {
                 error63 = error1;
@@ -29383,13 +29383,13 @@ var require_light = __commonJS({
           }
         }
         schedule(task, ...args) {
-          var promise2, reject, resolve10;
-          resolve10 = reject = null;
+          var promise2, reject, resolve11;
+          resolve11 = reject = null;
           promise2 = new this.Promise(function(_resolve, _reject) {
-            resolve10 = _resolve;
+            resolve11 = _resolve;
             return reject = _reject;
           });
-          this._queue.push({ task, args, resolve: resolve10, reject });
+          this._queue.push({ task, args, resolve: resolve11, reject });
           this._tryToRun();
           return promise2;
         }
@@ -29790,14 +29790,14 @@ var require_light = __commonJS({
                 counts = this._states.counts;
                 return counts[0] + counts[1] + counts[2] + counts[3] === at2;
               };
-              return new this.Promise((resolve10, reject) => {
+              return new this.Promise((resolve11, reject) => {
                 if (finished()) {
-                  return resolve10();
+                  return resolve11();
                 } else {
                   return this.on("done", () => {
                     if (finished()) {
                       this.removeAllListeners("done");
-                      return resolve10();
+                      return resolve11();
                     }
                   });
                 }
@@ -29890,9 +29890,9 @@ var require_light = __commonJS({
               options = parser$5.load(options, this.jobDefaults);
             }
             task = (...args2) => {
-              return new this.Promise(function(resolve10, reject) {
+              return new this.Promise(function(resolve11, reject) {
                 return fn(...args2, function(...args3) {
-                  return (args3[0] != null ? reject : resolve10)(args3);
+                  return (args3[0] != null ? reject : resolve11)(args3);
                 });
               });
             };
@@ -32332,9 +32332,9 @@ var require_dispatcher_base = __commonJS({
       }
       close(callback) {
         if (callback === void 0) {
-          return new Promise((resolve10, reject) => {
+          return new Promise((resolve11, reject) => {
             this.close((err, data) => {
-              return err ? reject(err) : resolve10(data);
+              return err ? reject(err) : resolve11(data);
             });
           });
         }
@@ -32372,12 +32372,12 @@ var require_dispatcher_base = __commonJS({
           err = null;
         }
         if (callback === void 0) {
-          return new Promise((resolve10, reject) => {
+          return new Promise((resolve11, reject) => {
             this.destroy(err, (err2, data) => {
               return err2 ? (
                 /* istanbul ignore next: should never error */
                 reject(err2)
-              ) : resolve10(data);
+              ) : resolve11(data);
             });
           });
         }
@@ -34644,8 +34644,8 @@ var require_util2 = __commonJS({
     function createDeferredPromise() {
       let res;
       let rej;
-      const promise2 = new Promise((resolve10, reject) => {
-        res = resolve10;
+      const promise2 = new Promise((resolve11, reject) => {
+        res = resolve11;
         rej = reject;
       });
       return { promise: promise2, resolve: res, reject: rej };
@@ -36896,12 +36896,12 @@ upgrade: ${upgrade}\r
           cb();
         }
       }
-      const waitForDrain = () => new Promise((resolve10, reject) => {
+      const waitForDrain = () => new Promise((resolve11, reject) => {
         assert2(callback === null);
         if (socket[kError]) {
           reject(socket[kError]);
         } else {
-          callback = resolve10;
+          callback = resolve11;
         }
       });
       socket.on("close", onDrain).on("drain", onDrain);
@@ -37571,12 +37571,12 @@ var require_client_h2 = __commonJS({
           cb();
         }
       }
-      const waitForDrain = () => new Promise((resolve10, reject) => {
+      const waitForDrain = () => new Promise((resolve11, reject) => {
         assert2(callback === null);
         if (socket[kError]) {
           reject(socket[kError]);
         } else {
-          callback = resolve10;
+          callback = resolve11;
         }
       });
       h2stream.on("close", onDrain).on("drain", onDrain);
@@ -38055,16 +38055,16 @@ var require_client = __commonJS({
         return this[kNeedDrain] < 2;
       }
       async [kClose]() {
-        return new Promise((resolve10) => {
+        return new Promise((resolve11) => {
           if (this[kSize]) {
-            this[kClosedResolve] = resolve10;
+            this[kClosedResolve] = resolve11;
           } else {
-            resolve10(null);
+            resolve11(null);
           }
         });
       }
       async [kDestroy](err) {
-        return new Promise((resolve10) => {
+        return new Promise((resolve11) => {
           const requests = this[kQueue].splice(this[kPendingIdx]);
           for (let i2 = 0; i2 < requests.length; i2++) {
             const request4 = requests[i2];
@@ -38075,7 +38075,7 @@ var require_client = __commonJS({
               this[kClosedResolve]();
               this[kClosedResolve] = null;
             }
-            resolve10(null);
+            resolve11(null);
           };
           if (this[kHTTPContext]) {
             this[kHTTPContext].destroy(err, callback);
@@ -38126,7 +38126,7 @@ var require_client = __commonJS({
         });
       }
       try {
-        const socket = await new Promise((resolve10, reject) => {
+        const socket = await new Promise((resolve11, reject) => {
           client[kConnector]({
             host,
             hostname: hostname3,
@@ -38138,7 +38138,7 @@ var require_client = __commonJS({
             if (err) {
               reject(err);
             } else {
-              resolve10(socket2);
+              resolve11(socket2);
             }
           });
         });
@@ -38474,8 +38474,8 @@ var require_pool_base = __commonJS({
         if (this[kQueue].isEmpty()) {
           await Promise.all(this[kClients].map((c2) => c2.close()));
         } else {
-          await new Promise((resolve10) => {
-            this[kClosedResolve] = resolve10;
+          await new Promise((resolve11) => {
+            this[kClosedResolve] = resolve11;
           });
         }
       }
@@ -39744,7 +39744,7 @@ var require_readable = __commonJS({
         if (this._readableState.closeEmitted) {
           return null;
         }
-        return await new Promise((resolve10, reject) => {
+        return await new Promise((resolve11, reject) => {
           if (this[kContentLength] > limit2) {
             this.destroy(new AbortError());
           }
@@ -39757,7 +39757,7 @@ var require_readable = __commonJS({
             if (signal?.aborted) {
               reject(signal.reason ?? new AbortError());
             } else {
-              resolve10(null);
+              resolve11(null);
             }
           }).on("error", noop5).on("data", function(chunk2) {
             limit2 -= chunk2.length;
@@ -39776,7 +39776,7 @@ var require_readable = __commonJS({
     }
     async function consume(stream, type) {
       assert2(!stream[kConsume]);
-      return new Promise((resolve10, reject) => {
+      return new Promise((resolve11, reject) => {
         if (isUnusable(stream)) {
           const rState = stream._readableState;
           if (rState.destroyed && rState.closeEmitted === false) {
@@ -39793,7 +39793,7 @@ var require_readable = __commonJS({
             stream[kConsume] = {
               type,
               stream,
-              resolve: resolve10,
+              resolve: resolve11,
               reject,
               length: 0,
               body: []
@@ -39863,18 +39863,18 @@ var require_readable = __commonJS({
       return buffer;
     }
     function consumeEnd(consume2) {
-      const { type, body, resolve: resolve10, stream, length } = consume2;
+      const { type, body, resolve: resolve11, stream, length } = consume2;
       try {
         if (type === "text") {
-          resolve10(chunksDecode(body, length));
+          resolve11(chunksDecode(body, length));
         } else if (type === "json") {
-          resolve10(JSON.parse(chunksDecode(body, length)));
+          resolve11(JSON.parse(chunksDecode(body, length)));
         } else if (type === "arrayBuffer") {
-          resolve10(chunksConcat(body, length).buffer);
+          resolve11(chunksConcat(body, length).buffer);
         } else if (type === "blob") {
-          resolve10(new Blob(body, { type: stream[kContentType] }));
+          resolve11(new Blob(body, { type: stream[kContentType] }));
         } else if (type === "bytes") {
-          resolve10(chunksConcat(body, length));
+          resolve11(chunksConcat(body, length));
         }
         consumeFinish(consume2);
       } catch (err) {
@@ -40131,9 +40131,9 @@ var require_api_request = __commonJS({
     };
     function request4(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve10, reject) => {
+        return new Promise((resolve11, reject) => {
           request4.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve10(data);
+            return err ? reject(err) : resolve11(data);
           });
         });
       }
@@ -40356,9 +40356,9 @@ var require_api_stream = __commonJS({
     };
     function stream(opts, factory, callback) {
       if (callback === void 0) {
-        return new Promise((resolve10, reject) => {
+        return new Promise((resolve11, reject) => {
           stream.call(this, opts, factory, (err, data) => {
-            return err ? reject(err) : resolve10(data);
+            return err ? reject(err) : resolve11(data);
           });
         });
       }
@@ -40643,9 +40643,9 @@ var require_api_upgrade = __commonJS({
     };
     function upgrade(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve10, reject) => {
+        return new Promise((resolve11, reject) => {
           upgrade.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve10(data);
+            return err ? reject(err) : resolve11(data);
           });
         });
       }
@@ -40737,9 +40737,9 @@ var require_api_connect = __commonJS({
     };
     function connect(opts, callback) {
       if (callback === void 0) {
-        return new Promise((resolve10, reject) => {
+        return new Promise((resolve11, reject) => {
           connect.call(this, opts, (err, data) => {
-            return err ? reject(err) : resolve10(data);
+            return err ? reject(err) : resolve11(data);
           });
         });
       }
@@ -44602,7 +44602,7 @@ var require_fetch = __commonJS({
       function dispatch({ body }) {
         const url2 = requestCurrentURL(request4);
         const agent = fetchParams.controller.dispatcher;
-        return new Promise((resolve10, reject) => agent.dispatch(
+        return new Promise((resolve11, reject) => agent.dispatch(
           {
             path: url2.pathname + url2.search,
             origin: url2.origin,
@@ -44678,7 +44678,7 @@ var require_fetch = __commonJS({
               }
               this.body = new Readable2({ read: resume });
               const onError = this.onError.bind(this);
-              resolve10({
+              resolve11({
                 status,
                 statusText,
                 headersList,
@@ -44721,7 +44721,7 @@ var require_fetch = __commonJS({
               for (let i2 = 0; i2 < rawHeaders.length; i2 += 2) {
                 headersList.append(bufferToLowerCasedHeaderName(rawHeaders[i2]), rawHeaders[i2 + 1].toString("latin1"), true);
               }
-              resolve10({
+              resolve11({
                 status,
                 statusText: STATUS_CODES[status],
                 headersList,
@@ -48462,8 +48462,8 @@ var require_util8 = __commonJS({
       return true;
     }
     function delay(ms) {
-      return new Promise((resolve10) => {
-        setTimeout(resolve10, ms).unref();
+      return new Promise((resolve11) => {
+        setTimeout(resolve11, ms).unref();
       });
     }
     module.exports = {
@@ -49332,11 +49332,11 @@ var init_lib = __esm({
     import_undici = __toESM(require_undici(), 1);
     __awaiter = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -49352,7 +49352,7 @@ var init_lib = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -49422,26 +49422,26 @@ var init_lib = __esm({
       }
       readBody() {
         return __awaiter(this, void 0, void 0, function* () {
-          return new Promise((resolve10) => __awaiter(this, void 0, void 0, function* () {
+          return new Promise((resolve11) => __awaiter(this, void 0, void 0, function* () {
             let output2 = Buffer.alloc(0);
             this.message.on("data", (chunk2) => {
               output2 = Buffer.concat([output2, chunk2]);
             });
             this.message.on("end", () => {
-              resolve10(output2.toString());
+              resolve11(output2.toString());
             });
           }));
         });
       }
       readBodyBuffer() {
         return __awaiter(this, void 0, void 0, function* () {
-          return new Promise((resolve10) => __awaiter(this, void 0, void 0, function* () {
+          return new Promise((resolve11) => __awaiter(this, void 0, void 0, function* () {
             const chunks = [];
             this.message.on("data", (chunk2) => {
               chunks.push(chunk2);
             });
             this.message.on("end", () => {
-              resolve10(Buffer.concat(chunks));
+              resolve11(Buffer.concat(chunks));
             });
           }));
         });
@@ -49644,14 +49644,14 @@ var init_lib = __esm({
        */
       requestRaw(info2, data) {
         return __awaiter(this, void 0, void 0, function* () {
-          return new Promise((resolve10, reject) => {
+          return new Promise((resolve11, reject) => {
             function callbackForResult(err, res) {
               if (err) {
                 reject(err);
               } else if (!res) {
                 reject(new Error("Unknown error"));
               } else {
-                resolve10(res);
+                resolve11(res);
               }
             }
             this.requestRawWithCallback(info2, data, callbackForResult);
@@ -49895,12 +49895,12 @@ var init_lib = __esm({
         return __awaiter(this, void 0, void 0, function* () {
           retryNumber = Math.min(ExponentialBackoffCeiling, retryNumber);
           const ms = ExponentialBackoffTimeSlice * Math.pow(2, retryNumber);
-          return new Promise((resolve10) => setTimeout(() => resolve10(), ms));
+          return new Promise((resolve11) => setTimeout(() => resolve11(), ms));
         });
       }
       _processResponse(res, options) {
         return __awaiter(this, void 0, void 0, function* () {
-          return new Promise((resolve10, reject) => __awaiter(this, void 0, void 0, function* () {
+          return new Promise((resolve11, reject) => __awaiter(this, void 0, void 0, function* () {
             const statusCode = res.message.statusCode || 0;
             const response = {
               statusCode,
@@ -49908,7 +49908,7 @@ var init_lib = __esm({
               headers: {}
             };
             if (statusCode === HttpCodes.NotFound) {
-              resolve10(response);
+              resolve11(response);
             }
             function dateTimeDeserializer(key, value) {
               if (typeof value === "string") {
@@ -49947,7 +49947,7 @@ var init_lib = __esm({
               err.result = response.result;
               reject(err);
             } else {
-              resolve10(response);
+              resolve11(response);
             }
           }));
         });
@@ -49963,11 +49963,11 @@ var init_auth = __esm({
   "node_modules/@actions/http-client/lib/auth.js"() {
     __awaiter2 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -49983,7 +49983,7 @@ var init_auth = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -50022,11 +50022,11 @@ var init_oidc_utils = __esm({
     init_core();
     __awaiter3 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -50042,7 +50042,7 @@ var init_oidc_utils = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -50116,11 +50116,11 @@ var init_summary = __esm({
   "node_modules/@actions/core/lib/summary.js"() {
     __awaiter4 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -50136,7 +50136,7 @@ var init_summary = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -50515,11 +50515,11 @@ var init_io_util = __esm({
   "node_modules/@actions/io/lib/io-util.js"() {
     __awaiter5 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -50535,7 +50535,7 @@ var init_io_util = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -50618,11 +50618,11 @@ var init_io = __esm({
     init_io_util();
     __awaiter6 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -50638,7 +50638,7 @@ var init_io = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -50703,11 +50703,11 @@ var init_toolrunner = __esm({
     init_io_util();
     __awaiter7 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -50723,7 +50723,7 @@ var init_toolrunner = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -50942,7 +50942,7 @@ var init_toolrunner = __esm({
             this.toolPath = path4.resolve(process.cwd(), this.options.cwd || process.cwd(), this.toolPath);
           }
           this.toolPath = yield which(this.toolPath, true);
-          return new Promise((resolve10, reject) => __awaiter7(this, void 0, void 0, function* () {
+          return new Promise((resolve11, reject) => __awaiter7(this, void 0, void 0, function* () {
             this._debug(`exec tool: ${this.toolPath}`);
             this._debug("arguments:");
             for (const arg of this.args) {
@@ -51025,7 +51025,7 @@ var init_toolrunner = __esm({
               if (error63) {
                 reject(error63);
               } else {
-                resolve10(exitCode);
+                resolve11(exitCode);
               }
             });
             if (this.options.input) {
@@ -51155,11 +51155,11 @@ var init_exec = __esm({
     init_toolrunner();
     __awaiter8 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -51175,7 +51175,7 @@ var init_exec = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -51211,11 +51211,11 @@ var init_platform = __esm({
     init_exec();
     __awaiter9 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -51231,7 +51231,7 @@ var init_platform = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -51440,11 +51440,11 @@ var init_core = __esm({
     init_platform();
     __awaiter10 = function(thisArg, _arguments, P2, generator) {
       function adopt(value) {
-        return value instanceof P2 ? value : new P2(function(resolve10) {
-          resolve10(value);
+        return value instanceof P2 ? value : new P2(function(resolve11) {
+          resolve11(value);
         });
       }
-      return new (P2 || (P2 = Promise))(function(resolve10, reject) {
+      return new (P2 || (P2 = Promise))(function(resolve11, reject) {
         function fulfilled(value) {
           try {
             step(generator.next(value));
@@ -51460,7 +51460,7 @@ var init_core = __esm({
           }
         }
         function step(result) {
-          result.done ? resolve10(result.value) : adopt(result.value).then(fulfilled, rejected);
+          result.done ? resolve11(result.value) : adopt(result.value).then(fulfilled, rejected);
         }
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
@@ -53826,7 +53826,7 @@ var require_lib2 = __commonJS({
       let accum = [];
       let accumBytes = 0;
       let abort = false;
-      return new Body.Promise(function(resolve10, reject) {
+      return new Body.Promise(function(resolve11, reject) {
         let resTimeout;
         if (_this4.timeout) {
           resTimeout = setTimeout(function() {
@@ -53860,7 +53860,7 @@ var require_lib2 = __commonJS({
           }
           clearTimeout(resTimeout);
           try {
-            resolve10(Buffer.concat(accum, accumBytes));
+            resolve11(Buffer.concat(accum, accumBytes));
           } catch (err) {
             reject(new FetchError(`Could not create Buffer from response body for ${_this4.url}: ${err.message}`, "system", err));
           }
@@ -54535,7 +54535,7 @@ var require_lib2 = __commonJS({
         throw new Error("native promise missing, set fetch.Promise to your favorite alternative");
       }
       Body.Promise = fetch3.Promise;
-      return new fetch3.Promise(function(resolve10, reject) {
+      return new fetch3.Promise(function(resolve11, reject) {
         const request4 = new Request3(url2, opts);
         const options = getNodeRequestOptions(request4);
         const send = (options.protocol === "https:" ? https3 : http3).request;
@@ -54668,7 +54668,7 @@ var require_lib2 = __commonJS({
                   requestOpts.body = void 0;
                   requestOpts.headers.delete("content-length");
                 }
-                resolve10(fetch3(new Request3(locationURL, requestOpts)));
+                resolve11(fetch3(new Request3(locationURL, requestOpts)));
                 finalize3();
                 return;
             }
@@ -54689,7 +54689,7 @@ var require_lib2 = __commonJS({
           const codings = headers.get("Content-Encoding");
           if (!request4.compress || request4.method === "HEAD" || codings === null || res.statusCode === 204 || res.statusCode === 304) {
             response = new Response4(body, response_options);
-            resolve10(response);
+            resolve11(response);
             return;
           }
           const zlibOptions = {
@@ -54699,7 +54699,7 @@ var require_lib2 = __commonJS({
           if (codings == "gzip" || codings == "x-gzip") {
             body = body.pipe(zlib.createGunzip(zlibOptions));
             response = new Response4(body, response_options);
-            resolve10(response);
+            resolve11(response);
             return;
           }
           if (codings == "deflate" || codings == "x-deflate") {
@@ -54711,12 +54711,12 @@ var require_lib2 = __commonJS({
                 body = body.pipe(zlib.createInflateRaw());
               }
               response = new Response4(body, response_options);
-              resolve10(response);
+              resolve11(response);
             });
             raw.on("end", function() {
               if (!response) {
                 response = new Response4(body, response_options);
-                resolve10(response);
+                resolve11(response);
               }
             });
             return;
@@ -54724,11 +54724,11 @@ var require_lib2 = __commonJS({
           if (codings == "br" && typeof zlib.createBrotliDecompress === "function") {
             body = body.pipe(zlib.createBrotliDecompress());
             response = new Response4(body, response_options);
-            resolve10(response);
+            resolve11(response);
             return;
           }
           response = new Response4(body, response_options);
-          resolve10(response);
+          resolve11(response);
         });
         writeToStream(req, request4);
       });
@@ -65600,7 +65600,7 @@ var require_runtime = __commonJS({
         return { __await: arg };
       };
       function AsyncIterator(generator, PromiseImpl) {
-        function invoke(method, arg, resolve10, reject) {
+        function invoke(method, arg, resolve11, reject) {
           var record2 = tryCatch(generator[method], generator, arg);
           if (record2.type === "throw") {
             reject(record2.arg);
@@ -65609,24 +65609,24 @@ var require_runtime = __commonJS({
             var value = result.value;
             if (value && typeof value === "object" && hasOwn3.call(value, "__await")) {
               return PromiseImpl.resolve(value.__await).then(function(value2) {
-                invoke("next", value2, resolve10, reject);
+                invoke("next", value2, resolve11, reject);
               }, function(err) {
-                invoke("throw", err, resolve10, reject);
+                invoke("throw", err, resolve11, reject);
               });
             }
             return PromiseImpl.resolve(value).then(function(unwrapped) {
               result.value = unwrapped;
-              resolve10(result);
+              resolve11(result);
             }, function(error63) {
-              return invoke("throw", error63, resolve10, reject);
+              return invoke("throw", error63, resolve11, reject);
             });
           }
         }
         var previousPromise;
         function enqueue(method, arg) {
           function callInvokeWithMethodAndArg() {
-            return new PromiseImpl(function(resolve10, reject) {
-              invoke(method, arg, resolve10, reject);
+            return new PromiseImpl(function(resolve11, reject) {
+              invoke(method, arg, resolve11, reject);
             });
           }
           return previousPromise = // If enqueue has been called before, then we want to wait until
@@ -66084,13 +66084,13 @@ var require_createScheduler = __commonJS({
           }
         }
       };
-      const queue = (action, payload) => new Promise((resolve10, reject) => {
+      const queue = (action, payload) => new Promise((resolve11, reject) => {
         const job = createJob({ action, payload });
         jobQueue.push(async (w2) => {
           jobQueue.shift();
           runningWorkers[w2.id] = job;
           try {
-            resolve10(await w2[action].apply(exports, [...payload, job.id]));
+            resolve11(await w2[action].apply(exports, [...payload, job.id]));
           } catch (err) {
             reject(err);
           } finally {
@@ -66367,8 +66367,8 @@ var require_createWorker = __commonJS({
       const lstmOnlyCore = [OEM.DEFAULT, OEM.LSTM_ONLY].includes(oem) && !options.legacyCore;
       let workerResReject;
       let workerResResolve;
-      const workerRes = new Promise((resolve10, reject) => {
-        workerResResolve = resolve10;
+      const workerRes = new Promise((resolve11, reject) => {
+        workerResResolve = resolve11;
         workerResReject = reject;
       });
       const workerError = (event) => {
@@ -66377,10 +66377,10 @@ var require_createWorker = __commonJS({
       let worker = spawnWorker(options);
       worker.onerror = workerError;
       workerCounter += 1;
-      const startJob = ({ id: jobId, action, payload }) => new Promise((resolve10, reject) => {
+      const startJob = ({ id: jobId, action, payload }) => new Promise((resolve11, reject) => {
         log2(`[${id}]: Start ${jobId}, action=${action}`);
         const promiseId = `${action}-${jobId}`;
-        promises3[promiseId] = { resolve: resolve10, reject };
+        promises3[promiseId] = { resolve: resolve11, reject };
         send(worker, {
           workerId: id,
           jobId,
@@ -76839,8 +76839,8 @@ var Ink = class {
     }
   }
   async waitUntilExit() {
-    this.exitPromise ||= new Promise((resolve10, reject) => {
-      this.resolveExitPromise = resolve10;
+    this.exitPromise ||= new Promise((resolve11, reject) => {
+      this.resolveExitPromise = resolve11;
       this.rejectExitPromise = reject;
     });
     if (!this.beforeExitHandler) {
@@ -77537,10 +77537,26 @@ var import_react27 = __toESM(require_react(), 1);
 // node_modules/ink/build/hooks/use-cursor.js
 var import_react28 = __toESM(require_react(), 1);
 
+// src/local/open-url.ts
+function openExternalUrl(url2) {
+  import("node:child_process").then(({ spawn: spawn13 }) => {
+    const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
+    const child2 = spawn13(cmd, [url2], {
+      stdio: "ignore",
+      detached: true,
+      shell: process.platform === "win32"
+    });
+    child2.on("error", () => {
+    });
+    child2.unref();
+  }).catch(() => {
+  });
+}
+
 // src/local/pr-service.ts
 import { mkdtempSync as mkdtempSync3, rmSync as rmSync3 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 
 // node_modules/universal-user-agent/index.js
 function getUserAgent() {
@@ -81741,6 +81757,18 @@ var AgentError = class extends CodeReviewError {
 };
 var BudgetError = class extends CodeReviewError {
 };
+var NothingToReviewError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "NothingToReviewError";
+  }
+};
+var ReviewSkippedError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "ReviewSkippedError";
+  }
+};
 
 // src/github/diff-fetcher.ts
 async function fetchPullRequestDiff(octokit, ref) {
@@ -82972,8 +83000,8 @@ function _addRequestID(value, response) {
 }
 var APIPromise = class _APIPromise extends Promise {
   constructor(responsePromise, parseResponse2 = defaultParseResponse) {
-    super((resolve10) => {
-      resolve10(null);
+    super((resolve11) => {
+      resolve11(null);
     });
     this.responsePromise = responsePromise;
     this.parseResponse = parseResponse2;
@@ -83565,7 +83593,7 @@ var startsWithSchemeRegexp = /^[a-z][a-z0-9+.-]*:/i;
 var isAbsoluteURL = (url2) => {
   return startsWithSchemeRegexp.test(url2);
 };
-var sleep = (ms) => new Promise((resolve10) => setTimeout(resolve10, ms));
+var sleep = (ms) => new Promise((resolve11) => setTimeout(resolve11, ms));
 var validatePositiveInteger = (name, n2) => {
   if (typeof n2 !== "number" || !Number.isInteger(n2)) {
     throw new AnthropicError(`${name} must be an integer`);
@@ -84178,12 +84206,12 @@ var BetaMessageStream = class _BetaMessageStream {
       }
       return this._emit("error", new AnthropicError(String(error63)));
     });
-    __classPrivateFieldSet7(this, _BetaMessageStream_connectedPromise, new Promise((resolve10, reject) => {
-      __classPrivateFieldSet7(this, _BetaMessageStream_resolveConnectedPromise, resolve10, "f");
+    __classPrivateFieldSet7(this, _BetaMessageStream_connectedPromise, new Promise((resolve11, reject) => {
+      __classPrivateFieldSet7(this, _BetaMessageStream_resolveConnectedPromise, resolve11, "f");
       __classPrivateFieldSet7(this, _BetaMessageStream_rejectConnectedPromise, reject, "f");
     }), "f");
-    __classPrivateFieldSet7(this, _BetaMessageStream_endPromise, new Promise((resolve10, reject) => {
-      __classPrivateFieldSet7(this, _BetaMessageStream_resolveEndPromise, resolve10, "f");
+    __classPrivateFieldSet7(this, _BetaMessageStream_endPromise, new Promise((resolve11, reject) => {
+      __classPrivateFieldSet7(this, _BetaMessageStream_resolveEndPromise, resolve11, "f");
       __classPrivateFieldSet7(this, _BetaMessageStream_rejectEndPromise, reject, "f");
     }), "f");
     __classPrivateFieldGet8(this, _BetaMessageStream_connectedPromise, "f").catch(() => {
@@ -84341,11 +84369,11 @@ var BetaMessageStream = class _BetaMessageStream {
    *   const message = await stream.emitted('message') // rejects if the stream errors
    */
   emitted(event) {
-    return new Promise((resolve10, reject) => {
+    return new Promise((resolve11, reject) => {
       __classPrivateFieldSet7(this, _BetaMessageStream_catchingPromiseCreated, true, "f");
       if (event !== "error")
         this.once("error", reject);
-      this.once(event, resolve10);
+      this.once(event, resolve11);
     });
   }
   async done() {
@@ -84629,7 +84657,7 @@ var BetaMessageStream = class _BetaMessageStream {
           if (done) {
             return { value: void 0, done: true };
           }
-          return new Promise((resolve10, reject) => readQueue.push({ resolve: resolve10, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
+          return new Promise((resolve11, reject) => readQueue.push({ resolve: resolve11, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
         }
         const chunk2 = pushQueue.shift();
         return { value: chunk2, done: false };
@@ -84903,12 +84931,12 @@ var MessageStream = class _MessageStream {
       }
       return this._emit("error", new AnthropicError(String(error63)));
     });
-    __classPrivateFieldSet8(this, _MessageStream_connectedPromise, new Promise((resolve10, reject) => {
-      __classPrivateFieldSet8(this, _MessageStream_resolveConnectedPromise, resolve10, "f");
+    __classPrivateFieldSet8(this, _MessageStream_connectedPromise, new Promise((resolve11, reject) => {
+      __classPrivateFieldSet8(this, _MessageStream_resolveConnectedPromise, resolve11, "f");
       __classPrivateFieldSet8(this, _MessageStream_rejectConnectedPromise, reject, "f");
     }), "f");
-    __classPrivateFieldSet8(this, _MessageStream_endPromise, new Promise((resolve10, reject) => {
-      __classPrivateFieldSet8(this, _MessageStream_resolveEndPromise, resolve10, "f");
+    __classPrivateFieldSet8(this, _MessageStream_endPromise, new Promise((resolve11, reject) => {
+      __classPrivateFieldSet8(this, _MessageStream_resolveEndPromise, resolve11, "f");
       __classPrivateFieldSet8(this, _MessageStream_rejectEndPromise, reject, "f");
     }), "f");
     __classPrivateFieldGet9(this, _MessageStream_connectedPromise, "f").catch(() => {
@@ -85066,11 +85094,11 @@ var MessageStream = class _MessageStream {
    *   const message = await stream.emitted('message') // rejects if the stream errors
    */
   emitted(event) {
-    return new Promise((resolve10, reject) => {
+    return new Promise((resolve11, reject) => {
       __classPrivateFieldSet8(this, _MessageStream_catchingPromiseCreated, true, "f");
       if (event !== "error")
         this.once("error", reject);
-      this.once(event, resolve10);
+      this.once(event, resolve11);
     });
   }
   async done() {
@@ -85354,7 +85382,7 @@ var MessageStream = class _MessageStream {
           if (done) {
             return { value: void 0, done: true };
           }
-          return new Promise((resolve10, reject) => readQueue.push({ resolve: resolve10, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
+          return new Promise((resolve11, reject) => readQueue.push({ resolve: resolve11, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
         }
         const chunk2 = pushQueue.shift();
         return { value: chunk2, done: false };
@@ -90632,7 +90660,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve10) {
+function isRecursive(inst, stack, resolve11) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -90642,7 +90670,7 @@ function isRecursive(inst, stack, resolve10) {
   let result = NONE;
   const check3 = (child2) => {
     if (result !== PROVEN && child2?._zod) {
-      const answer = isRecursive(child2, stack, resolve10);
+      const answer = isRecursive(child2, stack, resolve11);
       if (answer > result)
         result = answer;
     }
@@ -90653,7 +90681,7 @@ function isRecursive(inst, stack, resolve10) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child2 = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve10) : NONE;
+      const child2 = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve11) : NONE;
       if (child2 > answer)
         answer = child2;
     }
@@ -90717,7 +90745,7 @@ function isRecursive(inst, stack, resolve10) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve10 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve11 ? inst._zod.innerType : void 0);
       merge3(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -106009,7 +106037,7 @@ var safeJSON2 = (text) => {
 };
 
 // node_modules/openai/internal/utils/sleep.mjs
-var sleep2 = (ms) => new Promise((resolve10) => setTimeout(resolve10, ms));
+var sleep2 = (ms) => new Promise((resolve11) => setTimeout(resolve11, ms));
 
 // node_modules/openai/version.mjs
 var VERSION12 = "6.49.0";
@@ -107120,8 +107148,8 @@ function addRequestID(value, response) {
 var _APIPromise_client;
 var APIPromise2 = class _APIPromise extends Promise {
   constructor(client, responsePromise, parseResponse2 = defaultParseResponse2) {
-    super((resolve10) => {
-      resolve10(null);
+    super((resolve11) => {
+      resolve11(null);
     });
     this.responsePromise = responsePromise;
     this.parseResponse = parseResponse2;
@@ -108018,12 +108046,12 @@ var EventStream = class {
     _EventStream_errored.set(this, false);
     _EventStream_aborted.set(this, false);
     _EventStream_catchingPromiseCreated.set(this, false);
-    __classPrivateFieldSet9(this, _EventStream_connectedPromise, new Promise((resolve10, reject) => {
-      __classPrivateFieldSet9(this, _EventStream_resolveConnectedPromise, resolve10, "f");
+    __classPrivateFieldSet9(this, _EventStream_connectedPromise, new Promise((resolve11, reject) => {
+      __classPrivateFieldSet9(this, _EventStream_resolveConnectedPromise, resolve11, "f");
       __classPrivateFieldSet9(this, _EventStream_rejectConnectedPromise, reject, "f");
     }), "f");
-    __classPrivateFieldSet9(this, _EventStream_endPromise, new Promise((resolve10, reject) => {
-      __classPrivateFieldSet9(this, _EventStream_resolveEndPromise, resolve10, "f");
+    __classPrivateFieldSet9(this, _EventStream_endPromise, new Promise((resolve11, reject) => {
+      __classPrivateFieldSet9(this, _EventStream_resolveEndPromise, resolve11, "f");
       __classPrivateFieldSet9(this, _EventStream_rejectEndPromise, reject, "f");
     }), "f");
     __classPrivateFieldGet10(this, _EventStream_connectedPromise, "f").catch(() => {
@@ -108123,11 +108151,11 @@ var EventStream = class {
    *   const message = await stream.emitted('message') // rejects if the stream errors
    */
   emitted(event) {
-    return new Promise((resolve10, reject) => {
+    return new Promise((resolve11, reject) => {
       __classPrivateFieldSet9(this, _EventStream_catchingPromiseCreated, true, "f");
       if (event !== "error")
         this.once("error", reject);
-      this.once(event, resolve10);
+      this.once(event, resolve11);
     });
   }
   /**
@@ -108210,8 +108238,8 @@ var EventStream = class {
         }
         if (ended)
           return Promise.resolve(doneResult());
-        return new Promise((resolve10, reject) => {
-          readQueue.push({ resolve: resolve10, reject });
+        return new Promise((resolve11, reject) => {
+          readQueue.push({ resolve: resolve11, reject });
         });
       },
       return: () => {
@@ -109302,7 +109330,7 @@ var ChatCompletionStream = class _ChatCompletionStream extends AbstractChatCompl
           if (done) {
             return { value: void 0, done: true };
           }
-          return new Promise((resolve10, reject) => readQueue.push({ resolve: resolve10, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
+          return new Promise((resolve11, reject) => readQueue.push({ resolve: resolve11, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
         }
         const chunk2 = pushQueue.shift();
         return { value: chunk2, done: false };
@@ -109484,7 +109512,7 @@ var ChatCompletionStreamingRunner = class _ChatCompletionStreamingRunner extends
           if (done) {
             return { value: void 0, done: true };
           }
-          return new Promise((resolve10, reject) => readQueue.push({ resolve: resolve10, reject })).then((event2) => event2 ? { value: event2, done: false } : { value: void 0, done: true });
+          return new Promise((resolve11, reject) => readQueue.push({ resolve: resolve11, reject })).then((event2) => event2 ? { value: event2, done: false } : { value: void 0, done: true });
         }
         const event = pushQueue.shift();
         if (!event) {
@@ -112766,7 +112794,7 @@ var AssistantStream = class extends EventStream {
           if (done) {
             return { value: void 0, done: true };
           }
-          return new Promise((resolve10, reject) => readQueue.push({ resolve: resolve10, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
+          return new Promise((resolve11, reject) => readQueue.push({ resolve: resolve11, reject })).then((chunk3) => chunk3 ? { value: chunk3, done: false } : { value: void 0, done: true });
         }
         const chunk2 = pushQueue.shift();
         return { value: chunk2, done: false };
@@ -115143,7 +115171,7 @@ var ResponseStream = class _ResponseStream extends EventStream {
           if (done) {
             return { value: void 0, done: true };
           }
-          return new Promise((resolve10, reject) => readQueue.push({ resolve: resolve10, reject })).then((event2) => event2 ? { value: event2, done: false } : { value: void 0, done: true });
+          return new Promise((resolve11, reject) => readQueue.push({ resolve: resolve11, reject })).then((event2) => event2 ? { value: event2, done: false } : { value: void 0, done: true });
         }
         const event = pushQueue.shift();
         return { value: event, done: false };
@@ -117375,7 +117403,7 @@ async function runGitGrep(opts) {
   if (opts.pathGlob) args.push(opts.pathGlob);
   for (const ex of opts.excludePaths ?? []) args.push(`:(exclude,literal)${ex}`);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const child2 = spawn2("git", args, { cwd: opts.cwd });
     let stdout = "";
     let stderr = "";
@@ -117398,7 +117426,7 @@ async function runGitGrep(opts) {
         resolved = true;
         clearTimeout(timer);
         killChild(child2);
-        resolve10(parseGrepOutput(stdout, opts.maxResults));
+        resolve11(parseGrepOutput(stdout, opts.maxResults));
       }
     });
     child2.stderr.on("data", (b2) => {
@@ -117412,7 +117440,7 @@ async function runGitGrep(opts) {
         reject(new Error(`git grep exited ${code}: ${stderr.trim()}`));
         return;
       }
-      resolve10(parseGrepOutput(stdout, opts.maxResults));
+      resolve11(parseGrepOutput(stdout, opts.maxResults));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -124499,7 +124527,7 @@ function createTesseractEngine(options = {}) {
 function recognizeWithLimit(engine, image2, limit2 = {}) {
   const { timeoutMs, signal } = limit2;
   if (timeoutMs === void 0 && signal === void 0) return engine.recognize(image2);
-  return new Promise((resolve10) => {
+  return new Promise((resolve11) => {
     let settled = false;
     let timer;
     const finish = (result) => {
@@ -124507,7 +124535,7 @@ function recognizeWithLimit(engine, image2, limit2 = {}) {
       settled = true;
       if (timer !== void 0) clearTimeout(timer);
       if (signal !== void 0) signal.removeEventListener("abort", onAbort);
-      resolve10(result);
+      resolve11(result);
     };
     const onAbort = () => {
       void engine.terminate();
@@ -124862,7 +124890,7 @@ function renderUserPrompt(args) {
 async function runGitGrep2(pattern2, cwd2, pathGlob) {
   const args = ["grep", "-n", "-E", "--no-color", "--", pattern2];
   if (pathGlob !== void 0) args.push(pathGlob);
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const child2 = spawn3("git", args, { cwd: cwd2 });
     let stdout = "";
     let stderr = "";
@@ -124892,7 +124920,7 @@ async function runGitGrep2(pattern2, cwd2, pathGlob) {
         return;
       }
       const matches = parseGrepOutput2(stdout);
-      resolve10(matches.slice(0, GREP_RESULT_CAP));
+      resolve11(matches.slice(0, GREP_RESULT_CAP));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -128352,14 +128380,14 @@ function resolveOptions(opts) {
   };
 }
 function sleep3(ms, signal) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     if (signal?.aborted) {
       reject(new DOMException("Aborted", "AbortError"));
       return;
     }
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
-      resolve10();
+      resolve11();
     }, ms);
     const onAbort = () => {
       clearTimeout(timer);
@@ -129619,7 +129647,7 @@ var eslintLinter = {
   }
 };
 function runCli(bin, files, deps) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const { command, argsForSpawn } = buildSpawnInvocation(
       shellQuoteBinary(bin),
       ["--format", "json", "--no-error-on-unmatched-pattern", ...files],
@@ -129681,7 +129709,7 @@ function runCli(bin, files, deps) {
         reject(new Error(`eslint exited ${code}: ${stderr.trim().slice(0, 500)}`));
         return;
       }
-      resolve10(Buffer.concat(stdoutChunks).toString("utf-8"));
+      resolve11(Buffer.concat(stdoutChunks).toString("utf-8"));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -129812,7 +129840,7 @@ function locateBin(workspaceDir) {
   return { path: "ruff", needsShell: isWindows4 };
 }
 function runCli2(bin, files, deps) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const { command, argsForSpawn } = buildSpawnInvocation(
       shellQuoteBinary(bin),
       ["check", "--output-format=json", "--exit-zero", ...files],
@@ -129863,7 +129891,7 @@ function runCli2(bin, files, deps) {
         reject(new Error(`ruff exited ${code}: ${stderr.trim().slice(0, 500)}`));
         return;
       }
-      resolve10(Buffer.concat(stdoutChunks).toString("utf-8"));
+      resolve11(Buffer.concat(stdoutChunks).toString("utf-8"));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -129997,7 +130025,7 @@ function parseDartLine(line) {
   };
 }
 function runCli3(files, deps) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const child2 = spawn6("dart", ["analyze", "--format=machine", ...files], {
       cwd: deps.workspaceDir,
       env: buildLinterEnv()
@@ -130042,7 +130070,7 @@ function runCli3(files, deps) {
         return;
       }
       const stdout = Buffer.concat(stdoutChunks).toString("utf-8");
-      resolve10(stderr + "\n" + stdout);
+      resolve11(stderr + "\n" + stdout);
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -130154,7 +130182,7 @@ var actionlintLinter = {
   }
 };
 function runCli4(files, deps) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const child2 = spawn7("actionlint", ["-no-color", "-format", "{{json .}}", ...files], {
       cwd: deps.workspaceDir,
       env: buildLinterEnv()
@@ -130198,7 +130226,7 @@ function runCli4(files, deps) {
         reject(new Error(`actionlint exited ${code}: ${stderr.trim().slice(0, 500)}`));
         return;
       }
-      resolve10(Buffer.concat(stdoutChunks).toString("utf-8"));
+      resolve11(Buffer.concat(stdoutChunks).toString("utf-8"));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -130357,7 +130385,7 @@ function locateBin2(workspaceDir) {
   return { path: "knip", needsShell: isWindows4 };
 }
 function runCli5(bin, deps) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const { command, argsForSpawn } = buildSpawnInvocation(
       shellQuoteBinary(bin),
       ["--reporter", "json"],
@@ -130408,7 +130436,7 @@ function runCli5(bin, deps) {
         reject(new Error(`knip exited ${code}: ${stderr.trim().slice(0, 500)}`));
         return;
       }
-      resolve10(Buffer.concat(stdoutChunks).toString("utf-8"));
+      resolve11(Buffer.concat(stdoutChunks).toString("utf-8"));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -130585,7 +130613,7 @@ async function resolveCustomRulesPath(deps) {
   return absPath;
 }
 function runCli6(files, deps, customRulesPath, autoConfig) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const args = [
       "scan",
       "--json",
@@ -130649,7 +130677,7 @@ function runCli6(files, deps, customRulesPath, autoConfig) {
         reject(new Error(`semgrep exited ${code}: ${stderr.trim().slice(0, 500)}`));
         return;
       }
-      resolve10(Buffer.concat(stdoutChunks).toString("utf-8"));
+      resolve11(Buffer.concat(stdoutChunks).toString("utf-8"));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -130820,7 +130848,7 @@ ${line.trim()}`;
   return diagnostics;
 }
 function runCli7(bin, deps) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const { command, argsForSpawn } = buildSpawnInvocation(
       shellQuoteBinary(bin),
       ["--noEmit", "--pretty", "false", "--incremental", "false"],
@@ -130873,7 +130901,7 @@ function runCli7(bin, deps) {
         reject(new Error(`tsc exited ${code}: ${detail}`));
         return;
       }
-      resolve10(stdout);
+      resolve11(stdout);
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -131075,7 +131103,7 @@ function looksLikeUnknownFlag(msg) {
   return msg.includes("unknown flag") || msg.includes("unknown shorthand") || msg.includes("unknown command") || msg.includes("Usage:");
 }
 function runCli8(bin, args, deps, cwd2) {
-  return new Promise((resolve10, reject) => {
+  return new Promise((resolve11, reject) => {
     const { command, argsForSpawn } = buildSpawnInvocation(
       shellQuoteBinary(bin),
       args,
@@ -131128,7 +131156,7 @@ function runCli8(bin, args, deps, cwd2) {
         reject(new Error(`golangci-lint exited ${code}: ${stderr.trim().slice(0, 500)}`));
         return;
       }
-      resolve10(Buffer.concat(stdoutChunks).toString("utf-8"));
+      resolve11(Buffer.concat(stdoutChunks).toString("utf-8"));
     });
     child2.on("error", (err) => {
       if (resolved) return;
@@ -131526,7 +131554,7 @@ function buildFinding9(tool2, file_path, line) {
 }
 async function runCoverageCli(tool2, deps) {
   const { command, args, env: env3 } = buildCoverageInvocation(tool2, deps);
-  return new Promise((resolve10) => {
+  return new Promise((resolve11) => {
     const child2 = spawn12(command, args, {
       cwd: deps.workspaceDir,
       env: env3,
@@ -131542,10 +131570,10 @@ async function runCoverageCli(tool2, deps) {
       settled = true;
       clearTimeout(timer);
       if (existsSync9(tool2.artifact)) {
-        resolve10({ ok: true });
+        resolve11({ ok: true });
       } else {
         const stderr = Buffer.concat(stderrChunks).toString("utf-8").trim().slice(0, 500);
-        resolve10({
+        resolve11({
           ok: false,
           reason: `${tool2.id} produced no coverage artifact at ${tool2.artifact}${stderr ? `; stderr: ${stderr}` : ""}`
         });
@@ -131556,7 +131584,7 @@ async function runCoverageCli(tool2, deps) {
       settled = true;
       clearTimeout(timer);
       killChild(child2);
-      resolve10({ ok: false, reason });
+      resolve11({ ok: false, reason });
     };
     const timer = setTimeout(() => {
       finishErr(`${tool2.id} timed out after ${COVERAGE_TIMEOUT_MS}ms`);
@@ -132516,20 +132544,20 @@ function isImageFile(f2) {
 }
 function recognizeCancellable(engine, bytes, signal) {
   if (signal.aborted) return Promise.resolve("aborted");
-  return new Promise((resolve10) => {
+  return new Promise((resolve11) => {
     const onAbort = () => {
       void engine.terminate();
-      resolve10("aborted");
+      resolve11("aborted");
     };
     signal.addEventListener("abort", onAbort, { once: true });
     void engine.recognize(bytes).then(
       (res) => {
         signal.removeEventListener("abort", onAbort);
-        resolve10(res);
+        resolve11(res);
       },
       () => {
         signal.removeEventListener("abort", onAbort);
-        resolve10("aborted");
+        resolve11("aborted");
       }
     );
   });
@@ -138642,20 +138670,25 @@ function newPathFromSection(section) {
 // src/local/store.ts
 import { createHash as createHash11 } from "node:crypto";
 import { existsSync as existsSync12, mkdirSync as mkdirSync3, readdirSync as readdirSync5, readFileSync as readFileSync10, writeFileSync as writeFileSync3 } from "node:fs";
+import { basename as basename6, join as join8, resolve as resolve10 } from "node:path";
+
+// src/util/vor-home.ts
 import { homedir as homedir2 } from "node:os";
-import { basename as basename6, join as join7, resolve as resolve9 } from "node:path";
+import { join as join7, resolve as resolve9 } from "node:path";
 function vorHome() {
   const override = process.env.VOR_HOME?.trim();
   return override && override.length > 0 ? resolve9(override) : join7(homedir2(), ".vor");
 }
+
+// src/local/store.ts
 function projectSlug(workspace) {
-  const abs = resolve9(workspace);
+  const abs = resolve10(workspace);
   const hash2 = createHash11("sha256").update(abs).digest("hex").slice(0, 8);
   const name = basename6(abs).replace(/[^a-zA-Z0-9._-]/g, "-") || "repo";
   return `${name}-${hash2}`;
 }
 function runsDir(workspace) {
-  return join7(vorHome(), "runs", projectSlug(workspace));
+  return join8(vorHome(), "runs", projectSlug(workspace));
 }
 function newRunId() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
@@ -138668,7 +138701,7 @@ function isValidRunId(id) {
 function saveRun(record2) {
   const dir = runsDir(record2.workspace);
   mkdirSync3(dir, { recursive: true });
-  const path29 = join7(dir, `${record2.id}.json`);
+  const path29 = join8(dir, `${record2.id}.json`);
   writeFileSync3(path29, JSON.stringify(record2, null, 2));
   return path29;
 }
@@ -138680,7 +138713,7 @@ function listRuns(workspace, opts = {}) {
   for (const file2 of ids) {
     if (opts.limit !== void 0 && records.length >= opts.limit) break;
     try {
-      records.push(JSON.parse(readFileSync10(join7(dir, file2), "utf-8")));
+      records.push(JSON.parse(readFileSync10(join8(dir, file2), "utf-8")));
     } catch {
     }
   }
@@ -138688,7 +138721,7 @@ function listRuns(workspace, opts = {}) {
 }
 function getRun(workspace, id) {
   if (!isValidRunId(id)) return null;
-  const path29 = join7(runsDir(workspace), `${id}.json`);
+  const path29 = join8(runsDir(workspace), `${id}.json`);
   if (!existsSync12(path29)) return null;
   try {
     return JSON.parse(readFileSync10(path29, "utf-8"));
@@ -138699,18 +138732,6 @@ function getRun(workspace, id) {
 
 // src/local/review.ts
 var WORKTREE = "WORKTREE";
-var NothingToReviewError = class extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "NothingToReviewError";
-  }
-};
-var ReviewSkippedError = class extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "ReviewSkippedError";
-  }
-};
 async function runLocalReview(opts = {}, deps = {}) {
   const workspace = repoRoot(opts.workspace ?? process.cwd());
   const configPath = opts.configPath ?? ".vor.yml";
@@ -139045,7 +139066,7 @@ async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha, tr
     await logger.notice(
       `PR #${pullNumber}: running in untrusted PR mode (checkout-executing scanners disabled; pass --trust-pr-code to enable).`
     );
-    const tempDir2 = mkdtempSync3(join8(tmpdir3(), "vor-pr-review-"));
+    const tempDir2 = mkdtempSync3(join9(tmpdir3(), "vor-pr-review-"));
     return {
       dir: tempDir2,
       cleanup: () => rmSync3(tempDir2, { recursive: true, force: true })
@@ -139082,7 +139103,7 @@ async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha, tr
       );
     }
   }
-  const tempDir = mkdtempSync3(join8(tmpdir3(), "vor-pr-review-"));
+  const tempDir = mkdtempSync3(join9(tmpdir3(), "vor-pr-review-"));
   return {
     dir: tempDir,
     cleanup: () => rmSync3(tempDir, { recursive: true, force: true })
@@ -139280,6 +139301,7 @@ function createPrService(opts = {}) {
         pull_number: pullNumber
       });
       const headSha = prGet.data.head.sha;
+      const baseSha = prGet.data.base.sha;
       const logs = [];
       const unsubscribe = addLogListener((level, message) => {
         const entry = {
@@ -139300,6 +139322,7 @@ function createPrService(opts = {}) {
       const ollamaHost = req?.ollamaHost ?? opts.ollamaHost ?? (process.env.INPUT_OLLAMA_HOST ?? process.env.OLLAMA_HOST ?? "").trim();
       const ollamaApiKey = (process.env.OLLAMA_API_KEY ?? "").trim();
       let activeHeadSha = headSha;
+      let activeBaseSha = baseSha;
       try {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (req?.signal?.aborted) {
@@ -139333,16 +139356,28 @@ function createPrService(opts = {}) {
               ...req?.signal !== void 0 ? { signal: req.signal } : {},
               octokitFactory: () => octokit
             });
-            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha) {
+            const postReviewGet = await octokit.rest.pulls.get({
+              owner: repo.owner,
+              repo: repo.repo,
+              pull_number: pullNumber
+            });
+            const reviewedHeadSha = result.head_sha ?? activeHeadSha;
+            const checkoutMismatch = Boolean(
+              trustPrCode && result.head_sha && result.head_sha !== activeHeadSha
+            );
+            const postMismatch = postReviewGet.data.head.sha !== reviewedHeadSha || postReviewGet.data.base.sha !== activeBaseSha;
+            if (checkoutMismatch || postMismatch) {
+              const observedHead = postMismatch ? postReviewGet.data.head.sha : result.head_sha ?? activeHeadSha;
               if (attempt === 0) {
                 await logger.notice(
-                  `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`
+                  `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${observedHead.slice(0, 7)} mid-review; retrying on ${observedHead.slice(0, 7)}.`
                 );
-                activeHeadSha = result.head_sha;
+                activeHeadSha = observedHead;
+                activeBaseSha = postReviewGet.data.base.sha;
                 continue;
               }
               throw new Error(
-                `PR #${pullNumber} head SHA moved again during trusted review retry (checked out ${activeHeadSha.slice(0, 7)}, reviewed ${result.head_sha.slice(0, 7)}). Re-run once pushes settle.`
+                `PR #${pullNumber} head/base SHA moved again during ${checkoutMismatch ? "trusted " : ""}review retry (expected ${activeHeadSha.slice(0, 7)}, reviewed ${reviewedHeadSha.slice(0, 7)}, latest ${postReviewGet.data.head.sha.slice(0, 7)}). Re-run once pushes settle.`
               );
             }
             if (result.ended === "skipped_draft") {
@@ -141400,20 +141435,6 @@ function useTerminalSize() {
 
 // src/tui/App.tsx
 var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
-function openUrlInBrowser(url2) {
-  import("node:child_process").then(({ spawn: spawn13 }) => {
-    const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-    const child2 = spawn13(cmd, [url2], {
-      stdio: "ignore",
-      detached: true,
-      shell: process.platform === "win32"
-    });
-    child2.on("error", () => {
-    });
-    child2.unref();
-  }).catch(() => {
-  });
-}
 var STATE_CYCLE = ["open", "closed", "all"];
 var EVENT_CYCLE = ["COMMENT", "APPROVE", "REQUEST_CHANGES"];
 function App2({
@@ -141425,6 +141446,7 @@ function App2({
   defaultOllamaHost,
   defaultConfigPath,
   defaultTrustPrCode = false,
+  openUrl,
   onExit
 }) {
   const { exit } = use_app_default();
@@ -141907,7 +141929,7 @@ function App2({
         return;
       }
       if (input2 === "O" && activePrDetail?.htmlUrl) {
-        openUrlInBrowser(activePrDetail.htmlUrl);
+        openUrl?.(activePrDetail.htmlUrl);
         showToast(`Opening ${activePrDetail.htmlUrl}`, "info");
         return;
       }
@@ -142398,7 +142420,8 @@ async function launchTui(opts) {
           ...opts.provider !== void 0 ? { defaultProvider: opts.provider } : {},
           ...opts.ollamaHost !== void 0 ? { defaultOllamaHost: opts.ollamaHost } : {},
           ...opts.configPath !== void 0 ? { defaultConfigPath: opts.configPath } : {},
-          ...opts.trustPrCode === true ? { defaultTrustPrCode: true } : {}
+          ...opts.trustPrCode === true ? { defaultTrustPrCode: true } : {},
+          openUrl: openExternalUrl
         }
       ),
       { exitOnCtrlC: false }

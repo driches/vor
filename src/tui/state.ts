@@ -2,7 +2,7 @@
  * Pure state helpers for the interactive terminal PR dashboard.
  */
 
-import type { LocalWorkspaceStatus, PrListItem } from '../local/pr-service.js';
+import type { LocalWorkspaceStatus, PrListItem } from '../ports/pr-workbench.js';
 import type { LocalRunRecord } from '../local/types.js';
 import type { PostedComment, Severity, SummaryOnlyFinding } from '../types.js';
 

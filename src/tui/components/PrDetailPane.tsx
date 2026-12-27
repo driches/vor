@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import type { PrDetail, PrReviewResult, ReviewLogEntry } from '../../local/pr-service.js';
+import type { PrDetail, PrReviewResult, ReviewLogEntry } from '../../ports/pr-workbench.js';
 import {
   SEVERITY_ORDER,
   computeViewportWindow,

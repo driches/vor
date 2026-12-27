@@ -126,7 +126,7 @@ async function bundleTui(): Promise<number> {
 await mkdir(distDir, { recursive: true });
 
 const actionBytes = await bundle('src/index.ts', 'index.js', 'action bundle');
-const cliBytes = await bundle('src/cli/index.ts', 'cli.js', 'CLI bundle', ['../../tui/launch.js']);
+const cliBytes = await bundle('src/cli/index.ts', 'cli.js', 'CLI bundle', ['../tui/launch.js']);
 const tuiBytes = await bundleTui();
 
 // Write a dist/package.json so Node treats the CJS bundles correctly even though

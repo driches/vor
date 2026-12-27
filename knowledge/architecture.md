@@ -44,6 +44,8 @@ Notable support modules:
 
 ## Sibling components
 
+- `src/ports/pr-workbench.ts` — pure hexagonal port contracts and DTOs for the PR workbench (`PrWorkbenchPort`/`PrService`, `LaunchTuiPort`, `OpenExternalUrlPort`, `LoadDashboardReferencesPort`), keeping `src/tui/` (except `launch.tsx`), `src/dashboard/`, and `src/cli/commands/{tui,dashboard}.ts` decoupled from outbound adapters (`src/local/*`, `src/github/*`, `src/llm/*`, `src/references/loader.ts`).
+- `src/composition/workbench.ts` — composition root wiring concrete local adapters (`pr-service`, `review`, `store`, `git`, `open-url`, `references/loader`) into `vor tui` and `vor dashboard` (matching PR #188's hexagonal pattern).
 - `dashboard/` — a Svelte + Vite app (`svelte.config.js`, `vite.config.ts`), built via `npm run build:dashboard`.
 - `site/` — an Astro-based documentation site (`astro.config.mjs`) with its own package.json.
 - `scripts/` — build (`build.ts`), `verify-dist.ts`, `local-review.ts`, `smoke-openai.ts`, `test-blast-radius.ts`, `plant.ts`, and the `golden/` eval harness (see [conventions](conventions.md)).

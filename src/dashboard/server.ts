@@ -5,20 +5,20 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { repoRoot } from '../local/git.js';
+import type { OpenExternalUrlPort } from '../ports/pr-workbench.js';
 import { packageVersion } from '../util/package-version.js';
 import { logger } from '../util/logger.js';
-import { defaultDashboardDeps, handleApi, type DashboardDeps } from './api.js';
+import { handleApi, type DashboardDeps } from './api.js';
 import { materializeDashboard, serveStatic } from './static.js';
 
 export interface DashboardOptions {
   port: number;
   host?: string;
-  repo?: string;
   open?: boolean;
-  trustPrCode?: boolean;
-  /** Override the workspace + data sources (used by tests). */
-  deps?: DashboardDeps;
+  /** Injected dashboard deps from the composition root (`src/composition/workbench.ts`) or tests. */
+  deps: DashboardDeps;
+  /** Optional external browser opener injected by the composition root. */
+  openUrl?: OpenExternalUrlPort;
 }
 
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -123,12 +123,7 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
   // Read history under the repo root so it matches the slug runLocalReview saves
   // to (it normalizes to the root); otherwise a review started from a nested dir
   // would never appear in /api/runs.
-  const deps =
-    opts.deps ??
-    defaultDashboardDeps(repoRoot(process.cwd()), {
-      ...(opts.repo !== undefined ? { repo: opts.repo } : {}),
-      ...(opts.trustPrCode === true ? { trustPrCode: true } : {}),
-    });
+  const deps = opts.deps;
   const assetDir = materializeDashboard(packageVersion());
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -183,25 +178,7 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
   });
 
   const urlStr = `http://${authority}`;
-  await logger.info(`VOR dashboard running at ${urlStr} (workspace: ${process.cwd()})`);
+  await logger.info(`VOR dashboard running at ${urlStr} (workspace: ${deps.workspace})`);
   await logger.info('Press Ctrl+C to stop.');
-  if (opts.open) openBrowser(urlStr);
-}
-
-/** Best-effort browser open. Never throws — a headless box just won't open one. */
-function openBrowser(url: string): void {
-  // Lazy import keeps child_process out of the hot path and the type surface.
-  import('node:child_process')
-    .then(({ spawn }) => {
-      const cmd =
-        process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-      const child = spawn(cmd, [url], { stdio: 'ignore', detached: true, shell: process.platform === 'win32' });
-      child.on('error', () => {
-        /* no browser available — ignore */
-      });
-      child.unref();
-    })
-    .catch(() => {
-      /* ignore */
-    });
+  if (opts.open) opts.openUrl?.(urlStr);
 }

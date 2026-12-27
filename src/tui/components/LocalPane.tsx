@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import type { LocalWorkspaceStatus, ReviewLogEntry } from '../../local/pr-service.js';
+import type { LocalWorkspaceStatus, ReviewLogEntry } from '../../ports/pr-workbench.js';
 import type { LocalRunRecord } from '../../local/types.js';
 import {
   computeViewportWindow,

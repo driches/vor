@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PrService } from '../local/pr-service.js';
+import { createLocalDashboardDeps } from '../composition/workbench.js';
 import type { LocalRunRecord } from '../local/types.js';
-import { NothingToReviewError, ReviewSkippedError } from '../local/review.js';
+import type { PrService } from '../ports/pr-workbench.js';
+import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
 import { handleApi, type DashboardDeps, type ReviewJob } from './api.js';
 
 function record(id: string): LocalRunRecord {
@@ -369,7 +370,12 @@ describe('dashboard API', () => {
         'GET',
         '/api/references',
         undefined,
-        deps({ workspace: ws }),
+        deps({
+          workspace: ws,
+          ...(createLocalDashboardDeps(ws).loadReferences
+            ? { loadReferences: createLocalDashboardDeps(ws).loadReferences }
+            : {}),
+        }),
       );
       expect(enabled.status).toBe(200);
       const body = enabled.body as {

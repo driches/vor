@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, useApp, useInput } from 'ink';
-import type { ProviderId } from '../llm/types.js';
 import type {
   LocalWorkspaceStatus,
+  OpenExternalUrlPort,
   PrDetail,
   PrListItem,
   PrReviewResult,
   PrService,
   PrStateFilter,
   ReviewLogEntry,
-} from '../local/pr-service.js';
+  WorkbenchProviderId,
+} from '../ports/pr-workbench.js';
 import type { LocalRunRecord } from '../local/types.js';
 import type { ReviewEvent } from '../types.js';
 import { FooterBar } from './components/FooterBar.js';
@@ -53,10 +54,11 @@ export interface AppProps {
   initialPr?: number;
   initialState?: PrStateFilter;
   defaultModel?: string;
-  defaultProvider?: ProviderId;
+  defaultProvider?: WorkbenchProviderId;
   defaultOllamaHost?: string;
   defaultConfigPath?: string;
   defaultTrustPrCode?: boolean;
+  openUrl?: OpenExternalUrlPort;
   onExit?: () => void;
 }
 
@@ -66,30 +68,6 @@ type ModalState =
   | { kind: 'submit'; event: ReviewEvent; body: string; submitting: boolean }
   | { kind: 'reply'; commentId: number; context: string; value: string; submitting: boolean }
   | { kind: 'comment'; value: string; submitting: boolean };
-
-function openUrlInBrowser(url: string): void {
-  import('node:child_process')
-    .then(({ spawn }) => {
-      const cmd =
-        process.platform === 'darwin'
-          ? 'open'
-          : process.platform === 'win32'
-            ? 'start'
-            : 'xdg-open';
-      const child = spawn(cmd, [url], {
-        stdio: 'ignore',
-        detached: true,
-        shell: process.platform === 'win32',
-      });
-      child.on('error', () => {
-        /* browser unavailable — ignore */
-      });
-      child.unref();
-    })
-    .catch(() => {
-      /* child_process unavailable — ignore */
-    });
-}
 
 const STATE_CYCLE: readonly PrStateFilter[] = ['open', 'closed', 'all'];
 const EVENT_CYCLE: readonly ReviewEvent[] = ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'];
@@ -103,6 +81,7 @@ export function App({
   defaultOllamaHost,
   defaultConfigPath,
   defaultTrustPrCode = false,
+  openUrl,
   onExit,
 }: AppProps) {
   const { exit } = useApp();
@@ -658,7 +637,7 @@ export function App({
         return;
       }
       if (input === 'O' && activePrDetail?.htmlUrl) {
-        openUrlInBrowser(activePrDetail.htmlUrl);
+        openUrl?.(activePrDetail.htmlUrl);
         showToast(`Opening ${activePrDetail.htmlUrl}`, 'info');
         return;
       }

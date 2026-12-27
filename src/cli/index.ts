@@ -6,6 +6,7 @@
 
 import { Command } from 'commander';
 import { pathToFileURL } from 'node:url';
+import { createWorkbenchCliDeps } from '../composition/workbench.js';
 import { useStderr } from '../util/logger.js';
 import { packageVersion } from '../util/package-version.js';
 import { status } from './output.js';
@@ -25,18 +26,24 @@ export function buildProgram(): Command {
     .description('VOR — local AI code review: interactive PR dashboard, review, and MCP')
     .version(packageVersion(), '-v, --version');
 
+  const workbenchDeps = createWorkbenchCliDeps();
+  const tuiDeps = {
+    workspace: workbenchDeps.workspace,
+    launchTui: workbenchDeps.launchTui,
+  };
+
   registerArch(program);
   registerReview(program);
   registerRuns(program);
   registerConfig(program);
-  registerDashboard(program);
+  registerDashboard(program, workbenchDeps.createDashboardDeps, workbenchDeps.openUrl);
   registerMcp(program);
   registerRefs(program);
-  registerTui(program);
+  registerTui(program, tuiDeps);
 
   program.action(async () => {
     if (process.stdout.isTTY && process.stdin.isTTY) {
-      await runTuiCommand({});
+      await runTuiCommand({}, tuiDeps);
       return;
     }
     program.outputHelp();

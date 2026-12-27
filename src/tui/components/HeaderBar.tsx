@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import type { TokenSource } from '../../local/github-auth.js';
+import type { TokenSource } from '../../ports/pr-workbench.js';
 import { sanitizeTerminalText, type TuiMode } from '../state.js';
 import { TUI_THEME } from '../theme.js';
 import { VorInlineMark } from './VorLogo.js';

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Box, Text } from 'ink';
-import type { PrFileDiff, PrReviewThread } from '../../local/pr-service.js';
+import type { PrFileDiff, PrReviewThread } from '../../ports/pr-workbench.js';
 import type { PostedComment } from '../../types.js';
 import {
   buildWrappedAnnotatedDiffRows,

@@ -16,13 +16,7 @@ import { AGENT_REVIEW_MARKER, INTERACTIVE_REVIEW_MARKER } from '../github/prior-
 import { renderCommentBody } from '../github/review-poster.js';
 import type { ProviderId } from '../llm/types.js';
 import { runOrchestrator as defaultRunOrchestrator } from '../orchestrator.js';
-import type {
-  ChangedFile,
-  LineRange,
-  PostedComment,
-  ReviewEvent,
-  SummaryOnlyFinding,
-} from '../types.js';
+import type { ChangedFile, SummaryOnlyFinding } from '../types.js';
 import { addLogListener, logger } from '../util/logger.js';
 import {
   addDetachedWorktree,
@@ -40,193 +34,44 @@ import {
   resolveGitHubApiBaseUrl,
   resolveGitHubToken,
   type GitHubRepoRef,
-  type TokenSource,
 } from './github-auth.js';
+import type {
+  LocalWorkspaceStatus,
+  PrDetail,
+  PrFileDiff,
+  PrListItem,
+  PrReviewResult,
+  PrReviewSummaryItem,
+  PrReviewThread,
+  PrReviewThreadComment,
+  PrService,
+  PrServiceContext,
+  PrStateFilter,
+  ReviewLogEntry,
+} from '../ports/pr-workbench.js';
 import { ReviewSkippedError, runLocalReview as defaultRunLocalReview } from './review.js';
 import {
   getRun as defaultGetRun,
   listRuns as defaultListRuns,
   saveRun as defaultSaveRun,
 } from './store.js';
-import type { LocalRunRecord, ReviewTarget } from './types.js';
-
-export type PrStateFilter = 'open' | 'closed' | 'all';
-
-export interface PrListItem {
-  number: number;
-  title: string;
-  state: 'open' | 'closed';
-  merged: boolean;
-  draft: boolean;
-  author: string;
-  headRef: string;
-  baseRef: string;
-  updatedAt: string;
-  createdAt: string;
-  labels: string[];
-  commentsCount: number;
-  reviewCommentsCount: number;
-  htmlUrl: string;
-}
-
-export interface PrReviewThreadComment {
-  id: number;
-  author: string;
-  body: string;
-  createdAt: string;
-  updatedAt: string;
-  inReplyToId?: number;
-  htmlUrl?: string;
-}
-
-export interface PrReviewThread {
-  id: number;
-  path: string;
-  line: number | null;
-  originalLine?: number | null;
-  side: 'LEFT' | 'RIGHT';
-  outdated: boolean;
-  isVorFinding: boolean;
-  comments: PrReviewThreadComment[];
-}
-
-export interface PrReviewSummaryItem {
-  id: number;
-  author: string;
-  state: string;
-  body: string;
-  submittedAt: string;
-  isVor: boolean;
-}
-
-export interface PrFileDiff {
-  path: string;
-  previousPath?: string;
-  status: ChangedFile['status'];
-  additions: number;
-  deletions: number;
-  language: string;
-  isBinary: boolean;
-  isGenerated: boolean;
-  reviewableLines: LineRange[];
-  patch: string;
-}
-
-export interface PrDetail {
-  owner: string;
-  repo: string;
-  number: number;
-  title: string;
-  body: string;
-  state: 'open' | 'closed';
-  merged: boolean;
-  draft: boolean;
-  author: string;
-  baseRef: string;
-  headRef: string;
-  baseSha: string;
-  headSha: string;
-  labels: string[];
-  additions: number;
-  deletions: number;
-  changedFilesCount: number;
-  htmlUrl: string;
-  mergeableState?: string;
-  files: PrFileDiff[];
-  threads: PrReviewThread[];
-  reviews: PrReviewSummaryItem[];
-  issueComments: PrReviewThreadComment[];
-}
-
-export interface ReviewLogEntry {
-  ts: string;
-  level: string;
-  message: string;
-}
-
-export interface PrReviewResult {
-  owner: string;
-  repo: string;
-  pullNumber: number;
-  headSha: string;
-  ranAt: string;
-  ended: string;
-  turns: number;
-  costUsd: number;
-  findings: PostedComment[];
-  summaryFindings: SummaryOnlyFinding[];
-  summaryBody?: string;
-  logs: ReviewLogEntry[];
-}
-
-export interface LocalWorkspaceStatus {
-  branch: string;
-  headSha: string;
-  dirty: boolean;
-  files: PrFileDiff[];
-  additions: number;
-  deletions: number;
-  diffFingerprint?: string;
-}
+import type { LocalRunRecord } from './types.js';
 
 export { INTERACTIVE_REVIEW_MARKER };
-
-export interface PrServiceContext {
-  workspace: string;
-  repo: GitHubRepoRef | null;
-  auth: {
-    authenticated: boolean;
-    source: TokenSource | null;
-  };
-  trustPrCodeDefault: boolean;
-}
-
-export interface PrService {
-  getContext(): PrServiceContext;
-  listPullRequests(opts?: { state?: PrStateFilter; limit?: number }): Promise<PrListItem[]>;
-  getPullRequestDetail(pullNumber: number): Promise<PrDetail>;
-  runPrReview(
-    pullNumber: number,
-    opts?: {
-      model?: string;
-      provider?: ProviderId;
-      ollamaHost?: string;
-      maxTurns?: number;
-      configPath?: string;
-      trustPrCode?: boolean;
-      signal?: AbortSignal;
-      onLog?: (entry: ReviewLogEntry) => void;
-    },
-  ): Promise<PrReviewResult>;
-  submitPrReview(input: {
-    pullNumber: number;
-    commitId: string;
-    event: ReviewEvent;
-    body: string;
-    comments: PostedComment[];
-    summaryFindings?: SummaryOnlyFinding[];
-  }): Promise<{ reviewId: number; commentCount: number }>;
-  replyToReviewThread(input: {
-    pullNumber: number;
-    commentId: number;
-    body: string;
-  }): Promise<PrReviewThreadComment>;
-  postIssueComment(input: { pullNumber: number; body: string }): Promise<PrReviewThreadComment>;
-  getLocalWorkspaceStatus(): LocalWorkspaceStatus;
-  runLocalWorkspaceReview(opts?: {
-    target?: ReviewTarget;
-    base?: string;
-    head?: string;
-    model?: string;
-    provider?: ProviderId;
-    ollamaHost?: string;
-    save?: boolean;
-    signal?: AbortSignal;
-    onLog?: (entry: ReviewLogEntry) => void;
-  }): Promise<LocalRunRecord>;
-  listLocalRuns(limit?: number): LocalRunRecord[];
-  getLocalRun(id: string): LocalRunRecord | null;
-}
+export type {
+  LocalWorkspaceStatus,
+  PrDetail,
+  PrFileDiff,
+  PrListItem,
+  PrReviewResult,
+  PrReviewSummaryItem,
+  PrReviewThread,
+  PrReviewThreadComment,
+  PrService,
+  PrServiceContext,
+  PrStateFilter,
+  ReviewLogEntry,
+};
 
 export interface CreatePrServiceOptions {
   workspace?: string;
@@ -785,6 +630,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         pull_number: pullNumber,
       });
       const headSha = prGet.data.head.sha;
+      const baseSha = prGet.data.base.sha;
 
       const logs: ReviewLogEntry[] = [];
       const unsubscribe = addLogListener((level, message) => {
@@ -811,6 +657,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
       const ollamaApiKey = (process.env.OLLAMA_API_KEY ?? '').trim();
 
       let activeHeadSha = headSha;
+      let activeBaseSha = baseSha;
       try {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (req?.signal?.aborted) {
@@ -845,21 +692,36 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
               octokitFactory: () => octokit,
             });
 
-            // If trusted PR code mode ran scanners against a stale checkout
-            // because a push landed between pulls.get and fetchPRContext,
-            // clean up the stale worktree and retry once on the reviewed SHA.
-            // Reject a second mismatch instead of returning mixed findings.
-            // addressing #5063349427, #5066660188 (Codex review).
-            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha) {
+            // Re-validate head and base SHA after the orchestrator finishes
+            // so a push landing between metadata fetch and mutable PR diff
+            // fetch cannot attach commit B's findings to commit A.
+            // addressing #5063349427, #5066660188, #5067176223 (Codex review).
+            const postReviewGet = await octokit.rest.pulls.get({
+              owner: repo.owner,
+              repo: repo.repo,
+              pull_number: pullNumber,
+            });
+            const reviewedHeadSha = result.head_sha ?? activeHeadSha;
+            const checkoutMismatch = Boolean(
+              trustPrCode && result.head_sha && result.head_sha !== activeHeadSha,
+            );
+            const postMismatch =
+              postReviewGet.data.head.sha !== reviewedHeadSha ||
+              postReviewGet.data.base.sha !== activeBaseSha;
+            if (checkoutMismatch || postMismatch) {
+              const observedHead = postMismatch
+                ? postReviewGet.data.head.sha
+                : (result.head_sha ?? activeHeadSha);
               if (attempt === 0) {
                 await logger.notice(
-                  `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`,
+                  `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${observedHead.slice(0, 7)} mid-review; retrying on ${observedHead.slice(0, 7)}.`,
                 );
-                activeHeadSha = result.head_sha;
+                activeHeadSha = observedHead;
+                activeBaseSha = postReviewGet.data.base.sha;
                 continue;
               }
               throw new Error(
-                `PR #${pullNumber} head SHA moved again during trusted review retry (checked out ${activeHeadSha.slice(0, 7)}, reviewed ${result.head_sha.slice(0, 7)}). Re-run once pushes settle.`,
+                `PR #${pullNumber} head/base SHA moved again during ${checkoutMismatch ? 'trusted ' : ''}review retry (expected ${activeHeadSha.slice(0, 7)}, reviewed ${reviewedHeadSha.slice(0, 7)}, latest ${postReviewGet.data.head.sha.slice(0, 7)}). Re-run once pushes settle.`,
               );
             }
 

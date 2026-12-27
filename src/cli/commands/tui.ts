@@ -1,40 +1,30 @@
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { Command } from 'commander';
-import type { ProviderId } from '../../llm/types.js';
-import type { PrStateFilter } from '../../local/pr-service.js';
-import type { LaunchTuiOptions } from '../../tui/launch.js';
+import type {
+  LaunchTuiPort,
+  PrStateFilter,
+  WorkbenchProviderId,
+} from '../../ports/pr-workbench.js';
 import { status } from '../output.js';
-import { workspace } from './shared.js';
 
 export interface TuiFlags {
   repo?: string;
   pr?: string;
   state?: string;
   model?: string;
-  provider?: ProviderId;
+  provider?: WorkbenchProviderId;
   ollamaHost?: string;
   config?: string;
   trustPrCode?: boolean;
 }
 
-const VALID_STATES = new Set<PrStateFilter>(['open', 'closed', 'all']);
-
-async function loadLaunchTui(): Promise<(opts: LaunchTuiOptions) => Promise<void>> {
-  // In the shipped CJS bundle (dist/cli.js), load the sibling ESM bundle
-  // `dist/tui.mjs` dynamically so Ink and React never enter dist/cli.js.
-  if (typeof require !== 'undefined') {
-    const tuiUrl = pathToFileURL(join(__dirname, 'tui.mjs')).href;
-    const mod = (await import(tuiUrl)) as { launchTui: (opts: LaunchTuiOptions) => Promise<void> };
-    return mod.launchTui;
-  }
-  const mod = (await import('../../tui/launch.js')) as {
-    launchTui: (opts: LaunchTuiOptions) => Promise<void>;
-  };
-  return mod.launchTui;
+export interface TuiCommandDeps {
+  workspace: () => string;
+  launchTui: LaunchTuiPort;
 }
 
-export async function runTuiCommand(flags: TuiFlags): Promise<void> {
+const VALID_STATES = new Set<PrStateFilter>(['open', 'closed', 'all']);
+
+export async function runTuiCommand(flags: TuiFlags, deps: TuiCommandDeps): Promise<void> {
   let prNumber: number | undefined;
   if (flags.pr !== undefined) {
     const parsed = Number.parseInt(flags.pr, 10);
@@ -56,9 +46,8 @@ export async function runTuiCommand(flags: TuiFlags): Promise<void> {
     state = flags.state as PrStateFilter;
   }
 
-  const launchTui = await loadLaunchTui();
-  await launchTui({
-    workspace: workspace(),
+  await deps.launchTui({
+    workspace: deps.workspace(),
     ...(flags.repo !== undefined ? { repo: flags.repo } : {}),
     ...(prNumber !== undefined ? { pr: prNumber } : {}),
     ...(state !== undefined ? { state } : {}),
@@ -70,7 +59,7 @@ export async function runTuiCommand(flags: TuiFlags): Promise<void> {
   });
 }
 
-export function registerTui(program: Command): void {
+export function registerTui(program: Command, deps: TuiCommandDeps): void {
   program
     .command('tui')
     .description('Open the full-screen interactive terminal dashboard for PRs and local reviews')
@@ -87,6 +76,6 @@ export function registerTui(program: Command): void {
       false,
     )
     .action(async (flags: TuiFlags) => {
-      await runTuiCommand(flags);
+      await runTuiCommand(flags, deps);
     });
 }

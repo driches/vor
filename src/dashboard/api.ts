@@ -26,28 +26,17 @@ import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
 import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
-import { createOctokit } from '../github/client.js';
-import {
-  createPrService,
-  type PrReviewResult,
-  type PrService,
-  type PrStateFilter,
-  type ReviewLogEntry,
-} from '../local/pr-service.js';
-import {
-  NothingToReviewError,
-  ReviewSkippedError,
-  runLocalReview as defaultRunLocalReview,
-} from '../local/review.js';
-import {
-  getRun as defaultGetRun,
-  listRuns as defaultListRuns,
-  saveRun as defaultSaveRun,
-} from '../local/store.js';
+import type { LocalReviewOptions, LocalRunRecord } from '../local/types.js';
 import { summarizeRun, type RunSummary } from '../local/summary.js';
-import { loadReferences } from '../references/loader.js';
-import { listReferenceCatalog } from '../references/search.js';
+import type {
+  LoadDashboardReferencesPort,
+  PrReviewResult,
+  PrService,
+  PrStateFilter,
+  ReviewLogEntry,
+} from '../ports/pr-workbench.js';
 import { CATEGORIES, type PostedComment, type SummaryOnlyFinding } from '../types.js';
+import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
 
 export type ReviewJob =
   | {
@@ -91,38 +80,18 @@ export type ReviewJob =
     };
 
 export interface DashboardDeps {
-  runLocalReview: typeof defaultRunLocalReview;
-  saveRun: typeof defaultSaveRun;
-  listRuns: typeof defaultListRuns;
-  getRun: typeof defaultGetRun;
+  runLocalReview: (opts?: LocalReviewOptions) => Promise<LocalRunRecord>;
+  saveRun: (record: LocalRunRecord) => string;
+  listRuns: (workspace: string, opts?: { limit?: number }) => LocalRunRecord[];
+  getRun: (workspace: string, id: string) => LocalRunRecord | null;
   workspace: string;
   prService?: PrService;
+  loadReferences?: LoadDashboardReferencesPort;
   jobs?: Map<string, ReviewJob>;
   trustPrCode?: boolean;
 }
 
 const MAX_JOBS = 50;
-
-export function defaultDashboardDeps(
-  workspace: string,
-  opts?: { repo?: string; trustPrCode?: boolean },
-): DashboardDeps {
-  const jobs = new Map<string, ReviewJob>();
-  return {
-    runLocalReview: defaultRunLocalReview,
-    saveRun: defaultSaveRun,
-    listRuns: defaultListRuns,
-    getRun: defaultGetRun,
-    workspace,
-    ...(opts?.trustPrCode === true ? { trustPrCode: true } : {}),
-    prService: createPrService({
-      workspace,
-      ...(opts?.repo !== undefined ? { repoOverride: opts.repo } : {}),
-      ...(opts?.trustPrCode === true ? { trustPrCode: true } : {}),
-    }),
-    jobs,
-  };
-}
 
 export interface ApiResponse {
   status: number;
@@ -231,15 +200,11 @@ function notFound(): ApiResponse {
   return { status: 404, body: { error: 'not_found' } };
 }
 
-function getOrCreatePrService(deps: DashboardDeps): PrService {
-  if (deps.prService) return deps.prService;
-  return createPrService({
-    workspace: deps.workspace,
-    runLocalReviewImpl: deps.runLocalReview,
-    saveRunImpl: deps.saveRun,
-    listRunsImpl: deps.listRuns,
-    getRunImpl: deps.getRun,
-  });
+function prServiceUnavailable(): ApiResponse {
+  return {
+    status: 503,
+    body: { error: 'pr_service_unavailable', message: 'PR workbench service is not configured.' },
+  };
 }
 
 function getOrCreateJobs(deps: DashboardDeps): Map<string, ReviewJob> {
@@ -283,10 +248,11 @@ export async function handleApi(
   deps: DashboardDeps,
   searchParams?: URLSearchParams,
 ): Promise<ApiResponse> {
-  const prService = getOrCreatePrService(deps);
+  const prService = deps.prService;
   const jobs = getOrCreateJobs(deps);
 
   if (method === 'GET' && pathname === '/api/context') {
+    if (!prService) return prServiceUnavailable();
     const context = prService.getContext();
     return {
       status: 200,
@@ -299,6 +265,7 @@ export async function handleApi(
   }
 
   if (method === 'GET' && pathname === '/api/local/status') {
+    if (!prService) return prServiceUnavailable();
     return { status: 200, body: prService.getLocalWorkspaceStatus() };
   }
 
@@ -368,27 +335,20 @@ export async function handleApi(
       if (!resolved.reviewConfig.references.enabled) {
         return { status: 200, body: { enabled: false, docs: [] } };
       }
-      const token = process.env.GITHUB_TOKEN?.trim();
-      const octokit = token ? createOctokit({ auth: token }) : undefined;
-      const corpus = await loadReferences({
-        config: resolved.reviewConfig.references,
+      if (!deps.loadReferences) {
+        return {
+          status: 503,
+          body: {
+            error: 'references_unavailable',
+            message: 'Reference loader is not configured.',
+          },
+        };
+      }
+      const payload = await deps.loadReferences({
         workspaceDir: deps.workspace,
-        ...(octokit ? { octokit } : {}),
-        forceRefresh: false,
+        config: resolved.reviewConfig.references,
       });
-      return {
-        status: 200,
-        body: {
-          enabled: true,
-          corpus_digest: corpus.corpus_digest,
-          total_inline_bytes: corpus.total_inline_bytes,
-          total_bytes: corpus.total_bytes,
-          cache_dir: corpus.cache_dir,
-          cache_stats: corpus.cache_stats,
-          warnings: corpus.warnings,
-          docs: listReferenceCatalog(corpus),
-        },
-      };
+      return { status: 200, body: payload };
     } catch (err) {
       return {
         status: 500,
@@ -414,17 +374,34 @@ export async function handleApi(
         startedAt,
         logs,
       });
-      void prService
-        .runLocalWorkspaceReview({
-          target: parsed.data.target ?? 'auto',
-          ...(parsed.data.base !== undefined ? { base: parsed.data.base } : {}),
-          ...(parsed.data.head !== undefined ? { head: parsed.data.head } : {}),
-          ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
-          ...(parsed.data.provider !== undefined ? { provider: parsed.data.provider } : {}),
-          ...(parsed.data.ollamaHost !== undefined ? { ollamaHost: parsed.data.ollamaHost } : {}),
-          save: true,
-          onLog: (entry) => logs.push(entry),
-        })
+      const runAsync = prService
+        ? prService.runLocalWorkspaceReview({
+            target: parsed.data.target ?? 'auto',
+            ...(parsed.data.base !== undefined ? { base: parsed.data.base } : {}),
+            ...(parsed.data.head !== undefined ? { head: parsed.data.head } : {}),
+            ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
+            ...(parsed.data.provider !== undefined ? { provider: parsed.data.provider } : {}),
+            ...(parsed.data.ollamaHost !== undefined ? { ollamaHost: parsed.data.ollamaHost } : {}),
+            save: true,
+            onLog: (entry) => logs.push(entry),
+          })
+        : deps
+            .runLocalReview({
+              workspace: deps.workspace,
+              target: parsed.data.target ?? 'auto',
+              ...(parsed.data.base !== undefined ? { base: parsed.data.base } : {}),
+              ...(parsed.data.head !== undefined ? { head: parsed.data.head } : {}),
+              ...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
+              ...(parsed.data.provider !== undefined ? { provider: parsed.data.provider } : {}),
+              ...(parsed.data.ollamaHost !== undefined
+                ? { ollamaHost: parsed.data.ollamaHost }
+                : {}),
+            })
+            .then((rec) => {
+              deps.saveRun(rec);
+              return rec;
+            });
+      void runAsync
         .then((record) => {
           recordJob(jobs, {
             id,
@@ -482,6 +459,7 @@ export async function handleApi(
   }
 
   if (method === 'GET' && pathname === '/api/prs') {
+    if (!prService) return prServiceUnavailable();
     const ctx = prService.getContext();
     if (!ctx.repo || !ctx.auth.authenticated) {
       return {
@@ -520,6 +498,7 @@ export async function handleApi(
 
   const prDetailMatch = pathname.match(/^\/api\/prs\/([^/]+)$/);
   if (method === 'GET' && prDetailMatch) {
+    if (!prService) return prServiceUnavailable();
     const pullNumber = parsePositiveInt(prDetailMatch[1]!);
     if (!pullNumber) {
       return { status: 400, body: { error: 'invalid_pr_number', message: 'Invalid PR number.' } };
@@ -537,6 +516,7 @@ export async function handleApi(
 
   const prReviewMatch = pathname.match(/^\/api\/prs\/([^/]+)\/review$/);
   if (method === 'POST' && prReviewMatch) {
+    if (!prService) return prServiceUnavailable();
     const pullNumber = parsePositiveInt(prReviewMatch[1]!);
     if (!pullNumber) {
       return { status: 400, body: { error: 'invalid_pr_number', message: 'Invalid PR number.' } };
@@ -618,6 +598,7 @@ export async function handleApi(
 
   const prSubmitMatch = pathname.match(/^\/api\/prs\/([^/]+)\/submit$/);
   if (method === 'POST' && prSubmitMatch) {
+    if (!prService) return prServiceUnavailable();
     const pullNumber = parsePositiveInt(prSubmitMatch[1]!);
     if (!pullNumber) {
       return { status: 400, body: { error: 'invalid_pr_number', message: 'Invalid PR number.' } };
@@ -648,6 +629,7 @@ export async function handleApi(
 
   const prReplyMatch = pathname.match(/^\/api\/prs\/([^/]+)\/threads\/([^/]+)\/reply$/);
   if (method === 'POST' && prReplyMatch) {
+    if (!prService) return prServiceUnavailable();
     const pullNumber = parsePositiveInt(prReplyMatch[1]!);
     const commentId = parsePositiveInt(prReplyMatch[2]!);
     if (!pullNumber || !commentId) {
@@ -677,6 +659,7 @@ export async function handleApi(
 
   const prCommentMatch = pathname.match(/^\/api\/prs\/([^/]+)\/comments$/);
   if (method === 'POST' && prCommentMatch) {
+    if (!prService) return prServiceUnavailable();
     const pullNumber = parsePositiveInt(prCommentMatch[1]!);
     if (!pullNumber) {
       return { status: 400, body: { error: 'invalid_pr_number', message: 'Invalid PR number.' } };

@@ -361,19 +361,31 @@ describe('createPrService', () => {
     });
     await expect(skippedService.runPrReview(42)).rejects.toThrow(ReviewSkippedError);
 
+    let remoteHeadSha = 'head-sha';
+    const origGet = octokit.rest.pulls.get;
+    octokit.rest.pulls.get = vi.fn(
+      async (args: Parameters<typeof origGet>[0]) => {
+        const base = await origGet(args);
+        return { data: { ...base.data, head: { ...base.data.head, sha: remoteHeadSha } } };
+      },
+      // Restore Octokit's overloaded get signature after wrapping in vi.fn.
+    ) as unknown as typeof origGet;
     const movedHeadService = createPrService({
       repoOverride: 'driches/vor',
       githubToken: 'ghp_TestToken123456',
       octokitFactory: () => octokit,
-      runOrchestratorImpl: async () => ({
-        comment_count: 0,
-        ended: 'summary_posted',
-        turns: 1,
-        cost_usd: 0,
-        dry_run: true,
-        head_sha: 'new-pushed-sha',
-        kept_comments: [],
-      }),
+      runOrchestratorImpl: async () => {
+        remoteHeadSha = 'new-pushed-sha';
+        return {
+          comment_count: 0,
+          ended: 'summary_posted',
+          turns: 1,
+          cost_usd: 0,
+          dry_run: true,
+          head_sha: 'new-pushed-sha',
+          kept_comments: [],
+        };
+      },
     });
     const movedResult = await movedHeadService.runPrReview(42);
     expect(movedResult.headSha).toBe('new-pushed-sha');
@@ -409,11 +421,12 @@ describe('createPrService', () => {
       }).trim();
 
       const { octokit } = mockOctokit();
+      let remoteHeadSha = shaA;
       const origGet = octokit.rest.pulls.get;
       octokit.rest.pulls.get = vi.fn(
         async (args: Parameters<typeof origGet>[0]) => {
           const base = await origGet(args);
-          return { data: { ...base.data, head: { ...base.data.head, sha: shaA } } };
+          return { data: { ...base.data, head: { ...base.data.head, sha: remoteHeadSha } } };
         },
         // Restore Octokit's overloaded get signature after wrapping in vi.fn.
       ) as unknown as typeof origGet;
@@ -425,6 +438,7 @@ describe('createPrService', () => {
           encoding: 'utf-8',
         }).trim();
         observedShas.push(checkedOutSha);
+        remoteHeadSha = shaB;
         return {
           comment_count: 0,
           ended: 'summary_posted',
@@ -1215,5 +1229,99 @@ describe('createPrService', () => {
       'diff',
       'meta:sha-2222222',
     ]);
+  });
+
+  it('retries runPrReview when a push lands between orchestrator metadata and diff fetch', async () => {
+    const { octokit } = mockOctokit();
+    const origGet = octokit.rest.pulls.get;
+    let currentSha = 'sha-aaaaaaa';
+    (octokit.rest.pulls as unknown as { get: typeof origGet }).get = vi.fn(
+      async (args: { mediaType?: { format?: string } }) => {
+        if (args.mediaType?.format === 'diff') return origGet(args as never);
+        const base = (await origGet(args as never)) as {
+          data: { head: { sha: string }; base: { sha: string } };
+        };
+        return { data: { ...base.data, head: { ...base.data.head, sha: currentSha } } };
+      },
+      // Restore Octokit's overloaded get signature after wrapping in vi.fn.
+    ) as unknown as typeof origGet;
+
+    const runOrchestratorImpl = vi.fn(async () => {
+      const attempt = runOrchestratorImpl.mock.calls.length;
+      // Attempt 1 sees head_sha=A, but a push to B lands before post-review check.
+      if (attempt === 1) {
+        currentSha = 'sha-bbbbbbb';
+        return {
+          comment_count: 0,
+          ended: 'summary_posted',
+          turns: 1,
+          cost_usd: 0.01,
+          dry_run: true,
+          head_sha: 'sha-aaaaaaa',
+          kept_comments: [],
+        } satisfies OrchestratorOutput;
+      }
+      return {
+        comment_count: 0,
+        ended: 'summary_posted',
+        turns: 1,
+        cost_usd: 0.01,
+        dry_run: true,
+        head_sha: 'sha-bbbbbbb',
+        kept_comments: [],
+      } satisfies OrchestratorOutput;
+    });
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+      runOrchestratorImpl,
+    });
+
+    const review = await service.runPrReview(42, { trustPrCode: false });
+    expect(runOrchestratorImpl).toHaveBeenCalledTimes(2);
+    expect(review.headSha).toBe('sha-bbbbbbb');
+  });
+
+  it('throws from runPrReview when head SHA keeps moving across retry', async () => {
+    const { octokit } = mockOctokit();
+    const origGet = octokit.rest.pulls.get;
+    let currentSha = 'sha-1111111';
+    (octokit.rest.pulls as unknown as { get: typeof origGet }).get = vi.fn(
+      async (args: { mediaType?: { format?: string } }) => {
+        if (args.mediaType?.format === 'diff') return origGet(args as never);
+        const base = (await origGet(args as never)) as {
+          data: { head: { sha: string }; base: { sha: string } };
+        };
+        return { data: { ...base.data, head: { ...base.data.head, sha: currentSha } } };
+      },
+      // Restore Octokit's overloaded get signature after wrapping in vi.fn.
+    ) as unknown as typeof origGet;
+
+    const runOrchestratorImpl = vi.fn(async () => {
+      const reviewed = currentSha;
+      currentSha = currentSha === 'sha-1111111' ? 'sha-2222222' : 'sha-3333333';
+      return {
+        comment_count: 0,
+        ended: 'summary_posted',
+        turns: 1,
+        cost_usd: 0.01,
+        dry_run: true,
+        head_sha: reviewed,
+        kept_comments: [],
+      } satisfies OrchestratorOutput;
+    });
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+      runOrchestratorImpl,
+    });
+
+    await expect(service.runPrReview(42, { trustPrCode: false })).rejects.toThrow(
+      /moved again during review retry/i,
+    );
   });
 });

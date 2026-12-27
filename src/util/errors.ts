@@ -27,3 +27,22 @@ export class GitHubApiError extends CodeReviewError {
 export class AgentError extends CodeReviewError {}
 
 export class BudgetError extends CodeReviewError {}
+
+/** Thrown when there is nothing to review (clean tree, or identical refs). */
+export class NothingToReviewError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NothingToReviewError';
+  }
+}
+
+/**
+ * Thrown when the orchestrator skipped the run because the resolved provider's
+ * API key is missing.
+ */
+export class ReviewSkippedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ReviewSkippedError';
+  }
+}

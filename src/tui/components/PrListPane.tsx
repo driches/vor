@@ -1,5 +1,5 @@
 import { Box, Text } from 'ink';
-import type { PrListItem, PrStateFilter } from '../../local/pr-service.js';
+import type { PrListItem, PrStateFilter } from '../../ports/pr-workbench.js';
 import {
   computeViewportWindow,
   formatRelativeTime,

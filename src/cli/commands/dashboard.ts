@@ -1,7 +1,13 @@
 import type { Command } from 'commander';
+import type { DashboardDeps } from '../../dashboard/api.js';
 import { startDashboard } from '../../dashboard/server.js';
+import type { OpenExternalUrlPort } from '../../ports/pr-workbench.js';
 
-export function registerDashboard(program: Command): void {
+export function registerDashboard(
+  program: Command,
+  createDeps: (opts?: { repo?: string; trustPrCode?: boolean }) => DashboardDeps,
+  openUrl?: OpenExternalUrlPort,
+): void {
   program
     .command('dashboard')
     .description('Start the local VOR dashboard (web UI for PRs, diffs, and running reviews)')
@@ -23,12 +29,16 @@ export function registerDashboard(program: Command): void {
         trustPrCode?: boolean;
       }) => {
         const port = Number.parseInt(flags.port, 10) || 4310;
+        const deps = createDeps({
+          ...(flags.repo !== undefined ? { repo: flags.repo } : {}),
+          ...(flags.trustPrCode === true ? { trustPrCode: true } : {}),
+        });
         await startDashboard({
           port,
           host: flags.host,
           open: flags.open,
-          ...(flags.repo !== undefined ? { repo: flags.repo } : {}),
-          ...(flags.trustPrCode === true ? { trustPrCode: true } : {}),
+          deps,
+          ...(openUrl !== undefined ? { openUrl } : {}),
         });
       },
     );

@@ -4,17 +4,11 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import type { GitHubRepoRef, TokenSource } from '../ports/pr-workbench.js';
 import { registerSecret } from '../util/secrets.js';
 import { git } from './git.js';
 
-export interface GitHubRepoRef {
-  owner: string;
-  repo: string;
-  /** Lowercase hostname when the remote is not github.com (e.g. GitHub Enterprise). */
-  host?: string;
-}
-
-export type TokenSource = 'option' | 'GITHUB_TOKEN' | 'GH_TOKEN' | 'GH_ENTERPRISE_TOKEN' | 'gh-cli';
+export type { GitHubRepoRef, TokenSource };
 
 export interface ResolvedGitHubToken {
   token: string;

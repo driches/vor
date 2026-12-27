@@ -11,15 +11,11 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { vorHome } from '../util/vor-home.js';
 import type { LocalRunRecord } from './types.js';
 
-/** Root of VOR's local state. Override with `$VOR_HOME` (used by tests). */
-export function vorHome(): string {
-  const override = process.env.VOR_HOME?.trim();
-  return override && override.length > 0 ? resolve(override) : join(homedir(), '.vor');
-}
+export { vorHome };
 
 /**
  * Stable, filesystem-safe identifier for a workspace. Combines a readable

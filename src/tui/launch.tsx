@@ -4,22 +4,13 @@
  */
 
 import { render } from 'ink';
-import type { ProviderId } from '../llm/types.js';
-import { createPrService, type PrStateFilter } from '../local/pr-service.js';
+import { openExternalUrl } from '../local/open-url.js';
+import { createPrService } from '../local/pr-service.js';
+import type { LaunchTuiOptions } from '../ports/pr-workbench.js';
 import { setLogSink } from '../util/logger.js';
 import { App } from './App.js';
 
-export interface LaunchTuiOptions {
-  workspace: string;
-  repo?: string;
-  pr?: number;
-  state?: PrStateFilter;
-  model?: string;
-  provider?: ProviderId;
-  ollamaHost?: string;
-  configPath?: string;
-  trustPrCode?: boolean;
-}
+export type { LaunchTuiOptions };
 
 const ENTER_ALT_SCREEN = '\x1b[?1049h\x1b[?25l\x1b[H';
 const EXIT_ALT_SCREEN = '\x1b[?25h\x1b[?1049l';
@@ -77,6 +68,7 @@ export async function launchTui(opts: LaunchTuiOptions): Promise<void> {
         {...(opts.ollamaHost !== undefined ? { defaultOllamaHost: opts.ollamaHost } : {})}
         {...(opts.configPath !== undefined ? { defaultConfigPath: opts.configPath } : {})}
         {...(opts.trustPrCode === true ? { defaultTrustPrCode: true } : {})}
+        openUrl={openExternalUrl}
       />,
       { exitOnCtrlC: false },
     );
