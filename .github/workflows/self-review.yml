@@ -7,8 +7,8 @@ name: Self Review (dogfood)
 # bug-catching value. Re-enable by adding `pull_request:` back to `on:`
 # once we have better grounding discipline in the review prompt.
 #
-# To (re)trigger from the PR itself instead of the Actions tab, comment
-# `/review` on the PR — see self-review-comment.yml (issue_comment sibling).
+# Dispatch on a trusted PR branch to test its code. The /review comment
+# workflow always builds from the default branch.
 on:
   workflow_dispatch:
     inputs:

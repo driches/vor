@@ -215,11 +215,11 @@ gh workflow run self-review.yml \
 
 The job posts a review on the PR within a few minutes.
 
-#### Or just comment `/review` on the PR
+#### Comment `/review` for a review using the default branch
 
-[`.github/workflows/self-review-comment.yml`](.github/workflows/self-review-comment.yml) wires the same dogfood to an `issue_comment` trigger. Anyone with write access types `/review` on a PR whose head branch lives in this repo, and the review runs against that PR's HEAD — no Actions-tab trip, no `gh workflow run`, no `--ref` to remember. The guard reads the head repository and commit SHA from one API response. The review job checks out that exact SHA and builds from source, so a later push cannot change the code that runs.
+[The comment workflow](.github/workflows/self-review-comment.yml) accepts `/review` from an owner, member or collaborator on a same-repository PR. It builds Vor at the default branch commit for the comment event. Vor fetches the PR diff through the GitHub API. Local searches and checkout-based scanners see the default branch.
 
-It's still manual — a human types the command — so it doesn't reintroduce the `pull_request` feedback loop, and it needs no `allow_auto_trigger` (`issue_comment` isn't an event the manual-only guard blocks). Two gates do two different jobs. The `author_association` check (`OWNER` / `MEMBER` / `COLLABORATOR`) controls *who can trigger*, so an outsider can't spend the API budget. A `guard` job then requires the PR **head to be in this repo, not a fork** — because this workflow builds and runs the PR's code (`npm ci`, `npm run build`, `uses: ./`) and `issue_comment` exposes the repo's secrets and write token, so running a fork's HEAD would be a "pwn request" (`npm ci` runs attacker-controlled lifecycle scripts). Fork PRs are skipped; review them with the `gh workflow run self-review.yml --ref <trusted-branch>` dispatch above, which runs trusted action code against the PR over the API and never executes the fork's code.
+Use [manual dispatch](.github/workflows/self-review.yml) with `--ref` set to a trusted PR branch to test its prompt, tools or scanners before merging. For a fork, dispatch on `main` with the fork PR number so its code stays out of the privileged checkout.
 
 If a self-review costs more than ~$0.50 on a PR under 500 LOC, that's a smell — investigate before merging.
 
