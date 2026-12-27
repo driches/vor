@@ -131301,21 +131301,19 @@ function createWorkspaceRegistry(opts = {}) {
   }
   const allowedRoots = dedupedRoots;
   const resolveWorkspace = (requested) => {
-    if (requested === void 0 || requested.trim() === "") {
-      return defaultWorkspace;
-    }
-    const rawTarget = (0, import_node_path37.isAbsolute)(requested) ? requested : (0, import_node_path37.resolve)(defaultWorkspace, requested);
-    const canonicalTarget = canonicalPath(rawTarget);
+    const canonicalTarget = requested === void 0 || requested.trim() === "" ? defaultWorkspace : canonicalPath((0, import_node_path37.isAbsolute)(requested) ? requested : (0, import_node_path37.resolve)(defaultWorkspace, requested));
     if (!allowedRoots.some((root) => isContained(root, canonicalTarget))) {
       throw new Error(
-        `Workspace "${requested}" is outside the allowed workspace roots. Start \`vor mcp\` with --workspace <dir> to allow additional roots.`
+        `Workspace "${requested ?? defaultWorkspace}" is outside the allowed workspace roots. Start \`vor mcp\` with --workspace <dir> to allow additional roots.`
       );
     }
     const gitRoot = canonicalPath(repoRoot(canonicalTarget));
-    if (allowedRoots.some((root) => isContained(root, gitRoot))) {
-      return gitRoot;
+    if (!allowedRoots.some((root) => isContained(root, gitRoot))) {
+      throw new Error(
+        `Workspace "${requested ?? defaultWorkspace}" is inside Git repository "${gitRoot}", which is outside the allowed workspace roots. Start \`vor mcp\` with --workspace <dir> to allow additional roots.`
+      );
     }
-    return canonicalTarget;
+    return gitRoot;
   };
   return {
     defaultWorkspace,
@@ -131469,6 +131467,24 @@ function createHandlers(deps) {
     const ollamaHost = (deps.ollamaHost ?? process.env.INPUT_OLLAMA_HOST ?? process.env.OLLAMA_HOST ?? "").trim() || void 0;
     return { githubToken, anthropicApiKey, openaiApiKey, ollamaApiKey, ollamaHost };
   };
+  const resolveMcpOllamaAuth = (clientHost, serverHost, serverApiKey) => {
+    const trimmedClientHost = clientHost?.trim() || void 0;
+    if (trimmedClientHost === void 0) {
+      return { ollamaHost: serverHost, ollamaApiKey: serverApiKey };
+    }
+    let trustedHost = isOllamaCloudUrl(trimmedClientHost);
+    if (!trustedHost && serverHost !== void 0) {
+      try {
+        trustedHost = normalizeOllamaBaseUrl(trimmedClientHost) === normalizeOllamaBaseUrl(serverHost);
+      } catch {
+        trustedHost = false;
+      }
+    }
+    return {
+      ollamaHost: trimmedClientHost,
+      ollamaApiKey: trustedHost ? serverApiKey : ""
+    };
+  };
   const readWorkspaceConfig = (workspace2, configPath) => {
     const root = (0, import_node_path38.resolve)(workspace2);
     const relArg = configPath ?? ".vor.yml";
@@ -131531,6 +131547,12 @@ function createHandlers(deps) {
     review_local_changes: async (args) => {
       const wsResult = resolveWs(args.workspace);
       if (!wsResult.ok) return wsResult.res;
+      const creds = resolveCredentials();
+      const ollamaAuth = resolveMcpOllamaAuth(
+        args.ollama_host,
+        creds.ollamaHost,
+        creds.ollamaApiKey
+      );
       try {
         const record2 = await deps.runLocalReview({
           workspace: wsResult.ws,
@@ -131539,7 +131561,8 @@ function createHandlers(deps) {
           ...args.head !== void 0 ? { head: args.head } : {},
           ...args.model !== void 0 ? { model: args.model } : {},
           ...args.provider !== void 0 ? { provider: args.provider } : {},
-          ...args.ollama_host !== void 0 ? { ollamaHost: args.ollama_host } : {}
+          ...ollamaAuth.ollamaHost !== void 0 ? { ollamaHost: ollamaAuth.ollamaHost } : {},
+          ...args.ollama_host !== void 0 || ollamaAuth.ollamaApiKey ? { ollamaApiKey: ollamaAuth.ollamaApiKey } : {}
         });
         if (args.save !== false) deps.saveRun(record2);
         return ok(summarizeRun(record2));
@@ -131711,7 +131734,11 @@ function createHandlers(deps) {
       if (!isSafeRelativeConfigPath(configPath)) {
         return fail(`Invalid config_path "${configPath}". Must be a safe relative path.`);
       }
-      const ollamaHost = args.ollama_host ?? creds.ollamaHost;
+      const ollamaAuth = resolveMcpOllamaAuth(
+        args.ollama_host,
+        creds.ollamaHost,
+        creds.ollamaApiKey
+      );
       const tempDir = (0, import_node_fs22.mkdtempSync)((0, import_node_path38.join)((0, import_node_os5.tmpdir)(), "vor-mcp-pr-"));
       try {
         const result = await runOrchestratorImpl({
@@ -131720,8 +131747,8 @@ function createHandlers(deps) {
           pull_number: args.pull_number,
           anthropic_api_key: creds.anthropicApiKey,
           openai_api_key: creds.openaiApiKey,
-          ...creds.ollamaApiKey ? { ollama_api_key: creds.ollamaApiKey } : {},
-          ...ollamaHost !== void 0 ? { ollama_host: ollamaHost } : {},
+          ...ollamaAuth.ollamaApiKey ? { ollama_api_key: ollamaAuth.ollamaApiKey } : {},
+          ...ollamaAuth.ollamaHost !== void 0 ? { ollama_host: ollamaAuth.ollamaHost } : {},
           github_token: creds.githubToken,
           ...args.model !== void 0 ? { model_override: args.model } : {},
           ...args.provider !== void 0 ? { provider_override: args.provider } : {},
@@ -131790,7 +131817,11 @@ function createHandlers(deps) {
         contentMap.set(".vor.yml", args.config_yaml);
       }
       const creds = resolveCredentials();
-      const ollamaHost = args.ollama_host ?? creds.ollamaHost;
+      const ollamaAuth = resolveMcpOllamaAuth(
+        args.ollama_host,
+        creds.ollamaHost,
+        creds.ollamaApiKey
+      );
       const additions = parsedFiles.reduce((sum, f2) => sum + f2.additions, 0);
       const deletions = parsedFiles.reduce((sum, f2) => sum + f2.deletions, 0);
       const tempDir = (0, import_node_fs22.mkdtempSync)((0, import_node_path38.join)((0, import_node_os5.tmpdir)(), "vor-mcp-diff-"));
@@ -131837,8 +131868,8 @@ function createHandlers(deps) {
           pull_number: 0,
           anthropic_api_key: creds.anthropicApiKey,
           openai_api_key: creds.openaiApiKey,
-          ...creds.ollamaApiKey ? { ollama_api_key: creds.ollamaApiKey } : {},
-          ...ollamaHost !== void 0 ? { ollama_host: ollamaHost } : {},
+          ...ollamaAuth.ollamaApiKey ? { ollama_api_key: ollamaAuth.ollamaApiKey } : {},
+          ...ollamaAuth.ollamaHost !== void 0 ? { ollama_host: ollamaAuth.ollamaHost } : {},
           github_token: creds.githubToken || "remote-diff-placeholder-token",
           ...args.model !== void 0 ? { model_override: args.model } : {},
           ...args.provider !== void 0 ? { provider_override: args.provider } : {},

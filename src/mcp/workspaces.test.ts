@@ -62,7 +62,7 @@ describe('createWorkspaceRegistry', () => {
     }
   });
 
-  it('does not escape upward from a non-git allowed directory to a parent git repo', () => {
+  it('rejects an allowed subdirectory whose enclosing git repo escapes the allowlist', () => {
     const parentRepo = mkdtempSync(join(tmpdir(), 'vor-ws-parent-'));
     execFileSync('git', ['init', '-q'], { cwd: parentRepo });
     const child = join(parentRepo, 'allowed-subdir');
@@ -71,12 +71,26 @@ describe('createWorkspaceRegistry', () => {
       const reg = createWorkspaceRegistry({ allowedWorkspaces: [child] });
       const realChild = realpathSync(child);
       expect(reg.defaultWorkspace).toBe(realChild);
-      expect(reg.resolveWorkspace(child)).toBe(realChild);
+      expect(() => reg.resolveWorkspace()).toThrow(/outside the allowed workspace roots/i);
+      expect(() => reg.resolveWorkspace(child)).toThrow(/outside the allowed workspace roots/i);
       expect(() => reg.resolveWorkspace(parentRepo)).toThrow(
         /outside the allowed workspace roots/i,
       );
     } finally {
       rmSync(parentRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('allows a standalone non-git directory within the allowlist', () => {
+    const nonGitDir = mkdtempSync(join(tmpdir(), 'vor-ws-nongit-'));
+    try {
+      const reg = createWorkspaceRegistry({ allowedWorkspaces: [nonGitDir] });
+      const realDir = realpathSync(nonGitDir);
+      expect(reg.defaultWorkspace).toBe(realDir);
+      expect(reg.resolveWorkspace()).toBe(realDir);
+      expect(reg.resolveWorkspace(nonGitDir)).toBe(realDir);
+    } finally {
+      rmSync(nonGitDir, { recursive: true, force: true });
     }
   });
 });

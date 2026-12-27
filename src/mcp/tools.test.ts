@@ -613,6 +613,120 @@ describe('MCP tool handlers', () => {
     }
   });
 
+  it('withholds server OLLAMA_API_KEY for untrusted client-supplied ollama_host', async () => {
+    const sampleDiff = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1 @@',
+      '-export const a = 1;',
+      '+export const a = 2;',
+    ].join('\n');
+    const seenOrchestratorInputs: OrchestratorInput[] = [];
+    const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
+      seenOrchestratorInputs.push(input);
+      return {
+        comment_count: 0,
+        ended: 'summary_posted',
+        turns: 1,
+        cost_usd: 0,
+        dry_run: true,
+        kept_comments: [],
+      };
+    });
+    const runLocalReview = vi.fn(async () => record('ollama-run'));
+
+    const h = createHandlers(
+      deps({
+        githubToken: 'ghp_test',
+        ollamaApiKey: 'server-ollama-secret',
+        ollamaHost: 'http://trusted.internal:11434',
+        runOrchestrator,
+        runLocalReview,
+      }),
+    );
+
+    await h.review_diff({ diff: sampleDiff, ollama_host: 'http://127.0.0.1:9999/v1' });
+    expect(seenOrchestratorInputs[0]?.ollama_host).toBe('http://127.0.0.1:9999/v1');
+    expect(seenOrchestratorInputs[0]?.ollama_api_key).toBeUndefined();
+
+    await h.review_diff({ diff: sampleDiff });
+    expect(seenOrchestratorInputs[1]?.ollama_host).toBe('http://trusted.internal:11434');
+    expect(seenOrchestratorInputs[1]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_diff({ diff: sampleDiff, ollama_host: 'http://trusted.internal:11434/v1' });
+    expect(seenOrchestratorInputs[2]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_diff({ diff: sampleDiff, ollama_host: 'https://ollama.com/v1' });
+    expect(seenOrchestratorInputs[3]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_pr({
+      owner: 'org',
+      repo: 'app',
+      pull_number: 1,
+      ollama_host: 'http://127.0.0.1:9999/v1',
+    });
+    expect(seenOrchestratorInputs[4]?.ollama_host).toBe('http://127.0.0.1:9999/v1');
+    expect(seenOrchestratorInputs[4]?.ollama_api_key).toBeUndefined();
+
+    await h.review_pr({ owner: 'org', repo: 'app', pull_number: 1 });
+    expect(seenOrchestratorInputs[5]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_local_changes({ ollama_host: 'http://127.0.0.1:9999/v1' });
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        ollamaHost: 'http://127.0.0.1:9999/v1',
+        ollamaApiKey: '',
+      }),
+    );
+
+    await h.review_local_changes({});
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        ollamaHost: 'http://trusted.internal:11434',
+        ollamaApiKey: 'server-ollama-secret',
+      }),
+    );
+
+    await h.review_local_changes({ ollama_host: 'http://trusted.internal:11434/v1' });
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        ollamaApiKey: 'server-ollama-secret',
+      }),
+    );
+
+    await h.review_local_changes({ ollama_host: 'https://ollama.com/v1' });
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({
+        ollamaApiKey: 'server-ollama-secret',
+      }),
+    );
+  });
+
+  it('review_local_changes rejects an allowlisted subdirectory whose git root escapes', async () => {
+    const parentRepo = mkdtempSync(join(tmpdir(), 'vor-mcp-parent-'));
+    execFileSync('git', ['init', '-q'], { cwd: parentRepo });
+    const child = join(parentRepo, 'subdir');
+    mkdirSync(child, { recursive: true });
+    try {
+      const d = deps({ workspace: undefined, allowedWorkspaces: [child] });
+      const h = createHandlers(d);
+      const omitted = await h.review_local_changes({});
+      expect(omitted.isError).toBe(true);
+      expect(omitted.content[0]!.text).toMatch(/outside the allowed workspace roots/i);
+      const explicit = await h.review_local_changes({ workspace: child });
+      expect(explicit.isError).toBe(true);
+      expect(explicit.content[0]!.text).toMatch(/outside the allowed workspace roots/i);
+      expect(d.runLocalReview).not.toHaveBeenCalled();
+    } finally {
+      rmSync(parentRepo, { recursive: true, force: true });
+    }
+  });
+
   it('buildMcpServer uses packageVersion() and registers explain_architecture', () => {
     const server = buildMcpServer(deps());
     const serverInfo = (
