@@ -207,27 +207,44 @@ function OverviewTab({
     lines.push({ text: '' });
   }
   lines.push({ text: 'DESCRIPTION', bold: true, color: TUI_THEME.brand });
+  // Wrap all description lines (headings, checklists, paragraphs) before
+  // slicing the scrollable viewport so long warnings are never truncated away.
+  // addressing #5066786354 (Codex review).
   const descLines = (pr.body || '(no description)').split(/\r?\n/);
   for (const dl of descLines) {
     const trimmed = dl.trim();
     if (/^#{1,3}\s+/.test(trimmed)) {
-      lines.push({
-        text: truncateText(trimmed.replace(/^#{1,3}\s+/, ''), width),
-        bold: true,
-        color: TUI_THEME.brandBright,
-      });
+      const heading = trimmed.replace(/^#{1,3}\s+/, '');
+      for (const segment of wrapTerminalLines(heading, Math.max(10, width))) {
+        lines.push({ text: segment, bold: true, color: TUI_THEME.brandBright });
+      }
     } else if (/^[-*]\s+\[[xX]\]\s+/.test(trimmed)) {
-      lines.push({
-        text: truncateText(`  ✓ ${trimmed.replace(/^[-*]\s+\[[xX]\]\s+/, '')}`, width),
-        color: TUI_THEME.green,
+      const item = trimmed.replace(/^[-*]\s+\[[xX]\]\s+/, '');
+      const wrapped = wrapTerminalLines(item, Math.max(10, width - 4));
+      wrapped.forEach((segment, idx) => {
+        lines.push({
+          text: `${idx === 0 ? '  ✓ ' : '    '}${segment}`,
+          color: TUI_THEME.green,
+        });
       });
     } else if (/^[-*]\s+\[\s\]\s+/.test(trimmed)) {
-      lines.push({
-        text: truncateText(`  ○ ${trimmed.replace(/^[-*]\s+\[\s\]\s+/, '')}`, width),
-        color: TUI_THEME.muted,
+      const item = trimmed.replace(/^[-*]\s+\[\s\]\s+/, '');
+      const wrapped = wrapTerminalLines(item, Math.max(10, width - 4));
+      wrapped.forEach((segment, idx) => {
+        lines.push({
+          text: `${idx === 0 ? '  ○ ' : '    '}${segment}`,
+          color: TUI_THEME.muted,
+        });
       });
     } else {
-      lines.push({ text: truncateText(dl, width), color: TUI_THEME.text });
+      const wrapped = wrapTerminalLines(dl, Math.max(10, width));
+      if (wrapped.length === 0) {
+        lines.push({ text: '', color: TUI_THEME.text });
+      } else {
+        for (const segment of wrapped) {
+          lines.push({ text: segment, color: TUI_THEME.text });
+        }
+      }
     }
   }
   if (pr.reviews.length > 0) {

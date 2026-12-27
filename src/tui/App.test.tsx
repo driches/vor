@@ -1589,4 +1589,60 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('wraps long PR description paragraphs and checklists in a narrow Overview pane', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams({ columns: 60 });
+    const service = mockService({
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Long description PR',
+        body: [
+          '### Deployment notes that extend beyond sixty terminal columns HEADING_TAIL',
+          '- [ ] Verify migration order carefully across every environment CHECKLIST_TAIL',
+          'This paragraph explains a critical rollout constraint that exceeds width sixty WARNING_TAIL',
+        ].join('\n'),
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [],
+        threads: [],
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('o');
+    await vi.waitFor(
+      () => {
+        const out = getOutput();
+        expect(out).toContain('HEADING_TAIL');
+        expect(out).toContain('CHECKLIST_TAIL');
+        expect(out).toContain('WARNING_TAIL');
+      },
+      { timeout: 2000 },
+    );
+
+    instance.unmount();
+  });
 });
