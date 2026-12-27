@@ -19,7 +19,7 @@
   <strong><a href="https://driches.github.io/vor/">Documentation &amp; site →</a></strong>
 </p>
 
-> AI code review, security scanning, and architecture enforcement — anchored to real diff lines and running wherever you work: local CLI, web dashboard, local or Tailscale-hosted MCP server, or GitHub Actions — on Claude, OpenAI, or local/cloud Ollama.
+> **Grounded like a scanner. Adaptive like a reviewer.** Static tools miss intent; raw LLM prompts guess on vibes. Vor pairs deterministic security and architecture checks with an agentic LLM (Claude, OpenAI, or local/cloud Ollama) that investigates callers, reads your ADRs and rules, and validates every finding against the real diff — in your terminal, web dashboard, MCP server, or GitHub Actions.
 
 ## How you can run Vor
 
@@ -34,13 +34,13 @@ One orchestrator and one `.vor.yml` config power every surface:
 
 ## Why Vor
 
+**Deterministic checks first, adaptive AI judgment second.** Six deterministic scanners run by default at zero token cost (dependency CVEs via OSV.dev, 21 high-confidence secret patterns, multi-language SAST with optional offline Semgrep, debris detection, SQL migration safety, and npm dependency hygiene), plus three opt-ins (repo conventions, coverage delta, and image OCR) — while a tool-using agent maps cross-file blast radius, inspects callers and cached ADRs, and catches the logic and design flaws static tools miss.
+
+**Architecture boundaries and team standards are first-class.** Enforce hexagonal, DDD, clean, layered, modular-monolith, or custom rules across PRs and entire repositories (`vor arch check`), and feed cached ADRs, style guides, and runbooks straight into reviews with two-layer disk + prompt caching.
+
 **No third-party code-review vendor sees your code.** Diffs and context go directly to the LLM provider you configure — Anthropic, OpenAI, or your own local Ollama daemon at \$0 API cost. No separate SaaS, no per-seat subscription, and cost is metered per run via `cost_usd`.
 
 **Comments can't land on lines that don't exist.** Every inline finding is validated against the actual diff before being emitted. On rejection, the agent gets a structured hint with valid ranges and self-corrects — hallucinated line numbers are structurally impossible.
-
-**Security and quality scanners run in parallel at zero token cost.** Six deterministic scanners run by default (dependency CVEs via OSV.dev, 21 high-confidence secret patterns, multi-language SAST with optional offline Semgrep, debris detection, SQL migration safety, and npm dependency hygiene), plus three opt-ins (repo conventions, coverage delta, and image OCR).
-
-**Architecture boundaries and team standards are first-class.** Enforce hexagonal, DDD, clean, layered, modular-monolith, or custom rules across PRs and entire repositories (`vor arch check`), and feed cached ADRs, style guides, and runbooks straight into reviews with two-layer disk + prompt caching.
 
 **One engine everywhere.** Run the exact same pipeline from your terminal before pushing, in a browser dashboard, from remote agents over Tailscale via MCP, or automatically on every GitHub pull request.
 

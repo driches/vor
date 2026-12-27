@@ -1,6 +1,6 @@
 ---
 title: AI code review, security, and architecture engine
-description: AI code review, security scanning, and architecture enforcement across local CLI, dashboard, MCP (stdio & Tailscale HTTP), and GitHub Actions — Claude, OpenAI, or Ollama.
+description: Grounded like a scanner, adaptive like a reviewer. Deterministic security and architecture checks paired with an agentic LLM (Claude, OpenAI, or Ollama) across CLI, dashboard, MCP, and GitHub Actions.
 template: splash
 tableOfContents: false
 editUrl: false
@@ -25,12 +25,14 @@ export const base = import.meta.env.BASE_URL;
     height="96"
   />
   <h1>
-    AI code review, <span class="ccr-grad">anchored to real lines</span>
+    Grounded like a scanner.<br />
+    <span class="ccr-grad">Adaptive like a reviewer.</span>
   </h1>
   <p class="ccr-tagline">
-    Run one provider-agnostic engine anywhere — local CLI, web dashboard, local or Tailscale-hosted
-    MCP server, or GitHub Actions — on Claude, OpenAI, or local/cloud Ollama. Inline suggestions,
-    architecture boundaries, cached team docs, and deterministic security scanning in a single pass.
+    Static tools miss intent; raw LLM prompts guess on vibes. Vor pairs deterministic security and
+    architecture checks with an agentic LLM — Claude, OpenAI, or local/cloud Ollama — that
+    investigates callers, reads your ADRs and rules, and validates every finding against the real
+    diff across CLI, dashboard, MCP, and GitHub Actions.
   </p>
   <div class="ccr-actions">
     <a class="ccr-btn ccr-btn--primary" href={`${base}overview/#getting-started`}>
@@ -232,24 +234,27 @@ jobs:
   <h2 class="ccr-h2">Why this works when “ask the AI to review the diff” doesn’t</h2>
   <div class="ccr-why">
     <div class="ccr-why__card">
-      <h3>Output is actionable, not prose</h3>
+      <h3>Deterministic checks run first</h3>
       <p>
-        The agent has no free-text output channel. Findings can only surface through the validated{' '}
-        <code>post_inline_comment</code> / <code>post_inline_comments</code> tools.
+        CVEs, secrets, linters, migration safety, and import-boundary rules run deterministically at
+        zero token cost — saving the LLM for logic bugs, race conditions, and design intent.
       </p>
     </div>
     <div class="ccr-why__card">
-      <h3>Structured findings everywhere</h3>
+      <h3>An agent that investigates and adapts</h3>
       <p>
-        CLI, dashboard, MCP, and GitHub Actions emit the same anchored findings with path, line,
-        side, why-it-matters, and suggestion or remediation blocks.
+        Starting from a cross-file blast-radius map, the model uses constrained read, grep, and doc
+        tools to inspect callers, cached ADRs, and prior review threads — enforcing your rules
+        instead of generic advice.
       </p>
     </div>
     <div class="ccr-why__card">
-      <h3>No hallucinated lines</h3>
+      <h3>Structured, diff-validated output</h3>
       <p>
-        The validator rejects any line outside the real diff and returns the valid ranges as a hint,
-        so the agent self-corrects.
+        No free-text prose and no hallucinated line numbers. Every finding passes the validated{' '}
+        <code>post_inline_comment</code> / <code>post_inline_comments</code> tools with
+        self-correcting line hints and surfaces identically across CLI, dashboard, MCP, and GitHub
+        Actions.
       </p>
     </div>
   </div>

@@ -1,5 +1,5 @@
 name: 'Vor'
-description: 'Vor — AI code review + parallel vulnerability scanning for GitHub PRs. Inline comments via Claude or OpenAI.'
+description: 'Vor — Grounded like a scanner, adaptive like a reviewer. Security, architecture & agentic LLM review (Claude/OpenAI/Ollama).'
 author: 'driches'
 
 branding:
