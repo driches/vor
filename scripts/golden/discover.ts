@@ -28,12 +28,13 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createOctokit } from '../../src/github/client.js';
 import { AGENT_REVIEW_MARKER } from '../../src/github/prior-reviews.js';
+import { compileNameFilter } from './name-filter.js';
 
 interface Args {
   owner: string;
   bot: string;
   lookbackDays: number;
-  repoFilter?: RegExp;
+  repoFilter?: (name: string) => boolean;
   goldenPath?: string;
   limit: number;
   state: 'merged' | 'closed' | 'all';
@@ -60,7 +61,7 @@ async function main(): Promise<void> {
 
   vlog(args, `Listing repos for ${args.owner}...`);
   const repos = await listRepos(octokit, args.owner);
-  const repoNames = args.repoFilter ? repos.filter((r) => args.repoFilter!.test(r)) : repos;
+  const repoNames = args.repoFilter ? repos.filter(args.repoFilter) : repos;
   vlog(args, `  ${repoNames.length} repo(s) to scan${args.repoFilter ? ' (filtered)' : ''}`);
 
   const candidates: Candidate[] = [];
@@ -95,7 +96,7 @@ function parseArgs(argv: readonly string[]): Args {
   let owner = '';
   let bot = 'chatgpt-codex-connector[bot]';
   let lookbackDays = 7;
-  let repoFilter: RegExp | undefined;
+  let repoFilter: Args['repoFilter'];
   let goldenPath: string | undefined;
   let limit = 50;
   let state: Args['state'] = 'merged';
@@ -105,7 +106,7 @@ function parseArgs(argv: readonly string[]): Args {
     if (a === '--owner') owner = argv[++i] ?? '';
     else if (a === '--bot') bot = argv[++i] ?? bot;
     else if (a === '--lookback-days') lookbackDays = Number.parseInt(argv[++i] ?? '7', 10);
-    else if (a === '--repo-filter') repoFilter = new RegExp(argv[++i] ?? '');
+    else if (a === '--repo-filter') repoFilter = compileNameFilter(argv[++i]);
     else if (a === '--golden-path') goldenPath = argv[++i];
     else if (a === '--limit') limit = Number.parseInt(argv[++i] ?? '50', 10);
     else if (a === '--state') state = (argv[++i] as Args['state']) ?? 'merged';
@@ -239,7 +240,7 @@ Options:
   --owner <login>       GitHub user/org whose repos to scan (required).
   --bot <login>         Codex bot user.login (default: chatgpt-codex-connector[bot]).
   --lookback-days <N>   Only consider PRs updated in the last N days (default: 7).
-  --repo-filter <re>    Limit to repo names matching this regex.
+  --repo-filter <re>    Limit to repo names matching this RE2 expression.
   --golden-path <path>  Path to vor-golden so already-captured cases are skipped.
   --state <s>           PR state: merged | closed | all (default: merged).
   --limit <N>           Stop after finding N candidates (default: 50).

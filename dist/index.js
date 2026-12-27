@@ -42036,7 +42036,6 @@ function findMatchingTsConfigPaths(specifier, tsconfig) {
           exact: true,
           prefixLen: pattern.length,
           suffixLen: 0,
-          wildcard: "",
           targets
         });
       }
@@ -42046,13 +42045,16 @@ function findMatchingTsConfigPaths(specifier, tsconfig) {
     const prefix = pattern.slice(0, starIdx);
     const suffix = pattern.slice(starIdx + 1);
     if (specifier.length >= prefix.length + suffix.length && specifier.startsWith(prefix) && specifier.endsWith(suffix)) {
-      matches.push({
-        exact: false,
-        prefixLen: prefix.length,
-        suffixLen: suffix.length,
-        wildcard: specifier.slice(prefix.length, specifier.length - suffix.length),
-        targets
-      });
+      const wildcard = specifier.slice(prefix.length, specifier.length - suffix.length);
+      const expanded = targets.filter((target) => target.indexOf("*") === target.lastIndexOf("*")).map((target) => target.replaceAll("*", () => wildcard));
+      if (expanded.length > 0) {
+        matches.push({
+          exact: false,
+          prefixLen: prefix.length,
+          suffixLen: suffix.length,
+          targets: expanded
+        });
+      }
     }
   }
   matches.sort((a2, b2) => {
@@ -42078,8 +42080,7 @@ function listTsConfigAliasCandidates(specifier, tsconfig) {
   };
   for (const match of findMatchingTsConfigPaths(specifier, tsconfig)) {
     for (const target of match.targets) {
-      const substituted = match.exact ? target : target.replace("*", match.wildcard);
-      pushAll(substituted);
+      pushAll(target);
     }
   }
   if (tsconfig.baseUrl) {
@@ -42094,8 +42095,7 @@ function matchTsConfigAlias(specifier, tsconfig, ctx) {
     const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
     for (const match of matches) {
       for (const target of match.targets) {
-        const substituted = match.exact ? target : target.replace("*", match.wildcard);
-        const joined = normalizePath(substituted);
+        const joined = normalizePath(target);
         const resolved = resolveTsJsCandidate(joined, ctx);
         if (existsRepoFile(resolved, ctx)) {
           return resolved;
@@ -42106,8 +42106,7 @@ function matchTsConfigAlias(specifier, tsconfig, ctx) {
     const firstTarget = top.targets[0];
     const isCatchAllWildcard = !top.exact && top.prefixLen === 0 && top.suffixLen === 0;
     if (!hasRepoTree && !isCatchAllWildcard && firstTarget !== void 0) {
-      const substituted = top.exact ? firstTarget : firstTarget.replace("*", top.wildcard);
-      return normalizePath(substituted);
+      return normalizePath(firstTarget);
     }
   }
   if (tsconfig.baseUrl) {
@@ -84815,8 +84814,16 @@ function extractDocumentSections(content, sourceHint) {
   if (lowerHint.endsWith(".json") || bodyTrimmed.startsWith("{") && !isMarkdownOrTextExt) {
     return extractJsonSections(lines, startIdx);
   }
-  if (isYamlExt || !isMarkdownOrTextExt && /^(?:(?:#[^\n]*\n|\s*\n)*)(?:openapi|swagger|asyncapi)\s*:/i.test(bodyTrimmed)) {
-    return extractYamlOpenApiSections(lines, startIdx);
+  if (isYamlExt) return extractYamlOpenApiSections(lines, startIdx);
+  if (!isMarkdownOrTextExt) {
+    for (let i2 = startIdx; i2 < lines.length; i2++) {
+      const line = lines[i2].trimStart();
+      if (!line || line.startsWith("#")) continue;
+      if (/^(?:openapi|swagger|asyncapi)\s*:/i.test(line)) {
+        return extractYamlOpenApiSections(lines, startIdx);
+      }
+      break;
+    }
   }
   const starts = [];
   let fenceChar = null;
@@ -84919,10 +84926,12 @@ function truncateUtf8Bytes(text, maxBytes) {
   return { content: `${sliced.trimEnd()}${notice2}`, truncated: true };
 }
 
-// src/references/prompt.ts
+// src/util/markdown.ts
 function escapeMarkdownTableCell(value) {
-  return value.replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
+  return value.replace(/[\r\n]+/g, " ").replace(/[\\|]/g, "\\$&");
 }
+
+// src/references/prompt.ts
 function escapeXmlAttr(value) {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
@@ -87838,7 +87847,6 @@ function buildFinding(r2, vuln) {
 }
 
 // src/scanners/secrets.ts
-var import_node_crypto4 = require("node:crypto");
 var import_node_path15 = __toESM(require("node:path"), 1);
 
 // src/scanners/secrets-patterns.ts
@@ -88081,7 +88089,7 @@ function maskSecret(match) {
   return `${match.slice(0, 4)}...${match.slice(-4)}`;
 }
 function fingerprintOf2(rule_id, file_path, line, matchIndex) {
-  return (0, import_node_crypto4.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return sha256Hex(`${rule_id}:${file_path}:${line}:${matchIndex}`).slice(0, 12);
 }
 function effectivePatterns(options, deps) {
   if (options.patterns !== void 0) return options.patterns;
@@ -90554,7 +90562,7 @@ function finalize2(started, findings, errors, files_examined) {
 }
 
 // src/scanners/debris.ts
-var import_node_crypto5 = require("node:crypto");
+var import_node_crypto4 = require("node:crypto");
 var import_node_path24 = __toESM(require("node:path"), 1);
 var SCANNER_ID5 = "debris";
 var JS_TS_EXT = /\.(?:m|c)?[jt]sx?$/i;
@@ -90642,7 +90650,7 @@ var DEFAULT_DEBRIS_RULES = [
   }
 ];
 function fingerprintOf3(rule_id, file_path, line, matchIndex) {
-  return (0, import_node_crypto5.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto4.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
 }
 function snippetOf(text) {
   const trimmed = text.trim();
@@ -90736,7 +90744,7 @@ function buildMetrics3(started, files_examined) {
 }
 
 // src/scanners/migration-safety.ts
-var import_node_crypto6 = require("node:crypto");
+var import_node_crypto5 = require("node:crypto");
 var import_node_path25 = __toESM(require("node:path"), 1);
 var SCANNER_ID6 = "migration-safety";
 var MIGRATION_PATH = /(?:^|\/)(?:migrations?|db\/migrate|alembic\/versions)\/|\.sql$/i;
@@ -90796,7 +90804,7 @@ var DEFAULT_MIGRATION_RULES = [
   }
 ];
 function fingerprintOf4(rule_id, file_path, line, matchIndex) {
-  return (0, import_node_crypto6.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto5.createHash)("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
 }
 function statementOf(text) {
   const trimmed = text.trim();
@@ -90887,7 +90895,7 @@ function buildMetrics4(started, files_examined) {
 }
 
 // src/scanners/dependency-hygiene.ts
-var import_node_crypto7 = require("node:crypto");
+var import_node_crypto6 = require("node:crypto");
 var import_node_path26 = __toESM(require("node:path"), 1);
 var import_parse_diff2 = __toESM(require_parse_diff(), 1);
 var SCANNER_ID7 = "dependency-hygiene";
@@ -90996,7 +91004,7 @@ function parseDependencyMap(content) {
   return out;
 }
 function fingerprintOf5(rule_id, file_path, discriminator) {
-  return (0, import_node_crypto7.createHash)("sha1").update(`${rule_id}:${file_path}:${discriminator}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto6.createHash)("sha1").update(`${rule_id}:${file_path}:${discriminator}`).digest("hex").slice(0, 12);
 }
 function createDependencyHygieneScanner(options = {}) {
   const log2 = options.logger ?? logger;
@@ -91143,14 +91151,14 @@ function buildMetrics5(started, files_examined) {
 }
 
 // src/scanners/conventions.ts
-var import_node_crypto8 = require("node:crypto");
+var import_node_crypto7 = require("node:crypto");
 var import_node_path27 = __toESM(require("node:path"), 1);
 var SCANNER_ID8 = "conventions";
 var URL_PATTERN = /https?:\/\//i;
 var MAX_TITLE_CHARS = 120;
 var MAX_SNIPPET_CHARS = 120;
 function fingerprintOf6(ruleId, filePath, line) {
-  return (0, import_node_crypto8.createHash)("sha1").update(`${ruleId}:${filePath}:${line}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto7.createHash)("sha1").update(`${ruleId}:${filePath}:${line}`).digest("hex").slice(0, 12);
 }
 function truncateText(text, maxChars) {
   return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text;
@@ -91362,7 +91370,6 @@ function createConventionsScanner(options = {}) {
 }
 
 // src/scanners/image-ocr.ts
-var import_node_crypto9 = require("node:crypto");
 var import_node_path28 = __toESM(require("node:path"), 1);
 var SCANNER_ID9 = "image-ocr";
 var IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -91372,7 +91379,7 @@ function normalizeOcrConfusables(text) {
 }
 var OCR_SCANNER_TIMEOUT_MS = 12e4;
 function fingerprintOf7(rule_id, file_path, matchOrdinal) {
-  return (0, import_node_crypto9.createHash)("sha1").update(`${rule_id}:${file_path}:${matchOrdinal}`).digest("hex").slice(0, 12);
+  return sha256Hex(`${rule_id}:${file_path}:${matchOrdinal}`).slice(0, 12);
 }
 function buildDescription3(pattern) {
   return `OCR of this image found a string matching the ${pattern.display_name} format. If this is a real credential it should be revoked immediately and the image removed from version control \u2014 committed images are public history.`;
@@ -92366,7 +92373,7 @@ function makeGrepRepoAtRefTool(deps) {
 }
 
 // src/architecture/evaluator.ts
-var import_node_crypto10 = require("node:crypto");
+var import_node_crypto8 = require("node:crypto");
 function isDirectoryTarget(normPath) {
   return detectArchLanguage(normPath) === null && !/\.(?:json|ya?ml|md|txt|toml|xml|csproj|fsproj|sln|lock|mod|sum)$/i.test(normPath);
 }
@@ -92435,7 +92442,7 @@ function matchesPackagePattern(packageName, rawSpecifier, pattern) {
   return packageName === p2 || rawSpecifier === p2 || rawSpecifier.startsWith(`${p2}/`);
 }
 function fingerprintOf8(rule_id, file_path, specifier, occurrence) {
-  return (0, import_node_crypto10.createHash)("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
+  return (0, import_node_crypto8.createHash)("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
 }
 function isSharedContextRoot(contextRoot, spec) {
   return spec.contexts?.shared !== void 0 && matchesTargetPatterns(contextRoot, spec.contexts.shared, true);

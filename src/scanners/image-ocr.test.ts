@@ -121,6 +121,7 @@ describe('createImageOcrScanner scan()', () => {
     expect(f.rule_id).toBe('secret:aws-access-key-id');
     expect(f.line).toBe(1);
     expect(f.file_path).toBe('docs/aws.png');
+    expect(f.fingerprint).toBe('55da52ea3d97');
     expect(f.evidence).toMatchObject({
       kind: 'ocr',
       masked_match: MASKED_AWS_KEY,

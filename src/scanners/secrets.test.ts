@@ -194,6 +194,7 @@ describe('createSecretsScanner — AWS key happy path', () => {
     expect(finding.evidence.pattern_id).toBe('aws-access-key-id');
 
     expect(finding.fingerprint).toMatch(/^[0-9a-f]{12}$/);
+    expect(finding.fingerprint).toBe('07677e83746f');
     expect(result.errors).toEqual([]);
     expect(result.metrics.files_examined).toBe(1);
     expect(result.metrics.network_calls).toBe(0);

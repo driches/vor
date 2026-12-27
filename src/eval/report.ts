@@ -14,6 +14,7 @@
 import type { Category, PostedComment, Severity } from '../types.js';
 import { renderCommentBody } from '../github/review-poster.js';
 import type { CompareResult, MatchedPair } from './compare.js';
+import { escapeMarkdownTableCell } from '../util/markdown.js';
 import type { NormalizedFinding } from './finding.js';
 
 export interface CaseReport {
@@ -189,8 +190,8 @@ function formatMatchedTable(pairs: readonly MatchedPair[]): string {
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   const rows = pairs.map((p) => {
-    const title = escapePipes(truncate(p.ours.title ?? p.codex.title ?? '', 80));
-    return `| ${esc(p.ours.file_path)} | ${p.ours.line} | ${p.codex.line} | ${p.lineDistance} | ${p.matchedBy} | ${p.ours.severity} | ${p.codex.severity} | ${title} |`;
+    const title = escapeMarkdownTableCell(truncate(p.ours.title ?? p.codex.title ?? '', 80));
+    return `| ${escapeMarkdownTableCell(p.ours.file_path)} | ${p.ours.line} | ${p.codex.line} | ${p.lineDistance} | ${p.matchedBy} | ${p.ours.severity} | ${p.codex.severity} | ${title} |`;
   });
   return [...header, ...rows].join('\n');
 }
@@ -202,7 +203,7 @@ function formatFindingsTable(findings: readonly NormalizedFinding[]): string {
   ];
   const rows = findings.map(
     (f) =>
-      `| ${esc(f.file_path)} | ${f.line} | ${f.severity} | ${f.category} | ${escapePipes(
+      `| ${escapeMarkdownTableCell(f.file_path)} | ${f.line} | ${f.severity} | ${f.category} | ${escapeMarkdownTableCell(
         truncate(f.title ?? '', 80),
       )} |`,
   );
@@ -257,14 +258,6 @@ function formatCodexFindingBody(f: NormalizedFinding): string {
 
 function severityTag(s: Severity | 'unknown'): string {
   return s.toUpperCase();
-}
-
-function esc(s: string): string {
-  return s.replace(/\|/g, '\\|');
-}
-
-function escapePipes(s: string): string {
-  return s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 
 function truncate(s: string, n: number): string {
