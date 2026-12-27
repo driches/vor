@@ -6,7 +6,7 @@
  * for the local golden-dataset harness and must not be bundled into the
  * GitHub Action runtime.
  */
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,19 @@ try {
     process.exit(1);
   }
   throw err;
+}
+
+// The bundle must actually ship in the npm tarball, not just exist on disk.
+const packed = JSON.parse(
+  execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts', '--offline'], {
+    cwd: rootDir,
+    encoding: 'utf-8',
+  }),
+);
+const packedFiles = new Set(packed[0].files.map((file: { path: string }) => file.path));
+if (!packedFiles.has('dist/tui.mjs')) {
+  console.error('Missing required tarball file: dist/tui.mjs');
+  process.exit(1);
 }
 
 // Guard: modules that belong only to local-only / CLI surfaces must not appear

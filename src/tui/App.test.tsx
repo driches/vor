@@ -237,6 +237,7 @@ describe('TUI App', () => {
     const instance = render(<App service={service} initialPr={88} />, {
       stdout,
       stdin,
+      debug: true,
       patchConsole: false,
       exitOnCtrlC: false,
     });
