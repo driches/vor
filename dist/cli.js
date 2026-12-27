@@ -120131,7 +120131,22 @@ function createPrService(opts = {}) {
           })
         )
       ]);
-      const prData = prGetRes.data;
+      let activePrContext = prContext;
+      let activePrData = prGetRes.data;
+      if (activePrContext.metadata.head_sha !== activePrData.head.sha || activePrContext.metadata.base_sha !== activePrData.base.sha) {
+        const [retryContext, retryGetRes] = await Promise.all([
+          fetchPRContext(octokit, ref),
+          octokit.rest.pulls.get(ref)
+        ]);
+        activePrContext = retryContext;
+        activePrData = retryGetRes.data;
+        if (activePrContext.metadata.head_sha !== activePrData.head.sha || activePrContext.metadata.base_sha !== activePrData.base.sha) {
+          throw new Error(
+            `Pull request #${pullNumber} changed while loading (${activePrData.head.sha.slice(0, 7)} vs ${activePrContext.metadata.head_sha.slice(0, 7)}). Please refresh and try again.`
+          );
+        }
+      }
+      const prData = activePrData;
       const vorReviewIds = /* @__PURE__ */ new Set();
       const reviews = reviewsData.map((r2) => {
         const body = r2.body ?? "";
@@ -120178,7 +120193,7 @@ function createPrService(opts = {}) {
         changedFilesCount: prData.changed_files,
         htmlUrl: prData.html_url,
         ...prData.mergeable_state ? { mergeableState: prData.mergeable_state } : {},
-        files: toPrFileDiffs(prContext.files, prContext.diff),
+        files: toPrFileDiffs(activePrContext.files, activePrContext.diff),
         threads,
         reviews,
         issueComments

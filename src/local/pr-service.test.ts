@@ -1118,4 +1118,61 @@ describe('createPrService', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('retries getPullRequestDetail when head SHA mismatches between metadata and diff', async () => {
+    const { octokit } = mockOctokit();
+    const origGet = octokit.rest.pulls.get;
+    let nonDiffCalls = 0;
+    // Simulate a concurrent push observed by the first fetchPRContext/pulls.get pair.
+    (octokit.rest.pulls as unknown as { get: typeof origGet }).get = vi.fn(
+      async (args: { mediaType?: { format?: string } }) => {
+        if (args.mediaType?.format === 'diff') return origGet(args as never);
+        const callNum = ++nonDiffCalls;
+        const base = (await origGet(args as never)) as {
+          data: { head: { sha: string }; base: { sha: string } };
+        };
+        // Call 1 (fetchPRContext attempt 1) -> sha-1; Call 2 (pulls.get attempt 1) -> sha-2;
+        // Calls 3 & 4 (retry) -> both sha-2.
+        const sha = callNum === 1 ? 'sha-1111111' : 'sha-2222222';
+        return { data: { ...base.data, head: { ...base.data.head, sha } } };
+      },
+      // Restore Octokit's overloaded get signature after wrapping in vi.fn.
+    ) as unknown as typeof origGet;
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+
+    const detail = await service.getPullRequestDetail(42);
+    expect(detail.headSha).toBe('sha-2222222');
+    expect(nonDiffCalls).toBe(4);
+  });
+
+  it('throws from getPullRequestDetail when metadata and diff still mismatch after retry', async () => {
+    const { octokit } = mockOctokit();
+    const origGet = octokit.rest.pulls.get;
+    let nonDiffCalls = 0;
+    (octokit.rest.pulls as unknown as { get: typeof origGet }).get = vi.fn(
+      async (args: { mediaType?: { format?: string } }) => {
+        if (args.mediaType?.format === 'diff') return origGet(args as never);
+        const callNum = ++nonDiffCalls;
+        const base = (await origGet(args as never)) as {
+          data: { head: { sha: string }; base: { sha: string } };
+        };
+        const sha = callNum % 2 === 1 ? 'sha-aaaaaaa' : 'sha-bbbbbbb';
+        return { data: { ...base.data, head: { ...base.data.head, sha } } };
+      },
+      // Restore Octokit's overloaded get signature after wrapping in vi.fn.
+    ) as unknown as typeof origGet;
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+
+    await expect(service.getPullRequestDetail(42)).rejects.toThrow(/changed while loading/i);
+  });
 });

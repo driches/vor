@@ -690,7 +690,31 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           ),
         ]);
 
-      const prData = prGetRes.data;
+      // Detect concurrent pushes between `fetchPRContext` and `pulls.get` so
+      // `headSha` always matches the returned diff files. Retry once before
+      // failing. addressing #5066809943 (Codex review).
+      let activePrContext = prContext;
+      let activePrData = prGetRes.data;
+      if (
+        activePrContext.metadata.head_sha !== activePrData.head.sha ||
+        activePrContext.metadata.base_sha !== activePrData.base.sha
+      ) {
+        const [retryContext, retryGetRes] = await Promise.all([
+          fetchPRContext(octokit, ref),
+          octokit.rest.pulls.get(ref),
+        ]);
+        activePrContext = retryContext;
+        activePrData = retryGetRes.data;
+        if (
+          activePrContext.metadata.head_sha !== activePrData.head.sha ||
+          activePrContext.metadata.base_sha !== activePrData.base.sha
+        ) {
+          throw new Error(
+            `Pull request #${pullNumber} changed while loading (${activePrData.head.sha.slice(0, 7)} vs ${activePrContext.metadata.head_sha.slice(0, 7)}). Please refresh and try again.`,
+          );
+        }
+      }
+      const prData = activePrData;
       const vorReviewIds = new Set<number>();
       const reviews: PrReviewSummaryItem[] = reviewsData.map((r) => {
         const body = r.body ?? '';
@@ -744,7 +768,7 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
         changedFilesCount: prData.changed_files,
         htmlUrl: prData.html_url,
         ...(prData.mergeable_state ? { mergeableState: prData.mergeable_state } : {}),
-        files: toPrFileDiffs(prContext.files, prContext.diff),
+        files: toPrFileDiffs(activePrContext.files, activePrContext.diff),
         threads,
         reviews,
         issueComments,
