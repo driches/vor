@@ -68,10 +68,10 @@ export const base = import.meta.env.BASE_URL;
 </section>
 
 <section class="ccr-section">
-  <h2 class="ccr-h2">Everything in one review</h2>
+  <h2 class="ccr-h2">Built to catch real bugs, not post generic prose</h2>
   <p class="ccr-sub">
-    An AI reviewer plus deterministic scanners, sharing one severity pipeline across CLI, dashboard,
-    MCP, and CI.
+    Deterministic checks and an adaptive agent, sharing one severity pipeline across your terminal,
+    PR workbench, MCP server, and CI.
   </p>
   <FeatureGrid />
 </section>
@@ -84,86 +84,59 @@ export const base = import.meta.env.BASE_URL;
   </p>
   <div class="ccr-langs">
     <div class="ccr-lang">
-      <h3>Any language</h3>
-      <p>The agent reasons over any diff the model understands — no language list to maintain.</p>
-    </div>
-    <div class="ccr-lang">
-      <h3>Ollama (local &amp; cloud)</h3>
+      <h3>Any language (AI review)</h3>
       <p>
-        Run fully locally at $0 API cost with <code>name:tag</code> models, or connect Ollama Cloud
-        via <code>OLLAMA_API_KEY</code>.
+        Reasons across every language your model understands, tracing cross-file callers and
+        conventions with zero per-language setup.
       </p>
     </div>
     <div class="ccr-lang">
-      <h3>MCP (stdio &amp; Tailscale HTTP)</h3>
+      <h3>TypeScript &amp; JavaScript</h3>
       <p>
-        Expose 10 tools — including <code>review_pr</code>, <code>review_diff</code>, and
-        multi-workspace allowlisting — to Claude Code or remote agents.
+        Runs your repo's ESLint, <code>tsc --noEmit</code>, and knip automatically, plus
+        workspace-aware architecture checks.
       </p>
     </div>
     <div class="ccr-lang">
-      <h3>JavaScript &amp; TypeScript</h3>
+      <h3>Python, Go &amp; Dart</h3>
       <p>
-        Your repo's ESLint, <code>tsc --noEmit</code>, and knip, surfaced inline.
+        Surfaces Ruff, golangci-lint, and <code>dart analyze</code> inline on touched files,
+        staying silent where a tool is not installed.
       </p>
     </div>
     <div class="ccr-lang">
-      <h3>Python</h3>
+      <h3>CI &amp; custom Semgrep rules</h3>
       <p>
-        Ruff, run against the <code>.py</code> files your change touches.
+        Validates GitHub Actions workflows with actionlint and runs your{' '}
+        <code>.vor/semgrep-rules</code> pack in strictly offline mode.
       </p>
     </div>
     <div class="ccr-lang">
-      <h3>Dart &amp; Go</h3>
+      <h3>Lockfiles &amp; supply chain</h3>
       <p>
-        <code>dart analyze</code> and golangci-lint on changed files.
+        Queries OSV.dev for CVEs across npm, yarn, pnpm, PyPI, Go, and Cargo, while catching
+        lockfile drift and open-ended ranges.
       </p>
     </div>
     <div class="ccr-lang">
-      <h3>GitHub Actions &amp; Semgrep</h3>
+      <h3>Secrets, debris &amp; SQL safety</h3>
       <p>
-        actionlint for workflows plus Semgrep with optional strictly offline{' '}
-        <code>.vor/semgrep-rules</code> mode.
+        Catches 21 credential patterns (plus image OCR), conflict markers, stray debuggers, focused
+        tests, and destructive DDL.
       </p>
     </div>
     <div class="ccr-lang">
-      <h3>Dependency CVEs</h3>
+      <h3>8-language architecture checks</h3>
       <p>
-        npm (<code>package-lock</code>, <code>yarn</code>, <code>pnpm</code>), PyPI (
-        <code>requirements.txt</code>, <code>poetry.lock</code>), Go (<code>go.sum</code>), and Rust
-        (<code>Cargo.lock</code>) via OSV.dev.
+        Enforces layered, clean, hexagonal, DDD, or modular-monolith boundaries and cycle rules
+        across TS/JS, Python, Go, Dart, Rust, Java/Kotlin, and C#.
       </p>
     </div>
     <div class="ccr-lang">
-      <h3>Secrets</h3>
-      <p>21 high-confidence credential patterns — any language, any file, plus opt-in image OCR.</p>
-    </div>
-    <div class="ccr-lang">
-      <h3>Debris, migrations &amp; hygiene</h3>
+      <h3>Team docs, conventions &amp; coverage</h3>
       <p>
-        Conflict markers, debuggers, focused tests, destructive SQL DDL, lockfile drift, and
-        open-ended npm ranges.
-      </p>
-    </div>
-    <div class="ccr-lang">
-      <h3>Conventions &amp; coverage</h3>
-      <p>
-        Opt-in regex/line-length rules and uncovered added-line reporting via Vitest, Jest, or
-        pytest-cov.
-      </p>
-    </div>
-    <div class="ccr-lang">
-      <h3>Architecture standards</h3>
-      <p>
-        Layer, package, cycle, and bounded-context checks across TS/JS, Python, Go, Dart, Rust,
-        Java/Kotlin, and C#.
-      </p>
-    </div>
-    <div class="ccr-lang">
-      <h3>Reference docs</h3>
-      <p>
-        Repo globs, HTML/Markdown URLs, and cross-repo <code>github:</code> specs with disk + prompt
-        caching.
+        Ingests repo globs, URLs, and <code>github:</code> ADRs with two-layer caching, alongside
+        opt-in convention rules and Vitest/Jest/pytest coverage deltas.
       </p>
     </div>
   </div>
@@ -178,10 +151,11 @@ export const base = import.meta.env.BASE_URL;
   <p class="ccr-sub">Use Vor directly from your terminal, host it on Tailscale for agents, or run it in GitHub Actions.</p>
 
 ```sh title="Local CLI & dashboard"
+vor                                                            # interactive terminal PR dashboard
 npx @driches/vor review                                        # review uncommitted changes
 npx @driches/vor review --provider ollama --model qwen3.8:27b-mlx
 npx @driches/vor arch check                                    # zero-LLM-cost repo boundary check
-vor dashboard                                                  # web UI at http://127.0.0.1:4310
+vor dashboard                                                  # web PR workbench at http://127.0.0.1:4310
 ```
 
 ```sh title="MCP server (local stdio or Tailscale Streamable HTTP)"
@@ -264,8 +238,8 @@ jobs:
   <div class="ccr-cta">
     <h2>Run it wherever you code</h2>
     <p>
-      Free, MIT-licensed, and runs on your own API key or local Ollama models — in your terminal,
-      dashboard, MCP server, or GitHub Actions.
+      Free, MIT-licensed, and runs on your own API key or local Ollama models — in your terminal PR
+      dashboard, web workbench, MCP server, or GitHub Actions.
     </p>
     <div class="ccr-actions">
       <a class="ccr-btn ccr-btn--primary" href={`${base}local/`}>
