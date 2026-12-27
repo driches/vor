@@ -260,11 +260,18 @@ function OverviewTab({
         text: truncateText(`@${c.author} · ${formatRelativeTime(c.createdAt)}`, width),
         color: TUI_THEME.coral,
       });
-      for (const bl of c.body.split(/\r?\n/).slice(0, 4)) {
-        lines.push({
-          text: `  ${truncateText(bl, Math.max(10, width - 2))}`,
-          color: TUI_THEME.text,
-        });
+      // Keep every line of general PR comments and wrap to terminal width so
+      // rebuttals past line 4 remain reachable by scrolling.
+      // addressing #5066698011 (Codex review).
+      for (const bl of c.body.split(/\r?\n/)) {
+        const wrapped = wrapTerminalLines(bl, Math.max(10, width - 2));
+        if (wrapped.length === 0) {
+          lines.push({ text: '', color: TUI_THEME.text });
+        } else {
+          for (const segment of wrapped) {
+            lines.push({ text: `  ${segment}`, color: TUI_THEME.text });
+          }
+        }
       }
     }
   }

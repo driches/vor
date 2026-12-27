@@ -140791,11 +140791,15 @@ function OverviewTab({
         text: truncateText2(`@${c2.author} \xB7 ${formatRelativeTime(c2.createdAt)}`, width),
         color: TUI_THEME.coral
       });
-      for (const bl of c2.body.split(/\r?\n/).slice(0, 4)) {
-        lines.push({
-          text: `  ${truncateText2(bl, Math.max(10, width - 2))}`,
-          color: TUI_THEME.text
-        });
+      for (const bl of c2.body.split(/\r?\n/)) {
+        const wrapped = wrapTerminalLines(bl, Math.max(10, width - 2));
+        if (wrapped.length === 0) {
+          lines.push({ text: "", color: TUI_THEME.text });
+        } else {
+          for (const segment of wrapped) {
+            lines.push({ text: `  ${segment}`, color: TUI_THEME.text });
+          }
+        }
       }
     }
   }

@@ -1482,4 +1482,56 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('keeps general PR conversation comments beyond line 4 scrollable in Overview', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const service = mockService({
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Long conversation PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [],
+        threads: [],
+        reviews: [],
+        issueComments: [
+          {
+            id: 1,
+            author: 'reviewer',
+            body: 'Line 1\nLine 2\nLine 3\nLine 4\nFIFTH_LINE_REBUTTAL',
+            createdAt: '2026-06-01T00:00:00Z',
+            updatedAt: '2026-06-01T00:00:00Z',
+          },
+        ],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('o');
+    await vi.waitFor(() => expect(getOutput()).toContain('FIFTH_LINE_REBUTTAL'), { timeout: 2000 });
+
+    instance.unmount();
+  });
 });
