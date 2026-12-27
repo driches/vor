@@ -138456,12 +138456,22 @@ function detectGitHubRepo(workspace, override) {
     return null;
   }
 }
+function buildSanitizedGhEnv(baseEnv = process.env) {
+  const env3 = { ...baseEnv };
+  delete env3.GITHUB_TOKEN;
+  delete env3.GH_TOKEN;
+  delete env3.GH_ENTERPRISE_TOKEN;
+  delete env3.GITHUB_ENTERPRISE_TOKEN;
+  delete env3.GH_HOST;
+  return env3;
+}
 function defaultExecGhToken(host) {
   try {
     const targetHost = host?.trim().toLowerCase() || "github.com";
     const token = execFileSync5("gh", ["auth", "token", "--hostname", targetHost], {
       encoding: "utf-8",
       timeout: 3e3,
+      env: buildSanitizedGhEnv(process.env),
       stdio: ["ignore", "pipe", "ignore"]
     }).trim();
     return token.length > 0 ? token : null;
@@ -139302,12 +139312,17 @@ function createPrService(opts = {}) {
               ...req?.signal !== void 0 ? { signal: req.signal } : {},
               octokitFactory: () => octokit
             });
-            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha && attempt === 0) {
-              await logger.notice(
-                `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`
+            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha) {
+              if (attempt === 0) {
+                await logger.notice(
+                  `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`
+                );
+                activeHeadSha = result.head_sha;
+                continue;
+              }
+              throw new Error(
+                `PR #${pullNumber} head SHA moved again during trusted review retry (checked out ${activeHeadSha.slice(0, 7)}, reviewed ${result.head_sha.slice(0, 7)}). Re-run once pushes settle.`
               );
-              activeHeadSha = result.head_sha;
-              continue;
             }
             if (result.ended === "skipped_draft") {
               throw new ReviewSkippedError(
@@ -139779,22 +139794,74 @@ function sanitizeTerminalText(text) {
   }
   return out;
 }
+var GRAPHEME_SEGMENTER2 = new Intl.Segmenter("en", { granularity: "grapheme" });
+function isZeroWidthCodePoint(cp) {
+  return cp === 8203 || cp === 8204 || cp === 8205 || cp === 65279 || cp >= 768 && cp <= 879 || cp >= 6832 && cp <= 6911 || cp >= 7616 && cp <= 7679 || cp >= 8400 && cp <= 8447 || cp >= 65024 && cp <= 65039 || cp >= 65056 && cp <= 65071 || cp >= 917760 && cp <= 917999;
+}
+function isFullwidthCodePoint2(cp) {
+  return cp >= 4352 && cp <= 4447 || cp === 9001 || cp === 9002 || cp >= 11904 && cp <= 42191 || cp >= 44032 && cp <= 55203 || cp >= 63744 && cp <= 64255 || cp >= 65040 && cp <= 65049 || cp >= 65072 && cp <= 65135 || cp >= 65280 && cp <= 65376 || cp >= 65504 && cp <= 65510 || cp >= 127744 && cp <= 129791 || cp >= 131072 && cp <= 262141;
+}
+function graphemeDisplayWidth(segment) {
+  if (!segment) return 0;
+  if (new RegExp("\\p{Extended_Pictographic}", "u").test(segment)) return 2;
+  for (const ch of segment) {
+    const cp = ch.codePointAt(0);
+    if (cp === void 0 || isZeroWidthCodePoint(cp)) continue;
+    return isFullwidthCodePoint2(cp) ? 2 : 1;
+  }
+  return 0;
+}
+function terminalDisplayWidth(text) {
+  let width = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER2.segment(text)) {
+    width += graphemeDisplayWidth(segment);
+  }
+  return width;
+}
+function splitByDisplayWidth(text, maxWidth) {
+  const safeWidth = Math.max(1, maxWidth);
+  if (!text) return [""];
+  const chunks = [];
+  let chunk2 = "";
+  let chunkWidth = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER2.segment(text)) {
+    const gWidth = graphemeDisplayWidth(segment);
+    if (chunk2 && chunkWidth + gWidth > safeWidth) {
+      chunks.push(chunk2);
+      chunk2 = segment;
+      chunkWidth = gWidth;
+    } else {
+      chunk2 += segment;
+      chunkWidth += gWidth;
+    }
+  }
+  if (chunk2) chunks.push(chunk2);
+  return chunks.length > 0 ? chunks : [""];
+}
 function truncateText2(text, maxLen) {
   if (maxLen <= 0) return "";
   const clean = sanitizeTerminalText(text);
-  if (clean.length <= maxLen) return clean;
-  if (maxLen <= 1) return clean.slice(0, 1);
-  return `${clean.slice(0, maxLen - 1)}\u2026`;
+  if (terminalDisplayWidth(clean) <= maxLen) return clean;
+  if (maxLen <= 1) {
+    const first = GRAPHEME_SEGMENTER2.segment(clean)[Symbol.iterator]().next();
+    return first.done ? "" : first.value.segment;
+  }
+  const budget = maxLen - 1;
+  let out = "";
+  let used = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER2.segment(clean)) {
+    const gWidth = graphemeDisplayWidth(segment);
+    if (used + gWidth > budget) break;
+    out += segment;
+    used += gWidth;
+  }
+  return `${out}\u2026`;
 }
 function wrapCodeLine(text, width) {
   const safeWidth = Math.max(1, width);
   const clean = sanitizeTerminalText(text);
-  if (clean.length <= safeWidth) return [clean];
-  const chunks = [];
-  for (let offset = 0; offset < clean.length; offset += safeWidth) {
-    chunks.push(clean.slice(offset, offset + safeWidth));
-  }
-  return chunks;
+  if (!clean) return [""];
+  return splitByDisplayWidth(clean, safeWidth);
 }
 function wrapTerminalLines(text, width) {
   const safeWidth = Math.max(1, width);
@@ -139803,42 +139870,43 @@ function wrapTerminalLines(text, width) {
   const lines = [];
   const words = clean.split(" ");
   let current = "";
+  let currentWidth = 0;
+  const pushWrappedWord = (word) => {
+    const parts = splitByDisplayWidth(word, safeWidth);
+    const last = parts.pop() ?? "";
+    lines.push(...parts);
+    current = last;
+    currentWidth = terminalDisplayWidth(last);
+  };
   for (const word of words) {
     if (!word) {
-      if (current && current.length + 1 <= safeWidth) {
+      if (current && currentWidth + 1 <= safeWidth) {
         current += " ";
+        currentWidth += 1;
       }
       continue;
     }
+    const wordWidth = terminalDisplayWidth(word);
     if (!current) {
-      if (word.length <= safeWidth) {
+      if (wordWidth <= safeWidth) {
         current = word;
+        currentWidth = wordWidth;
       } else {
-        let offset = 0;
-        while (offset < word.length) {
-          lines.push(word.slice(offset, offset + safeWidth));
-          offset += safeWidth;
-        }
-        const last = lines.pop();
-        if (last !== void 0) current = last;
+        pushWrappedWord(word);
       }
       continue;
     }
-    if (current.length + 1 + word.length <= safeWidth) {
+    if (currentWidth + 1 + wordWidth <= safeWidth) {
       current += ` ${word}`;
+      currentWidth += 1 + wordWidth;
       continue;
     }
     lines.push(current);
-    if (word.length <= safeWidth) {
+    if (wordWidth <= safeWidth) {
       current = word;
+      currentWidth = wordWidth;
     } else {
-      let offset = 0;
-      while (offset < word.length) {
-        lines.push(word.slice(offset, offset + safeWidth));
-        offset += safeWidth;
-      }
-      const last = lines.pop();
-      current = last ?? "";
+      pushWrappedWord(word);
     }
   }
   if (current) lines.push(current);

@@ -822,18 +822,19 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
             // If trusted PR code mode ran scanners against a stale checkout
             // because a push landed between pulls.get and fetchPRContext,
             // clean up the stale worktree and retry once on the reviewed SHA.
-            // addressing #5063349427 (Codex review).
-            if (
-              trustPrCode &&
-              result.head_sha &&
-              result.head_sha !== activeHeadSha &&
-              attempt === 0
-            ) {
-              await logger.notice(
-                `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`,
+            // Reject a second mismatch instead of returning mixed findings.
+            // addressing #5063349427, #5066660188 (Codex review).
+            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha) {
+              if (attempt === 0) {
+                await logger.notice(
+                  `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`,
+                );
+                activeHeadSha = result.head_sha;
+                continue;
+              }
+              throw new Error(
+                `PR #${pullNumber} head SHA moved again during trusted review retry (checked out ${activeHeadSha.slice(0, 7)}, reviewed ${result.head_sha.slice(0, 7)}). Re-run once pushes settle.`,
               );
-              activeHeadSha = result.head_sha;
-              continue;
             }
 
             // Surface skipped draft and other skipped_* endings as explicit skips

@@ -118,15 +118,32 @@ export function detectGitHubRepo(workspace: string, override?: string): GitHubRe
   }
 }
 
+/**
+ * Strip credential-bearing GitHub CLI environment variables before invoking
+ * `gh auth token --hostname <host>` so inherited `GH_ENTERPRISE_TOKEN` or
+ * `GH_HOST` values cannot be returned for an unrelated host.
+ * addressing #5066660184 (Codex review).
+ */
+export function buildSanitizedGhEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  delete env.GH_ENTERPRISE_TOKEN;
+  delete env.GITHUB_ENTERPRISE_TOKEN;
+  delete env.GH_HOST;
+  return env;
+}
+
 function defaultExecGhToken(host?: string): string | null {
   try {
-    // Always pass --hostname (including github.com) so GH_HOST pointing at an
-    // Enterprise server cannot make `gh auth token` return the wrong host's token.
-    // addressing #5063380493 (Codex review).
+    // Always pass --hostname (including github.com) and strip credential env
+    // vars so `gh auth token` retrieves only credentials stored for that host.
+    // addressing #5063380493, #5066660184 (Codex review).
     const targetHost = host?.trim().toLowerCase() || 'github.com';
     const token = execFileSync('gh', ['auth', 'token', '--hostname', targetHost], {
       encoding: 'utf-8',
       timeout: 3000,
+      env: buildSanitizedGhEnv(process.env),
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
     return token.length > 0 ? token : null;

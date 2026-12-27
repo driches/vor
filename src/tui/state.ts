@@ -322,36 +322,126 @@ export function sanitizeTerminalText(text: string): string {
   return out;
 }
 
-export function truncateText(text: string, maxLen: number): string {
-  if (maxLen <= 0) return '';
-  const clean = sanitizeTerminalText(text);
-  if (clean.length <= maxLen) return clean;
-  if (maxLen <= 1) return clean.slice(0, 1);
-  return `${clean.slice(0, maxLen - 1)}…`;
+const GRAPHEME_SEGMENTER = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+function isZeroWidthCodePoint(cp: number): boolean {
+  return (
+    cp === 0x200b ||
+    cp === 0x200c ||
+    cp === 0x200d ||
+    cp === 0xfeff ||
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    (cp >= 0xe0100 && cp <= 0xe01ef)
+  );
+}
+
+function isFullwidthCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    cp === 0x2329 ||
+    cp === 0x232a ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  );
+}
+
+function graphemeDisplayWidth(segment: string): number {
+  if (!segment) return 0;
+  if (/\p{Extended_Pictographic}/u.test(segment)) return 2;
+  for (const ch of segment) {
+    const cp = ch.codePointAt(0);
+    if (cp === undefined || isZeroWidthCodePoint(cp)) continue;
+    return isFullwidthCodePoint(cp) ? 2 : 1;
+  }
+  return 0;
 }
 
 /**
- * Sanitize untrusted source code and split it into exact `width`-column chunks
- * preserving leading indentation and every trailing character. Used by `DiffView`
- * so long changed lines stay completely inspectable in narrow terminals.
- * addressing #5063450446 (Codex review).
+ * Compute approximate terminal column width on grapheme boundaries so CJK and
+ * emoji text wraps accurately without relying on UTF-16 `.length`.
+ * addressing #5066660192 (Codex review).
+ */
+export function terminalDisplayWidth(text: string): number {
+  let width = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
+    width += graphemeDisplayWidth(segment);
+  }
+  return width;
+}
+
+function splitByDisplayWidth(text: string, maxWidth: number): string[] {
+  const safeWidth = Math.max(1, maxWidth);
+  if (!text) return [''];
+  const chunks: string[] = [];
+  let chunk = '';
+  let chunkWidth = 0;
+
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
+    const gWidth = graphemeDisplayWidth(segment);
+    if (chunk && chunkWidth + gWidth > safeWidth) {
+      chunks.push(chunk);
+      chunk = segment;
+      chunkWidth = gWidth;
+    } else {
+      chunk += segment;
+      chunkWidth += gWidth;
+    }
+  }
+
+  if (chunk) chunks.push(chunk);
+  return chunks.length > 0 ? chunks : [''];
+}
+
+export function truncateText(text: string, maxLen: number): string {
+  if (maxLen <= 0) return '';
+  const clean = sanitizeTerminalText(text);
+  if (terminalDisplayWidth(clean) <= maxLen) return clean;
+  if (maxLen <= 1) {
+    const first = GRAPHEME_SEGMENTER.segment(clean)[Symbol.iterator]().next();
+    return first.done ? '' : first.value.segment;
+  }
+  const budget = maxLen - 1;
+  let out = '';
+  let used = 0;
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(clean)) {
+    const gWidth = graphemeDisplayWidth(segment);
+    if (used + gWidth > budget) break;
+    out += segment;
+    used += gWidth;
+  }
+  return `${out}…`;
+}
+
+/**
+ * Sanitize untrusted source code and split it into terminal display-width
+ * chunks preserving leading indentation and every trailing character. Used by
+ * `DiffView` so long ASCII and wide-character lines stay completely inspectable.
+ * addressing #5063450446, #5066660192 (Codex review).
  */
 export function wrapCodeLine(text: string, width: number): string[] {
   const safeWidth = Math.max(1, width);
   const clean = sanitizeTerminalText(text);
-  if (clean.length <= safeWidth) return [clean];
-  const chunks: string[] = [];
-  for (let offset = 0; offset < clean.length; offset += safeWidth) {
-    chunks.push(clean.slice(offset, offset + safeWidth));
-  }
-  return chunks;
+  if (!clean) return [''];
+  return splitByDisplayWidth(clean, safeWidth);
 }
 
 /**
- * Sanitize untrusted text and wrap it to `width` columns at word boundaries
- * without dropping characters (hard-splitting tokens longer than `width`).
- * Used by scrollable TUI detail panes so full finding explanations stay readable.
- * addressing #5063135290 (Codex review).
+ * Sanitize untrusted text and wrap it to `width` terminal columns at word
+ * boundaries without dropping characters (hard-splitting tokens wider than
+ * `width` on grapheme display-width boundaries).
+ * addressing #5063135290, #5066660192 (Codex review).
  */
 export function wrapTerminalLines(text: string, width: number): string[] {
   const safeWidth = Math.max(1, width);
@@ -361,46 +451,48 @@ export function wrapTerminalLines(text: string, width: number): string[] {
   const lines: string[] = [];
   const words = clean.split(' ');
   let current = '';
+  let currentWidth = 0;
+
+  const pushWrappedWord = (word: string) => {
+    const parts = splitByDisplayWidth(word, safeWidth);
+    const last = parts.pop() ?? '';
+    lines.push(...parts);
+    current = last;
+    currentWidth = terminalDisplayWidth(last);
+  };
 
   for (const word of words) {
     if (!word) {
-      if (current && current.length + 1 <= safeWidth) {
+      if (current && currentWidth + 1 <= safeWidth) {
         current += ' ';
+        currentWidth += 1;
       }
       continue;
     }
 
+    const wordWidth = terminalDisplayWidth(word);
     if (!current) {
-      if (word.length <= safeWidth) {
+      if (wordWidth <= safeWidth) {
         current = word;
+        currentWidth = wordWidth;
       } else {
-        let offset = 0;
-        while (offset < word.length) {
-          lines.push(word.slice(offset, offset + safeWidth));
-          offset += safeWidth;
-        }
-        const last = lines.pop();
-        if (last !== undefined) current = last;
+        pushWrappedWord(word);
       }
       continue;
     }
 
-    if (current.length + 1 + word.length <= safeWidth) {
+    if (currentWidth + 1 + wordWidth <= safeWidth) {
       current += ` ${word}`;
+      currentWidth += 1 + wordWidth;
       continue;
     }
 
     lines.push(current);
-    if (word.length <= safeWidth) {
+    if (wordWidth <= safeWidth) {
       current = word;
+      currentWidth = wordWidth;
     } else {
-      let offset = 0;
-      while (offset < word.length) {
-        lines.push(word.slice(offset, offset + safeWidth));
-        offset += safeWidth;
-      }
-      const last = lines.pop();
-      current = last ?? '';
+      pushWrappedWord(word);
     }
   }
 

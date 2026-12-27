@@ -453,6 +453,84 @@ describe('createPrService', () => {
     }
   });
 
+  it('throws when trusted PR review head SHA moves again on the retry attempt', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vor-pr-retry-fail-'));
+    try {
+      execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:driches/vor.git'], {
+        cwd: dir,
+        stdio: 'ignore',
+      });
+      writeFileSync(join(dir, 'hello.ts'), 'export const v = 1;\n');
+      execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'commit A'], { cwd: dir, stdio: 'ignore' });
+      const shaA = execFileSync('git', ['rev-parse', 'HEAD'], {
+        cwd: dir,
+        encoding: 'utf-8',
+      }).trim();
+
+      writeFileSync(join(dir, 'hello.ts'), 'export const v = 2;\n');
+      execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'commit B'], { cwd: dir, stdio: 'ignore' });
+      const shaB = execFileSync('git', ['rev-parse', 'HEAD'], {
+        cwd: dir,
+        encoding: 'utf-8',
+      }).trim();
+
+      writeFileSync(join(dir, 'hello.ts'), 'export const v = 3;\n');
+      execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'commit C'], { cwd: dir, stdio: 'ignore' });
+      const shaC = execFileSync('git', ['rev-parse', 'HEAD'], {
+        cwd: dir,
+        encoding: 'utf-8',
+      }).trim();
+
+      const { octokit } = mockOctokit();
+      const origGet = octokit.rest.pulls.get;
+      octokit.rest.pulls.get = vi.fn(
+        async (args: Parameters<typeof origGet>[0]) => {
+          const base = await origGet(args);
+          return { data: { ...base.data, head: { ...base.data.head, sha: shaA } } };
+        },
+        // Restore Octokit's overloaded get signature after wrapping in vi.fn.
+      ) as unknown as typeof origGet;
+
+      let callCount = 0;
+      const runOrchestratorImpl = vi.fn(async () => {
+        callCount += 1;
+        return {
+          comment_count: 0,
+          ended: 'summary_posted',
+          turns: 1,
+          cost_usd: 0,
+          dry_run: true,
+          head_sha: callCount === 1 ? shaB : shaC,
+          kept_comments: [],
+        };
+      });
+
+      const service = createPrService({
+        workspace: dir,
+        repoOverride: 'driches/vor',
+        githubToken: 'ghp_TestToken123456',
+        octokitFactory: () => octokit,
+        runOrchestratorImpl,
+      });
+
+      await expect(service.runPrReview(42, { trustPrCode: true })).rejects.toThrow(
+        /moved again during trusted review retry/,
+      );
+      expect(runOrchestratorImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('reports unconfigured context and throws clearly when repo or token is absent', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vor-pr-no-gh-'));
     const origGithub = process.env.GITHUB_TOKEN;

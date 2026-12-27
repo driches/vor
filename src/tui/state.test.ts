@@ -13,7 +13,9 @@ import {
   sanitizeTerminalText,
   selectAllFindings,
   selectedFindings,
+  terminalDisplayWidth,
   toggleFindingSelection,
+  truncateText,
   wrapCodeLine,
   wrapTerminalLines,
 } from './state.js';
@@ -223,7 +225,27 @@ describe('TUI filtering and viewport helpers', () => {
   it('wraps code lines in fixed chunks while preserving indentation and sanitizing escapes', () => {
     expect(wrapCodeLine('', 10)).toEqual(['']);
     const chunks = wrapCodeLine('  const x = \x1b[31mcall()\x1b[0m; trailingCall();', 12);
-    expect(chunks.every((c) => c.length <= 12)).toBe(true);
+    expect(chunks.every((c) => terminalDisplayWidth(c) <= 12)).toBe(true);
     expect(chunks.join('')).toBe('  const x = call(); trailingCall();');
+  });
+
+  it('measures and wraps CJK and emoji characters by terminal display width', () => {
+    const cjk = '漢'.repeat(40);
+    expect(terminalDisplayWidth(cjk)).toBe(80);
+    const wrappedCode = wrapCodeLine(cjk, 20);
+    expect(wrappedCode.length).toBe(4);
+    expect(wrappedCode.every((c) => terminalDisplayWidth(c) <= 20)).toBe(true);
+    expect(wrappedCode.join('')).toBe(cjk);
+
+    const wrappedText = wrapTerminalLines(`prefix ${cjk} end`, 20);
+    expect(wrappedText.every((c) => terminalDisplayWidth(c) <= 20)).toBe(true);
+    expect(wrappedText.join('')).toContain('end');
+
+    const truncated = truncateText('漢漢漢漢漢', 7);
+    expect(truncated).toBe('漢漢漢…');
+    expect(terminalDisplayWidth(truncated)).toBe(7);
+
+    expect(terminalDisplayWidth('ab')).toBe(2);
+    expect(terminalDisplayWidth('\u{1F680}')).toBe(2);
   });
 });

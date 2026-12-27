@@ -119389,12 +119389,22 @@ function detectGitHubRepo(workspace2, override) {
     return null;
   }
 }
+function buildSanitizedGhEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  delete env.GH_ENTERPRISE_TOKEN;
+  delete env.GITHUB_ENTERPRISE_TOKEN;
+  delete env.GH_HOST;
+  return env;
+}
 function defaultExecGhToken(host) {
   try {
     const targetHost = host?.trim().toLowerCase() || "github.com";
     const token = (0, import_node_child_process16.execFileSync)("gh", ["auth", "token", "--hostname", targetHost], {
       encoding: "utf-8",
       timeout: 3e3,
+      env: buildSanitizedGhEnv(process.env),
       stdio: ["ignore", "pipe", "ignore"]
     }).trim();
     return token.length > 0 ? token : null;
@@ -120235,12 +120245,17 @@ function createPrService(opts = {}) {
               ...req?.signal !== void 0 ? { signal: req.signal } : {},
               octokitFactory: () => octokit
             });
-            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha && attempt === 0) {
-              await logger.notice(
-                `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`
+            if (trustPrCode && result.head_sha && result.head_sha !== activeHeadSha) {
+              if (attempt === 0) {
+                await logger.notice(
+                  `PR #${pullNumber}: head moved from ${activeHeadSha.slice(0, 7)} to ${result.head_sha.slice(0, 7)} mid-review; retrying on ${result.head_sha.slice(0, 7)}.`
+                );
+                activeHeadSha = result.head_sha;
+                continue;
+              }
+              throw new Error(
+                `PR #${pullNumber} head SHA moved again during trusted review retry (checked out ${activeHeadSha.slice(0, 7)}, reviewed ${result.head_sha.slice(0, 7)}). Re-run once pushes settle.`
               );
-              activeHeadSha = result.head_sha;
-              continue;
             }
             if (result.ended === "skipped_draft") {
               throw new ReviewSkippedError(

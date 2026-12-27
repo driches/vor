@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
+  buildSanitizedGhEnv,
   detectGitHubRepo,
   parseGitHubRemoteUrl,
   parseRepoSlug,
@@ -169,5 +170,24 @@ describe('resolveGitHubToken', () => {
     delete process.env.GITHUB_TOKEN;
     delete process.env.GH_TOKEN;
     expect(resolveGitHubToken({ execGhToken: () => null })).toBeNull();
+  });
+
+  it('strips credential environment variables from gh subprocess env', () => {
+    const sanitized = buildSanitizedGhEnv({
+      PATH: '/usr/bin',
+      HOME: '/home/dev',
+      GITHUB_TOKEN: 'ghp_1',
+      GH_TOKEN: 'ghp_2',
+      GH_ENTERPRISE_TOKEN: 'ghe_3',
+      GITHUB_ENTERPRISE_TOKEN: 'ghe_4',
+      GH_HOST: 'ghe.example',
+    });
+    expect(sanitized.PATH).toBe('/usr/bin');
+    expect(sanitized.HOME).toBe('/home/dev');
+    expect(sanitized.GITHUB_TOKEN).toBeUndefined();
+    expect(sanitized.GH_TOKEN).toBeUndefined();
+    expect(sanitized.GH_ENTERPRISE_TOKEN).toBeUndefined();
+    expect(sanitized.GITHUB_ENTERPRISE_TOKEN).toBeUndefined();
+    expect(sanitized.GH_HOST).toBeUndefined();
   });
 });

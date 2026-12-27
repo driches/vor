@@ -1423,4 +1423,63 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('wraps wide CJK diff lines by terminal display width without truncating the suffix', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams({ columns: 60 });
+    const wideLine = `+${'漢'.repeat(38)}終端`;
+    const service = mockService({
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Wide CJK diff PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [
+          {
+            path: 'src/cjk.ts',
+            status: 'modified' as const,
+            additions: 1,
+            deletions: 0,
+            isBinary: false,
+            language: 'typescript',
+            isGenerated: false,
+            reviewableLines: [],
+            patch: `@@ -1,0 +1,1 @@\n${wideLine}`,
+          },
+        ],
+        threads: [],
+        reviews: [],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('f');
+    await new Promise((r) => setTimeout(r, 60));
+    const rendered = getOutput().replace(/[│↳\s]+/g, '');
+    expect(rendered).toContain('終端');
+
+    instance.unmount();
+  });
 });
