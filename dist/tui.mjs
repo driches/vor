@@ -139181,9 +139181,13 @@ function createPrService(opts = {}) {
     async getPullRequestDetail(pullNumber) {
       const { repo, octokit } = requireGitHub();
       const ref = { owner: repo.owner, repo: repo.repo, pull_number: pullNumber };
-      const [prContext, prGetRes, reviewsData, reviewCommentsData, issueCommentsData] = await Promise.all([
-        fetchPRContext(octokit, ref),
-        octokit.rest.pulls.get(ref),
+      const fetchSnapshot = async () => {
+        const ctx = await fetchPRContext(octokit, ref);
+        const postGetRes = await octokit.rest.pulls.get(ref);
+        return { ctx, prData: postGetRes.data };
+      };
+      const [initialSnapshot, reviewsData, reviewCommentsData, issueCommentsData] = await Promise.all([
+        fetchSnapshot(),
         paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
         paginateAll(
           (page) => octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page })
@@ -139198,15 +139202,12 @@ function createPrService(opts = {}) {
           })
         )
       ]);
-      let activePrContext = prContext;
-      let activePrData = prGetRes.data;
+      let activePrContext = initialSnapshot.ctx;
+      let activePrData = initialSnapshot.prData;
       if (activePrContext.metadata.head_sha !== activePrData.head.sha || activePrContext.metadata.base_sha !== activePrData.base.sha) {
-        const [retryContext, retryGetRes] = await Promise.all([
-          fetchPRContext(octokit, ref),
-          octokit.rest.pulls.get(ref)
-        ]);
-        activePrContext = retryContext;
-        activePrData = retryGetRes.data;
+        const retrySnapshot = await fetchSnapshot();
+        activePrContext = retrySnapshot.ctx;
+        activePrData = retrySnapshot.prData;
         if (activePrContext.metadata.head_sha !== activePrData.head.sha || activePrContext.metadata.base_sha !== activePrData.base.sha) {
           throw new Error(
             `Pull request #${pullNumber} changed while loading (${activePrData.head.sha.slice(0, 7)} vs ${activePrContext.metadata.head_sha.slice(0, 7)}). Please refresh and try again.`

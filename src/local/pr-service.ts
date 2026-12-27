@@ -665,16 +665,18 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
     async getPullRequestDetail(pullNumber: number): Promise<PrDetail> {
       const { repo, octokit } = requireGitHub();
       const ref = { owner: repo.owner, repo: repo.repo, pull_number: pullNumber };
-      // `fetchPRContext` returns the agent-oriented `PRMetadata`, which omits
-      // `state`, `merged_at`, `html_url`, and `mergeable_state` needed by the
-      // interactive PR workbench UI. Fetch `pulls.get` alongside it in parallel.
-      // Paginate reviews, review comments, and issue comments so PRs with >100
-      // items never truncate replies or page-2 Vor review markers.
-      // addressing #5062179376 (Codex review).
-      const [prContext, prGetRes, reviewsData, reviewCommentsData, issueCommentsData] =
+      // Fetch comments/reviews in parallel with `fetchPRContext`, then validate
+      // `pulls.get` AFTER `fetchPRContext` completes (sandwiches the diff fetch
+      // between pre- and post-metadata checks). Retry once if head/base moved
+      // during loading. addressing #5062179376, #5066809943, #5066901016 (Codex review).
+      const fetchSnapshot = async () => {
+        const ctx = await fetchPRContext(octokit, ref);
+        const postGetRes = await octokit.rest.pulls.get(ref);
+        return { ctx, prData: postGetRes.data };
+      };
+      const [initialSnapshot, reviewsData, reviewCommentsData, issueCommentsData] =
         await Promise.all([
-          fetchPRContext(octokit, ref),
-          octokit.rest.pulls.get(ref),
+          fetchSnapshot(),
           paginateAll((page) => octokit.rest.pulls.listReviews({ ...ref, per_page: 100, page })),
           paginateAll((page) =>
             octokit.rest.pulls.listReviewComments({ ...ref, per_page: 100, page }),
@@ -690,21 +692,15 @@ export function createPrService(opts: CreatePrServiceOptions = {}): PrService {
           ),
         ]);
 
-      // Detect concurrent pushes between `fetchPRContext` and `pulls.get` so
-      // `headSha` always matches the returned diff files. Retry once before
-      // failing. addressing #5066809943 (Codex review).
-      let activePrContext = prContext;
-      let activePrData = prGetRes.data;
+      let activePrContext = initialSnapshot.ctx;
+      let activePrData = initialSnapshot.prData;
       if (
         activePrContext.metadata.head_sha !== activePrData.head.sha ||
         activePrContext.metadata.base_sha !== activePrData.base.sha
       ) {
-        const [retryContext, retryGetRes] = await Promise.all([
-          fetchPRContext(octokit, ref),
-          octokit.rest.pulls.get(ref),
-        ]);
-        activePrContext = retryContext;
-        activePrData = retryGetRes.data;
+        const retrySnapshot = await fetchSnapshot();
+        activePrContext = retrySnapshot.ctx;
+        activePrData = retrySnapshot.prData;
         if (
           activePrContext.metadata.head_sha !== activePrData.head.sha ||
           activePrContext.metadata.base_sha !== activePrData.base.sha

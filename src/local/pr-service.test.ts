@@ -1175,4 +1175,44 @@ describe('createPrService', () => {
 
     await expect(service.getPullRequestDetail(42)).rejects.toThrow(/changed while loading/i);
   });
+
+  it('validates PR head SHA after fetching the diff so mid-diff pushes trigger a retry', async () => {
+    const { octokit } = mockOctokit();
+    const origGet = octokit.rest.pulls.get;
+    const sequence: string[] = [];
+    let currentSha = 'sha-1111111';
+    (octokit.rest.pulls as unknown as { get: typeof origGet }).get = vi.fn(
+      async (args: { mediaType?: { format?: string } }) => {
+        if (args.mediaType?.format === 'diff') {
+          sequence.push('diff');
+          // Simulate a push landing while the diff request is in flight.
+          currentSha = 'sha-2222222';
+          return origGet(args as never);
+        }
+        sequence.push(`meta:${currentSha}`);
+        const base = (await origGet(args as never)) as {
+          data: { head: { sha: string }; base: { sha: string } };
+        };
+        return { data: { ...base.data, head: { ...base.data.head, sha: currentSha } } };
+      },
+      // Restore Octokit's overloaded get signature after wrapping in vi.fn.
+    ) as unknown as typeof origGet;
+
+    const service = createPrService({
+      repoOverride: 'driches/vor',
+      githubToken: 'ghp_TestToken123456',
+      octokitFactory: () => octokit,
+    });
+
+    const detail = await service.getPullRequestDetail(42);
+    expect(detail.headSha).toBe('sha-2222222');
+    expect(sequence).toEqual([
+      'meta:sha-1111111',
+      'diff',
+      'meta:sha-2222222',
+      'meta:sha-2222222',
+      'diff',
+      'meta:sha-2222222',
+    ]);
+  });
 });
