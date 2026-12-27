@@ -246,6 +246,21 @@ function OverviewTab({
               ? TUI_THEME.red
               : TUI_THEME.muted,
       });
+      // Render submitted review bodies wrapped to viewport width so users can
+      // read explanations behind summary-only approvals or change requests.
+      // addressing #5066761633 (Codex review).
+      if (r.body.trim()) {
+        for (const bl of r.body.split(/\r?\n/)) {
+          const wrapped = wrapTerminalLines(bl, Math.max(10, width - 2));
+          if (wrapped.length === 0) {
+            lines.push({ text: '', color: TUI_THEME.text });
+          } else {
+            for (const segment of wrapped) {
+              lines.push({ text: `  ${segment}`, color: TUI_THEME.text });
+            }
+          }
+        }
+      }
     }
   }
   if (pr.issueComments.length > 0) {

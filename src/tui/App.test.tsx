@@ -1534,4 +1534,59 @@ describe('TUI App', () => {
 
     instance.unmount();
   });
+
+  it('renders submitted review bodies wrapped in the Overview viewport', async () => {
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
+    const service = mockService({
+      getPullRequestDetail: vi.fn(async () => ({
+        owner: 'driches',
+        repo: 'vor',
+        number: 77,
+        title: 'Review body PR',
+        body: '',
+        state: 'open' as const,
+        merged: false,
+        draft: false,
+        author: 'driches',
+        baseRef: 'main',
+        headRef: 'feat/tui',
+        baseSha: 'base',
+        headSha: 'head',
+        labels: [],
+        additions: 1,
+        deletions: 0,
+        changedFilesCount: 1,
+        htmlUrl: 'https://github.com/driches/vor/pull/77',
+        files: [],
+        threads: [],
+        reviews: [
+          {
+            id: 99,
+            author: 'reviewer',
+            state: 'CHANGES_REQUESTED',
+            body: 'Please split the retry logic before merging. REVIEW_BODY_EXPLANATION',
+            submittedAt: '2026-06-01T00:00:00Z',
+            isVor: false,
+          },
+        ],
+        issueComments: [],
+      })),
+    });
+
+    const instance = render(<App service={service} />, {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+
+    await new Promise((r) => setTimeout(r, 60));
+    writeInput('o');
+    await vi.waitFor(() => expect(getOutput()).toContain('REVIEW_BODY_EXPLANATION'), {
+      timeout: 2000,
+    });
+
+    instance.unmount();
+  });
 });

@@ -140777,6 +140777,18 @@ function OverviewTab({
         ),
         color: r2.state === "APPROVED" ? TUI_THEME.green : r2.state === "CHANGES_REQUESTED" ? TUI_THEME.red : TUI_THEME.muted
       });
+      if (r2.body.trim()) {
+        for (const bl of r2.body.split(/\r?\n/)) {
+          const wrapped = wrapTerminalLines(bl, Math.max(10, width - 2));
+          if (wrapped.length === 0) {
+            lines.push({ text: "", color: TUI_THEME.text });
+          } else {
+            for (const segment of wrapped) {
+              lines.push({ text: `  ${segment}`, color: TUI_THEME.text });
+            }
+          }
+        }
+      }
     }
   }
   if (pr2.issueComments.length > 0) {
