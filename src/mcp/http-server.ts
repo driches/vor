@@ -13,6 +13,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import { API_SECURITY_HEADERS, applySecurityHeaders } from '../util/http-headers.js';
 import { logger } from '../util/logger.js';
 import { packageVersion } from '../util/package-version.js';
 import { registerSecret } from '../util/secrets.js';
@@ -36,6 +37,8 @@ export interface HttpMcpServerOptions {
   sessionTtlMs?: number;
   maxSessions?: number;
   maxBodyBytes?: number;
+  authFailureLimit?: number;
+  authFailureWindowMs?: number;
   deps?: VorToolDeps;
 }
 
@@ -60,6 +63,10 @@ const DEFAULT_PATH = '/mcp';
 const DEFAULT_SESSION_TTL_MS = 60 * 60 * 1000;
 const DEFAULT_MAX_SESSIONS = 100;
 const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
+const DEFAULT_BODY_TIMEOUT_MS = 30_000;
+const DEFAULT_AUTH_FAILURE_LIMIT = 20;
+const DEFAULT_AUTH_FAILURE_WINDOW_MS = 60_000;
+const MAX_AUTH_FAILURE_KEYS = 1000;
 const SESSION_SWEEP_INTERVAL_MS = 60 * 1000;
 
 function normalizeEndpointPath(raw: string | undefined): string {
@@ -109,9 +116,14 @@ function writeJsonRpcError(
 type BodyParseResult =
   | { kind: 'ok'; value: unknown }
   | { kind: 'too_large' }
+  | { kind: 'timeout' }
   | { kind: 'invalid_json' };
 
-async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<BodyParseResult> {
+async function readJsonBody(
+  req: IncomingMessage,
+  maxBytes: number,
+  timeoutMs = DEFAULT_BODY_TIMEOUT_MS,
+): Promise<BodyParseResult> {
   const contentLengthHeader = req.headers['content-length'];
   if (contentLengthHeader) {
     const declared = Number.parseInt(contentLengthHeader, 10);
@@ -120,26 +132,59 @@ async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<Bod
     }
   }
 
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-    totalBytes += buf.length;
-    if (totalBytes > maxBytes) {
-      return { kind: 'too_large' };
-    }
-    chunks.push(buf);
-  }
+  return new Promise<BodyParseResult>((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
 
-  const text = Buffer.concat(chunks).toString('utf-8');
-  if (text.trim().length === 0) {
-    return { kind: 'invalid_json' };
-  }
-  try {
-    return { kind: 'ok', value: JSON.parse(text) };
-  } catch {
-    return { kind: 'invalid_json' };
-  }
+    const finish = (result: BodyParseResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+      req.removeListener('aborted', onError);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({ kind: 'timeout' });
+    }, timeoutMs);
+    timer.unref?.();
+
+    const onData = (chunk: Buffer | Uint8Array): void => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        finish({ kind: 'too_large' });
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = (): void => {
+      const text = Buffer.concat(chunks).toString('utf-8');
+      if (text.trim().length === 0) {
+        finish({ kind: 'invalid_json' });
+        return;
+      }
+      try {
+        finish({ kind: 'ok', value: JSON.parse(text) });
+      } catch {
+        finish({ kind: 'invalid_json' });
+      }
+    };
+
+    const onError = (): void => {
+      finish({ kind: 'invalid_json' });
+    };
+
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('error', onError);
+    req.once('aborted', onError);
+  });
 }
 
 export async function startHttpMcpServer(
@@ -154,7 +199,36 @@ export async function startHttpMcpServer(
   const sessionTtlMs = opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
   const maxSessions = opts.maxSessions ?? DEFAULT_MAX_SESSIONS;
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const authFailureLimit = opts.authFailureLimit ?? DEFAULT_AUTH_FAILURE_LIMIT;
+  const authFailureWindowMs = opts.authFailureWindowMs ?? DEFAULT_AUTH_FAILURE_WINDOW_MS;
   const deps = opts.deps ?? defaultDeps();
+  const authFailures = new Map<string, { count: number; resetAt: number }>();
+
+  const recordAuthFailure = (clientKey: string, now: number): void => {
+    const existing = authFailures.get(clientKey);
+    if (!existing || now >= existing.resetAt) {
+      if (authFailures.has(clientKey)) {
+        authFailures.delete(clientKey);
+      } else if (authFailures.size >= MAX_AUTH_FAILURE_KEYS) {
+        const oldestKey = authFailures.keys().next().value;
+        if (oldestKey !== undefined) authFailures.delete(oldestKey);
+      }
+      authFailures.set(clientKey, { count: 1, resetAt: now + authFailureWindowMs });
+      return;
+    }
+    existing.count += 1;
+  };
+
+  const authRateLimitRetryAfterSec = (clientKey: string, now: number): number | null => {
+    const entry = authFailures.get(clientKey);
+    if (!entry) return null;
+    if (now >= entry.resetAt) {
+      authFailures.delete(clientKey);
+      return null;
+    }
+    if (entry.count < authFailureLimit) return null;
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+  };
 
   if (token) {
     registerSecret(token);
@@ -199,6 +273,7 @@ export async function startHttpMcpServer(
   sweepTimer?.unref();
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    applySecurityHeaders(res, API_SECURITY_HEADERS, req);
     void (async () => {
       if (!isHostAllowed(req.headers.host, hostCheckOpts)) {
         writeJson(res, 403, {
@@ -212,10 +287,11 @@ export async function startHttpMcpServer(
       const method = (req.method ?? 'GET').toUpperCase();
 
       if (url.pathname === '/healthz' && method === 'GET') {
+        const includeVersion = !token || isAuthorizedBearer(req.headers.authorization, token);
         writeJson(res, 200, {
           status: 'ok',
           name: 'vor',
-          version: packageVersion(),
+          ...(includeVersion ? { version: packageVersion() } : {}),
           transport: 'streamable-http',
           mode: stateless ? 'stateless' : 'stateful',
         });
@@ -235,7 +311,26 @@ export async function startHttpMcpServer(
         return;
       }
 
-      if (!isAuthorizedBearer(req.headers.authorization, token)) {
+      // Authenticate before rate limiting so a bad client sharing a proxy
+      // address cannot lock out an authorized client. Only failed auth counts;
+      // valid requests also do not erase another client's failure window.
+      if (token && !isAuthorizedBearer(req.headers.authorization, token)) {
+        const clientKey = req.socket.remoteAddress ?? 'unknown';
+        const now = Date.now();
+        const retryAfter = authRateLimitRetryAfterSec(clientKey, now);
+        if (retryAfter !== null) {
+          writeJson(
+            res,
+            429,
+            {
+              error: 'too_many_requests',
+              message: 'Too many failed authentication attempts.',
+            },
+            { 'Retry-After': String(retryAfter) },
+          );
+          return;
+        }
+        recordAuthFailure(clientKey, now);
         writeJson(
           res,
           401,
@@ -250,9 +345,17 @@ export async function startHttpMcpServer(
           writeJsonRpcError(res, 405, -32000, 'Method Not Allowed', { Allow: 'POST' });
           return;
         }
+        if (!(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) {
+          writeJsonRpcError(res, 415, -32000, 'Unsupported Media Type: expected application/json');
+          return;
+        }
         const parsed = await readJsonBody(req, maxBodyBytes);
         if (parsed.kind === 'too_large') {
           writeJsonRpcError(res, 413, -32000, 'Request body too large');
+          return;
+        }
+        if (parsed.kind === 'timeout') {
+          writeJsonRpcError(res, 408, -32000, 'Request body read timed out');
           return;
         }
         if (parsed.kind === 'invalid_json') {
@@ -289,9 +392,17 @@ export async function startHttpMcpServer(
 
       let parsedBody: unknown;
       if (method === 'POST') {
+        if (!(req.headers['content-type'] ?? '').toLowerCase().includes('application/json')) {
+          writeJsonRpcError(res, 415, -32000, 'Unsupported Media Type: expected application/json');
+          return;
+        }
         const parsed = await readJsonBody(req, maxBodyBytes);
         if (parsed.kind === 'too_large') {
           writeJsonRpcError(res, 413, -32000, 'Request body too large');
+          return;
+        }
+        if (parsed.kind === 'timeout') {
+          writeJsonRpcError(res, 408, -32000, 'Request body read timed out');
           return;
         }
         if (parsed.kind === 'invalid_json') {
@@ -370,6 +481,9 @@ export async function startHttpMcpServer(
       }
     });
   });
+
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 65_000;
 
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen);

@@ -40,6 +40,7 @@ import {
   searchReferenceCorpus,
 } from '../references/search.js';
 import type { PostedComment } from '../types.js';
+import { redact } from '../util/secrets.js';
 import { createWorkspaceRegistry } from './workspaces.js';
 
 export interface VorToolDeps {
@@ -184,7 +185,7 @@ function ok(payload: unknown): ToolResult {
 }
 
 function fail(message: string): ToolResult {
-  return { content: [{ type: 'text', text: message }], isError: true };
+  return { content: [{ type: 'text', text: redact(message) }], isError: true };
 }
 
 function formatFindings(comments: readonly PostedComment[]): RunFinding[] {

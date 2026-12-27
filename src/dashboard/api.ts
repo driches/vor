@@ -30,6 +30,7 @@ import {
 import { summarizeRun } from '../local/summary.js';
 import { loadReferences } from '../references/loader.js';
 import { listReferenceCatalog } from '../references/search.js';
+import { redact } from '../util/secrets.js';
 
 export interface DashboardDeps {
   runLocalReview: typeof defaultRunLocalReview;
@@ -54,11 +55,18 @@ export interface ApiResponse {
   body: unknown;
 }
 
+const safeGitRefSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((ref) => !ref.startsWith('-'), 'Git ref must not start with "-"')
+  .refine((ref) => !/[\s\0-\x1f\x7f]/.test(ref), 'Git ref must not contain whitespace or control chars');
+
 const reviewBody = z.object({
   target: z.enum(['auto', 'working-tree', 'range']).optional(),
-  base: z.string().optional(),
-  head: z.string().optional(),
-  model: z.string().optional(),
+  base: safeGitRefSchema.optional(),
+  head: safeGitRefSchema.optional(),
+  model: z.string().min(1).max(128).optional(),
 });
 
 function notFound(): ApiResponse {
@@ -78,7 +86,16 @@ export async function handleApi(
 
   const runMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
   if (method === 'GET' && runMatch) {
-    const record = deps.getRun(deps.workspace, decodeURIComponent(runMatch[1]!));
+    let runId: string;
+    try {
+      runId = decodeURIComponent(runMatch[1]!);
+    } catch {
+      return {
+        status: 400,
+        body: { error: 'invalid_run_id', message: 'Invalid run identifier.' },
+      };
+    }
+    const record = deps.getRun(deps.workspace, runId);
     if (!record) return notFound();
     return { status: 200, body: summarizeRun(record) };
   }
@@ -116,7 +133,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: 500,
-        body: { error: 'architecture_failed', message: (err as Error).message },
+        body: { error: 'architecture_failed', message: redact((err as Error).message) },
       };
     }
   }
@@ -154,7 +171,7 @@ export async function handleApi(
     } catch (err) {
       return {
         status: 500,
-        body: { error: 'references_failed', message: (err as Error).message },
+        body: { error: 'references_failed', message: redact((err as Error).message) },
       };
     }
   }
@@ -181,7 +198,10 @@ export async function handleApi(
       if (err instanceof ReviewSkippedError) {
         return { status: 400, body: { error: 'no_api_key', message: err.message } };
       }
-      return { status: 500, body: { error: 'review_failed', message: (err as Error).message } };
+      return {
+        status: 500,
+        body: { error: 'review_failed', message: redact((err as Error).message) },
+      };
     }
   }
 

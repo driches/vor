@@ -67,6 +67,11 @@
     "tesseract.js": "^7.0.0",
     "tesseract.js-core": "^7.0.0"
   },
+  "overrides": {
+    "@modelcontextprotocol/sdk": {
+      "@hono/node-server": "~2.1.13"
+    }
+  },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@types/diff": "^7.0.2",

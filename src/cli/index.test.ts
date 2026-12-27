@@ -28,6 +28,12 @@ describe('vor CLI program', () => {
     );
   });
 
+  it('rejects dashboard port zero rather than advertise an unusable origin', async () => {
+    await expect(
+      buildProgram().parseAsync(['dashboard', '--port', '0'], { from: 'user' }),
+    ).rejects.toThrow(/between 1 and 65535/);
+  });
+
   it('exposes a version', () => {
     expect(buildProgram().version()).toMatch(/^\d+\.\d+\.\d+/);
   });

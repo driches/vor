@@ -27,9 +27,36 @@ export const DEFAULT_OLLAMA_TIMEOUT_MS = 300_000;
 /** Per-request completion cap so high cumulative budgets don't exceed server limits. */
 export const OLLAMA_MAX_PER_REQUEST_TOKENS = 32_768;
 
+const BLOCKED_OLLAMA_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  '169.254.170.2',
+  'metadata.google.internal',
+  'metadata.goog',
+  '100.100.100.200',
+]);
+
+function isBlockedOllamaHost(hostname: string): boolean {
+  const unbracketed = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+  const literal = unbracketed.split('%')[0] ?? unbracketed;
+  // URL normalizes IPv4-mapped IPv6 literals to ::ffff:hhhh:hhhh. Apply
+  // the identical IPv4 metadata/link-local block to that equivalent spelling.
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(literal);
+  const high = mapped ? Number.parseInt(mapped[1]!, 16) : 0;
+  const low = mapped ? Number.parseInt(mapped[2]!, 16) : 0;
+  const host = mapped ? `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}` : literal;
+  if (BLOCKED_OLLAMA_METADATA_HOSTS.has(host)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  return false;
+}
+
 /**
  * Normalize an Ollama host or base URL to an OpenAI-compatible `/v1` base URL.
- * Rejects non-HTTP(S) schemes so credentialed configs cannot target file/other protocols.
+ * Rejects non-HTTP(S) schemes, embedded credentials, and cloud metadata hosts
+ * as literal URL guards; this is not DNS resolution or rebinding protection.
  */
 export function normalizeOllamaBaseUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -47,6 +74,12 @@ export function normalizeOllamaBaseUrl(raw: string): string {
     throw new Error(
       `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`,
     );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded credentials in Ollama base URL are not allowed.');
+  }
+  if (isBlockedOllamaHost(parsed.hostname)) {
+    throw new Error(`Blocked Ollama host "${parsed.hostname}".`);
   }
   let pathname = parsed.pathname.replace(/\/+$/, '');
   if (pathname.endsWith('/api')) {

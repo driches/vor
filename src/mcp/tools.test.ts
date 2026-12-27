@@ -10,6 +10,7 @@ import { repoRoot } from '../local/git.js';
 import type { LocalRunRecord } from '../local/types.js';
 import type { OrchestratorInput, OrchestratorOutput } from '../orchestrator.js';
 import { packageVersion } from '../util/package-version.js';
+import { _clearRegisteredSecrets, registerSecret } from '../util/secrets.js';
 import { buildMcpServer } from './server.js';
 import { createHandlers, type VorToolDeps } from './tools.js';
 
@@ -742,5 +743,25 @@ describe('MCP tool handlers', () => {
     const registered = (server as unknown as { _registeredTools?: Record<string, unknown> })
       ._registeredTools;
     expect(registered).toHaveProperty('explain_architecture');
+  });
+
+  it('redacts registered secrets from MCP tool error messages', async () => {
+    const secret = 'mcp-secret-token-value-123456';
+    registerSecret(secret);
+    try {
+      const h = createHandlers(
+        deps({
+          runLocalReview: vi.fn(async () => {
+            throw new Error(`provider failed with ${secret}`);
+          }),
+        }),
+      );
+      const res = await h.review_local_changes({});
+      expect(res.isError).toBe(true);
+      expect(res.content[0]!.text).not.toContain(secret);
+      expect(res.content[0]!.text).toContain('***');
+    } finally {
+      _clearRegisteredSecrets();
+    }
   });
 });

@@ -41,8 +41,15 @@ export function gitBytes(args: string[], cwd: string): Buffer {
   });
 }
 
+export function assertSafeGitRef(ref: string): void {
+  if (!ref || ref.startsWith('-') || /[\s\0-\x1f\x7f]/.test(ref)) {
+    throw new Error(`Invalid git ref "${ref}".`);
+  }
+}
+
 export function resolveRef(workspace: string, ref: string): string {
-  return git(['rev-parse', ref], workspace).trim();
+  assertSafeGitRef(ref);
+  return git(['rev-parse', '--verify', ref], workspace).trim();
 }
 
 /**
@@ -122,8 +129,8 @@ export function workingTreeChanges(workspace: string): { files: ChangedFile[]; d
  * diff invocation (e.g. `['base..head']` or `['HEAD']`).
  */
 export function changedFiles(workspace: string, diffArgs: string[]): ChangedFile[] {
-  const status = git(['diff', '--name-status', ...diffArgs], workspace);
-  const numstat = git(['diff', '--numstat', ...diffArgs], workspace);
+  const status = git(['diff', '--name-status', ...diffArgs, '--'], workspace);
+  const numstat = git(['diff', '--numstat', ...diffArgs, '--'], workspace);
 
   const stats = new Map<string, { add: number; del: number }>();
   for (const line of numstat.split('\n')) {
@@ -168,11 +175,12 @@ export function changedFiles(workspace: string, diffArgs: string[]): ChangedFile
 }
 
 export function unifiedDiff(workspace: string, diffArgs: string[]): string {
-  return git(['diff', '--no-color', '--unified=3', ...diffArgs], workspace);
+  return git(['diff', '--no-color', '--unified=3', ...diffArgs, '--'], workspace);
 }
 
 /** Raw bytes at a committed ref, or null when the path doesn't exist there. */
 export function fileBytesAtRef(workspace: string, ref: string, path: string): Buffer | null {
+  assertSafeGitRef(ref);
   try {
     return gitBytes(['show', `${ref}:${path}`], workspace);
   } catch {
