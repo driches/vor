@@ -21,5 +21,11 @@
   },
   "devDependencies": {
     "tsx": "^4.19.2"
+  },
+  "overrides": {
+    "svgo@4": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0"
+    }
   }
 }
