@@ -96413,7 +96413,8 @@ function createLocalDashboardDeps(workspace) {
     saveRun,
     listRuns,
     getRun,
-    workspace: workspace ?? repoRoot(process.cwd())
+    workspace: workspace ?? repoRoot(process.cwd()),
+    workspaceResolveLoader: loadWorkspaceResolveContext
   };
 }
 function createLocalMcpDeps(workspace) {
@@ -97382,6 +97383,7 @@ function createLocalDashboardDeps2(workspace, opts) {
     listRuns,
     getRun,
     workspace: resolvedWorkspace,
+    workspaceResolveLoader: loadWorkspaceResolveContext,
     ...opts?.trustPrCode === true ? { trustPrCode: true } : {},
     prService: createPrService({
       workspace: resolvedWorkspace,
@@ -99292,7 +99294,8 @@ function registerArch(program2, deps) {
       const graph = await buildRepoArchitectureGraph({
         workspaceDir: ws,
         spec,
-        excludePaths: resolved.reviewConfig.exclude.paths
+        excludePaths: resolved.reviewConfig.exclude.paths,
+        ...deps.workspaceResolveLoader ? { workspaceResolveLoader: deps.workspaceResolveLoader } : {}
       });
       if (format === "json") out(JSON.stringify(graph, null, 2));
       else if (format === "dot") out(renderArchGraphDot(graph, scope));
@@ -99724,7 +99727,8 @@ async function handleApi(method, pathname, body, deps, searchParams) {
         workspaceDir: deps.workspace,
         spec,
         excludePaths: resolved.reviewConfig.exclude.paths,
-        ignoreFilePath: resolved.reviewConfig.security.ignore_file
+        ignoreFilePath: resolved.reviewConfig.security.ignore_file,
+        ...deps.workspaceResolveLoader ? { workspaceResolveLoader: deps.workspaceResolveLoader } : {}
       });
       const { all_fingerprints: _omitted, ...summary } = result;
       void _omitted;
@@ -112027,7 +112031,9 @@ function createHandlers(deps) {
           wsResult.ws,
           args.file,
           spec,
-          resolved.reviewConfig.exclude.paths
+          resolved.reviewConfig.exclude.paths,
+          void 0,
+          deps.workspaceResolveLoader
         );
         return ok(explanation);
       } catch (err) {

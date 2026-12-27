@@ -61,6 +61,7 @@ function createLocalDashboardDeps(workspace?: string): DashboardDeps {
     listRuns,
     getRun,
     workspace: workspace ?? repoRoot(process.cwd()),
+    workspaceResolveLoader: loadWorkspaceResolveContext,
   };
 }
 

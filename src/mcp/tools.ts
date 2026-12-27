@@ -476,6 +476,8 @@ export function createHandlers(deps: VorToolDeps) {
           args.file,
           spec,
           resolved.reviewConfig.exclude.paths,
+          undefined,
+          deps.workspaceResolveLoader,
         );
         return ok(explanation);
       } catch (err) {

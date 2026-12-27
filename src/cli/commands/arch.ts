@@ -702,6 +702,9 @@ export function registerArch(program: Command, deps: ArchCommandDeps): void {
           workspaceDir: ws,
           spec,
           excludePaths: resolved.reviewConfig.exclude.paths,
+          ...(deps.workspaceResolveLoader
+            ? { workspaceResolveLoader: deps.workspaceResolveLoader }
+            : {}),
         });
 
         if (format === 'json') out(JSON.stringify(graph, null, 2));

@@ -35,6 +35,7 @@ import type {
   PrStateFilter,
   ReviewLogEntry,
 } from '../ports/pr-workbench.js';
+import type { WorkspaceResolveLoader } from '../ports/runtime.js';
 import { CATEGORIES, type PostedComment, type SummaryOnlyFinding } from '../types.js';
 import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
 
@@ -85,6 +86,7 @@ export interface DashboardDeps {
   listRuns: (workspace: string, opts?: { limit?: number }) => LocalRunRecord[];
   getRun: (workspace: string, id: string) => LocalRunRecord | null;
   workspace: string;
+  workspaceResolveLoader?: WorkspaceResolveLoader;
   prService?: PrService;
   loadReferences?: LoadDashboardReferencesPort;
   jobs?: Map<string, ReviewJob>;
@@ -313,6 +315,9 @@ export async function handleApi(
         spec,
         excludePaths: resolved.reviewConfig.exclude.paths,
         ignoreFilePath: resolved.reviewConfig.security.ignore_file,
+        ...(deps.workspaceResolveLoader
+          ? { workspaceResolveLoader: deps.workspaceResolveLoader }
+          : {}),
       });
       const { all_fingerprints: _omitted, ...summary } = result;
       void _omitted;
