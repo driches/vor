@@ -19782,36 +19782,38 @@ var require_Alias = __commonJS({
           if (node2.anchor === this.source)
             found = node2;
         }
+        if (found && ctx) {
+          const { anchors: anchors2, doc: doc2, maxAliasCount } = ctx;
+          let data = anchors2.get(found);
+          if (!data) {
+            toJS.toJS(found, null, ctx);
+            data = anchors2.get(found);
+          }
+          if (data?.res === void 0) {
+            const msg = "This should not happen: Alias anchor was not resolved?";
+            throw new ReferenceError(msg);
+          }
+          if (maxAliasCount >= 0) {
+            data.count += 1;
+            if (data.aliasCount === 0)
+              data.aliasCount = getAliasCount(doc2, found, anchors2);
+            if (data.count * data.aliasCount > maxAliasCount) {
+              const msg = "Excessive alias count indicates a resource exhaustion attack";
+              throw new ReferenceError(msg);
+            }
+          }
+        }
         return found;
       }
       toJSON(_arg, ctx) {
         if (!ctx)
           return { source: this.source };
-        const { anchors: anchors2, doc, maxAliasCount } = ctx;
-        const source = this.resolve(doc, ctx);
+        const source = this.resolve(ctx.doc, ctx);
         if (!source) {
           const msg = `Unresolved alias (the anchor must be set before the alias): ${this.source}`;
           throw new ReferenceError(msg);
         }
-        let data = anchors2.get(source);
-        if (!data) {
-          toJS.toJS(source, null, ctx);
-          data = anchors2.get(source);
-        }
-        if (data?.res === void 0) {
-          const msg = "This should not happen: Alias anchor was not resolved?";
-          throw new ReferenceError(msg);
-        }
-        if (maxAliasCount >= 0) {
-          data.count += 1;
-          if (data.aliasCount === 0)
-            data.aliasCount = getAliasCount(doc, source, anchors2);
-          if (data.count * data.aliasCount > maxAliasCount) {
-            const msg = "Excessive alias count indicates a resource exhaustion attack";
-            throw new ReferenceError(msg);
-          }
-        }
-        return data.res;
+        return ctx.anchors.get(source).res;
       }
       toString(ctx, _onComment, _onChompKeep) {
         const src = `*${this.source}`;
@@ -23813,37 +23815,38 @@ var require_resolve_flow_scalar = __commonJS({
       }
       if (badChar)
         onError(0, "BAD_SCALAR_START", `Plain value cannot start with ${badChar}`);
-      return foldLines(source);
+      return unfoldLines(source);
     }
     function singleQuotedValue(source, onError) {
       if (source[source.length - 1] !== "'" || source.length === 1)
         onError(source.length, "MISSING_CHAR", "Missing closing 'quote");
-      return foldLines(source.slice(1, -1)).replace(/''/g, "'");
+      return unfoldLines(source.slice(1, -1)).replace(/''/g, "'");
     }
-    function foldLines(source) {
-      let first, line;
-      try {
-        first = new RegExp("(.*?)(?<![ 	])[ 	]*\r?\n", "sy");
-        line = new RegExp("[ 	]*(.*?)(?:(?<![ 	])[ 	]*)?\r?\n", "sy");
-      } catch {
-        first = /(.*?)[ \t]*\r?\n/sy;
-        line = /[ \t]*(.*?)[ \t]*\r?\n/sy;
-      }
-      let match = first.exec(source);
+    function unfoldLines(source) {
+      const line = /(.*?)\r?\n/sy;
+      let match = line.exec(source);
       if (!match)
         return source;
-      let res = match[1];
+      let trimEnd, trimBoth;
+      try {
+        trimEnd = new RegExp("(?<![ 	])[ 	]+$");
+        trimBoth = new RegExp("^[ 	]+|(?<![ 	])[ 	]+$", "g");
+      } catch {
+        trimEnd = /[ \t]+$/;
+        trimBoth = /^[ \t]+|[ \t]+$/g;
+      }
+      let res = match[1].replace(trimEnd, "");
       let sep3 = " ";
-      let pos = first.lastIndex;
-      line.lastIndex = pos;
+      let pos = line.lastIndex;
       while (match = line.exec(source)) {
-        if (match[1] === "") {
+        const lm = match[1].replace(trimBoth, "");
+        if (lm === "") {
           if (sep3 === "\n")
             res += sep3;
           else
             sep3 = "\n";
         } else {
-          res += sep3 + match[1];
+          res += sep3 + lm;
           sep3 = " ";
         }
         pos = line.lastIndex;
@@ -27904,294 +27907,90 @@ var require_light = __commonJS({
 var require_parse_diff = __commonJS({
   "node_modules/parse-diff/index.js"(exports2, module2) {
     "use strict";
-    function _typeof(obj) {
-      "@babel/helpers - typeof";
-      return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(obj2) {
-        return typeof obj2;
-      } : function(obj2) {
-        return obj2 && "function" == typeof Symbol && obj2.constructor === Symbol && obj2 !== Symbol.prototype ? "symbol" : typeof obj2;
-      }, _typeof(obj);
-    }
-    function _createForOfIteratorHelper(o2, allowArrayLike) {
-      var it2 = typeof Symbol !== "undefined" && o2[Symbol.iterator] || o2["@@iterator"];
-      if (!it2) {
-        if (Array.isArray(o2) || (it2 = _unsupportedIterableToArray(o2)) || allowArrayLike && o2 && typeof o2.length === "number") {
-          if (it2) o2 = it2;
-          var i2 = 0;
-          var F2 = function F3() {
-          };
-          return { s: F2, n: function n2() {
-            if (i2 >= o2.length) return { done: true };
-            return { done: false, value: o2[i2++] };
-          }, e: function e2(_e2) {
-            throw _e2;
-          }, f: F2 };
-        }
-        throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
-      }
-      var normalCompletion = true, didErr = false, err;
-      return { s: function s2() {
-        it2 = it2.call(o2);
-      }, n: function n2() {
-        var step = it2.next();
-        normalCompletion = step.done;
-        return step;
-      }, e: function e2(_e3) {
-        didErr = true;
-        err = _e3;
-      }, f: function f2() {
-        try {
-          if (!normalCompletion && it2["return"] != null) it2["return"]();
-        } finally {
-          if (didErr) throw err;
-        }
-      } };
-    }
-    function _defineProperty(obj, key, value) {
-      key = _toPropertyKey(key);
-      if (key in obj) {
-        Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
-      } else {
-        obj[key] = value;
-      }
-      return obj;
-    }
-    function _toPropertyKey(arg) {
-      var key = _toPrimitive(arg, "string");
-      return _typeof(key) === "symbol" ? key : String(key);
-    }
-    function _toPrimitive(input2, hint) {
-      if (_typeof(input2) !== "object" || input2 === null) return input2;
-      var prim = input2[Symbol.toPrimitive];
-      if (prim !== void 0) {
-        var res = prim.call(input2, hint || "default");
-        if (_typeof(res) !== "object") return res;
-        throw new TypeError("@@toPrimitive must return a primitive value.");
-      }
-      return (hint === "string" ? String : Number)(input2);
-    }
-    function _slicedToArray(arr, i2) {
-      return _arrayWithHoles(arr) || _iterableToArrayLimit(arr, i2) || _unsupportedIterableToArray(arr, i2) || _nonIterableRest();
-    }
-    function _nonIterableRest() {
-      throw new TypeError("Invalid attempt to destructure non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
-    }
-    function _unsupportedIterableToArray(o2, minLen) {
-      if (!o2) return;
-      if (typeof o2 === "string") return _arrayLikeToArray(o2, minLen);
-      var n2 = Object.prototype.toString.call(o2).slice(8, -1);
-      if (n2 === "Object" && o2.constructor) n2 = o2.constructor.name;
-      if (n2 === "Map" || n2 === "Set") return Array.from(o2);
-      if (n2 === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n2)) return _arrayLikeToArray(o2, minLen);
-    }
-    function _arrayLikeToArray(arr, len) {
-      if (len == null || len > arr.length) len = arr.length;
-      for (var i2 = 0, arr2 = new Array(len); i2 < len; i2++) {
-        arr2[i2] = arr[i2];
-      }
-      return arr2;
-    }
-    function _iterableToArrayLimit(arr, i2) {
-      var _i = null == arr ? null : "undefined" != typeof Symbol && arr[Symbol.iterator] || arr["@@iterator"];
-      if (null != _i) {
-        var _s, _e2, _x, _r2, _arr = [], _n = true, _d = false;
-        try {
-          if (_x = (_i = _i.call(arr)).next, 0 === i2) {
-            if (Object(_i) !== _i) return;
-            _n = false;
-          } else for (; !(_n = (_s = _x.call(_i)).done) && (_arr.push(_s.value), _arr.length !== i2); _n = true) {
-            ;
-          }
-        } catch (err) {
-          _d = true, _e2 = err;
-        } finally {
-          try {
-            if (!_n && null != _i["return"] && (_r2 = _i["return"](), Object(_r2) !== _r2)) return;
-          } finally {
-            if (_d) throw _e2;
-          }
-        }
-        return _arr;
-      }
-    }
-    function _arrayWithHoles(arr) {
-      if (Array.isArray(arr)) return arr;
-    }
-    module2.exports = function(input2) {
-      if (!input2) return [];
-      if (typeof input2 !== "string" || input2.match(/^\s+$/)) return [];
-      var lines = input2.split("\n");
-      if (lines.length === 0) return [];
-      var files = [];
-      var currentFile = null;
-      var currentChunk = null;
-      var deletedLineCounter = 0;
-      var addedLineCounter = 0;
-      var currentFileChanges = null;
-      var normal = function normal2(line2) {
-        var _currentChunk;
-        (_currentChunk = currentChunk) === null || _currentChunk === void 0 ? void 0 : _currentChunk.changes.push({ type: "normal", normal: true, ln1: deletedLineCounter++, ln2: addedLineCounter++, content: line2 });
-        currentFileChanges.oldLines--;
-        currentFileChanges.newLines--;
-      };
-      var start = function start2(line2) {
-        var _parseFiles;
-        var _ref = (_parseFiles = parseFiles(line2)) !== null && _parseFiles !== void 0 ? _parseFiles : [], _ref2 = _slicedToArray(_ref, 2), fromFileName = _ref2[0], toFileName = _ref2[1];
-        currentFile = { chunks: [], deletions: 0, additions: 0, from: fromFileName, to: toFileName };
-        files.push(currentFile);
-      };
-      var restart = function restart2() {
-        if (!currentFile || currentFile.chunks.length) start();
-      };
-      var newFile = function newFile2(_2, match) {
-        restart();
-        currentFile["new"] = true;
-        currentFile.newMode = match[1];
-        currentFile.from = "/dev/null";
-      };
-      var deletedFile = function deletedFile2(_2, match) {
-        restart();
-        currentFile.deleted = true;
-        currentFile.oldMode = match[1];
-        currentFile.to = "/dev/null";
-      };
-      var oldMode = function oldMode2(_2, match) {
-        restart();
-        currentFile.oldMode = match[1];
-      };
-      var newMode = function newMode2(_2, match) {
-        restart();
-        currentFile.newMode = match[1];
-      };
-      var index = function index2(line2, match) {
-        restart();
-        currentFile.index = line2.split(" ").slice(1);
-        if (match[1]) {
-          currentFile.oldMode = currentFile.newMode = match[1].trim();
-        }
-      };
-      var fromFile = function fromFile2(line2) {
-        restart();
-        currentFile.from = parseOldOrNewFile(line2);
-      };
-      var toFile3 = function toFile4(line2) {
-        restart();
-        currentFile.to = parseOldOrNewFile(line2);
-      };
-      var toNumOfLines = function toNumOfLines2(number4) {
-        return +(number4 || 1);
-      };
-      var chunk2 = function chunk3(line2, match) {
-        if (!currentFile) {
-          start(line2);
-        }
-        var _match$slice = match.slice(1), _match$slice2 = _slicedToArray(_match$slice, 4), oldStart = _match$slice2[0], oldNumLines = _match$slice2[1], newStart = _match$slice2[2], newNumLines = _match$slice2[3];
-        deletedLineCounter = +oldStart;
-        addedLineCounter = +newStart;
-        currentChunk = { content: line2, changes: [], oldStart: +oldStart, oldLines: toNumOfLines(oldNumLines), newStart: +newStart, newLines: toNumOfLines(newNumLines) };
-        currentFileChanges = { oldLines: toNumOfLines(oldNumLines), newLines: toNumOfLines(newNumLines) };
-        currentFile.chunks.push(currentChunk);
-      };
-      var del = function del2(line2) {
-        if (!currentChunk) return;
-        currentChunk.changes.push({ type: "del", del: true, ln: deletedLineCounter++, content: line2 });
-        currentFile.deletions++;
-        currentFileChanges.oldLines--;
-      };
-      var add = function add2(line2) {
-        if (!currentChunk) return;
-        currentChunk.changes.push({ type: "add", add: true, ln: addedLineCounter++, content: line2 });
-        currentFile.additions++;
-        currentFileChanges.newLines--;
-      };
-      var eof = function eof2(line2) {
-        var _currentChunk$changes3;
-        if (!currentChunk) return;
-        var _currentChunk$changes = currentChunk.changes.slice(-1), _currentChunk$changes2 = _slicedToArray(_currentChunk$changes, 1), mostRecentChange = _currentChunk$changes2[0];
-        currentChunk.changes.push((_currentChunk$changes3 = { type: mostRecentChange.type }, _defineProperty(_currentChunk$changes3, mostRecentChange.type, true), _defineProperty(_currentChunk$changes3, "ln1", mostRecentChange.ln1), _defineProperty(_currentChunk$changes3, "ln2", mostRecentChange.ln2), _defineProperty(_currentChunk$changes3, "ln", mostRecentChange.ln), _defineProperty(_currentChunk$changes3, "content", line2), _currentChunk$changes3));
-      };
-      var schemaHeaders = [[/^diff\s/, start], [/^new file mode (\d+)$/, newFile], [/^deleted file mode (\d+)$/, deletedFile], [/^old mode (\d+)$/, oldMode], [/^new mode (\d+)$/, newMode], [/^index\s[\da-zA-Z]+\.\.[\da-zA-Z]+(\s(\d+))?$/, index], [/^---\s/, fromFile], [/^\+\+\+\s/, toFile3], [/^@@\s+-(\d+),?(\d+)?\s+\+(\d+),?(\d+)?\s@@/, chunk2], [/^\\ No newline at end of file$/, eof]];
-      var schemaContent = [[/^\\ No newline at end of file$/, eof], [/^-/, del], [/^\+/, add], [/^\s+/, normal]];
-      var parseContentLine = function parseContentLine2(line2) {
-        for (var _i2 = 0, _schemaContent = schemaContent; _i2 < _schemaContent.length; _i2++) {
-          var _schemaContent$_i = _slicedToArray(_schemaContent[_i2], 2), pattern = _schemaContent$_i[0], handler2 = _schemaContent$_i[1];
-          var match = line2.match(pattern);
-          if (match) {
-            handler2(line2, match);
+    var z3 = (t2) => {
+      if (!t2) return [];
+      if (typeof t2 != "string" || t2.match(/^\s+$/)) return [];
+      const o2 = t2.split(`
+`);
+      if (o2.length === 0) return [];
+      const c2 = [];
+      let i2 = null, d2 = null, g2 = 0, f2 = 0, l2 = null;
+      const F2 = (e2) => {
+        l2 && (d2?.changes.push({ type: "normal", normal: true, ln1: g2++, ln2: f2++, content: e2 }), l2.oldLines--, l2.newLines--);
+      }, h2 = (e2) => {
+        const [r2, n2] = q2(e2) ?? [], s2 = { chunks: [], deletions: 0, additions: 0, from: r2, to: n2 };
+        return i2 = s2, c2.push(s2), s2;
+      }, a2 = () => !i2 || i2.chunks.length ? h2() : i2, H2 = (e2, r2) => {
+        const n2 = a2();
+        n2.new = true, n2.newMode = r2[1], n2.from = "/dev/null";
+      }, $2 = (e2, r2) => {
+        const n2 = a2();
+        n2.deleted = true, n2.oldMode = r2[1], n2.to = "/dev/null";
+      }, y2 = (e2, r2) => {
+        a2().oldMode = r2[1];
+      }, N2 = (e2, r2) => {
+        a2().newMode = r2[1];
+      }, k2 = (e2, r2) => {
+        const n2 = a2();
+        n2.index = e2.split(" ").slice(1), r2[1] && (n2.oldMode = n2.newMode = r2[1].trim());
+      }, R2 = (e2) => {
+        a2().from = b2(e2);
+      }, S2 = (e2) => {
+        a2().to = b2(e2);
+      }, u2 = (e2) => +(e2 || 1), M2 = (e2, r2) => {
+        const n2 = i2 ?? h2(e2), [s2, m2, p2, x2] = r2.slice(1);
+        g2 = +s2, f2 = +p2, d2 = { content: e2, changes: [], oldStart: +s2, oldLines: u2(m2), newStart: +p2, newLines: u2(x2) }, l2 = { oldLines: u2(m2), newLines: u2(x2) }, n2.chunks.push(d2);
+      }, E2 = (e2) => {
+        !d2 || !i2 || !l2 || (d2.changes.push({ type: "del", del: true, ln: g2++, content: e2 }), i2.deletions++, l2.oldLines--);
+      }, A2 = (e2) => {
+        !d2 || !i2 || !l2 || (d2.changes.push({ type: "add", add: true, ln: f2++, content: e2 }), i2.additions++, l2.newLines--);
+      }, w2 = (e2) => {
+        if (!d2) return;
+        const [r2] = d2.changes.slice(-1), { type: n2, ln1: s2, ln2: m2, ln: p2 } = r2;
+        d2.changes.push({ type: n2, [n2]: true, ln1: s2, ln2: m2, ln: p2, content: e2 });
+      }, T2 = [[/^diff\s/, h2], [/^new file mode (\d+)$/, H2], [/^deleted file mode (\d+)$/, $2], [/^old mode (\d+)$/, y2], [/^new mode (\d+)$/, N2], [/^index\s[\da-zA-Z]+\.\.[\da-zA-Z]+(\s(\d+))?$/, k2], [/^---\s/, R2], [/^\+\+\+\s/, S2], [/^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s@@/, M2], [/^\\ No newline at end of file$/, w2]], v2 = [[/^\\ No newline at end of file$/, w2], [/^-/, E2], [/^\+/, A2], [/^\s*/, F2]], _2 = (e2) => {
+        for (const [r2, n2] of v2) {
+          const s2 = e2.match(r2);
+          if (s2) {
+            n2(e2, s2);
             break;
           }
         }
-        if (currentFileChanges.oldLines === 0 && currentFileChanges.newLines === 0) {
-          currentFileChanges = null;
-        }
-      };
-      var parseHeaderLine = function parseHeaderLine2(line2) {
-        for (var _i3 = 0, _schemaHeaders = schemaHeaders; _i3 < _schemaHeaders.length; _i3++) {
-          var _schemaHeaders$_i = _slicedToArray(_schemaHeaders[_i3], 2), pattern = _schemaHeaders$_i[0], handler2 = _schemaHeaders$_i[1];
-          var match = line2.match(pattern);
-          if (match) {
-            handler2(line2, match);
+        l2?.oldLines === 0 && l2.newLines === 0 && (l2 = null);
+      }, D2 = (e2) => {
+        for (const [r2, n2] of T2) {
+          const s2 = e2.match(r2);
+          if (s2) {
+            n2(e2, s2);
             break;
           }
         }
+      }, O2 = (e2) => {
+        l2 ? _2(e2) : D2(e2);
       };
-      var parseLine = function parseLine2(line2) {
-        if (currentFileChanges) {
-          parseContentLine(line2);
-        } else {
-          parseHeaderLine(line2);
-        }
-        return;
-      };
-      var _iterator = _createForOfIteratorHelper(lines), _step;
-      try {
-        for (_iterator.s(); !(_step = _iterator.n()).done; ) {
-          var line = _step.value;
-          parseLine(line);
-        }
-      } catch (err) {
-        _iterator.e(err);
-      } finally {
-        _iterator.f();
-      }
-      return files;
+      for (const e2 of o2) O2(e2);
+      return c2;
     };
-    var fileNameDiffRegex = /(a|i|w|c|o|1|2)\/.*(?=["']? ["']?(b|i|w|c|o|1|2)\/)|(b|i|w|c|o|1|2)\/.*$/g;
-    var gitFileHeaderRegex = /^(a|b|i|w|c|o|1|2)\//;
-    var parseFiles = function parseFiles2(line) {
-      var fileNames = line === null || line === void 0 ? void 0 : line.match(fileNameDiffRegex);
-      return fileNames === null || fileNames === void 0 ? void 0 : fileNames.map(function(fileName) {
-        return fileName.replace(gitFileHeaderRegex, "").replace(/("|')$/, "");
-      });
+    var Z2 = /(a|i|w|c|o|1|2)\/.*(?=["']? ["']?(b|i|w|c|o|1|2)\/)|(b|i|w|c|o|1|2)\/.*$/g;
+    var L2 = /^(a|b|i|w|c|o|1|2)\//;
+    var q2 = (t2) => t2?.match(Z2)?.map((c2) => c2.replace(L2, "").replace(/("|')$/, ""));
+    var j2 = /^\\?['"]|\\?['"]$/g;
+    var b2 = (t2) => {
+      let o2 = B2(t2, "-+").trim();
+      return o2 = I2(o2), o2.replace(j2, "").replace(L2, "");
     };
-    var qoutedFileNameRegex = /^\\?['"]|\\?['"]$/g;
-    var parseOldOrNewFile = function parseOldOrNewFile2(line) {
-      var fileName = leftTrimChars(line, "-+").trim();
-      fileName = removeTimeStamp(fileName);
-      return fileName.replace(qoutedFileNameRegex, "").replace(gitFileHeaderRegex, "");
+    var B2 = (t2, o2) => {
+      const c2 = J2(o2);
+      return C2(t2).replace(new RegExp(`^${c2}+`), "");
     };
-    var leftTrimChars = function leftTrimChars2(string4, trimmingChars) {
-      string4 = makeString(string4);
-      if (!trimmingChars && String.prototype.trimLeft) return string4.trimLeft();
-      var trimmingString = formTrimmingString(trimmingChars);
-      return string4.replace(new RegExp("^".concat(trimmingString, "+")), "");
+    var G2 = /\t.*|\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d(.\d+)?\s(\+|-)\d\d\d\d/;
+    var I2 = (t2) => {
+      const o2 = G2.exec(t2);
+      return o2 && (t2 = t2.substring(0, o2.index).trim()), t2;
     };
-    var timeStampRegex = /\t.*|\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d(.\d+)?\s(\+|-)\d\d\d\d/;
-    var removeTimeStamp = function removeTimeStamp2(string4) {
-      var timeStamp = timeStampRegex.exec(string4);
-      if (timeStamp) {
-        string4 = string4.substring(0, timeStamp.index).trim();
-      }
-      return string4;
-    };
-    var formTrimmingString = function formTrimmingString2(trimmingChars) {
-      if (trimmingChars === null || trimmingChars === void 0) return "\\s";
-      else if (trimmingChars instanceof RegExp) return trimmingChars.source;
-      return "[".concat(makeString(trimmingChars).replace(/([.*+?^=!:${}()|[\]/\\])/g, "\\$1"), "]");
-    };
-    var makeString = function makeString2(itemToConvert) {
-      return (itemToConvert !== null && itemToConvert !== void 0 ? itemToConvert : "") + "";
-    };
+    var J2 = (t2) => t2 instanceof RegExp ? t2.source : `[${C2(t2).replace(/([.*+?^=!:${}()|[\]/\\])/g, "\\$1")}]`;
+    var C2 = (t2) => `${t2 ?? ""}`;
+    module2.exports = z3;
   }
 });
 
@@ -99352,34 +99151,30 @@ ${base}` : base;
     ]
   };
   const summaryFindings = [
-    ...binaryFindings.map(
-      (f2) => ({
-        kind: "binary",
-        scanner: f2.scanner,
-        rule_id: f2.rule_id,
-        file_path: f2.file_path,
-        ...f2.line !== void 0 ? { line: f2.line } : {},
-        severity: f2.severity,
-        category: f2.category,
-        title: f2.title,
-        description: f2.description,
-        confidence: f2.confidence
-      })
-    ),
-    ...unanchoredFindings.map(
-      (f2) => ({
-        kind: "unanchored_rename",
-        scanner: f2.scanner,
-        rule_id: f2.rule_id,
-        file_path: f2.file_path,
-        ...f2.line !== void 0 ? { line: f2.line } : {},
-        severity: f2.severity,
-        category: f2.category,
-        title: f2.title,
-        description: f2.description,
-        confidence: f2.confidence
-      })
-    )
+    ...binaryFindings.map((f2) => ({
+      kind: "binary",
+      scanner: f2.scanner,
+      rule_id: f2.rule_id,
+      file_path: f2.file_path,
+      ...f2.line !== void 0 ? { line: f2.line } : {},
+      severity: f2.severity,
+      category: f2.category,
+      title: f2.title,
+      description: f2.description,
+      confidence: f2.confidence
+    })),
+    ...unanchoredFindings.map((f2) => ({
+      kind: "unanchored_rename",
+      scanner: f2.scanner,
+      rule_id: f2.rule_id,
+      file_path: f2.file_path,
+      ...f2.line !== void 0 ? { line: f2.line } : {},
+      severity: f2.severity,
+      category: f2.category,
+      title: f2.title,
+      description: f2.description,
+      confidence: f2.confidence
+    }))
   ];
   const rendered = renderSummary({
     draft: aggregator.snapshot(),

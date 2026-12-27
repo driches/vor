@@ -369,8 +369,7 @@ export function resolveNodeWorkspaceSpecifier(
 }
 
 export type HashImportResolution =
-  | { kind: 'file'; path: string }
-  | { kind: 'package'; specifier: string };
+  { kind: 'file'; path: string } | { kind: 'package'; specifier: string };
 
 export function resolvePackageHashImport(
   specifier: string,

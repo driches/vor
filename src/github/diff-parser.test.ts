@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createPatch } from 'diff';
 import { describe, expect, it } from 'vitest';
 import { parseUnifiedDiff } from './diff-parser.js';
 
@@ -23,6 +24,35 @@ describe('parseUnifiedDiff', () => {
     expect(f.is_binary).toBe(false);
     // Reviewable should include all added lines on RIGHT side
     expect(f.reviewable_lines.length).toBeGreaterThan(0);
+  });
+
+  it('anchors generated patches on HEAD after a zero-context insertion shifts the next hunk', () => {
+    const path = 'src/line shifts.ts';
+    const patch = createPatch(
+      path,
+      'first\nsecond\nold\n',
+      'inserted\nfirst\nsecond\nnew\n',
+      '',
+      '',
+      { context: 0 },
+    );
+
+    const files = parseUnifiedDiff(patch);
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({
+      path,
+      additions: 2,
+      deletions: 1,
+      reviewable_lines: [
+        [1, 1],
+        [4, 4],
+      ],
+      added_lines: new Set([1, 4]),
+      head_line_text: new Map([
+        [1, 'inserted'],
+        [4, 'new'],
+      ]),
+    });
   });
 
   it('detects generated files', () => {

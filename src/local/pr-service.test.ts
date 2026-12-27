@@ -1086,8 +1086,7 @@ describe('createPrService', () => {
         }),
       );
       const mockArgs = runOrchestratorImpl.mock.calls.at(0) as
-        | [{ workspace_dir: string }]
-        | undefined;
+        [{ workspace_dir: string }] | undefined;
       expect(mockArgs?.[0].workspace_dir).not.toBe(dir);
     } finally {
       rmSync(dir, { recursive: true, force: true });
