@@ -5,7 +5,8 @@
  */
 
 export function openExternalUrl(url: string): void {
-  if (!URL.canParse(url)) return;
+  // The URL parser can silently strip control characters from a destination.
+  if (/[\0-\x1f\x7f]/.test(url) || !URL.canParse(url)) return;
   const destination = new URL(url);
   if (!['http:', 'https:'].includes(destination.protocol)) return;
   import('node:child_process')

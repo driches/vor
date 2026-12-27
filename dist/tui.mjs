@@ -56321,7 +56321,7 @@ var import_react28 = __toESM(require_react(), 1);
 
 // src/local/open-url.ts
 function openExternalUrl(url2) {
-  if (!URL.canParse(url2)) return;
+  if (/[\0-\x1f\x7f]/.test(url2) || !URL.canParse(url2)) return;
   const destination = new URL(url2);
   if (!["http:", "https:"].includes(destination.protocol)) return;
   import("node:child_process").then(({ spawn: spawn11 }) => {
