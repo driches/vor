@@ -332,31 +332,38 @@ describe('TUI App', () => {
       exitOnCtrlC: false,
     });
 
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.waitFor(() => expect(getOutput()).toContain('Full-screen Ink dashboard'), {
+      timeout: 2000,
+    });
     writeInput('R');
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.waitFor(() => expect(getOutput()).toContain('API key in screenshot'), {
+      timeout: 2000,
+    });
     const rendered = getOutput();
     expect(rendered).toContain('[binary]');
-    expect(rendered).toContain('API key in screenshot');
     expect(rendered).not.toContain('No findings reported');
 
     writeInput('S');
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => expect(getOutput()).toContain('Submit GitHub Review'), {
+      timeout: 2000,
+    });
     writeInput('\x13'); // Ctrl+S
-    await new Promise((r) => setTimeout(r, 80));
-
-    expect(submitPrReview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        comments: [],
-        summaryFindings: [summaryFinding],
-      }),
+    await vi.waitFor(
+      () =>
+        expect(submitPrReview).toHaveBeenCalledWith(
+          expect.objectContaining({
+            comments: [],
+            summaryFindings: [summaryFinding],
+          }),
+        ),
+      { timeout: 2000 },
     );
 
     instance.unmount();
   });
 
   it('defaults trustPrCode to false and toggles it with T before running review', async () => {
-    const { stdout, stdin, writeInput } = createMockStreams();
+    const { stdout, stdin, writeInput, getOutput, getLastFrame } = createMockStreams();
     const runPrReview = vi.fn(async () => ({
       owner: 'driches',
       repo: 'vor',
@@ -380,21 +387,31 @@ describe('TUI App', () => {
       exitOnCtrlC: false,
     });
 
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.waitFor(() => expect(getOutput()).toContain('Full-screen Ink dashboard'), {
+      timeout: 2000,
+    });
     writeInput('R');
-    await new Promise((r) => setTimeout(r, 60));
-    expect(runPrReview).toHaveBeenLastCalledWith(
-      77,
-      expect.objectContaining({ trustPrCode: false }),
+    await vi.waitFor(
+      () =>
+        expect(runPrReview).toHaveBeenLastCalledWith(
+          77,
+          expect.objectContaining({ trustPrCode: false }),
+        ),
+      { timeout: 2000 },
     );
 
     writeInput('T');
-    await new Promise((r) => setTimeout(r, 30));
+    await vi.waitFor(() => expect(getLastFrame()).toContain('PR checkout trust ENABLED'), {
+      timeout: 2000,
+    });
     writeInput('R');
-    await new Promise((r) => setTimeout(r, 60));
-    expect(runPrReview).toHaveBeenLastCalledWith(
-      77,
-      expect.objectContaining({ trustPrCode: true }),
+    await vi.waitFor(
+      () =>
+        expect(runPrReview).toHaveBeenLastCalledWith(
+          77,
+          expect.objectContaining({ trustPrCode: true }),
+        ),
+      { timeout: 2000 },
     );
 
     instance.unmount();
