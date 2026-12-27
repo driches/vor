@@ -85,7 +85,7 @@ main:has(.ccr-landing) h1#_top {
   line-height: 1.1;
   font-weight: 700;
   margin: 0 auto 0.75rem;
-  max-width: 18ch;
+  max-width: 26ch;
   letter-spacing: -0.02em;
 }
 

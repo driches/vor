@@ -37,7 +37,7 @@ const PAGES: Page[] = [
     out: 'overview.md',
     title: 'Overview',
     description:
-      'AI code review, security scanning, and architecture enforcement across local CLI, dashboard, MCP (stdio & Tailscale HTTP), and GitHub Actions — Claude, OpenAI, or Ollama.',
+      'Grounded like a scanner, adaptive like a reviewer — deterministic security and architecture checks paired with an agentic LLM (Claude, OpenAI, or Ollama) across CLI, dashboard, MCP, and GitHub Actions.',
   },
   {
     src: 'docs/configuration.md',

@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+- **Positioning refresh** Updated landing page (`site/src/content/docs/index.mdx`, `site/src/styles/custom.css`), site metadata (`site/astro.config.mjs`, `site/scripts/sync-docs.ts`), `README.md`, `package.json`, `action.yml`, and [overview](overview.md) to lead with "Grounded like a scanner. Adaptive like a reviewer."
 - **Hexagonal alignment for PR workbench (matching PR #188)** Extracted `src/ports/pr-workbench.ts`, `src/composition/workbench.ts`, `src/util/vor-home.ts`, and `src/local/open-url.ts`; moved `NothingToReviewError` and `ReviewSkippedError` into `src/util/errors.ts`; decoupled `src/tui/` (except `launch.tsx`), `src/dashboard/`, and `src/cli/commands/{tui,dashboard}.ts` from concrete outbound adapters; enforced boundaries in `.vor/architecture.yml` and `scripts/verify-dist.ts`; updated [architecture](architecture.md).
 
 ## 2026-12-26
