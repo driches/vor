@@ -51,7 +51,7 @@ export function gitBytes(args: string[], cwd: string): Buffer {
   });
 }
 
-export function assertSafeGitRef(ref: string): void {
+function assertSafeGitRef(ref: string): void {
   if (!ref || ref.startsWith('-') || /[\s\0-\x1f\x7f]/.test(ref)) {
     throw new Error(`Invalid git ref "${ref}".`);
   }

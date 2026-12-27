@@ -51796,7 +51796,9 @@ var BLOCKED_OLLAMA_METADATA_HOSTS = /* @__PURE__ */ new Set([
   "169.254.170.2",
   "metadata.google.internal",
   "metadata.goog",
-  "100.100.100.200"
+  "100.100.100.200",
+  "fd00:ec2::254"
+  // AWS metadata uses a unique local IPv6 address (#5068878369).
 ]);
 function isBlockedOllamaHost(hostname3) {
   const unbracketed = hostname3.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");

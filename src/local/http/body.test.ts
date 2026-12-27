@@ -24,6 +24,28 @@ describe('HTTP JSON bodies', () => {
     expect(chunked.listenerCount('data')).toBe(0);
   });
 
+  it('rejects interrupted uploads and removes all body listeners', async () => {
+    const req = new IncomingMessage(new Socket());
+    const body = readJsonBody(req, 64);
+    req.emit('data', Buffer.from('{"n":'));
+    req.destroy();
+    await expect(body).resolves.toEqual({ kind: 'invalid' });
+    for (const event of ['data', 'end', 'error', 'close']) {
+      expect(req.listenerCount(event)).toBe(0);
+    }
+  });
+
+  it('keeps the parsed result when a complete request closes', async () => {
+    const req = new IncomingMessage(new Socket());
+    const body = readJsonBody(req, 64);
+    req.emit('data', Buffer.from('{"n":1}'));
+    req.complete = true;
+    req.emit('end');
+    expect(req.listenerCount('close')).toBe(0);
+    req.emit('close');
+    await expect(body).resolves.toEqual({ kind: 'json', value: { n: 1 } });
+  });
+
   it('times out incomplete uploads and releases the request listeners', async () => {
     vi.useFakeTimers();
     try {
@@ -34,6 +56,7 @@ describe('HTTP JSON bodies', () => {
       await expect(body).resolves.toEqual({ kind: 'timeout' });
       expect(req.listenerCount('data')).toBe(0);
       expect(req.listenerCount('end')).toBe(0);
+      expect(req.listenerCount('close')).toBe(0);
     } finally {
       vi.useRealTimers();
     }

@@ -6,7 +6,7 @@ export function isJsonContentType(contentType: string | undefined): boolean {
 
 // Empty is a deliberate dashboard request for a default review. Invalid JSON
 // must never be treated as empty because that could start a paid review.
-export type ParsedBody =
+type ParsedBody =
   | { kind: 'empty' }
   | { kind: 'json'; value: unknown }
   | { kind: 'too_large' }
@@ -47,7 +47,7 @@ export async function readJsonBody(
       req.removeListener('data', onData);
       req.removeListener('end', onEnd);
       req.removeListener('error', onError);
-      req.removeListener('aborted', onError);
+      req.removeListener('close', onClose);
       resolve(result);
     };
 
@@ -74,9 +74,15 @@ export async function readJsonBody(
       finish({ kind: 'invalid' });
     };
 
+    // A clean end removes this listener before close. An interrupted upload
+    // must never become a default dashboard review (#5068878341).
+    const onClose = (): void => {
+      if (req.destroyed || !req.complete) onError();
+    };
+
     req.on('data', onData);
     req.once('end', onEnd);
     req.once('error', onError);
-    req.once('aborted', onError);
+    req.once('close', onClose);
   });
 }

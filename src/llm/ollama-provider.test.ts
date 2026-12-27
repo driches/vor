@@ -31,6 +31,13 @@ describe('normalizeOllamaBaseUrl', () => {
     );
   });
 
+  it('blocks the IPv6 metadata literal while allowing private Ollama servers', () => {
+    for (const host of ['fd00:ec2::254', 'FD00:0EC2:0000:0000:0000:0000:0000:0254']) {
+      expect(() => normalizeOllamaBaseUrl(`http://[${host}]/v1`)).toThrow(/Blocked Ollama host/);
+    }
+    expect(normalizeOllamaBaseUrl('http://[fd00::1]:11434')).toBe('http://[fd00::1]:11434/v1');
+  });
+
   it('rejects embedded credentials and cloud metadata hosts', () => {
     expect(() => normalizeOllamaBaseUrl('https://user:pass@ollama.com/v1')).toThrow(/credentials/);
     expect(() => normalizeOllamaBaseUrl('http://169.254.169.254/latest/meta-data')).toThrow(

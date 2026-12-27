@@ -13,7 +13,7 @@ import { logger } from '../util/logger.js';
 import { handleApi, type DashboardDeps } from './api.js';
 import { materializeDashboard, serveStatic } from './static.js';
 
-export { parseBody, type ParsedBody } from '../local/http/body.js';
+export { parseBody } from '../local/http/body.js';
 
 export interface DashboardOptions {
   port: number;

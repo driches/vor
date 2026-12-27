@@ -48545,7 +48545,9 @@ var BLOCKED_OLLAMA_METADATA_HOSTS = /* @__PURE__ */ new Set([
   "169.254.170.2",
   "metadata.google.internal",
   "metadata.goog",
-  "100.100.100.200"
+  "100.100.100.200",
+  "fd00:ec2::254"
+  // AWS metadata uses a unique local IPv6 address (#5068878369).
 ]);
 function isBlockedOllamaHost(hostname3) {
   const unbracketed = hostname3.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -99812,7 +99814,7 @@ async function readJsonBody(req, maxBytes, timeoutMs = 3e4) {
       req.removeListener("data", onData);
       req.removeListener("end", onEnd);
       req.removeListener("error", onError);
-      req.removeListener("aborted", onError);
+      req.removeListener("close", onClose);
       resolve18(result);
     };
     const timer = setTimeout(() => {
@@ -99834,10 +99836,13 @@ async function readJsonBody(req, maxBytes, timeoutMs = 3e4) {
     const onError = () => {
       finish({ kind: "invalid" });
     };
+    const onClose = () => {
+      if (req.destroyed || !req.complete) onError();
+    };
     req.on("data", onData);
     req.once("end", onEnd);
     req.once("error", onError);
-    req.once("aborted", onError);
+    req.once("close", onClose);
   });
 }
 
@@ -100539,22 +100544,22 @@ function serveStatic(res, rootDir, urlPath, req) {
   }
   const hasNullByte = decodedPath.includes("\0");
   const rel = hasNullByte || decodedPath === "/" || decodedPath === "" ? "index.html" : decodedPath.replace(/^\/+/, "");
-  const root = (0, import_node_path40.resolve)(rootDir);
-  const confinedFile = (candidate) => {
-    try {
-      const path24 = (0, import_node_path40.resolve)(root, candidate);
-      if (!path24.startsWith(root + import_node_path40.sep)) return void 0;
-      const realRoot = (0, import_node_fs19.realpathSync)(root);
-      const realPath = (0, import_node_fs19.realpathSync)(path24);
-      if (!realPath.startsWith(realRoot + import_node_path40.sep) || !(0, import_node_fs19.statSync)(realPath).isFile()) {
+  try {
+    const root = (0, import_node_path40.resolve)(rootDir);
+    const realRoot = (0, import_node_fs19.realpathSync)(root);
+    const confinedFile = (candidate) => {
+      try {
+        const path24 = (0, import_node_path40.resolve)(root, candidate);
+        if (!path24.startsWith(root + import_node_path40.sep)) return void 0;
+        const realPath = (0, import_node_fs19.realpathSync)(path24);
+        if (!realPath.startsWith(realRoot + import_node_path40.sep) || !(0, import_node_fs19.statSync)(realPath).isFile()) {
+          return void 0;
+        }
+        return realPath;
+      } catch {
         return void 0;
       }
-      return realPath;
-    } catch {
-      return void 0;
-    }
-  };
-  try {
+    };
     const filePath = (!hasNullByte ? confinedFile(rel) : void 0) ?? confinedFile("index.html");
     if (!filePath) throw new Error("No confined static asset or SPA index");
     const data = (0, import_node_fs19.readFileSync)(filePath);

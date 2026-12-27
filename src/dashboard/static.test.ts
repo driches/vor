@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerResponse } from 'node:http';
@@ -83,35 +84,43 @@ describe('serveStatic', () => {
     expect(jsCap.headers!['Referrer-Policy']).toBe('no-referrer');
   });
 
-  it('falls back to index.html for malformed percent-encoding and symlink escapes', () => {
+  it('returns 404 when the asset root cannot be resolved', () => {
+    const cap: Captured = {};
+    serveStatic(fakeRes(cap), join(root, 'missing'), '/');
+    expect(cap.status).toBe(404);
+    expect(cap.body!.toString()).toBe('Not found');
+  });
+
+  it('falls back to index.html for malformed percent-encoding and symlink escapes', async () => {
     const badCap: Captured = {};
     serveStatic(fakeRes(badCap), root, '/%E0%A4%A');
     expect(badCap.status).toBe(200);
     expect(badCap.body!.toString()).toContain('vor');
 
-    const outsideDir = mkdtempSync(join(tmpdir(), 'vor-outside-'));
+    const outsideDir = await mkdtemp(join(tmpdir(), 'vor-outside-'));
     try {
       const outsideFile = join(outsideDir, 'leak.txt');
-      writeFileSync(outsideFile, 'OUTSIDE-SECRET');
-      symlinkSync(outsideFile, join(root, 'escape.txt'));
+      await writeFile(outsideFile, 'OUTSIDE-SECRET');
+      await symlink(outsideFile, join(root, 'escape.txt'));
       const symCap: Captured = {};
       serveStatic(fakeRes(symCap), root, '/escape.txt');
       expect(symCap.status).toBe(200);
       expect(symCap.body!.toString()).toContain('vor');
       expect(symCap.body!.toString()).not.toContain('OUTSIDE-SECRET');
     } finally {
-      rmSync(outsideDir, { recursive: true, force: true });
+      await rm(join(root, 'escape.txt'), { force: true });
+      await rm(outsideDir, { recursive: true, force: true });
     }
   });
 
-  it('returns 404 for an SPA index symlink escaping the confined root', () => {
-    const badRoot = mkdtempSync(join(tmpdir(), 'vor-assets-index-'));
-    const outsideDir = mkdtempSync(join(tmpdir(), 'vor-index-outside-'));
+  it('returns 404 for an SPA index symlink escaping the confined root', async () => {
+    const badRoot = await mkdtemp(join(tmpdir(), 'vor-assets-index-'));
+    const outsideDir = await mkdtemp(join(tmpdir(), 'vor-index-outside-'));
     try {
       const outsideFile = join(outsideDir, 'secret.html');
-      writeFileSync(outsideFile, 'OUTSIDE-INDEX-SECRET');
-      symlinkSync(outsideFile, join(badRoot, 'index.html'));
-      writeFileSync(join(badRoot, 'app.js'), 'export const value = 1;');
+      await writeFile(outsideFile, 'OUTSIDE-INDEX-SECRET');
+      await symlink(outsideFile, join(badRoot, 'index.html'));
+      await writeFile(join(badRoot, 'app.js'), 'export const value = 1;');
       for (const path of ['/', '/index.html', '/unknown/spa/route']) {
         const cap: Captured = {};
         serveStatic(fakeRes(cap), badRoot, path);
@@ -122,11 +131,10 @@ describe('serveStatic', () => {
       serveStatic(fakeRes(asset), badRoot, '/app.js');
       expect(asset.status).toBe(200);
     } finally {
-      rmSync(badRoot, { recursive: true, force: true });
-      rmSync(outsideDir, { recursive: true, force: true });
+      await rm(badRoot, { recursive: true, force: true });
+      await rm(outsideDir, { recursive: true, force: true });
     }
   });
-
 });
 
 describe('syncDashboardAssets', () => {

@@ -118,26 +118,25 @@ export function serveStatic(
     hasNullByte || decodedPath === '/' || decodedPath === ''
       ? 'index.html'
       : decodedPath.replace(/^\/+/, '');
-  // Apply the same lexical, realpath and regular-file confinement to the
-  // requested asset and to the SPA fallback. An invalid index must never be
-  // read via the fallback path.
-  const root = resolve(rootDir);
-  const confinedFile = (candidate: string): string | undefined => {
-    try {
-      const path = resolve(root, candidate);
-      if (!path.startsWith(root + sep)) return undefined;
-      const realRoot = realpathSync(root);
-      const realPath = realpathSync(path);
-      if (!realPath.startsWith(realRoot + sep) || !statSync(realPath).isFile()) {
+  try {
+    // The asset and SPA fallback must share a canonical root. If it cannot be
+    // resolved, fail closed instead of comparing lexical paths (#5068878364).
+    const root = resolve(rootDir);
+    const realRoot = realpathSync(root);
+    const confinedFile = (candidate: string): string | undefined => {
+      try {
+        const path = resolve(root, candidate);
+        if (!path.startsWith(root + sep)) return undefined;
+        const realPath = realpathSync(path);
+        if (!realPath.startsWith(realRoot + sep) || !statSync(realPath).isFile()) {
+          return undefined;
+        }
+        return realPath;
+      } catch {
         return undefined;
       }
-      return realPath;
-    } catch {
-      return undefined;
-    }
-  };
+    };
 
-  try {
     const filePath =
       (!hasNullByte ? confinedFile(rel) : undefined) ?? confinedFile('index.html');
     if (!filePath) throw new Error('No confined static asset or SPA index');
