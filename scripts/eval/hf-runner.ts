@@ -426,7 +426,7 @@ async function runOneCirclCase(
   }
 }
 
-function summarizeDataset(
+export function summarizeDataset(
   dataset: HfDatasetSummary['dataset'],
   records: readonly HfCaseRunRecord[],
 ): HfDatasetSummary {
@@ -445,8 +445,16 @@ function summarizeDataset(
   const createTok = records.reduce((s, r) => s + r.cache_creation_tokens, 0);
   const totalIn = inTok + readTok + createTok;
 
+  // Aggregate unique matched findings (not truth-match count `judge_tp`) for
+  // precision so 1-to-many / many-to-1 judge matches stay consistent with
+  // per-case `aggregateJudgeOutput` (addressing #5066638897).
+  const matchedFindings = records.reduce(
+    (s, r) =>
+      s + Math.max(0, r.score.finding_count - r.score.real_unlisted_issues - r.score.judge_fp),
+    0,
+  );
+  const totalFindings = records.reduce((s, r) => s + r.score.finding_count, 0);
   const recall = truths === 0 ? 1 : judge_tp / truths;
-  const totalFindings = judge_tp + judge_fp + real_unlisted_issues;
   const precision =
     truths === 0
       ? totalFindings === 0
@@ -454,15 +462,15 @@ function summarizeDataset(
         : 0
       : totalFindings === 0
         ? 0
-        : judge_tp / totalFindings;
+        : matchedFindings / totalFindings;
   const adjusted_precision =
     truths === 0
       ? judge_fp === 0
         ? 1
         : 0
-      : judge_tp + judge_fp === 0
+      : matchedFindings + judge_fp === 0
         ? 1
-        : judge_tp / (judge_tp + judge_fp);
+        : matchedFindings / (matchedFindings + judge_fp);
 
   return {
     dataset,

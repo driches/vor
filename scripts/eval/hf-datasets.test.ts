@@ -7,6 +7,7 @@ import {
   stratifyRoundRobin,
 } from './hf-datasets.js';
 import { aggregateJudgeOutput, parseJudgeJson, scoreHfCase } from './hf-judge.js';
+import { summarizeDataset } from './hf-runner.js';
 import type { PostedComment } from '../../src/types.js';
 
 describe('hf-datasets helpers', () => {
@@ -250,5 +251,96 @@ Note that comment 0 did not match any ground truth.`;
     expect(score.precision).toBe(1);
     expect(score.adjusted_precision).toBe(1);
     expect(score.false_positives).toEqual([]);
+  });
+
+  it('uses maximum bipartite matching for location-based scoring regardless of finding order', async () => {
+    const comment = (over: Partial<PostedComment>): PostedComment => ({
+      severity: 'important',
+      file_path: 'src/a.ts',
+      line: 10,
+      side: 'RIGHT',
+      category: 'bug',
+      title: 'Issue',
+      why_it_matters: 'Bug.',
+      confidence: 'high',
+      ...over,
+    });
+    const res = await scoreHfCase({
+      case_id: 'order-check',
+      dataset: 'qodo',
+      subgroup: 'test',
+      lineSlack: 12,
+      truths: [
+        { id: 't1', file_path: 'src/a.ts', line_range: [20, 20], title: 'Issue 1' },
+        { id: 't2', file_path: 'src/a.ts', line_range: [40, 40], title: 'Issue 2' },
+      ],
+      findings: [
+        comment({ file_path: 'src/a.ts', line: 30, title: 'Near 20 and 40' }),
+        comment({ file_path: 'src/a.ts', line: 10, title: 'Near 20 only' }),
+      ],
+    });
+    expect(res.loc_tp).toBe(2);
+    expect(res.loc_fn).toBe(0);
+    expect(res.loc_fp).toBe(0);
+    expect(res.recall).toBe(1);
+    expect(res.precision).toBe(1);
+  });
+
+  it('aggregates dataset precision using unique matched findings rather than judge_tp', () => {
+    const comment = (over: Partial<PostedComment>): PostedComment => ({
+      severity: 'important',
+      file_path: 'src/a.ts',
+      line: 10,
+      side: 'RIGHT',
+      category: 'bug',
+      title: 'Issue',
+      why_it_matters: 'Bug.',
+      confidence: 'high',
+      ...over,
+    });
+    const score = aggregateJudgeOutput({
+      case_id: 'consolidated-plus-fp',
+      dataset: 'qodo',
+      subgroup: 'test',
+      truths: [
+        { id: 't1', file_path: 'src/a.ts', line_range: [10, 10], title: 'Issue 1' },
+        { id: 't2', file_path: 'src/a.ts', line_range: [11, 11], title: 'Issue 2' },
+      ],
+      findings: [
+        comment({ file_path: 'src/a.ts', line: 10, title: 'Consolidated' }),
+        comment({ file_path: 'src/a.ts', line: 50, title: 'Noise' }),
+      ],
+      loc: { tp: 1, fn: 1, fp: 1 },
+      judged: {
+        truth_matches: [
+          { truth_id: 't1', finding_index: 0, reason: 'Matched t1' },
+          { truth_id: 't2', finding_index: 0, reason: 'Matched t2' },
+        ],
+        unmatched_assessments: [
+          { finding_index: 1, verdict: 'false_positive', reason: 'Unrelated' },
+        ],
+      },
+    });
+    const summary = summarizeDataset('qodo', [
+      {
+        case_id: 'consolidated-plus-fp',
+        dataset: 'qodo',
+        subgroup: 'test',
+        pr_or_advisory: '1',
+        score,
+        findings: [],
+        cost_usd: 0,
+        turns: 1,
+        wall_ms: 10,
+        ended_reason: 'summary_posted',
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+      },
+    ]);
+    expect(summary.recall).toBe(1);
+    expect(summary.precision).toBe(0.5);
+    expect(summary.adjusted_precision).toBe(0.5);
   });
 });
