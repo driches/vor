@@ -182,26 +182,26 @@ describe('TUI App', () => {
       exitOnCtrlC: false,
     });
 
-    await new Promise((r) => setTimeout(r, 60));
+    await vi.waitFor(() => expect(getOutput()).toContain('Add terminal dashboard'), {
+      timeout: 2000,
+    });
 
     writeInput('?');
-    await new Promise((r) => setTimeout(r, 40));
-    expect(getOutput()).toContain('Keyboard Shortcuts');
+    await vi.waitFor(() => expect(getOutput()).toContain('Keyboard Shortcuts'), { timeout: 2000 });
 
     writeInput('\x1b'); // Esc closes help modal
     await new Promise((r) => setTimeout(r, 40));
 
     writeInput('v');
-    await new Promise((r) => setTimeout(r, 40));
-    expect(getOutput()).toContain('Press R to run deterministic scanners');
+    await vi.waitFor(() => expect(getOutput()).toContain('Press R to run deterministic scanners'), {
+      timeout: 2000,
+    });
 
     writeInput('2');
-    await new Promise((r) => setTimeout(r, 40));
-    expect(getOutput()).toContain('Local Workspace');
+    await vi.waitFor(() => expect(getOutput()).toContain('Local Workspace'), { timeout: 2000 });
 
     writeInput('3');
-    await new Promise((r) => setTimeout(r, 40));
-    expect(getOutput()).toContain('Run History');
+    await vi.waitFor(() => expect(getOutput()).toContain('Run History'), { timeout: 2000 });
 
     instance.unmount();
   });
@@ -251,32 +251,40 @@ describe('TUI App', () => {
   });
 
   it('inserts digits 1-3 into the review summary body instead of changing event', async () => {
-    const { stdout, stdin, writeInput } = createMockStreams();
+    const { stdout, stdin, writeInput, getOutput } = createMockStreams();
     const submitPrReview = vi.fn(async () => ({ reviewId: 500, commentCount: 0 }));
     const service = mockService({ submitPrReview });
 
     const instance = render(<App service={service} />, {
       stdout,
       stdin,
+      debug: true,
       patchConsole: false,
       exitOnCtrlC: false,
     });
 
-    await new Promise((r) => setTimeout(r, 80));
+    await vi.waitFor(() => expect(getOutput()).toContain('Add terminal dashboard'), {
+      timeout: 2000,
+    });
     writeInput('S');
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => expect(getOutput()).toContain('Submit GitHub Review'), {
+      timeout: 2000,
+    });
     for (const ch of 'Fix 2 bugs') {
       writeInput(ch);
-      await new Promise((r) => setTimeout(r, 5));
+      await new Promise((r) => setTimeout(r, 15));
     }
+    await vi.waitFor(() => expect(getOutput()).toContain('Fix 2 bugs'), { timeout: 2000 });
     writeInput('\x13'); // Ctrl+S
-    await new Promise((r) => setTimeout(r, 80));
-
-    expect(submitPrReview).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: 'COMMENT',
-        body: 'Fix 2 bugs',
-      }),
+    await vi.waitFor(
+      () =>
+        expect(submitPrReview).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'COMMENT',
+            body: 'Fix 2 bugs',
+          }),
+        ),
+      { timeout: 2000 },
     );
 
     instance.unmount();
