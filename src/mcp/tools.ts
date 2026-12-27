@@ -6,12 +6,9 @@
  * registered on an McpServer by `buildMcpServer`. Every handler validates its
  * input via the Zod shape the SDK enforces before it runs, consistent with
  * VOR's "tools validate before they take effect" invariant. Inputs are also
- * defensively confined to allowlisted workspaces or isolated temp directories.
+ * defensively confined to allowlisted workspaces or port-backed temp workspaces.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
@@ -19,76 +16,22 @@ import { explainFileArchitecture, runRepoArchitectureCheck } from '../architectu
 import { DEFAULT_CONFIG } from '../config/defaults.js';
 import { architecturePresetSchema } from '../config/schema.js';
 import type { ReferencesConfig } from '../config/types.js';
+import { summarizeRun, type RunFinding } from '../local/summary.js';
 import { isOllamaCloudUrl, normalizeOllamaBaseUrl } from '../ports/llm.js';
-import type { LoadedReferenceCorpus, ReferenceLoaderPort } from '../ports/references.js';
-import type { WorkspaceResolveLoader } from '../ports/runtime.js';
+import type { McpToolDeps } from '../ports/mcp.js';
+import type { LoadedReferenceCorpus } from '../ports/references.js';
 import type { RemoteRepoContentPort } from '../ports/source-control.js';
-import type { RunOrchestratorPort } from '../ports/use-cases.js';
-import type { ChangedFile } from '../types.js';
 import {
   listReferenceCatalog,
   readReferenceSection,
   readReferenceSlice,
   searchReferenceCorpus,
 } from '../references/search.js';
-import type { LocalReviewOptions, LocalRunRecord } from '../local/types.js';
-import { summarizeRun, type RunFinding } from '../local/summary.js';
 import type { PostedComment } from '../types.js';
+import { isSafeRelativePath } from '../util/path-safety.js';
 import { createWorkspaceRegistry } from './workspaces.js';
 
-export interface DiffOctokitBuildOptions {
-  owner: string;
-  repo: string;
-  baseSha: string;
-  headSha: string;
-  files: Array<{
-    path: string;
-    status: ChangedFile['status'];
-    additions: number;
-    deletions: number;
-    previous_path?: string;
-  }>;
-  diff: string;
-  prMeta: {
-    title: string;
-    body: string;
-    author: string;
-    additions: number;
-    deletions: number;
-  };
-  resolveBytes: (path: string) => Buffer | null;
-}
-
-export interface VorToolDeps {
-  runLocalReview: (opts?: LocalReviewOptions) => Promise<LocalRunRecord>;
-  saveRun: (record: LocalRunRecord) => string;
-  listRuns: (workspace: string, opts?: { limit?: number }) => LocalRunRecord[];
-  getRun: (workspace: string, id: string) => LocalRunRecord | null;
-  repoRoot?: (cwd: string) => string;
-  workspaceResolveLoader?: WorkspaceResolveLoader;
-  loadReferences?: ReferenceLoaderPort;
-  createOptionalRemoteRepo?: () => RemoteRepoContentPort | null;
-  /** Optional remote repo adapter for `github:` reference loading. */
-  remoteRepo?: RemoteRepoContentPort;
-  /** Orchestrator entry point for `review_pr` and `review_diff`. */
-  runOrchestrator?: RunOrchestratorPort;
-  /** Diff parser used by `review_diff` (injected from composition root). */
-  parseUnifiedDiff?: (diff: string) => ChangedFile[];
-  /** Builds a local diff-backed Octokit-compatible client for `review_diff`. */
-  createDiffOctokit?: (opts: DiffOctokitBuildOptions) => unknown;
-  /** Creates a GitHub client for `github:` references during `review_diff`. */
-  createReferenceOctokit?: (opts: { auth: string }) => unknown;
-  /** Default working directory the tools operate on. Defaults to process.cwd(). */
-  workspace?: string;
-  /** Additional allowlisted workspace roots for multi-repo MCP hosting. */
-  allowedWorkspaces?: string[];
-  /** Credential overrides (defaulting to process.env). */
-  githubToken?: string;
-  anthropicApiKey?: string;
-  openaiApiKey?: string;
-  ollamaApiKey?: string;
-  ollamaHost?: string;
-}
+export type VorToolDeps = McpToolDeps;
 
 const providerSchema = z.enum(['anthropic', 'openai', 'ollama']);
 const githubNameSchema = z
@@ -237,7 +180,7 @@ function isSafeRelativeConfigPath(configPath: string): boolean {
   return normalizeRelativeRepoPath(configPath) !== null;
 }
 
-export function createHandlers(deps: VorToolDeps) {
+export function createHandlers(deps: McpToolDeps) {
   const workspaces = createWorkspaceRegistry({
     ...(deps.workspace !== undefined ? { defaultWorkspace: deps.workspace } : {}),
     ...(deps.allowedWorkspaces !== undefined ? { allowedWorkspaces: deps.allowedWorkspaces } : {}),
@@ -288,12 +231,8 @@ export function createHandlers(deps: VorToolDeps) {
     // config_path is client-supplied; confine it to the workspace so `../`
     // can't coax tools into reading (and returning) a file outside the
     // repo. An escaping path falls back to defaults, as a missing file would.
-    const root = resolve(workspace);
     const relArg = configPath ?? '.vor.yml';
-    const path = resolve(root, relArg);
-    const rel = relative(root, path);
-    const inside = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-    if (!inside) {
+    if (!isSafeRelativePath(workspace, relArg)) {
       return DEFAULT_CONFIG;
     }
     const resolved = resolveWorkspaceArchitectureConfig({
@@ -304,8 +243,9 @@ export function createHandlers(deps: VorToolDeps) {
     return { ...resolved.reviewConfig, architecture: resolved.architecture };
   };
 
-  const resolveRemoteRepo = (): RemoteRepoContentPort | null => {
+  const resolveRemoteRepo = (githubToken?: string): RemoteRepoContentPort | null => {
     if (deps.remoteRepo) return deps.remoteRepo;
+    if (githubToken && deps.createRemoteRepo) return deps.createRemoteRepo(githubToken);
     return deps.createOptionalRemoteRepo ? deps.createOptionalRemoteRepo() : null;
   };
 
@@ -567,6 +507,9 @@ export function createHandlers(deps: VorToolDeps) {
       if (!runOrchestratorImpl) {
         return fail('MCP orchestrator port is not configured.');
       }
+      if (!deps.tempWorkspace) {
+        return fail('MCP temp workspace port is not configured.');
+      }
       const creds = resolveCredentials();
       if (!creds.githubToken) {
         return fail(
@@ -584,7 +527,7 @@ export function createHandlers(deps: VorToolDeps) {
       );
       // Isolate remote PR reviews from the host checkout so local files and
       // `.vor.yml` never bleed into a GitHub PR review.
-      const tempDir = mkdtempSync(join(tmpdir(), 'vor-mcp-pr-'));
+      const temp = deps.tempWorkspace.create('vor-mcp-pr-');
       try {
         const result = await runOrchestratorImpl({
           owner: args.owner,
@@ -600,7 +543,7 @@ export function createHandlers(deps: VorToolDeps) {
           ...(args.max_turns !== undefined ? { max_turns_override: args.max_turns } : {}),
           config_path: configPath,
           dry_run: args.dry_run ?? true,
-          workspace_dir: tempDir,
+          workspace_dir: temp.dir,
           allow_exec_scanners: false,
         });
         if (result.ended.startsWith('skipped_no_key_')) {
@@ -623,12 +566,17 @@ export function createHandlers(deps: VorToolDeps) {
       } catch (err) {
         return fail(`PR review failed: ${(err as Error).message}`);
       } finally {
-        rmSync(tempDir, { recursive: true, force: true });
+        temp.cleanup();
       }
     },
 
     review_diff: async (args: ReviewDiffArgs): Promise<ToolResult> => {
-      if (!runOrchestratorImpl || !deps.parseUnifiedDiff || !deps.createDiffOctokit) {
+      if (
+        !runOrchestratorImpl ||
+        !deps.parseUnifiedDiff ||
+        !deps.createDiffSourceControl ||
+        !deps.tempWorkspace
+      ) {
         return fail('MCP diff review ports are not configured.');
       }
       if (Buffer.byteLength(args.diff, 'utf-8') > MAX_DIFF_BYTES) {
@@ -668,9 +616,6 @@ export function createHandlers(deps: VorToolDeps) {
         contentMap.set('.vor.yml', args.config_yaml);
       }
 
-      if (!runOrchestratorImpl) {
-        return fail('MCP orchestrator port is not configured.');
-      }
       const creds = resolveCredentials();
       const ollamaAuth = resolveMcpOllamaAuth(
         args.ollama_host,
@@ -680,19 +625,11 @@ export function createHandlers(deps: VorToolDeps) {
       const additions = parsedFiles.reduce((sum, f) => sum + f.additions, 0);
       const deletions = parsedFiles.reduce((sum, f) => sum + f.deletions, 0);
 
-      const tempDir = mkdtempSync(join(tmpdir(), 'vor-mcp-diff-'));
+      const temp = deps.tempWorkspace.create('vor-mcp-diff-');
       try {
-        for (const [relPath, content] of contentMap) {
-          const dest = resolve(tempDir, relPath);
-          const rel = relative(tempDir, dest);
-          if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
-            return fail(`Invalid file path "${relPath}". Path escapes temporary workspace.`);
-          }
-          mkdirSync(dirname(dest), { recursive: true });
-          writeFileSync(dest, content, 'utf-8');
-        }
+        temp.writeFiles(contentMap);
 
-        const octokit = deps.createDiffOctokit({
+        const sourceControl = deps.createDiffSourceControl({
           owner: 'remote',
           repo: 'diff',
           baseSha: 'remote-base',
@@ -720,6 +657,8 @@ export function createHandlers(deps: VorToolDeps) {
           },
         });
 
+        const referenceRemoteRepo = resolveRemoteRepo(creds.githubToken);
+
         const result = await runOrchestratorImpl({
           owner: 'remote',
           repo: 'diff',
@@ -734,13 +673,12 @@ export function createHandlers(deps: VorToolDeps) {
           ...(args.max_turns !== undefined ? { max_turns_override: args.max_turns } : {}),
           config_path: '.vor.yml',
           dry_run: true,
-          workspace_dir: tempDir,
+          workspace_dir: temp.dir,
           allow_exec_scanners: false,
-          octokitFactory: () => octokit,
-          referenceOctokitFactory:
-            creds.githubToken && deps.createReferenceOctokit
-              ? deps.createReferenceOctokit
-              : () => null,
+          ports: {
+            sourceControl,
+            referenceRemoteRepo,
+          },
         });
 
         if (result.ended.startsWith('skipped_no_key_')) {
@@ -763,7 +701,7 @@ export function createHandlers(deps: VorToolDeps) {
       } catch (err) {
         return fail(`Diff review failed: ${(err as Error).message}`);
       } finally {
-        rmSync(tempDir, { recursive: true, force: true });
+        temp.cleanup();
       }
     },
   };

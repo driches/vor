@@ -7,7 +7,8 @@ import type { Octokit } from '@octokit/rest';
 import { parseUnifiedDiff } from '../github/diff-parser.js';
 import { createOctokitRemoteRepoContent } from '../github/source-control-adapter.js';
 import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
-import { buildLocalOctokit } from '../local/git-octokit.js';
+import { createFsTempWorkspacePort } from '../composition/local.js';
+import { createLocalSourceControl } from '../local/git-source-control.js';
 import { createReferenceLoader } from '../references/loader.js';
 import { resolveArchitectureSpec } from '../architecture/presets.js';
 import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
@@ -16,8 +17,10 @@ import { repoRoot } from '../local/git.js';
 import type { LocalRunRecord } from '../local/types.js';
 import type { OrchestratorInput, OrchestratorOutput } from '../orchestrator.js';
 import { packageVersion } from '../util/package-version.js';
+import type { McpToolDeps, TempWorkspacePort } from '../ports/mcp.js';
+import type { RemoteRepoContentPort } from '../ports/source-control.js';
 import { buildMcpServer } from './server.js';
-import { createHandlers, type VorToolDeps } from './tools.js';
+import { createHandlers } from './tools.js';
 
 function record(id: string): LocalRunRecord {
   return {
@@ -55,7 +58,7 @@ function record(id: string): LocalRunRecord {
   };
 }
 
-function deps(overrides: Partial<VorToolDeps> = {}): VorToolDeps {
+function deps(overrides: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
     runLocalReview: vi.fn(async () => record('new-run')),
     saveRun: vi.fn(() => '/path/new-run.json'),
@@ -65,7 +68,8 @@ function deps(overrides: Partial<VorToolDeps> = {}): VorToolDeps {
     workspaceResolveLoader: loadWorkspaceResolveContext,
     loadReferences: createReferenceLoader(),
     parseUnifiedDiff,
-    createDiffOctokit: buildLocalOctokit,
+    createDiffSourceControl: createLocalSourceControl,
+    tempWorkspace: createFsTempWorkspacePort(),
     workspace: '/ws',
     ...overrides,
   };
@@ -528,24 +532,26 @@ describe('MCP tool handlers', () => {
     let capturedWorkspace = '';
     let readFileText: string | null = null;
     let readConfigText: string | null = null;
+    let capturedInput: OrchestratorInput | undefined;
 
     const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
+      capturedInput = input;
       capturedWorkspace = input.workspace_dir;
-      const octokit = input.octokitFactory!({ auth: 'x' }) as Octokit;
-      const fileRes = (await octokit.rest.repos.getContent({
+      const sourceControl = input.ports?.sourceControl;
+      expect(sourceControl).toBeDefined();
+      expect(input.octokitFactory).toBeUndefined();
+      readFileText = await sourceControl!.fileReader.read({
         owner: input.owner,
         repo: input.repo,
         path: 'src/app.ts',
         ref: 'remote-head',
-      })) as { data: { content: string } };
-      readFileText = Buffer.from(fileRes.data.content, 'base64').toString('utf-8');
-      const cfgRes = (await octokit.rest.repos.getContent({
+      });
+      readConfigText = await sourceControl!.fileReader.read({
         owner: input.owner,
         repo: input.repo,
         path: '.vor.yml',
         ref: 'remote-head',
-      })) as { data: { content: string } };
-      readConfigText = Buffer.from(cfgRes.data.content, 'base64').toString('utf-8');
+      });
       return {
         comment_count: 1,
         ended: 'summary_posted',
@@ -579,7 +585,22 @@ describe('MCP tool handlers', () => {
     expect(body).toMatchObject({ files: 1, additions: 1, deletions: 0 });
     expect(readFileText).toContain('export function add');
     expect(readConfigText).toBe('max_turns: 5\n');
+    expect(capturedInput?.ports?.referenceRemoteRepo).toBeNull();
     expect(existsSync(capturedWorkspace)).toBe(false);
+
+    const remoteRepoStub: RemoteRepoContentPort = {
+      getTree: vi.fn(async () => null),
+      getFileContent: vi.fn(async () => null),
+    };
+    const createRemoteRepo = vi.fn(() => remoteRepoStub);
+    await createHandlers(
+      deps({ runOrchestrator, githubToken: 'ghp_test', createRemoteRepo }),
+    ).review_diff({
+      diff: sampleDiff,
+      files: { 'src/app.ts': 'export function add(a: number, b: number) { return a + b; }\n' },
+    });
+    expect(createRemoteRepo).toHaveBeenCalledWith('ghp_test');
+    expect(capturedInput?.ports?.referenceRemoteRepo).toBe(remoteRepoStub);
 
     const skippedHandler = createHandlers(
       deps({
@@ -760,5 +781,64 @@ describe('MCP tool handlers', () => {
     const registered = (server as unknown as { _registeredTools?: Record<string, unknown> })
       ._registeredTools;
     expect(registered).toHaveProperty('explain_architecture');
+  });
+
+  it('delegates temp workspace lifecycle to TempWorkspacePort and cleans up on errors', async () => {
+    const sampleDiff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1 +1 @@',
+      '-export const a = 1;',
+      '+export const a = 2;',
+    ].join('\n');
+    const created: string[] = [];
+    const written: Array<Record<string, string>> = [];
+    const cleaned: string[] = [];
+    const tempWorkspace: TempWorkspacePort = {
+      create(prefix: string) {
+        const dir = `/virtual/${prefix}${created.length}`;
+        created.push(dir);
+        return {
+          dir,
+          writeFiles(files) {
+            written.push(Object.fromEntries(files.entries()));
+          },
+          cleanup() {
+            cleaned.push(dir);
+          },
+        };
+      },
+    };
+    const failingOrchestrator = vi.fn(async (): Promise<OrchestratorOutput> => {
+      throw new Error('orchestrator boom');
+    });
+    const h = createHandlers(
+      deps({
+        githubToken: 'ghp_test',
+        tempWorkspace,
+        runOrchestrator: failingOrchestrator,
+      }),
+    );
+
+    const prRes = await h.review_pr({ owner: 'acme', repo: 'app', pull_number: 1 });
+    expect(prRes.isError).toBe(true);
+    expect(prRes.content[0]!.text).toContain('orchestrator boom');
+    expect(created[0]).toBe('/virtual/vor-mcp-pr-0');
+    expect(cleaned).toEqual(['/virtual/vor-mcp-pr-0']);
+
+    const diffRes = await h.review_diff({
+      diff: sampleDiff,
+      files: { 'src/a.ts': 'export const a = 2;\n' },
+      config_yaml: 'max_turns: 4\n',
+    });
+    expect(diffRes.isError).toBe(true);
+    expect(diffRes.content[0]!.text).toContain('orchestrator boom');
+    expect(created[1]).toBe('/virtual/vor-mcp-diff-1');
+    expect(written[0]).toEqual({
+      'src/a.ts': 'export const a = 2;\n',
+      '.vor.yml': 'max_turns: 4\n',
+    });
+    expect(cleaned).toEqual(['/virtual/vor-mcp-pr-0', '/virtual/vor-mcp-diff-1']);
   });
 });

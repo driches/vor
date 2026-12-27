@@ -2,25 +2,31 @@
  * Local CLI, MCP, and Dashboard composition root.
  *
  * Wires concrete local outbound adapters (`src/local/git.ts`,
- * `src/local/store.ts`, `src/local/review.ts`, `src/github/`,
- * `src/references/cache.ts`, `src/references/loader.ts`,
- * `src/architecture/workspace-resolve.ts`) into `adapters_in`.
+ * `src/local/git-source-control.ts`, `src/local/store.ts`, `src/local/review.ts`,
+ * `src/github/`, `src/references/cache.ts`, `src/references/loader.ts`,
+ * `src/architecture/workspace-resolve.ts`, and `node:fs` temp workspaces)
+ * into `adapters_in`.
  *
  * NEVER imported by `src/index.ts`, `src/orchestrator.ts`, or
  * `src/composition/action.ts` (enforced by `scripts/verify-dist.ts`).
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
+import type { RefsCommandDeps } from '../cli/commands/refs.js';
 import type { DashboardDeps } from '../dashboard/api.js';
 import { createOctokit } from '../github/client.js';
 import { parseUnifiedDiff } from '../github/diff-parser.js';
 import { createOctokitRemoteRepoContent } from '../github/source-control-adapter.js';
-import { buildLocalOctokit } from '../local/git-octokit.js';
+import { createLocalSourceControl } from '../local/git-source-control.js';
 import { repoRoot } from '../local/git.js';
 import { runLocalReview } from '../local/review.js';
 import { getRun, listRuns, saveRun } from '../local/store.js';
-import type { VorToolDeps } from '../mcp/tools.js';
 import { runOrchestrator } from '../orchestrator.js';
+import type { McpToolDeps, TempWorkspace, TempWorkspacePort } from '../ports/mcp.js';
+import type { ReferenceLoaderPort } from '../ports/references.js';
 import type { LocalWorkspacePort, RunStorePort, WorkspaceResolveLoader } from '../ports/runtime.js';
 import type { RemoteRepoContentPort } from '../ports/source-control.js';
 import type { RunLocalReviewPort } from '../ports/use-cases.js';
@@ -30,8 +36,7 @@ import {
   createReferenceLoader,
   normalizeSourceInput,
 } from '../references/loader.js';
-import type { RefsCommandDeps } from '../cli/commands/refs.js';
-import type { ReferenceLoaderPort } from '../ports/references.js';
+import { isSafeRelativePath } from '../util/path-safety.js';
 
 export interface CliDeps {
   workspace: LocalWorkspacePort;
@@ -45,7 +50,31 @@ export interface CliDeps {
   normalizeSourceInput: typeof normalizeSourceInput;
   createOptionalRemoteRepo: () => RemoteRepoContentPort | null;
   createDashboardDeps: (workspace?: string) => DashboardDeps;
-  createMcpDeps: () => VorToolDeps;
+  createMcpDeps: () => McpToolDeps;
+}
+
+export function createFsTempWorkspacePort(): TempWorkspacePort {
+  return {
+    create(prefix: string): TempWorkspace {
+      const dir = mkdtempSync(join(tmpdir(), prefix));
+      return {
+        dir,
+        writeFiles(files: ReadonlyMap<string, string>): void {
+          for (const [relPath, content] of files) {
+            if (!isSafeRelativePath(dir, relPath)) {
+              throw new Error(`Invalid file path "${relPath}". Path escapes temporary workspace.`);
+            }
+            const dest = resolve(dir, relPath);
+            mkdirSync(dirname(dest), { recursive: true });
+            writeFileSync(dest, content, 'utf-8');
+          }
+        },
+        cleanup(): void {
+          rmSync(dir, { recursive: true, force: true });
+        },
+      };
+    },
+  };
 }
 
 function createOptionalRemoteRepo(): RemoteRepoContentPort | null {
@@ -65,7 +94,7 @@ function createLocalDashboardDeps(workspace?: string): DashboardDeps {
   };
 }
 
-function createLocalMcpDeps(workspace?: string): VorToolDeps {
+function createLocalMcpDeps(workspace?: string): McpToolDeps {
   return {
     runLocalReview,
     saveRun,
@@ -75,10 +104,12 @@ function createLocalMcpDeps(workspace?: string): VorToolDeps {
     workspaceResolveLoader: loadWorkspaceResolveContext,
     loadReferences: createReferenceLoader(),
     createOptionalRemoteRepo,
+    createRemoteRepo: (token: string) =>
+      createOctokitRemoteRepoContent(createOctokit({ auth: token })),
     runOrchestrator,
     parseUnifiedDiff,
-    createDiffOctokit: buildLocalOctokit,
-    createReferenceOctokit: createOctokit,
+    createDiffSourceControl: createLocalSourceControl,
+    tempWorkspace: createFsTempWorkspacePort(),
     ...(workspace !== undefined ? { workspace } : {}),
   };
 }

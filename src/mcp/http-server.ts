@@ -23,7 +23,7 @@ import {
   isOriginAllowed,
 } from './http-security.js';
 import { buildMcpServer } from './server.js';
-import type { VorToolDeps } from './tools.js';
+import type { McpToolDeps } from '../ports/mcp.js';
 
 export interface HttpMcpServerOptions {
   host?: string;
@@ -36,7 +36,7 @@ export interface HttpMcpServerOptions {
   sessionTtlMs?: number;
   maxSessions?: number;
   maxBodyBytes?: number;
-  deps: VorToolDeps;
+  deps: McpToolDeps;
 }
 
 export interface HttpMcpServerHandle {

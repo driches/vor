@@ -45,12 +45,13 @@ Notable support modules:
 - `src/references/` loads repo, HTTP/HTTPS URL, and cross-repo `github:` docs with two-layer caching (content-addressed disk/ETag store plus deterministic system-prompt packing) and full-text snippet search.
 - `src/local/` builds git-backed PR context, runs the production orchestrator against a range or working tree, persists local run history, and provides the shared GitHub auth/PR workbench service (`github-auth.ts`, `pr-service.ts`) used by both `vor tui` and `vor dashboard`.
 - `src/tui/` provides the full-screen Ink 6 + React 19 interactive terminal PR dashboard (bundled separately to ESM `dist/tui.mjs`, loaded dynamically by `vor` / `vor tui`).
-- `src/mcp/` exposes local review, remote PR review (`review_pr`), submitted-diff review (`review_diff`), multi-workspace discovery (`list_workspaces`), run history, configuration, architecture checks (`check_architecture`), and cached references (`list_references`, `read_reference`) over both stdio and Streamable HTTP (local loopback / Tailscale Serve or Bearer-authenticated bind).
+- `src/mcp/` exposes local review, remote PR review (`review_pr`), submitted-diff review (`review_diff`), multi-workspace discovery (`list_workspaces`), run history, configuration, architecture checks (`check_architecture`, `explain_architecture`), and cached references (`list_references`, `read_reference`) over both stdio and Streamable HTTP (local loopback / Tailscale Serve or Bearer-authenticated bind).
 - `src/ocr/` provides offline Tesseract text extraction for the image scanner and image-reading agent tool.
 - `src/vision/` provides the optional model-backed visual description used by `describe_image_at_ref`.
 
 ## Sibling components
 
+- `src/ports/mcp.ts` — pure hexagonal port contracts (`McpToolDeps`, `TempWorkspacePort`, `CreateDiffSourceControlPort`, `ParseUnifiedDiffPort`, `CreateRemoteRepoPort`) keeping `src/mcp/**` and `src/cli/commands/mcp.ts` decoupled from outbound adapters (`@octokit/rest`, `node:fs` temp workspaces, `src/local/*`, `src/github/*`, `src/references/loader.ts`), enforced by `hexagonal-mcp-inbound-ports-only` in `.vor/architecture.yml`.
 - `src/ports/pr-workbench.ts` — pure hexagonal port contracts and DTOs for the PR workbench (`PrWorkbenchPort`/`PrService`, `LaunchTuiPort`, `OpenExternalUrlPort`, `LoadDashboardReferencesPort`), keeping `src/tui/` (except `launch.tsx`), `src/dashboard/`, and `src/cli/commands/{tui,dashboard}.ts` decoupled from outbound adapters (`src/local/*`, `src/github/*`, `src/llm/*`, `src/references/loader.ts`).
 - `src/composition/workbench.ts` — composition root wiring concrete local adapters (`pr-service`, `review`, `store`, `git`, `open-url`, `references/loader`) into `vor tui` and `vor dashboard` (matching PR #188's hexagonal pattern).
 - `dashboard/` — a Svelte + Vite app (`svelte.config.js`, `vite.config.ts`), built via `npm run build:dashboard`.

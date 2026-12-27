@@ -100,7 +100,7 @@ vor dashboard              # serves http://127.0.0.1:4310 (loopback only)
 
 ## MCP server
 
-Expose Vor to agents (e.g. Claude Code) over stdio or Streamable HTTP (local or Tailscale). Available tools: `list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `list_references`, `read_reference`.
+Expose Vor to agents (e.g. Claude Code) over stdio or Streamable HTTP (local or Tailscale). Available tools: `list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `explain_architecture`, `list_references`, `read_reference`.
 
 ```sh
 # Local stdio

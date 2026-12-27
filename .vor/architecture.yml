@@ -259,6 +259,30 @@ rules:
       - 'src/composition/**'
     severity: critical
     reason: Inbound PR workbench adapters must depend on core ports (src/ports/pr-workbench.ts) and pure utilities, matching the hexagonal architecture in PR #188.
+  - id: hexagonal-mcp-inbound-ports-only
+    from:
+      - 'src/mcp/**'
+      - 'src/cli/commands/mcp.ts'
+    forbid_imports:
+      - 'src/github/**'
+      - 'src/llm/**'
+      - 'src/local/git.ts'
+      - 'src/local/git-octokit.ts'
+      - 'src/local/git-source-control.ts'
+      - 'src/local/store.ts'
+      - 'src/local/review.ts'
+      - 'src/references/loader.ts'
+      - 'src/references/cache.ts'
+      - 'src/architecture/workspace-resolve.ts'
+      - 'src/composition/**'
+      - 'src/orchestrator.ts'
+    forbid_packages:
+      - '@octokit/rest'
+      - '@anthropic-ai/sdk'
+      - 'openai'
+      - '@actions/core'
+    severity: critical
+    reason: Inbound MCP adapters must depend only on core ports (src/ports/mcp.ts) and application/domain modules, matching the hexagonal architecture in PR #188.
   - id: no-llm-in-scanners
     from:
       - 'src/scanners/**'

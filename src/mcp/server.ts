@@ -15,6 +15,7 @@
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { McpToolDeps } from '../ports/mcp.js';
 import { useStderr } from '../util/logger.js';
 import { packageVersion } from '../util/package-version.js';
 import {
@@ -30,10 +31,9 @@ import {
   reviewDiffInput,
   reviewInput,
   reviewPrInput,
-  type VorToolDeps,
 } from './tools.js';
 
-export function buildMcpServer(deps: VorToolDeps): McpServer {
+export function buildMcpServer(deps: McpToolDeps): McpServer {
   const server = new McpServer({ name: 'vor', version: packageVersion() });
   const handlers = createHandlers(deps);
 
@@ -151,7 +151,7 @@ export function buildMcpServer(deps: VorToolDeps): McpServer {
   return server;
 }
 
-export async function startMcpServer(deps: VorToolDeps): Promise<void> {
+export async function startMcpServer(deps: McpToolDeps): Promise<void> {
   useStderr(); // stdout belongs to JSON-RPC from here on.
   const server = buildMcpServer(deps);
   const transport = new StdioServerTransport();

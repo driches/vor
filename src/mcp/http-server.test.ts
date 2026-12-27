@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startHttpMcpServer, type HttpMcpServerHandle } from './http-server.js';
-import type { VorToolDeps } from './tools.js';
+import type { McpToolDeps } from '../ports/mcp.js';
 
 const handles: HttpMcpServerHandle[] = [];
 const tempDirs: string[] = [];
@@ -20,7 +20,7 @@ function createTestRepo(): string {
   return realpathSync(dir);
 }
 
-function makeDeps(workspace: string): VorToolDeps {
+function makeDeps(workspace: string): McpToolDeps {
   return {
     workspace,
     runLocalReview: vi.fn(),

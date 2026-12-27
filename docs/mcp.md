@@ -14,6 +14,7 @@
 | `get_run` | Workspace | Fetch one local review run by `id`. |
 | `get_config` | Workspace | Return the resolved `.vor.yml` configuration (with `.vor/architecture.yml` merged). |
 | `check_architecture` | Workspace | Run a deterministic, zero-LLM-cost whole-repo architecture check. |
+| `explain_architecture` | Workspace | Explain a file's architecture layer, bounded context, and import-rule evaluations. |
 | `list_references` | Workspace | Load and cache configured reference docs, returning catalog metadata and cache stats. |
 | `read_reference` | Workspace | Read a cached reference doc by ID/section/line range or search across the corpus. |
 
