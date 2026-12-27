@@ -240,6 +240,51 @@ describe('buildArchitectureGraph', () => {
     expect(graph.warnings).toEqual([]);
   });
 
+  it('keeps sibling modules inside a shared layer distinct during module aggregation', () => {
+    const spec = resolveArchitectureSpec({
+      enabled: true,
+      preset: 'custom',
+      severity: 'important',
+      llm_enforcement: false,
+      deterministic_enforcement: true,
+      ignore_tests: true,
+      layers: {
+        domain: { paths: ['src/domain/**'], can_import: ['domain'] },
+      },
+    });
+
+    const fileContents = new Map<string, string>([
+      [
+        'src/domain/billing/invoice.ts',
+        `import { order } from '../orders/order.js';\nexport const invoice = order;\n`,
+      ],
+      ['src/domain/orders/order.ts', `export const order = 1;\n`],
+    ]);
+
+    const fileGraph = buildArchitectureGraph({
+      fileContents,
+      spec,
+      scope: 'repo',
+      now: NOW,
+    });
+
+    const modGraph = aggregateGraph(fileGraph, 'module');
+    expect(modGraph.nodes.map((n) => n.id)).toEqual([
+      'mod:src/domain/billing',
+      'mod:src/domain/orders',
+    ]);
+    expect(modGraph.nodes.every((n) => n.layer === 'domain')).toBe(true);
+    expect(
+      modGraph.edges.some(
+        (e) => e.from === 'mod:src/domain/billing' && e.to === 'mod:src/domain/orders',
+      ),
+    ).toBe(true);
+
+    const layerGraph = aggregateGraph(modGraph, 'layer');
+    expect(layerGraph.nodes.map((n) => n.id)).toEqual(['layer:domain']);
+    expect(layerGraph.edges).toEqual([]);
+  });
+
   it('warns when workspaceDir is provided without workspacePort or fileContents', () => {
     const graph = buildArchitectureGraph({
       workspaceDir: '/virtual/repo',

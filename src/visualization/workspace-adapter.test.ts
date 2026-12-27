@@ -52,4 +52,14 @@ describe('createNodeVisualizationWorkspacePort', () => {
     expect(port.readTextFile(dir, 'src/large.ts', 50)).toBeNull();
     expect(port.readTextFile(dir, 'src/missing.ts', 1024)).toBeNull();
   });
+
+  it('rejects files reached through a symlinked ancestor directory escaping the workspace', () => {
+    const dir = makeTempDir();
+    const outside = makeTempDir();
+    writeFileSync(join(outside, 'secret.ts'), 'export const leaked = true;\n', 'utf-8');
+    symlinkSync(outside, join(dir, 'src'));
+
+    const port = createNodeVisualizationWorkspacePort();
+    expect(port.readTextFile(dir, 'src/secret.ts', 1024)).toBeNull();
+  });
 });

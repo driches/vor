@@ -41,6 +41,7 @@ import {
   buildClusters,
   changedFileToVisualizationInput,
   computeFanCounts,
+  deriveModuleGroup,
   higherDiffStatus,
   higherSeverity,
 } from './aggregate.js';
@@ -66,14 +67,6 @@ const DEFAULT_MAX_FILES = 2500;
 export interface BuildArchitectureGraphOptions
   extends BuildArchitectureGraphInput,
     BuildArchitectureGraphPorts {}
-
-function deriveModuleGroup(filePath: string): string {
-  const norm = normalizePath(filePath);
-  const parts = norm.split('/').filter(Boolean);
-  if (parts.length <= 1) return '(root)';
-  if (parts.length === 2) return parts[0]!;
-  return `${parts[0]}/${parts[1]}`;
-}
 
 function basenameOf(filePath: string): string {
   const norm = normalizePath(filePath);

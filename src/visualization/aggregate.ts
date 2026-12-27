@@ -3,6 +3,7 @@
  * PR-change graphs (zero I/O, zero vendor SDKs).
  */
 
+import { normalizePath } from '../architecture/glob.js';
 import { findStronglyConnectedComponents } from '../architecture/graph.js';
 import { SEVERITY_RANK, type ChangedFile, type Severity } from '../types.js';
 import type {
@@ -27,6 +28,15 @@ const DIFF_STATUS_PRIORITY: Record<DiffStatus, number> = {
   impacted: 2,
   unchanged: 1,
 };
+
+export function deriveModuleGroup(filePath: string): string {
+  const norm = normalizePath(filePath);
+  const parts = norm.split('/').filter(Boolean);
+  if (parts.length <= 1) return '(root)';
+  // Keep up to 3 directory segments (e.g. `src/domain/billing` vs `src/domain/orders`)
+  // so sibling modules inside a shared layer stay distinct during module aggregation.
+  return parts.slice(0, -1).slice(0, 3).join('/');
+}
 
 export function changedFileToVisualizationInput(file: ChangedFile): VisualizationChangedFile {
   return {
@@ -153,8 +163,16 @@ export function aggregateGraph(
       const label = node.layer ?? node.context ?? node.group;
       return { id: `layer:${label}`, label, kind: 'layer', group: label };
     }
-    const label = node.group;
-    return { id: `mod:${label}`, label, kind: 'module', group: label };
+    // Derive module aggregation keys from file paths rather than `node.group`
+    // (which prefers architecture layer) so sibling modules inside a shared layer
+    // remain distinct; addressing #206 (review 5069159479).
+    const modLabel = node.path ? deriveModuleGroup(node.path) : node.group;
+    return {
+      id: `mod:${modLabel}`,
+      label: modLabel,
+      kind: 'module',
+      group: node.layer ?? node.context ?? modLabel,
+    };
   };
 
   const nodeToGroupId = new Map<string, string>();
@@ -170,7 +188,7 @@ export function aggregateGraph(
         id: target.id,
         label: target.label,
         kind: target.kind,
-        ...(targetGranularity === 'layer' && node.layer ? { layer: node.layer } : {}),
+        ...(node.layer ? { layer: node.layer } : {}),
         ...(node.context ? { context: node.context } : {}),
         group: target.group,
         diffStatus: node.diffStatus,
@@ -192,6 +210,10 @@ export function aggregateGraph(
             : [],
       });
     } else {
+      if (targetGranularity === 'module' && existing.layer !== node.layer) {
+        delete existing.layer;
+        existing.group = existing.context ?? existing.label;
+      }
       existing.diffStatus = higherDiffStatus(existing.diffStatus, node.diffStatus);
       existing.additions += node.additions;
       existing.deletions += node.deletions;

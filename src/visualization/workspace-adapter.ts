@@ -7,8 +7,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readdirSync, readFileSync, type Dirent } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { normalizePath } from '../architecture/glob.js';
 import type { VisualizationWorkspacePort } from '../ports/visualization.js';
 import { isSafeRelativePath } from '../util/path-safety.js';
@@ -80,10 +80,17 @@ export function createNodeVisualizationWorkspacePort(): VisualizationWorkspacePo
     readTextFile(workspaceDir: string, relPath: string, maxBytes: number): string | null {
       if (!isSafeRelativePath(workspaceDir, relPath)) return null;
       try {
+        const realRoot = realpathSync(resolve(workspaceDir));
         const abs = resolve(workspaceDir, relPath);
         const st = lstatSync(abs);
         if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) return null;
-        return readFileSync(abs, 'utf-8');
+        // `lstatSync` only checks the leaf entry; verify the resolved realpath stays
+        // inside `realRoot` so symlinked ancestor directories cannot escape the
+        // workspace; addressing #206 (review 5069159474).
+        const realTarget = realpathSync(abs);
+        const relReal = relative(realRoot, realTarget);
+        if (!relReal || relReal.startsWith('..') || isAbsolute(relReal)) return null;
+        return readFileSync(realTarget, 'utf-8');
       } catch {
         return null; // deleted or unreadable file in dirty working tree
       }

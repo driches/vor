@@ -199,11 +199,13 @@ export function compileGraphToMermaid(
   let autoCollapsed = false;
 
   if (working.nodes.length > maxNodes && working.granularity === 'file') {
-    working = aggregateGraph(working, 'module');
+    working = aggregateGraph(graph, 'module');
     autoCollapsed = true;
   }
   if (working.nodes.length > maxNodes && working.granularity === 'module') {
-    working = aggregateGraph(working, 'layer');
+    // Aggregate directly from the original graph so mixed-layer directories
+    // still map each file to its own layer.
+    working = aggregateGraph(graph, 'layer');
     autoCollapsed = true;
   }
 
