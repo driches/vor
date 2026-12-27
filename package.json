@@ -61,13 +61,18 @@
     "openai": "^6.49.0",
     "parse-diff": "^0.11.1",
     "react": "^19.3.1",
-    "semver": "^7.8.0",
+    "semver": "^7.8.6",
     "yaml": "^2.7.0",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
     "tesseract.js": "^7.0.0",
     "tesseract.js-core": "^7.0.0"
+  },
+  "overrides": {
+    "@modelcontextprotocol/sdk": {
+      "@hono/node-server": "~2.1.13"
+    }
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
@@ -84,7 +89,7 @@
     "svelte": "^5.56.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vite": "^8.0.16",
+    "vite": "^8.4.6",
     "vitest": "4.1.12"
   }
 }
