@@ -22,6 +22,14 @@ describe('inferProviderFromModel', () => {
     expect(inferProviderFromModel('o4-mini')).toBe('openai');
   });
 
+  it('routes Ollama tag and :cloud / -cloud model ids (including gpt-oss:120b-cloud) to Ollama', () => {
+    expect(inferProviderFromModel('qwen3.8:27b-mlx')).toBe('ollama');
+    expect(inferProviderFromModel('north-mini-code-1.0:mlx-mxfp8')).toBe('ollama');
+    expect(inferProviderFromModel('glm-5.3:cloud')).toBe('ollama');
+    expect(inferProviderFromModel('gpt-oss:120b-cloud')).toBe('ollama');
+    expect(inferProviderFromModel('kimi-k2-cloud')).toBe('ollama');
+  });
+
   it('throws on unknown vendor with a message that mentions the explicit provider knob', () => {
     expect(() => inferProviderFromModel('mistral-large')).toThrow(/provider:/);
     expect(() => inferProviderFromModel('mistral-large')).toThrow(/mistral-large/);
@@ -54,6 +62,19 @@ describe('createProvider', () => {
       providerHint: 'openai',
     });
     expect(provider.id).toBe('openai');
+  });
+
+  it('returns an OllamaProvider instance for local and cloud Ollama models', () => {
+    const localProvider = createProvider({ modelId: 'qwen3.8:27b-mlx', apiKey: '' });
+    expect(localProvider.id).toBe('ollama');
+
+    const cloudProvider = createProvider({
+      modelId: 'glm-5.3:cloud',
+      apiKey: 'ollama-key',
+      providerHint: 'ollama',
+      ollama: { cloud: true },
+    });
+    expect(cloudProvider.id).toBe('ollama');
   });
 
   it('throws a clear error when a value outside the ProviderId union sneaks through at runtime', () => {

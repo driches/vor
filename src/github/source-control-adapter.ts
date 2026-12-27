@@ -17,6 +17,8 @@ import { dismissPriorAgentReviews } from './prior-reviews.js';
 import { fetchPriorReviewThreads } from './prior-review-threads.js';
 import { postReview } from './review-poster.js';
 
+const DEFAULT_MAX_REMOTE_BYTES = 5 * 1024 * 1024;
+
 function createOctokitRepoTree(octokit: Octokit): RepoTreePort {
   return {
     async listTree(params): Promise<RepoTreeResult | null> {
@@ -28,14 +30,20 @@ function createOctokitRepoTree(octokit: Octokit): RepoTreePort {
         repo: params.repo,
         tree_sha: params.ref,
         recursive: params.recursive === false ? '0' : '1',
+        ...(params.signal ? { request: { signal: params.signal } } : {}),
       });
       const tree = res.data?.tree;
       if (!Array.isArray(tree)) return null;
       const entries = tree
-        .filter((e): e is { path: string; type?: string } => typeof e.path === 'string')
+        .filter(
+          (e): e is { path: string; type?: string; sha?: string; mode?: string } =>
+            typeof e.path === 'string',
+        )
         .map((e) => ({
           path: e.path,
           type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',
+          ...(typeof e.sha === 'string' ? { sha: e.sha } : {}),
+          ...(typeof e.mode === 'string' ? { mode: e.mode } : {}),
         }));
       return res.data.truncated ? { entries, truncated: true } : { entries };
     },
@@ -46,10 +54,12 @@ export function createOctokitRemoteRepoContent(octokit: Octokit): RemoteRepoCont
   const repoTree = createOctokitRepoTree(octokit);
   return {
     async getTree(params) {
-      const res = await repoTree.listTree(params);
-      return res && !res.truncated ? res.entries : null;
+      // Return partial entries alongside `truncated: true` so callers can still
+      // expand matching documents while skipping complete-tree caching.
+      return repoTree.listTree(params);
     },
     async getFileContent(params): Promise<RemoteFileContentResult | null> {
+      const maxBytes = params.maxBytes ?? DEFAULT_MAX_REMOTE_BYTES;
       const headers: Record<string, string> = {};
       if (params.ifNoneMatch) headers['if-none-match'] = params.ifNoneMatch;
       if (params.ifModifiedSince) headers['if-modified-since'] = params.ifModifiedSince;
@@ -61,17 +71,56 @@ export function createOctokitRemoteRepoContent(octokit: Octokit): RemoteRepoCont
           ref: params.ref,
           ...(Object.keys(headers).length > 0 ? { headers } : {}),
         });
-        const data = res.data as { type?: string; content?: string; encoding?: string };
-        if (Array.isArray(data) || data.type !== 'file' || typeof data.content !== 'string') {
+        const data = res.data as {
+          type?: string;
+          content?: string;
+          encoding?: string;
+          sha?: string;
+          size?: number;
+        };
+        if (Array.isArray(data) || data.type !== 'file') {
           return null;
         }
-        const content =
-          data.encoding === 'base64'
-            ? Buffer.from(data.content, 'base64').toString('utf-8')
-            : data.content;
+        let buf: Buffer;
+        if (data.encoding === 'base64' && typeof data.content === 'string') {
+          buf = Buffer.from(data.content, 'base64');
+        } else if (data.encoding && data.encoding !== 'none' && typeof data.content === 'string') {
+          buf = Buffer.from(data.content, data.encoding as BufferEncoding);
+        } else {
+          // GitHub Contents API omits inline content (>1 MiB) and returns
+          // `encoding: 'none'`; fall back to the Git Blobs API with size caps.
+          if (typeof data.size === 'number' && data.size > maxBytes) {
+            return {
+              content: '',
+              size: data.size,
+              ...(data.sha ? { sha: data.sha } : {}),
+              tooLarge: true,
+            };
+          }
+          if (!data.sha || typeof octokit?.rest?.git?.getBlob !== 'function') {
+            return null;
+          }
+          const blob = await octokit.rest.git.getBlob({
+            owner: params.owner,
+            repo: params.repo,
+            file_sha: data.sha,
+          });
+          if (typeof blob.data.size === 'number' && blob.data.size > maxBytes) {
+            return {
+              content: '',
+              size: blob.data.size,
+              ...(data.sha ? { sha: data.sha } : {}),
+              tooLarge: true,
+            };
+          }
+          buf = Buffer.from(blob.data.content, (blob.data.encoding || 'base64') as BufferEncoding);
+        }
         const resHeaders = (res as { headers?: Record<string, string | undefined> }).headers;
         return {
-          content,
+          content: buf.toString('utf-8'),
+          rawBytes: buf,
+          ...(data.sha ? { sha: data.sha } : {}),
+          ...(typeof data.size === 'number' ? { size: data.size } : { size: buf.length }),
           ...(resHeaders?.etag ? { etag: resHeaders.etag } : {}),
           ...(resHeaders?.['last-modified'] ? { lastModified: resHeaders['last-modified'] } : {}),
         };

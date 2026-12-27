@@ -347,7 +347,12 @@ describe('buildUserPrompt prior-threads injection', () => {
       max_prior_threads: 4,
     });
     expect(out).toContain('(4 shown / 10 total)');
-    expect(out).toContain('Start by calling get_pr_metadata');
+    expect(out).toContain(
+      'Start by calling get_pr_metadata, read_repo_context_file, list_changed_files, and get_pr_diff in parallel.',
+    );
+    expect(out).toContain(
+      'post findings via post_inline_comment or post_inline_comments (batch multiple findings to save turns)',
+    );
     expect(out).not.toContain('read_reference_doc');
   });
 
@@ -359,5 +364,18 @@ describe('buildUserPrompt prior-threads injection', () => {
       has_on_demand_references: true,
     });
     expect(out).toContain('read_reference_doc({ query })');
+    expect(out).not.toContain('Configured Reference documentation & standards are loaded');
+  });
+
+  it('adds dedicated Reference compliance sweep guidance when has_references is true', () => {
+    const out = buildUserPrompt({
+      owner: 'driches',
+      repo: 'vor',
+      pull_number: 1,
+      has_references: true,
+    });
+    expect(out).toContain('Configured Reference documentation & standards are loaded');
+    expect(out).toContain('check EVERY numbered rule/standard one by one');
+    expect(out).toContain('changed filenames, new types/functions/tests, and added lines');
   });
 });

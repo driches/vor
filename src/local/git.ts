@@ -10,6 +10,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
@@ -29,6 +30,15 @@ export function git(args: string[], cwd: string): string {
     maxBuffer: 256 * 1024 * 1024, // 256 MB — large diffs / file contents
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+}
+
+/**
+ * Compute a SHA-256 fingerprint of a unified diff (including paths and patch
+ * content) so local review snapshots match strictly by reviewed content.
+ * addressing #5063450440 (Codex review).
+ */
+export function computeDiffFingerprint(diff: string): string {
+  return createHash('sha256').update(diff).digest('hex');
 }
 
 /** Like {@link git} but returns the raw stdout bytes (no UTF-8 decode), for

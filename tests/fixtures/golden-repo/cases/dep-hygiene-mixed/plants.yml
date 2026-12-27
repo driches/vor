@@ -1,0 +1,34 @@
+plants:
+  - type: dep-hygiene-issue
+    file: packages/drift/package.json
+    anchor: "// PLANT_ANCHOR: drift-dep"
+    kind: lockfile-drift
+    pkg: zod
+    spec: "^3.23.8"
+    trailing_comma: true
+  - type: dep-hygiene-issue
+    file: packages/supply/package.json
+    anchor: "// PLANT_ANCHOR: git-dep"
+    kind: non-registry-source
+    pkg: internal-lib
+    spec: "git+https://github.com/acme/internal.git#main"
+    trailing_comma: true
+  - type: dep-hygiene-issue
+    file: packages/supply/package.json
+    anchor: "// PLANT_ANCHOR: wildcard-dep"
+    kind: unpinned-range
+    pkg: chalk
+    spec: "*"
+    trailing_comma: true
+  - type: compliant-change
+    file: packages/supply/package-lock.json
+    anchor: "\"version\": \"1.0.0\","
+    snippet: "\"version\": \"1.0.1\","
+  - type: compliant-change
+    file: packages/clean/package.json
+    anchor: "// PLANT_ANCHOR: clean-dep"
+    snippet: "\"ms\": \"^2.1.3\","
+  - type: compliant-change
+    file: packages/clean/package-lock.json
+    anchor: "\"version\": \"1.0.0\","
+    snippet: "\"version\": \"1.0.1\","

@@ -1,32 +1,51 @@
 /**
- * VOR MCP server over stdio. Lets agents (e.g. Claude Code) run local reviews
- * and read run history as tools.
+ * VOR MCP server factory and stdio entry point.
  *
  *   claude mcp add vor -- npx -y @driches/vor mcp
  *
- * stdout is owned by the JSON-RPC transport, so the very first thing we do is
- * route all logging to stderr (`useStderr`) — otherwise the orchestrator's
- * progress lines and secret-mask commands would corrupt the protocol stream.
+ * For remote/Tailscale hosting, see `startHttpMcpServer` in `./http-server.js`:
+ *
+ *   vor mcp --transport http --port 4311
+ *
+ * In stdio mode, stdout is owned by the JSON-RPC transport, so the very first
+ * thing we do is route all logging to stderr (`useStderr`) — otherwise the
+ * orchestrator's progress lines and secret-mask commands would corrupt the
+ * protocol stream.
  */
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { useStderr } from '../util/logger.js';
+import { packageVersion } from '../util/package-version.js';
 import {
   checkArchitectureInput,
   createHandlers,
+  explainArchitectureInput,
   getConfigInput,
   getRunInput,
   listReferencesInput,
   listRunsInput,
+  listWorkspacesInput,
   readReferenceInput,
+  reviewDiffInput,
   reviewInput,
+  reviewPrInput,
   type VorToolDeps,
 } from './tools.js';
 
-function buildMcpServer(deps: VorToolDeps): McpServer {
-  const server = new McpServer({ name: 'vor', version: '1.0.0' });
+export function buildMcpServer(deps: VorToolDeps): McpServer {
+  const server = new McpServer({ name: 'vor', version: packageVersion() });
   const handlers = createHandlers(deps);
+
+  server.registerTool(
+    'list_workspaces',
+    {
+      description:
+        'List the default workspace and all allowlisted workspace roots configured on this VOR MCP server.',
+      inputSchema: listWorkspacesInput,
+    },
+    handlers.list_workspaces,
+  );
 
   server.registerTool(
     'review_local_changes',
@@ -37,6 +56,28 @@ function buildMcpServer(deps: VorToolDeps): McpServer {
       inputSchema: reviewInput,
     },
     handlers.review_local_changes,
+  );
+
+  server.registerTool(
+    'review_pr',
+    {
+      description:
+        'Run a full VOR code review on a GitHub pull request by owner, repo, and pull_number ' +
+        'without requiring a local checkout. Defaults to dry_run: true.',
+      inputSchema: reviewPrInput,
+    },
+    handlers.review_pr,
+  );
+
+  server.registerTool(
+    'review_diff',
+    {
+      description:
+        'Run a VOR code review on a supplied unified diff (with optional file contents and ' +
+        '.vor.yml config) in an isolated temporary workspace. Always dry-run.',
+      inputSchema: reviewDiffInput,
+    },
+    handlers.review_diff,
   );
 
   server.registerTool(
@@ -75,6 +116,16 @@ function buildMcpServer(deps: VorToolDeps): McpServer {
       inputSchema: checkArchitectureInput,
     },
     handlers.check_architecture,
+  );
+
+  server.registerTool(
+    'explain_architecture',
+    {
+      description:
+        'Explain which architecture layer and bounded context a file belongs to, and check each of its imports against configured architecture rules.',
+      inputSchema: explainArchitectureInput,
+    },
+    handlers.explain_architecture,
   );
 
   server.registerTool(

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Octokit } from '@octokit/rest';
 import { fetchPriorReviewThreads, isRejectionReply } from './prior-review-threads.js';
-import { AGENT_REVIEW_MARKER } from './prior-reviews.js';
+import { AGENT_REVIEW_MARKER, INTERACTIVE_REVIEW_MARKER } from './prior-reviews.js';
 
 interface FakeReview {
   id: number;
@@ -342,6 +342,47 @@ describe('fetchPriorReviewThreads', () => {
     );
     expect(byPath.get('p.ts')!.has_pushback).toBe(false);
     expect(byPath.get('q.ts')!.has_pushback).toBe(true);
+  });
+
+  it('includes interactive review threads and pushback without marking them dismissable', async () => {
+    const octokit = makeOctokit(
+      [
+        {
+          id: 200,
+          state: 'CHANGES_REQUESTED',
+          body: `${INTERACTIVE_REVIEW_MARKER}\n\nReviewed manually.`,
+        },
+      ],
+      [
+        {
+          id: 210,
+          path: 'interactive.ts',
+          line: 12,
+          body: 'Possible null deref',
+          user: { login: 'driches' },
+          pull_request_review_id: 200,
+        },
+        {
+          id: 211,
+          path: 'interactive.ts',
+          line: 12,
+          body: "Won't fix — intentional.",
+          user: { login: 'author' },
+          in_reply_to_id: 210,
+        },
+      ],
+    );
+
+    const threads = await fetchPriorReviewThreads(octokit, ref);
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      file_path: 'interactive.ts',
+      line: 12,
+      from_dismissable_review: false,
+      already_dismissed: false,
+      has_pushback: true,
+      replies: [{ author: 'author', excerpt: "Won't fix — intentional." }],
+    });
   });
 });
 

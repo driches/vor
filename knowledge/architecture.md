@@ -3,7 +3,7 @@ type: Architecture
 title: Review Loop and Repo Structure
 description: An orchestrator-owned, provider-agnostic loop exposes nine constrained base tools plus conditional image-inspection, Anthropic worker-verification, and on-demand reference-doc tools, with no built-in filesystem or shell access.
 tags: [architecture, orchestrator, tool-use, agent]
-timestamp: 2026-11-25T00:00:00Z
+timestamp: 2026-12-26T00:00:00Z
 ---
 
 # Review Loop and Repo Structure
@@ -14,9 +14,11 @@ A custom tool-use loop gives the model nine base tools with **no built-in filesy
 
 Three configuration-gated tools can expand the active set up to twelve:
 
-- `describe_image_at_ref` is added when `image_understanding.enabled` is true. It returns OCR text and, when supported by the provider, a visual description of an image at HEAD or BASE.
-- `worker_check_usage_claim` is added only when experimental worker delegation is enabled and the resolved provider is Anthropic. OpenAI runs disable worker delegation, so this tool is not registered for them. It delegates focused unused-symbol, single-caller, or pattern-verification claims to a cheaper worker and returns a structured verdict.
+- `describe_image_at_ref` is added when `image_understanding.enabled` is true. It returns OCR text and, when supported by the provider (currently Anthropic), a visual description of an image at HEAD or BASE; OpenAI and Ollama runs fall back to OCR only.
+- `worker_check_usage_claim` is added only when experimental worker delegation is enabled and the resolved provider is Anthropic. OpenAI and Ollama runs disable worker delegation, so this tool is not registered for them. It delegates focused unused-symbol, single-caller, or pattern-verification claims to a cheaper worker and returns a structured verdict.
 - `read_reference_doc` is added when `references.enabled` is true and at least one configured reference document is loaded into the corpus (see [standards-and-references](standards-and-references.md)). It slices or searches on-demand and overflow reference docs by id or query.
+
+The loop also supports `post_inline_comments` batching (1–10 validated findings per call). When the resolved provider is `ollama` and no explicit `.vor.yml` `budget.*` override is configured, the orchestrator promotes default cumulative token budgets from `500k`/`50k` to `1.5M` input / `250k` output tokens (`OLLAMA_DEFAULT_BUDGET`), while `OllamaProvider` clamps per-request `max_tokens` to `32,768`.
 
 Before accepting an inline finding, `post_inline_comment` validates `(file_path, line)` against the actual diff — the agent cannot comment on lines that do not exist. On rejection it gets a structured hint listing the real reviewable lines so it can self-correct.
 
@@ -35,19 +37,22 @@ Before accepting an inline finding, `post_inline_comment` validates `(file_path,
 
 ## Source layout
 
-`src/` modules (top-level per the digest): `orchestrator.ts`, `types.ts`, `index.ts`, plus directories `agent`, `architecture`, `cli`, `config`, `context`, `dashboard`, `eval`, `github`, `llm`, `local`, `mcp`, `ocr`, `output`, `references`, `scanners`, `tools`, `util`, `vision`. Tests sit alongside source (`src/orchestrator.test.ts`) with fixtures in `tests/fixtures`.
+`src/` modules (top-level per the digest): `orchestrator.ts`, `types.ts`, `index.ts`, plus directories `agent`, `architecture`, `cli`, `config`, `context`, `dashboard`, `eval`, `github`, `llm`, `local`, `mcp`, `ocr`, `output`, `references`, `scanners`, `tools`, `tui`, `util`, `vision`. Tests sit alongside source (`src/orchestrator.test.ts`) with fixtures in `tests/fixtures`.
 
 Notable support modules:
 
 - `src/architecture/` loads and resolves architecture specs (`.vor.yml` or `.vor/architecture.yml`), extracts multi-language imports, evaluates layer/context/custom rules, renders prompt guidance, and runs whole-repo boundary scans.
 - `src/references/` loads repo, HTTP/HTTPS URL, and cross-repo `github:` docs with two-layer caching (content-addressed disk/ETag store plus deterministic system-prompt packing) and full-text snippet search.
-- `src/local/` builds git-backed PR context, runs the production orchestrator against a range or working tree, and persists local run history for the CLI, dashboard, and MCP server.
-- `src/mcp/` exposes local review, run history, configuration, architecture checks (`check_architecture`), and cached references (`list_references`, `read_reference`) over a stdio MCP server.
+- `src/local/` builds git-backed PR context, runs the production orchestrator against a range or working tree, persists local run history, and provides the shared GitHub auth/PR workbench service (`github-auth.ts`, `pr-service.ts`) used by both `vor tui` and `vor dashboard`.
+- `src/tui/` provides the full-screen Ink 6 + React 19 interactive terminal PR dashboard (bundled separately to ESM `dist/tui.mjs`, loaded dynamically by `vor` / `vor tui`).
+- `src/mcp/` exposes local review, remote PR review (`review_pr`), submitted-diff review (`review_diff`), multi-workspace discovery (`list_workspaces`), run history, configuration, architecture checks (`check_architecture`), and cached references (`list_references`, `read_reference`) over both stdio and Streamable HTTP (local loopback / Tailscale Serve or Bearer-authenticated bind).
 - `src/ocr/` provides offline Tesseract text extraction for the image scanner and image-reading agent tool.
 - `src/vision/` provides the optional model-backed visual description used by `describe_image_at_ref`.
 
 ## Sibling components
 
+- `src/ports/pr-workbench.ts` — pure hexagonal port contracts and DTOs for the PR workbench (`PrWorkbenchPort`/`PrService`, `LaunchTuiPort`, `OpenExternalUrlPort`, `LoadDashboardReferencesPort`), keeping `src/tui/` (except `launch.tsx`), `src/dashboard/`, and `src/cli/commands/{tui,dashboard}.ts` decoupled from outbound adapters (`src/local/*`, `src/github/*`, `src/llm/*`, `src/references/loader.ts`).
+- `src/composition/workbench.ts` — composition root wiring concrete local adapters (`pr-service`, `review`, `store`, `git`, `open-url`, `references/loader`) into `vor tui` and `vor dashboard` (matching PR #188's hexagonal pattern).
 - `dashboard/` — a Svelte + Vite app (`svelte.config.js`, `vite.config.ts`), built via `npm run build:dashboard`.
 - `site/` — an Astro-based documentation site (`astro.config.mjs`) with its own package.json.
 - `scripts/` — build (`build.ts`), `verify-dist.ts`, `local-review.ts`, `smoke-openai.ts`, `test-blast-radius.ts`, `plant.ts`, and the `golden/` eval harness (see [conventions](conventions.md)).

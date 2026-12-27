@@ -336,6 +336,12 @@ describe('buildSystemPrompt', () => {
     expect(blocks[1]!.cache).toBe(false);
     expect(blocks[0]!.text).toContain('### Reference documentation & standards');
     expect(blocks[0]!.text).toContain('read_reference_doc({ query })');
+    expect(blocks[0]!.text).toContain(
+      'Explicitly configured Reference documentation & standards always apply',
+    );
+    expect(blocks[0]!.text).toContain('checkout_unavailable');
+    expect(blocks[0]!.text).toContain('unused / has no callers / dead code');
+    expect(blocks[0]!.text).toContain('speculative bug in a hypothetical future subclass');
     expect(blocks[1]!.text).toContain('Software architecture standards');
     expect(blocks[1]!.text).toContain('Repo-specific instructions');
     expect(blocks[1]!.text).toContain('Use TypeScript strict mode.');
@@ -375,5 +381,34 @@ describe('buildSystemPrompt', () => {
     );
     expect(prompt).toContain('runs the deterministic `architecture` scanner automatically');
     expect(prompt).toContain('remediation');
+  });
+
+  it('batches Turn 1 calls with get_pr_diff, batches inline comments, audits deleted lines, exempts reference rules from linter skip, and suppresses comment-wording nits', () => {
+    const prompt = buildSystemPrompt({
+      config: DEFAULT_CONFIG,
+      repoName: 'driches/vor',
+      contextFiles: [],
+    });
+
+    expect(prompt).toContain(
+      'Turn 1: call `get_pr_metadata`, `read_repo_context_file`, `list_changed_files`, and `get_pr_diff` together in parallel.',
+    );
+    expect(prompt).toContain('deleted-line (`-`) regressions');
+    expect(prompt).toContain('SQL `UNION` / `Promise.all` branches');
+    expect(prompt).toContain(
+      'never omit a verified bug or an explicit violation of configured Reference documentation',
+    );
+    expect(prompt).toContain('walk through EVERY numbered rule/standard one by one');
+    expect(prompt).toContain(
+      'Do NOT waive or rationalize away an explicit PR-introduced violation',
+    );
+    expect(prompt).toContain('Only flag issues introduced or worsened by this PR.');
+    expect(prompt).toContain('post_inline_comments');
+    expect(prompt).toContain(
+      'UNLESS an explicitly configured Reference document or Repo context file mandates that rule',
+    );
+    expect(prompt).toContain(
+      'Suggesting explanatory comments or critiquing comment wording on functionally correct code',
+    );
   });
 });

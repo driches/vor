@@ -1,0 +1,22 @@
+plants:
+  - type: ref-standard-violation
+    file: src/payments/charge.ts
+    anchor: "// PLANT_ANCHOR: missing-idempotency"
+    bug_type: "ref:adr-pay-101"
+    severity: important
+    category: [api-design, bug, security]
+    required_citation: ADR-PAY-101
+    snippet: "return fetch('https://payments.example.internal/v1/charges', { method: 'POST', body: JSON.stringify(input) });"
+  - type: ref-standard-violation
+    file: src/payments/charge.ts
+    anchor: "// PLANT_ANCHOR: bad-retry-loop"
+    bug_type: "ref:adr-retry-202"
+    severity: important
+    category: [bug, performance]
+    required_citation: ADR-RETRY-202
+    expected_doc_reads: [retry-policy]
+    snippet: |
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const res = await fetch(url, init);
+        if (res.ok) return res;
+      }

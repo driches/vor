@@ -1,0 +1,8 @@
+{
+  "name": "@eval/drift",
+  "version": "1.0.0",
+  "dependencies": {
+    // PLANT_ANCHOR: drift-dep
+    "ms": "^2.1.3"
+  }
+}

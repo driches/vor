@@ -1,0 +1,4 @@
+entries:
+  - file: src/domain/ignored-order.ts
+    rule: arch:layer:domain-to-adapters_out
+    reason: Legacy domain adapter reference scheduled for refactor.

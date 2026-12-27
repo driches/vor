@@ -5,6 +5,7 @@
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { OpenExternalUrlPort } from '../ports/pr-workbench.js';
 import { packageVersion } from '../util/package-version.js';
 import { logger } from '../util/logger.js';
 import { handleApi, type DashboardDeps } from './api.js';
@@ -14,8 +15,10 @@ export interface DashboardOptions {
   port: number;
   host?: string;
   open?: boolean;
-  /** Injected dashboard deps from the composition root (`createCliDeps().createDashboardDeps`) or tests. */
+  /** Injected dashboard deps from the composition root (`src/composition/workbench.ts`) or tests. */
   deps: DashboardDeps;
+  /** Optional external browser opener injected by the composition root. */
+  openUrl?: OpenExternalUrlPort;
 }
 
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
@@ -156,7 +159,7 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
           }
           body = parsed.kind === 'json' ? parsed.value : undefined;
         }
-        const result = await handleApi(method, url.pathname, body, deps);
+        const result = await handleApi(method, url.pathname, body, deps, url.searchParams);
         res.writeHead(result.status, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify(result.body));
         return;
@@ -175,25 +178,7 @@ export async function startDashboard(opts: DashboardOptions): Promise<void> {
   });
 
   const urlStr = `http://${authority}`;
-  await logger.info(`VOR dashboard running at ${urlStr} (workspace: ${process.cwd()})`);
+  await logger.info(`VOR dashboard running at ${urlStr} (workspace: ${deps.workspace})`);
   await logger.info('Press Ctrl+C to stop.');
-  if (opts.open) openBrowser(urlStr);
-}
-
-/** Best-effort browser open. Never throws — a headless box just won't open one. */
-function openBrowser(url: string): void {
-  // Lazy import keeps child_process out of the hot path and the type surface.
-  import('node:child_process')
-    .then(({ spawn }) => {
-      const cmd =
-        process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-      const child = spawn(cmd, [url], { stdio: 'ignore', detached: true, shell: process.platform === 'win32' });
-      child.on('error', () => {
-        /* no browser available — ignore */
-      });
-      child.unref();
-    })
-    .catch(() => {
-      /* ignore */
-    });
+  if (opts.open) opts.openUrl?.(urlStr);
 }

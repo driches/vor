@@ -7,6 +7,7 @@
 import { Command } from 'commander';
 import { pathToFileURL } from 'node:url';
 import { createCliDeps } from '../composition/local.js';
+import { createWorkbenchCliDeps } from '../composition/workbench.js';
 import { useStderr } from '../util/logger.js';
 import { packageVersion } from '../util/package-version.js';
 import { status } from './output.js';
@@ -17,13 +18,20 @@ import { registerMcp } from './commands/mcp.js';
 import { registerRefs } from './commands/refs.js';
 import { registerReview } from './commands/review.js';
 import { registerRuns } from './commands/runs.js';
+import { registerTui, runTuiCommand } from './commands/tui.js';
 
 export function buildProgram(): Command {
   const deps = createCliDeps();
+  const workbenchDeps = createWorkbenchCliDeps();
+  const tuiDeps = {
+    workspace: workbenchDeps.workspace,
+    launchTui: workbenchDeps.launchTui,
+  };
+
   const program = new Command();
   program
     .name('vor')
-    .description('VOR — local AI code review: review, dashboard, and MCP for your working tree')
+    .description('VOR — local AI code review: interactive PR dashboard, review, and MCP')
     .version(packageVersion(), '-v, --version');
 
   registerArch(program, {
@@ -40,9 +48,18 @@ export function buildProgram(): Command {
     runStore: deps.runStore,
   });
   registerConfig(program, { workspace: deps.workspace });
-  registerDashboard(program, () => deps.createDashboardDeps());
+  registerDashboard(program, workbenchDeps.createDashboardDeps, workbenchDeps.openUrl);
   registerMcp(program, () => deps.createMcpDeps());
   registerRefs(program, deps);
+  registerTui(program, tuiDeps);
+
+  program.action(async () => {
+    if (process.stdout.isTTY && process.stdin.isTTY) {
+      await runTuiCommand({}, tuiDeps);
+      return;
+    }
+    program.outputHelp();
+  });
 
   return program;
 }

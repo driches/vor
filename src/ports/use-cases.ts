@@ -8,6 +8,7 @@ import type {
   LLMProvider,
   LLMProviderFactory,
   OcrOnceFn,
+  OllamaCompleteOptions,
   ProviderId,
   StructuredWorkerFactory,
   VisionClientFactory,
@@ -53,19 +54,26 @@ export interface OrchestratorInput {
   pull_number: number;
   anthropic_api_key: string;
   openai_api_key: string;
+  ollama_api_key?: string;
+  ollama_host?: string;
   github_token: string;
   model_override?: string;
   provider_override?: ProviderId;
   max_turns_override?: number;
   config_path: string;
+  config_fallback_dir?: string;
   dry_run: boolean;
   workspace_dir: string;
+  signal?: AbortSignal;
+  allow_workspace_execution?: boolean;
+  allow_exec_scanners?: boolean;
   /** Optional complete port bundle override (preferred hexagonal DI seam). */
   ports?: Partial<OrchestratorPorts>;
   providerFactory?: (input: {
     modelId: string;
     apiKey: string;
     providerHint?: ProviderId;
+    ollama?: OllamaCompleteOptions;
   }) => LLMProvider;
   /**
    * Legacy Octokit override (kept for `scripts/local-review.ts` and tests).

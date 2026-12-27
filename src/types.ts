@@ -53,6 +53,7 @@ export type ScannerId =
   | 'debris'
   | 'migration-safety'
   | 'dependency-hygiene'
+  | 'conventions'
   | 'image-ocr'
   | 'architecture';
 
@@ -188,6 +189,25 @@ export interface OrchestratorOutput {
   cost_usd: number;
   dry_run: boolean;
   kept_comments: ReadonlyArray<PostedComment>;
+  /**
+   * Non-inline scanner findings (binary OCR secrets, pure-rename architecture
+   * violations) that cannot be anchored on a diff line and are therefore
+   * omitted from `kept_comments`. Exposed so interactive PR workbenches can
+   * display and include them on submission. addressing #5062882287 (Codex review).
+   */
+  summary_findings?: ReadonlyArray<SummaryOnlyFinding>;
+  /**
+   * Rendered markdown summary body produced by `renderSummary` (empty when
+   * `review.post_summary` is false).
+   */
+  summary_body?: string;
+  /**
+   * The exact PR head SHA fetched and reviewed by the orchestrator. Exposed so
+   * interactive callers anchor submitted comments to the reviewed revision
+   * even if a push landed between pre-flight metadata lookup and review start.
+   * addressing #5063349427 (Codex review).
+   */
+  head_sha?: string;
   telemetry?: OrchestratorTelemetry;
 }
 
@@ -228,4 +248,24 @@ export interface RunAgentResult {
     cacheReadTokens: number;
   }>;
   toolCalls?: AgentToolCallTelemetry;
+}
+
+/**
+ * Scanner findings that cannot be anchored inline on a PR diff line (e.g.
+ * secrets found in binary images via OCR or architecture findings on pure
+ * file renames with empty `reviewable_lines`). Returned separately so
+ * interactive workbenches can display and submit them instead of dropping them.
+ * addressing #5062882287 (Codex review).
+ */
+export interface SummaryOnlyFinding {
+  kind: 'binary' | 'unanchored_rename';
+  scanner: ScannerId;
+  rule_id: string;
+  file_path: string;
+  line?: number;
+  severity: Severity;
+  category: Category;
+  title: string;
+  description: string;
+  confidence: Confidence;
 }

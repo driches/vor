@@ -227,5 +227,13 @@ describe('renderReferencesPrompt', () => {
     expect(rendered.indexOf('body:unscoped')).toBeLessThan(rendered.indexOf('body:scoped'));
     expect(rendered).toContain('read_reference_doc({ id, section })');
     expect(rendered).toContain('Auth (L1-2), Pagination (L3-4)');
+    expect(rendered).toContain('apply even if general style/docs focus is off');
+    expect(rendered).toContain('rated at least `minor` (never `nit`)');
+    expect(rendered).toContain('cite the exact document ID in brackets');
+    expect(rendered).toContain('check EVERY rule/standard below one by one');
+    expect(rendered).toContain("Only flag violations introduced or worsened by this PR's changed");
+    expect(rendered).toContain('Do NOT waive or rationalize away a verified violation');
+    expect(rendered).toContain('consolidate multiple offending lines in the same file');
+    expect(rendered).toContain('never post two separate comments on the same line');
   });
 });

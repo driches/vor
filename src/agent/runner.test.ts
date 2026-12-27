@@ -877,4 +877,10 @@ describe('createProvider (real factory) — model-id routing', () => {
     const provider = actual.createProvider({ modelId: 'o4-mini', apiKey: 'sk-test' });
     expect(provider.id).toBe('openai');
   });
+
+  it('routes Ollama tag/cloud model ids to the Ollama adapter', async () => {
+    const actual = await vi.importActual<typeof import('../llm/index.js')>('../llm/index.js');
+    const provider = actual.createProvider({ modelId: 'qwen3.8:27b-mlx', apiKey: '' });
+    expect(provider.id).toBe('ollama');
+  });
 });

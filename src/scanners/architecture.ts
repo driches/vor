@@ -313,6 +313,7 @@ async function fetchHeadTreeFiles(
       repo: deps.repo,
       ref: deps.head_sha,
       recursive: true,
+      signal: deps.signal,
     });
     if (!res) {
       return null;

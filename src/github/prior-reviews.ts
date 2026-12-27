@@ -11,6 +11,14 @@ import type { Octokit } from '@octokit/rest';
 import { logger } from '../util/logger.js';
 
 export const AGENT_REVIEW_MARKER = '<!-- driches/vor: agent-review v1 -->';
+/**
+ * Marker embedded in reviews submitted through the interactive TUI or web
+ * dashboard. Kept separate from {@link AGENT_REVIEW_MARKER} so sticky agent
+ * runs never dismiss human APPROVE/REQUEST_CHANGES reviews, while read-only
+ * prior-review history loading can still deduplicate findings and honor replies.
+ * addressing #5062978357, #5063266781 (Codex review).
+ */
+export const INTERACTIVE_REVIEW_MARKER = '<!-- vor-interactive-review -->';
 
 export interface PriorReviewsRef {
   owner: string;

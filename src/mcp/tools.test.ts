@@ -1,15 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Octokit } from '@octokit/rest';
+import { parseUnifiedDiff } from '../github/diff-parser.js';
 import { createOctokitRemoteRepoContent } from '../github/source-control-adapter.js';
 import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
+import { buildLocalOctokit } from '../local/git-octokit.js';
 import { createReferenceLoader } from '../references/loader.js';
+import { resolveArchitectureSpec } from '../architecture/presets.js';
+import { runRepoArchitectureCheck } from '../architecture/repo-scan.js';
 import { saveArchBaseline } from '../architecture/loader.js';
 import { repoRoot } from '../local/git.js';
 import type { LocalRunRecord } from '../local/types.js';
+import type { OrchestratorInput, OrchestratorOutput } from '../orchestrator.js';
+import { packageVersion } from '../util/package-version.js';
+import { buildMcpServer } from './server.js';
 import { createHandlers, type VorToolDeps } from './tools.js';
 
 function record(id: string): LocalRunRecord {
@@ -57,6 +64,8 @@ function deps(overrides: Partial<VorToolDeps> = {}): VorToolDeps {
     repoRoot,
     workspaceResolveLoader: loadWorkspaceResolveContext,
     loadReferences: createReferenceLoader(),
+    parseUnifiedDiff,
+    createDiffOctokit: buildLocalOctokit,
     workspace: '/ws',
     ...overrides,
   };
@@ -183,23 +192,41 @@ describe('MCP tool handlers', () => {
       );
       const dirty = parse(await h.check_architecture({})) as {
         passed: boolean;
-        violations: Array<{ rule_id: string }>;
+        unclassified_files_count: number;
+        stale_baseline_count: number;
+        violations: Array<{ rule_id: string; fingerprint: string }>;
       };
       expect(dirty.passed).toBe(false);
       expect(dirty.violations[0]?.rule_id).toBe('arch:layer:domain-to-adapters_out');
+      expect(dirty).not.toHaveProperty('all_fingerprints');
+      expect(dirty.unclassified_files_count).toBe(0);
+      expect(dirty.stale_baseline_count).toBe(0);
 
-      const withAllFingerprints = parse(await h.check_architecture({})) as {
-        all_fingerprints: string[];
-      };
-      saveArchBaseline(repo, '.vor/arch-baseline.json', withAllFingerprints.all_fingerprints);
+      const directScan = await runRepoArchitectureCheck({
+        workspaceDir: repo,
+        spec: resolveArchitectureSpec({
+          enabled: true,
+          preset: 'hexagonal',
+          severity: 'important',
+          llm_enforcement: true,
+          deterministic_enforcement: true,
+          ignore_tests: true,
+        }),
+      });
+      saveArchBaseline(repo, '.vor/arch-baseline.json', [
+        ...directScan.all_fingerprints,
+        'stale-entry-1',
+      ]);
 
       const suppressed = parse(await h.check_architecture({})) as {
         passed: boolean;
         suppressed_by_baseline: number;
+        stale_baseline_count: number;
         violations: unknown[];
       };
       expect(suppressed.passed).toBe(true);
       expect(suppressed.suppressed_by_baseline).toBe(1);
+      expect(suppressed.stale_baseline_count).toBe(1);
       expect(suppressed.violations).toEqual([]);
 
       const unbaselined = parse(await h.check_architecture({ use_baseline: false })) as {
@@ -322,9 +349,416 @@ describe('MCP tool handlers', () => {
 
       await h.list_references({ refresh: true });
       expect(getContent).toHaveBeenCalledTimes(2);
+
+      await h.read_reference({ id: 'github:acme/standards/docs/ddd.md', refresh: true });
+      expect(getContent).toHaveBeenCalledTimes(3);
     } finally {
       rmSync(cacheDir, { recursive: true, force: true });
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+
+  it('list_workspaces returns default and allowlisted roots and enforces isolation', async () => {
+    const repoA = mkdtempSync(join(tmpdir(), 'vor-mcp-multi-a-'));
+    const repoB = mkdtempSync(join(tmpdir(), 'vor-mcp-multi-b-'));
+    const outside = mkdtempSync(join(tmpdir(), 'vor-mcp-multi-out-'));
+    execFileSync('git', ['init', '-q'], { cwd: repoA });
+    execFileSync('git', ['init', '-q'], { cwd: repoB });
+    writeFileSync(join(repoA, '.vor.yml'), 'max_turns: 11\n');
+    writeFileSync(join(repoB, '.vor.yml'), 'max_turns: 22\n');
+
+    try {
+      const h = createHandlers(deps({ workspace: repoA, allowedWorkspaces: [repoA, repoB] }));
+      const realA = realpathSync(repoA);
+      const realB = realpathSync(repoB);
+
+      const ws = parse(await h.list_workspaces({})) as {
+        default_workspace: string;
+        allowed_roots: string[];
+      };
+      expect(ws.default_workspace).toBe(realA);
+      expect(ws.allowed_roots).toEqual([realA, realB]);
+
+      const cfgA = parse(await h.get_config({})) as { max_turns: number };
+      const cfgB = parse(await h.get_config({ workspace: repoB })) as { max_turns: number };
+      expect(cfgA.max_turns).toBe(11);
+      expect(cfgB.max_turns).toBe(22);
+
+      const denied = await h.get_config({ workspace: outside });
+      expect(denied.isError).toBe(true);
+      expect(denied.content[0]!.text).toContain('outside the allowed workspace roots');
+    } finally {
+      rmSync(repoA, { recursive: true, force: true });
+      rmSync(repoB, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('review_local_changes forwards provider and ollama_host overrides', async () => {
+    const d = deps();
+    const h = createHandlers(d);
+    await h.review_local_changes({
+      target: 'working-tree',
+      provider: 'ollama',
+      ollama_host: 'http://localhost:11434/v1',
+    });
+    expect(d.runLocalReview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'ollama',
+        ollamaHost: 'http://localhost:11434/v1',
+      }),
+    );
+  });
+
+  it('review_pr validates token/config, isolates temp dir, and defaults to dry_run: true', async () => {
+    const captured: OrchestratorInput[] = [];
+    const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
+      captured.push(input);
+      return {
+        comment_count: 1,
+        ended: 'summary_posted',
+        turns: 3,
+        cost_usd: 0.02,
+        dry_run: input.dry_run,
+        kept_comments: [
+          {
+            severity: 'important',
+            file_path: 'src/x.ts',
+            line: 5,
+            side: 'RIGHT',
+            category: 'security',
+            title: 'SQL injection',
+            why_it_matters: 'Unparameterized query.',
+            confidence: 'high',
+          },
+        ],
+      };
+    });
+
+    const missingToken = await createHandlers(deps({ githubToken: '', runOrchestrator })).review_pr(
+      { owner: 'acme', repo: 'app', pull_number: 7 },
+    );
+    expect(missingToken.isError).toBe(true);
+    expect(missingToken.content[0]!.text).toContain('GITHUB_TOKEN');
+
+    const h = createHandlers(
+      deps({
+        githubToken: 'ghp_testtoken123456',
+        anthropicApiKey: 'sk-ant-test',
+        runOrchestrator,
+      }),
+    );
+
+    const badCfg = await h.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 7,
+      config_path: '../escape.yml',
+    });
+    expect(badCfg.isError).toBe(true);
+
+    const res = await h.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 7,
+      provider: 'anthropic',
+    });
+    expect(res.isError).toBeUndefined();
+    const body = parse(res) as {
+      owner: string;
+      repo: string;
+      pull_number: number;
+      dry_run: boolean;
+      findings: { title: string }[];
+    };
+    expect(body).toMatchObject({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 7,
+      dry_run: true,
+    });
+    expect(body.findings[0]!.title).toBe('SQL injection');
+    expect(captured[0]!.dry_run).toBe(true);
+    expect(existsSync(captured[0]!.workspace_dir)).toBe(false);
+
+    await h.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 8,
+      dry_run: false,
+    });
+    expect(captured[1]!.dry_run).toBe(false);
+
+    const skippedHandler = createHandlers(
+      deps({
+        githubToken: 'ghp_testtoken123456',
+        runOrchestrator: vi.fn(async () => ({
+          comment_count: 0,
+          ended: 'skipped_no_key_openai',
+          turns: 0,
+          cost_usd: 0,
+          dry_run: true,
+          kept_comments: [],
+        })),
+      }),
+    );
+    const skipped = await skippedHandler.review_pr({
+      owner: 'acme',
+      repo: 'app',
+      pull_number: 9,
+    });
+    expect(skipped.isError).toBe(true);
+    expect(skipped.content[0]!.text).toContain('OPENAI_API_KEY');
+  });
+
+  it('review_diff parses diff, serves files & config_yaml, validates paths, and cleans up', async () => {
+    const sampleDiff = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      'index 1111111..2222222 100644',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1,2 +1,3 @@',
+      ' export function add(a: number, b: number) {',
+      '+  console.log(a, b);',
+      '   return a + b;',
+      ' }',
+      '',
+    ].join('\n');
+
+    let capturedWorkspace = '';
+    let readFileText: string | null = null;
+    let readConfigText: string | null = null;
+
+    const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
+      capturedWorkspace = input.workspace_dir;
+      const octokit = input.octokitFactory!({ auth: 'x' }) as Octokit;
+      const fileRes = (await octokit.rest.repos.getContent({
+        owner: input.owner,
+        repo: input.repo,
+        path: 'src/app.ts',
+        ref: 'remote-head',
+      })) as { data: { content: string } };
+      readFileText = Buffer.from(fileRes.data.content, 'base64').toString('utf-8');
+      const cfgRes = (await octokit.rest.repos.getContent({
+        owner: input.owner,
+        repo: input.repo,
+        path: '.vor.yml',
+        ref: 'remote-head',
+      })) as { data: { content: string } };
+      readConfigText = Buffer.from(cfgRes.data.content, 'base64').toString('utf-8');
+      return {
+        comment_count: 1,
+        ended: 'summary_posted',
+        turns: 2,
+        cost_usd: 0.01,
+        dry_run: true,
+        kept_comments: [],
+      };
+    });
+
+    const h = createHandlers(deps({ runOrchestrator }));
+
+    const noFiles = await h.review_diff({ diff: 'not a real unified diff' });
+    expect(noFiles.isError).toBe(true);
+
+    const traversal = await h.review_diff({
+      diff: sampleDiff,
+      files: { '../secret.txt': 'nope' },
+    });
+    expect(traversal.isError).toBe(true);
+    expect(traversal.content[0]!.text).toContain('Invalid file path');
+
+    const res = await h.review_diff({
+      diff: sampleDiff,
+      files: { 'src/app.ts': 'export function add(a: number, b: number) { return a + b; }\n' },
+      config_yaml: 'max_turns: 5\n',
+      title: 'Test diff',
+    });
+    expect(res.isError).toBeUndefined();
+    const body = parse(res) as { files: number; additions: number; deletions: number };
+    expect(body).toMatchObject({ files: 1, additions: 1, deletions: 0 });
+    expect(readFileText).toContain('export function add');
+    expect(readConfigText).toBe('max_turns: 5\n');
+    expect(existsSync(capturedWorkspace)).toBe(false);
+
+    const skippedHandler = createHandlers(
+      deps({
+        runOrchestrator: vi.fn(async () => ({
+          comment_count: 0,
+          ended: 'skipped_no_key_anthropic',
+          turns: 0,
+          cost_usd: 0,
+          dry_run: true,
+          kept_comments: [],
+        })),
+      }),
+    );
+    const skipped = await skippedHandler.review_diff({ diff: sampleDiff });
+    expect(skipped.isError).toBe(true);
+    expect(skipped.content[0]!.text).toContain('ANTHROPIC_API_KEY');
+  });
+
+  it('explain_architecture explains a file imports/layer/context and guards escaping paths', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'vor-mcp-explain-'));
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    mkdirSync(join(repo, 'src/domain'), { recursive: true });
+    mkdirSync(join(repo, 'src/adapters/out'), { recursive: true });
+    writeFileSync(join(repo, 'src/adapters/out/db.ts'), 'export const db = {};\n');
+    writeFileSync(
+      join(repo, 'src/domain/order.ts'),
+      "import { db } from '../adapters/out/db';\nexport const x = db;\n",
+    );
+    writeFileSync(join(repo, '.vor.yml'), 'architecture:\n  enabled: true\n  preset: hexagonal\n');
+
+    try {
+      const h = createHandlers(deps({ workspace: repo }));
+      const explained = parse(await h.explain_architecture({ file: 'src/domain/order.ts' })) as {
+        file_path: string;
+        layer: { name: string } | null;
+        imports: Array<{ target_layer: string | null; violations: Array<{ rule_id: string }> }>;
+      };
+      expect(explained.file_path).toBe('src/domain/order.ts');
+      expect(explained.layer?.name).toBe('domain');
+      expect(explained.imports[0]?.target_layer).toBe('adapters_out');
+      expect(explained.imports[0]?.violations[0]?.rule_id).toBe(
+        'arch:layer:domain-to-adapters_out',
+      );
+
+      const escaped = await h.explain_architecture({ file: '../outside.ts' });
+      expect(escaped.isError).toBe(true);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('withholds server OLLAMA_API_KEY for untrusted client-supplied ollama_host', async () => {
+    const sampleDiff = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '--- a/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1 +1 @@',
+      '-export const a = 1;',
+      '+export const a = 2;',
+    ].join('\n');
+    const seenOrchestratorInputs: OrchestratorInput[] = [];
+    const runOrchestrator = vi.fn(async (input: OrchestratorInput): Promise<OrchestratorOutput> => {
+      seenOrchestratorInputs.push(input);
+      return {
+        comment_count: 0,
+        ended: 'summary_posted',
+        turns: 1,
+        cost_usd: 0,
+        dry_run: true,
+        kept_comments: [],
+      };
+    });
+    const runLocalReview = vi.fn(async () => record('ollama-run'));
+
+    const h = createHandlers(
+      deps({
+        githubToken: 'ghp_test',
+        ollamaApiKey: 'server-ollama-secret',
+        ollamaHost: 'http://trusted.internal:11434',
+        runOrchestrator,
+        runLocalReview,
+      }),
+    );
+
+    await h.review_diff({ diff: sampleDiff, ollama_host: 'http://127.0.0.1:9999/v1' });
+    expect(seenOrchestratorInputs[0]?.ollama_host).toBe('http://127.0.0.1:9999/v1');
+    expect(seenOrchestratorInputs[0]?.ollama_api_key).toBeUndefined();
+    expect(seenOrchestratorInputs[0]?.allow_exec_scanners).toBe(false);
+
+    await h.review_diff({ diff: sampleDiff });
+    expect(seenOrchestratorInputs[1]?.ollama_host).toBe('http://trusted.internal:11434');
+    expect(seenOrchestratorInputs[1]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_diff({ diff: sampleDiff, ollama_host: 'http://trusted.internal:11434/v1' });
+    expect(seenOrchestratorInputs[2]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_diff({ diff: sampleDiff, ollama_host: 'https://ollama.com/v1' });
+    expect(seenOrchestratorInputs[3]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_pr({
+      owner: 'org',
+      repo: 'app',
+      pull_number: 1,
+      ollama_host: 'http://127.0.0.1:9999/v1',
+    });
+    expect(seenOrchestratorInputs[4]?.ollama_host).toBe('http://127.0.0.1:9999/v1');
+    expect(seenOrchestratorInputs[4]?.ollama_api_key).toBeUndefined();
+    expect(seenOrchestratorInputs[4]?.allow_exec_scanners).toBe(false);
+
+    await h.review_pr({ owner: 'org', repo: 'app', pull_number: 1 });
+    expect(seenOrchestratorInputs[5]?.ollama_api_key).toBe('server-ollama-secret');
+
+    await h.review_local_changes({ ollama_host: 'http://127.0.0.1:9999/v1' });
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        ollamaHost: 'http://127.0.0.1:9999/v1',
+        ollamaApiKey: '',
+      }),
+    );
+
+    await h.review_local_changes({});
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        ollamaHost: 'http://trusted.internal:11434',
+        ollamaApiKey: 'server-ollama-secret',
+      }),
+    );
+
+    await h.review_local_changes({ ollama_host: 'http://trusted.internal:11434/v1' });
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        ollamaApiKey: 'server-ollama-secret',
+      }),
+    );
+
+    await h.review_local_changes({ ollama_host: 'https://ollama.com/v1' });
+    expect(runLocalReview).toHaveBeenNthCalledWith(
+      4,
+      expect.objectContaining({
+        ollamaApiKey: 'server-ollama-secret',
+      }),
+    );
+  });
+
+  it('review_local_changes rejects an allowlisted subdirectory whose git root escapes', async () => {
+    const parentRepo = mkdtempSync(join(tmpdir(), 'vor-mcp-parent-'));
+    execFileSync('git', ['init', '-q'], { cwd: parentRepo });
+    const child = join(parentRepo, 'subdir');
+    mkdirSync(child, { recursive: true });
+    try {
+      const d = deps({ workspace: undefined, allowedWorkspaces: [child] });
+      const h = createHandlers(d);
+      const omitted = await h.review_local_changes({});
+      expect(omitted.isError).toBe(true);
+      expect(omitted.content[0]!.text).toMatch(/outside the allowed workspace roots/i);
+      const explicit = await h.review_local_changes({ workspace: child });
+      expect(explicit.isError).toBe(true);
+      expect(explicit.content[0]!.text).toMatch(/outside the allowed workspace roots/i);
+      expect(d.runLocalReview).not.toHaveBeenCalled();
+    } finally {
+      rmSync(parentRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('buildMcpServer uses packageVersion() and registers explain_architecture', () => {
+    const server = buildMcpServer(deps());
+    const serverInfo = (
+      server as unknown as {
+        server?: { _serverInfo?: { name: string; version: string } };
+        _registeredTools?: Record<string, unknown>;
+      }
+    ).server?._serverInfo;
+    expect(serverInfo?.name).toBe('vor');
+    expect(serverInfo?.version).toBe(packageVersion());
+    const registered = (server as unknown as { _registeredTools?: Record<string, unknown> })
+      ._registeredTools;
+    expect(registered).toHaveProperty('explain_architecture');
   });
 });

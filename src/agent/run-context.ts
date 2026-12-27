@@ -23,10 +23,20 @@ export interface RunContext {
   referenceBytesRead: number;
   /** Distinct reference document IDs targeted/read via `read_reference_doc`. */
   referenceDocIdsRead: Set<string>;
+  /** Ensures the post_summary unread-file coverage nudge can trigger at most once per run. */
+  summaryCoveragePrompted: boolean;
+  /** True once runner budget wrap-up triggers so post_summary never blocks final wrap-up. */
+  wrapUpRequested: boolean;
 }
 
 export function createRunContext(): RunContext {
-  return { readRanges: new Map(), referenceBytesRead: 0, referenceDocIdsRead: new Set() };
+  return {
+    readRanges: new Map(),
+    referenceBytesRead: 0,
+    referenceDocIdsRead: new Set(),
+    summaryCoveragePrompted: false,
+    wrapUpRequested: false,
+  };
 }
 
 /** Add bytes (and optional document ID) read from `read_reference_doc` toward telemetry and byte cap. */

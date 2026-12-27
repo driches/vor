@@ -24,12 +24,13 @@ export default [
     ],
   },
   {
-    files: ['**/*.ts'],
+    files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
       parser: tsparser,
       parserOptions: {
         ecmaVersion: 2022,
         sourceType: 'module',
+        ecmaFeatures: { jsx: true },
       },
     },
     plugins: {
@@ -50,7 +51,7 @@ export default [
   // never reach eval code, or it ships in dist/index.js. Only the eval scripts
   // (scripts/golden/*) and src/eval itself may import from src/eval.
   {
-    files: ['src/**/*.ts'],
+    files: ['src/**/*.ts', 'src/**/*.tsx'],
     ignores: ['src/eval/**'],
     rules: {
       'no-restricted-imports': [

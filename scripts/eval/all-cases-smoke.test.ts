@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { runPlants } from '../plant/plant-runner.js';
 import { loadCase } from './case-loader.js';
+import { PUBLIC_SUITE_MANIFEST } from './suite-manifest.js';
 
 interface PlantsYaml {
   plants: Array<Record<string, unknown>>;
@@ -51,12 +52,12 @@ describe('all-cases plant smoke', () => {
     rmSync(goldenRoot, { recursive: true });
   });
 
-  it('discovers at least 26 cases', () => {
-    // Floor, not exact, so adding more cases doesn't require updating this
-    // assertion. The goal is to detect "the fixture tree got nuked" or
-    // "test runner doesn't see the cases anymore."
+  it('discovers at least 38 cases and matches PUBLIC_SUITE_MANIFEST symmetrically', () => {
+    // Floor + bidirectional manifest check so every new benchmark case is assigned
+    // a capability domain and no stale manifest entries linger.
     const ids = listCaseIds();
-    expect(ids.length).toBeGreaterThanOrEqual(26);
+    expect(ids.length).toBeGreaterThanOrEqual(38);
+    expect(ids).toEqual(PUBLIC_SUITE_MANIFEST.map((e) => e.case_id).sort());
   });
 
   it.each(listCaseIds())(

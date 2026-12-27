@@ -511,4 +511,64 @@ references:
     });
     expect(badAppliesTo.success).toBe(false);
   });
+
+  it('loads and validates partial conventions scanner config and rejects rule missing patterns', () => {
+    const cfg = loadConfigStrict(`
+security:
+  scanners:
+    conventions:
+      enabled: true
+      max_line_length:
+        limit: 110
+        paths: ["src/**"]
+      rules:
+        - id: no-service-suffix
+          forbid_path_regex: "\\\\.service\\\\.ts$"
+          message: "Do not use .service.ts"
+`);
+    expect(cfg.security.scanners.conventions.enabled).toBe(true);
+    expect(cfg.security.scanners.conventions.max_line_length?.limit).toBe(110);
+    expect(cfg.security.scanners.conventions.rules).toHaveLength(1);
+
+    const invalidRule = partialConfigSchema.safeParse({
+      security: {
+        scanners: {
+          conventions: {
+            enabled: true,
+            rules: [{ id: 'empty', message: 'Missing pattern' }],
+          },
+        },
+      },
+    });
+    expect(invalidRule.success).toBe(false);
+  });
+
+  it('parses security.scanners.sast.semgrep.auto_config: false', () => {
+    const cfg = loadConfigStrict(`
+security:
+  scanners:
+    sast:
+      semgrep:
+        custom_rules_path: ".vor/semgrep-rules"
+        auto_config: false
+`);
+    expect(cfg.security.scanners.sast.semgrep?.auto_config).toBe(false);
+    expect(cfg.security.scanners.sast.semgrep?.custom_rules_path).toBe('.vor/semgrep-rules');
+  });
+
+  it('parses provider: ollama and providers.ollama settings cleanly', () => {
+    const cfg = loadConfigStrict(`
+model: glm-5.3:cloud
+provider: ollama
+providers:
+  ollama:
+    cloud: true
+    base_url: "https://ollama.com/v1"
+    timeout_ms: 180000
+`);
+    expect(cfg.provider).toBe('ollama');
+    expect(cfg.providers.ollama?.cloud).toBe(true);
+    expect(cfg.providers.ollama?.base_url).toBe('https://ollama.com/v1');
+    expect(cfg.providers.ollama?.timeout_ms).toBe(180_000);
+  });
 });

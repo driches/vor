@@ -2066,6 +2066,18 @@ export async function loadReferences(input: LoadReferencesInput): Promise<Loaded
   };
 }
 
+function getHeaderCaseInsensitive(
+  headers: Record<string, string> | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  const lower = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === lower) return value;
+  }
+  return undefined;
+}
+
 function repoTreeToOctokitShim(repoTree: RepoTreePort): Octokit {
   return {
     rest: {
@@ -2091,6 +2103,10 @@ function repoTreeToOctokitShim(repoTree: RepoTreePort): Octokit {
         },
       },
     },
+    // `loadReferences()` only accesses `rest.git.getTree` on `input.octokit`
+    // (when listing repo globs via `getRepoTreeWithMeta`); no other Octokit
+    // namespaces are invoked on this parameter, so this partial shim satisfies
+    // the full runtime surface until `loadReferences` accepts `RepoTreePort`.
   } as unknown as Octokit;
 }
 
@@ -2104,18 +2120,18 @@ function remoteRepoToOctokitShim(remoteRepo: RemoteRepoContentPort): Octokit {
           tree_sha: string;
           recursive?: string;
         }) => {
-          const entries = await remoteRepo.getTree({
+          const res = await remoteRepo.getTree({
             owner: params.owner,
             repo: params.repo,
             ref: params.tree_sha,
             recursive: params.recursive !== '0',
           });
-          if (!entries) {
+          if (!res) {
             const err = new Error('Tree not found') as Error & { status?: number };
             err.status = 404;
             throw err;
           }
-          return { data: { tree: entries, truncated: false } };
+          return { data: { tree: res.entries, truncated: Boolean(res.truncated) } };
         },
       },
       repos: {
@@ -2126,17 +2142,16 @@ function remoteRepoToOctokitShim(remoteRepo: RemoteRepoContentPort): Octokit {
           ref?: string;
           headers?: Record<string, string>;
         }) => {
+          const ifNoneMatch = getHeaderCaseInsensitive(params.headers, 'if-none-match');
+          const ifModifiedSince = getHeaderCaseInsensitive(params.headers, 'if-modified-since');
           const res = await remoteRepo.getFileContent({
             owner: params.owner,
             repo: params.repo,
             path: params.path,
             ref: params.ref ?? 'HEAD',
-            ...(params.headers?.['if-none-match']
-              ? { ifNoneMatch: params.headers['if-none-match'] }
-              : {}),
-            ...(params.headers?.['if-modified-since']
-              ? { ifModifiedSince: params.headers['if-modified-since'] }
-              : {}),
+            maxBytes: MAX_RAW_REMOTE_BYTES,
+            ...(ifNoneMatch ? { ifNoneMatch } : {}),
+            ...(ifModifiedSince ? { ifModifiedSince } : {}),
           });
           if (!res) {
             const err = new Error('Not found') as Error & { status?: number };
@@ -2148,11 +2163,28 @@ function remoteRepoToOctokitShim(remoteRepo: RemoteRepoContentPort): Octokit {
             err.status = 304;
             throw err;
           }
+          if (res.tooLarge) {
+            // Return `encoding: 'none'` with oversized `size` so `loadGithubFile`
+            // takes its size-limit warning path without calling `git.getBlob`.
+            return {
+              data: {
+                type: 'file',
+                encoding: 'none',
+                content: '',
+                size: res.size ?? MAX_RAW_REMOTE_BYTES + 1,
+                sha: res.sha ?? '',
+              },
+              headers: {},
+            };
+          }
+          const bytes = res.rawBytes ?? Buffer.from(res.content, 'utf-8');
           return {
             data: {
               type: 'file',
               encoding: 'base64',
-              content: Buffer.from(res.content, 'utf-8').toString('base64'),
+              content: bytes.toString('base64'),
+              sha: res.sha ?? '',
+              size: res.size ?? bytes.length,
             },
             headers: {
               ...(res.etag ? { etag: res.etag } : {}),
@@ -2162,6 +2194,11 @@ function remoteRepoToOctokitShim(remoteRepo: RemoteRepoContentPort): Octokit {
         },
       },
     },
+    // `loadReferences()` only accesses `rest.git.getTree` and
+    // `rest.repos.getContent` on `input.githubOctokit`; `encoding: 'none'`
+    // large-file blob reads via `rest.git.getBlob` are already handled inside
+    // `RemoteRepoContentPort.getFileContent`. No other Octokit namespaces are
+    // invoked on this parameter.
   } as unknown as Octokit;
 }
 

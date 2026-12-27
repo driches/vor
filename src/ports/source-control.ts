@@ -85,9 +85,11 @@ export interface RepoFileReaderPort {
   readBinary(ref: FileReadRef): Promise<Buffer | null>;
 }
 
-interface RepoTreeEntry {
+export interface RepoTreeEntry {
   path: string;
   type: 'blob' | 'tree';
+  sha?: string;
+  mode?: string;
 }
 
 export interface RepoTreeResult {
@@ -101,11 +103,16 @@ export interface RepoTreePort {
     repo: string;
     ref: string;
     recursive?: boolean;
+    signal?: AbortSignal;
   }): Promise<RepoTreeResult | null>;
 }
 
 export interface RemoteFileContentResult {
   content: string;
+  rawBytes?: Buffer;
+  sha?: string;
+  size?: number;
+  tooLarge?: boolean;
   etag?: string;
   lastModified?: string;
   notModified?: boolean;
@@ -117,7 +124,8 @@ export interface RemoteRepoContentPort {
     repo: string;
     ref: string;
     recursive?: boolean;
-  }): Promise<RepoTreeEntry[] | null>;
+    signal?: AbortSignal;
+  }): Promise<RepoTreeResult | null>;
   getFileContent(params: {
     owner: string;
     repo: string;
@@ -125,6 +133,7 @@ export interface RemoteRepoContentPort {
     ref: string;
     ifNoneMatch?: string;
     ifModifiedSince?: string;
+    maxBytes?: number;
   }): Promise<RemoteFileContentResult | null>;
 }
 

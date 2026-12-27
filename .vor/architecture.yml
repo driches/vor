@@ -49,6 +49,7 @@ layers:
       - 'src/scanners/cache.ts'
       - 'src/scanners/canonicalize.ts'
       - 'src/scanners/container.ts'
+      - 'src/scanners/conventions.ts'
       - 'src/scanners/debris.ts'
       - 'src/scanners/dedup.ts'
       - 'src/scanners/dependency-hygiene.ts'
@@ -113,6 +114,7 @@ layers:
       - 'src/scanners/dependency-cve.ts'
       - 'src/scanners/image-ocr.ts'
       - 'src/scanners/architecture.ts'
+      - 'src/architecture/detect.ts'
       - 'src/architecture/loader.ts'
       - 'src/architecture/repo-scan.ts'
       - 'src/visualization/graph-builder.ts'
@@ -137,9 +139,11 @@ layers:
       - 'src/cli/render.ts'
       - 'src/mcp/**'
       - 'src/dashboard/**'
+      - 'src/tui/**'
+      - '!src/tui/launch.tsx'
     can_import: [adapters_in, application, ports, domain]
     cannot_import: [adapters_out, composition]
-    description: Driving/inbound adapters (CLI commands/renderers, MCP server/tools, Dashboard API/server).
+    description: Driving/inbound adapters (CLI commands/renderers, MCP server/tools, Dashboard API/server, TUI).
 
   adapters_out:
     paths:
@@ -159,6 +163,8 @@ layers:
       - 'src/local/git.ts'
       - 'src/local/git-octokit.ts'
       - 'src/local/git-source-control.ts'
+      - 'src/local/github-auth.ts'
+      - 'src/local/open-url.ts'
       - 'src/local/store.ts'
       - 'src/visualization/pr-comment.ts'
     can_import: [adapters_out, ports, domain]
@@ -171,8 +177,10 @@ layers:
       - 'src/orchestrator.ts'
       - 'src/composition/**'
       - 'src/scanners/registry.ts'
+      - 'src/local/pr-service.ts'
       - 'src/local/review.ts'
       - 'src/cli/index.ts'
+      - 'src/tui/launch.tsx'
       - 'src/visualization/index.ts'
     can_import: [composition, adapters_in, adapters_out, application, ports, domain]
     description: Composition roots wiring concrete outbound adapters into application use cases and driving adapters.
@@ -213,14 +221,44 @@ rules:
       - 'src/local/git.ts'
       - 'src/local/git-octokit.ts'
       - 'src/local/git-source-control.ts'
+      - 'src/local/github-auth.ts'
+      - 'src/local/open-url.ts'
+      - 'src/local/pr-service.ts'
       - 'src/local/review.ts'
       - 'src/local/store.ts'
       - 'src/cli/**'
       - 'src/mcp/**'
       - 'src/dashboard/**'
+      - 'src/tui/**'
       - 'src/composition/local.ts'
+      - 'src/composition/workbench.ts'
     severity: critical
-    reason: CLI, dashboard, MCP, and local git modules must never leak into the GitHub Action bundle (dist/index.js).
+    reason: CLI, dashboard, MCP, TUI, composition roots, and local git modules must never leak into the GitHub Action bundle (dist/index.js).
+  - id: hexagonal-workbench-inbound-ports-only
+    from:
+      - 'src/tui/App.tsx'
+      - 'src/tui/state.ts'
+      - 'src/tui/diff-lines.ts'
+      - 'src/tui/theme.ts'
+      - 'src/tui/hooks/**'
+      - 'src/tui/components/**'
+      - 'src/dashboard/**'
+      - 'src/cli/commands/tui.ts'
+      - 'src/cli/commands/dashboard.ts'
+    forbid_imports:
+      - 'src/github/**'
+      - 'src/llm/**'
+      - 'src/local/pr-service.ts'
+      - 'src/local/github-auth.ts'
+      - 'src/local/git.ts'
+      - 'src/local/store.ts'
+      - 'src/local/review.ts'
+      - 'src/local/open-url.ts'
+      - 'src/references/loader.ts'
+      - 'src/tui/launch.tsx'
+      - 'src/composition/**'
+    severity: critical
+    reason: Inbound PR workbench adapters must depend on core ports (src/ports/pr-workbench.ts) and pure utilities, matching the hexagonal architecture in PR #188.
   - id: no-llm-in-scanners
     from:
       - 'src/scanners/**'

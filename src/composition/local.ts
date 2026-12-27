@@ -13,11 +13,14 @@
 import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
 import type { DashboardDeps } from '../dashboard/api.js';
 import { createOctokit } from '../github/client.js';
+import { parseUnifiedDiff } from '../github/diff-parser.js';
 import { createOctokitRemoteRepoContent } from '../github/source-control-adapter.js';
+import { buildLocalOctokit } from '../local/git-octokit.js';
 import { repoRoot } from '../local/git.js';
 import { runLocalReview } from '../local/review.js';
 import { getRun, listRuns, saveRun } from '../local/store.js';
 import type { VorToolDeps } from '../mcp/tools.js';
+import { runOrchestrator } from '../orchestrator.js';
 import type { LocalWorkspacePort, RunStorePort, WorkspaceResolveLoader } from '../ports/runtime.js';
 import type { RemoteRepoContentPort } from '../ports/source-control.js';
 import type { RunLocalReviewPort } from '../ports/use-cases.js';
@@ -71,6 +74,10 @@ function createLocalMcpDeps(workspace?: string): VorToolDeps {
     workspaceResolveLoader: loadWorkspaceResolveContext,
     loadReferences: createReferenceLoader(),
     createOptionalRemoteRepo,
+    runOrchestrator,
+    parseUnifiedDiff,
+    createDiffOctokit: buildLocalOctokit,
+    createReferenceOctokit: createOctokit,
     ...(workspace !== undefined ? { workspace } : {}),
   };
 }

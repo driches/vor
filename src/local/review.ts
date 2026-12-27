@@ -20,6 +20,7 @@ import {
   authorFromHead,
   bodyFromHead,
   changedFiles,
+  computeDiffFingerprint,
   currentHeadSha,
   fileBytesAtRef,
   fileBytesOnDisk,
@@ -191,6 +192,11 @@ export async function runLocalReview(
 
   const realGithubToken = (opts.githubToken ?? process.env.GITHUB_TOKEN ?? '').trim();
 
+  const ollamaApiKey = (opts.ollamaApiKey ?? process.env.OLLAMA_API_KEY ?? '').trim();
+  const ollamaHost =
+    (opts.ollamaHost ?? process.env.INPUT_OLLAMA_HOST ?? process.env.OLLAMA_HOST ?? '').trim() ||
+    undefined;
+
   let result;
   try {
     result = await runner({
@@ -199,15 +205,19 @@ export async function runLocalReview(
       pull_number: 0,
       anthropic_api_key: opts.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY?.trim() ?? '',
       openai_api_key: opts.openaiApiKey ?? process.env.OPENAI_API_KEY?.trim() ?? '',
+      ...(ollamaApiKey ? { ollama_api_key: ollamaApiKey } : {}),
+      ...(ollamaHost !== undefined ? { ollama_host: ollamaHost } : {}),
       // Forward any configured GitHub token (registered + masked by the
       // orchestrator) so cross-repo `github:` reference sources can hit the
       // real GitHub API instead of the local FakeOctokit. Keep a non-empty
       // placeholder otherwise to satisfy `logger.setSecret` / inputs contracts.
       github_token: realGithubToken || 'local-review-placeholder-token',
       ...(opts.model !== undefined ? { model_override: opts.model } : {}),
+      ...(opts.provider !== undefined ? { provider_override: opts.provider } : {}),
       config_path: configPath,
       dry_run: true,
       workspace_dir: orchestratorWorkspace,
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
       octokitFactory: () => octokit,
       referenceOctokitFactory:
         deps.referenceOctokitFactory ?? (realGithubToken ? createOctokit : () => null),
@@ -222,7 +232,12 @@ export async function runLocalReview(
   // as a clean review.
   if (result.ended.startsWith('skipped_no_key_')) {
     const provider = result.ended.slice('skipped_no_key_'.length);
-    const envVar = provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
+    const envVar =
+      provider === 'openai'
+        ? 'OPENAI_API_KEY'
+        : provider === 'ollama'
+          ? 'OLLAMA_API_KEY'
+          : 'ANTHROPIC_API_KEY';
     throw new ReviewSkippedError(
       `Review skipped: the resolved provider (${provider}) has no API key. Set ${envVar} and retry.`,
     );
@@ -240,6 +255,7 @@ export async function runLocalReview(
     files: files.length,
     additions,
     deletions,
+    diff_fingerprint: computeDiffFingerprint(diff),
     result,
   };
 }

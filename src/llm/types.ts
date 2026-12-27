@@ -13,6 +13,7 @@ export {
   type CompleteOptions,
   type CompleteResponse,
   type LLMProvider,
+  type OllamaCompleteOptions,
   type OpenAICompleteOptions,
   type ProviderId,
   type StopReason,

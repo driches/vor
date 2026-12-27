@@ -9,7 +9,7 @@ import type { z } from 'zod';
 import type { Budget } from '../util/budget.js';
 
 /** Stable id for routing config + selecting an adapter at runtime. */
-export type ProviderId = 'anthropic' | 'openai';
+export type ProviderId = 'anthropic' | 'openai' | 'ollama';
 
 /**
  * One message in the conversation transcript.
@@ -53,6 +53,13 @@ export interface CompleteOptions {
   abortSignal?: AbortSignal;
   anthropic?: AnthropicCompleteOptions;
   openai?: OpenAICompleteOptions;
+  ollama?: OllamaCompleteOptions;
+}
+
+export interface OllamaCompleteOptions {
+  base_url?: string;
+  cloud?: boolean;
+  timeout_ms?: number;
 }
 
 export interface AnthropicCompleteOptions {
@@ -106,7 +113,11 @@ export interface CompleteResponse {
  */
 export function inputTokensFullRateFor(providerId: ProviderId, usage: CanonicalUsage): number {
   if (providerId === 'anthropic') return usage.input_tokens;
-  return usage.input_tokens - (usage.cache_read_tokens ?? 0) - (usage.cache_creation_tokens ?? 0);
+  // OpenAI and OpenAI-compatible (Ollama) report cached tokens inside prompt/input_tokens.
+  return Math.max(
+    0,
+    usage.input_tokens - (usage.cache_read_tokens ?? 0) - (usage.cache_creation_tokens ?? 0),
+  );
 }
 
 /** Core LLM provider outbound port. */
@@ -125,6 +136,7 @@ export interface LLMProvider {
  */
 export function inferProviderFromModel(model: string): ProviderId {
   if (model.startsWith('claude-')) return 'anthropic';
+  if (model.endsWith(':cloud') || model.endsWith('-cloud') || model.includes(':')) return 'ollama';
   if (/^(gpt-|o\d|chatgpt-)/.test(model)) return 'openai';
   throw new Error(
     `Cannot infer provider from model "${model}". Set 'provider:' explicitly in .vor.yml.`,
@@ -135,6 +147,85 @@ export interface CreateProviderInput {
   modelId: string;
   apiKey: string;
   providerHint?: ProviderId;
+  ollama?: OllamaCompleteOptions;
+}
+
+export const DEFAULT_OLLAMA_LOCAL_BASE_URL = 'http://localhost:11434/v1';
+export const DEFAULT_OLLAMA_CLOUD_BASE_URL = 'https://ollama.com/v1';
+
+/**
+ * Normalize an Ollama host or base URL to an OpenAI-compatible `/v1` base URL.
+ * Rejects non-HTTP(S) schemes so credentialed configs cannot target file/other protocols.
+ */
+export function normalizeOllamaBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('Ollama base URL cannot be empty.');
+  }
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch (err) {
+    throw new Error(`Invalid Ollama base URL "${raw}": ${(err as Error).message}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `Unsupported Ollama URL protocol "${parsed.protocol}". Expected http: or https:.`,
+    );
+  }
+  let pathname = parsed.pathname.replace(/\/+$/, '');
+  if (pathname.endsWith('/api')) {
+    pathname = `${pathname.slice(0, -4)}/v1`;
+  } else if (!pathname.endsWith('/v1')) {
+    pathname = `${pathname}/v1`;
+  }
+  parsed.pathname = pathname || '/v1';
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/** True when a normalized Ollama URL targets hosted Ollama Cloud (`https://ollama.com/...`). */
+export function isOllamaCloudUrl(baseUrl: string): boolean {
+  try {
+    const parsed = new URL(normalizeOllamaBaseUrl(baseUrl));
+    return (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname === 'ollama.com' || parsed.hostname.endsWith('.ollama.com'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve the effective Ollama OpenAI-compatible base URL:
+ *   1. Explicit `baseUrl` (`providers.ollama.base_url` / `--ollama-host` / `INPUT_OLLAMA_HOST`)
+ *   2. `cloud === true` -> `https://ollama.com/v1`
+ *   3. `envHost` (`OLLAMA_HOST`)
+ *   4. Non-empty `apiKey` (`OLLAMA_API_KEY`) unless `cloud === false` -> `https://ollama.com/v1`
+ *   5. Local default `http://localhost:11434/v1`
+ */
+export function resolveOllamaBaseUrl(opts: {
+  baseUrl?: string;
+  cloud?: boolean;
+  envHost?: string;
+  apiKey?: string;
+}): string {
+  if (opts.baseUrl?.trim()) {
+    return normalizeOllamaBaseUrl(opts.baseUrl);
+  }
+  if (opts.cloud === true) {
+    return DEFAULT_OLLAMA_CLOUD_BASE_URL;
+  }
+  if (opts.envHost?.trim()) {
+    return normalizeOllamaBaseUrl(opts.envHost);
+  }
+  if (opts.cloud !== false && opts.apiKey?.trim()) {
+    return DEFAULT_OLLAMA_CLOUD_BASE_URL;
+  }
+  return DEFAULT_OLLAMA_LOCAL_BASE_URL;
 }
 
 export type LLMProviderFactory = (input: CreateProviderInput) => LLMProvider;

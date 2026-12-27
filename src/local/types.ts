@@ -2,6 +2,7 @@
  * Shared types for the local-review surface (CLI, dashboard, MCP).
  */
 
+import type { ProviderId } from '../ports/llm.js';
 import type { OrchestratorOutput } from '../types.js';
 
 /** What `vor review` should diff. `auto` picks working-tree when the tree is
@@ -36,6 +37,8 @@ export interface LocalRunRecord {
   files: number;
   additions: number;
   deletions: number;
+  /** SHA-256 fingerprint of the reviewed unified diff (paths and patch content). */
+  diff_fingerprint?: string;
   result: OrchestratorOutput;
 }
 
@@ -47,8 +50,12 @@ export interface LocalReviewOptions {
   /** Head ref for range mode. Defaults to `HEAD`. */
   head?: string;
   model?: string;
+  provider?: ProviderId;
   configPath?: string;
   anthropicApiKey?: string;
   openaiApiKey?: string;
+  ollamaApiKey?: string;
+  ollamaHost?: string;
   githubToken?: string;
+  signal?: AbortSignal;
 }

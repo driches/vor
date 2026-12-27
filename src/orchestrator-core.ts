@@ -14,9 +14,15 @@ import {
 } from './agent/system-prompt.js';
 import { buildUserPrompt } from './agent/user-prompt.js';
 import { loadConfigWithRawFromString, type LoadedConfigWithRaw } from './config/loader.js';
-import { DEFAULT_CONFIG } from './config/defaults.js';
+import { DEFAULT_CONFIG, OLLAMA_DEFAULT_BUDGET } from './config/defaults.js';
 import type { ReviewConfig } from './config/types.js';
-import { inferProviderFromModel, type ProviderId } from './ports/llm.js';
+import {
+  inferProviderFromModel,
+  isOllamaCloudUrl,
+  normalizeOllamaBaseUrl,
+  resolveOllamaBaseUrl,
+  type ProviderId,
+} from './ports/llm.js';
 import type { LoadedReferenceCorpus } from './ports/references.js';
 import type { PriorReviewThread, RepoFileReaderPort } from './ports/source-control.js';
 import type {
@@ -49,6 +55,7 @@ import type {
   RunAgentResult,
   ScannerId,
   Severity,
+  SummaryOnlyFinding,
 } from './types.js';
 import { registerSecret } from './util/secrets.js';
 import { logger } from './util/logger.js';
@@ -67,6 +74,7 @@ const SCANNER_CONFIG_KEY = {
   debris: 'debris',
   'migration-safety': 'migration_safety',
   'dependency-hygiene': 'dependency_hygiene',
+  conventions: 'conventions',
   'image-ocr': 'image_ocr',
 } as const satisfies Record<Exclude<ScannerId, 'architecture'>, string>;
 
@@ -135,9 +143,11 @@ export type { OrchestratorInput, OrchestratorOutput, OrchestratorPorts };
 function assertValidProviderOverride(
   value: string | undefined,
 ): asserts value is ProviderId | undefined {
-  if (value === undefined || value === 'anthropic' || value === 'openai') return;
+  if (value === undefined || value === 'anthropic' || value === 'openai' || value === 'ollama') {
+    return;
+  }
   throw new Error(
-    `Invalid provider_override "${value}". Must be "anthropic" or "openai" (or omit to infer from model id).`,
+    `Invalid provider_override "${value}". Must be "anthropic", "openai", or "ollama" (or omit to infer from model id).`,
   );
 }
 
@@ -165,6 +175,10 @@ export async function runReviewOrchestrator(
   if (input.openai_api_key) {
     registerSecret(input.openai_api_key);
     await logger.setSecret(input.openai_api_key);
+  }
+  if (input.ollama_api_key) {
+    registerSecret(input.ollama_api_key);
+    await logger.setSecret(input.ollama_api_key);
   }
 
   await logger.info(
@@ -218,14 +232,57 @@ export async function runReviewOrchestrator(
   // that surfaces as an orchestrator failure, which is the right loud signal.
   const resolvedProvider: ProviderId =
     input.provider_override ?? config.provider ?? inferProviderFromModel(config.model);
-  const apiKey = resolvedProvider === 'anthropic' ? input.anthropic_api_key : input.openai_api_key;
+  const rawOllamaApiKey = input.ollama_api_key?.trim() ?? '';
+  const trustedOllamaHost =
+    input.ollama_host?.trim() || process.env.OLLAMA_HOST?.trim() || undefined;
+  const ollamaBaseUrl =
+    resolvedProvider === 'ollama'
+      ? resolveOllamaBaseUrl({
+          baseUrl: input.ollama_host ?? config.providers.ollama?.base_url,
+          cloud: config.providers.ollama?.cloud,
+          envHost: process.env.OLLAMA_HOST?.trim() || undefined,
+          apiKey: rawOllamaApiKey,
+        })
+      : undefined;
+  // Never forward the operator's OLLAMA_API_KEY to an untrusted URL supplied
+  // via PR `.vor.yml` or MCP `config_yaml`. Only Ollama Cloud or an operator-
+  // supplied host (`input.ollama_host` / `OLLAMA_HOST`) may receive the key.
+  let trustedOllamaDestination = false;
+  if (ollamaBaseUrl !== undefined) {
+    if (isOllamaCloudUrl(ollamaBaseUrl)) {
+      trustedOllamaDestination = true;
+    } else if (trustedOllamaHost !== undefined) {
+      try {
+        trustedOllamaDestination = normalizeOllamaBaseUrl(trustedOllamaHost) === ollamaBaseUrl;
+      } catch {
+        /* invalid trusted host URL cannot match ollamaBaseUrl */
+        trustedOllamaDestination = false;
+      }
+    }
+  }
+  let ollamaApiKey = rawOllamaApiKey;
+  if (resolvedProvider === 'ollama' && rawOllamaApiKey && !trustedOllamaDestination) {
+    await logger.warn(
+      `Withholding OLLAMA_API_KEY for untrusted Ollama base URL "${ollamaBaseUrl}". ` +
+        `Use ollama_host / OLLAMA_HOST to trust a custom credential-bearing endpoint.`,
+    );
+    ollamaApiKey = '';
+  }
+  const ollamaRequiresKey =
+    resolvedProvider === 'ollama' &&
+    (config.providers.ollama?.cloud === true ||
+      (ollamaBaseUrl !== undefined && isOllamaCloudUrl(ollamaBaseUrl)));
+  const apiKey =
+    resolvedProvider === 'anthropic'
+      ? input.anthropic_api_key
+      : resolvedProvider === 'openai'
+        ? input.openai_api_key
+        : ollamaApiKey;
 
   // Fork-PR safety: a PR opened from a fork doesn't see the upstream secrets,
-  // so the resolved-provider's API key is empty. Exit cleanly (no failure)
-  // with a notice so reviewers see why no review appeared. Mirrors the
-  // 'skipped_draft' shape above; informative `ended` suffix lets telemetry
-  // distinguish the two missing-key paths.
-  if (!apiKey) {
+  // so the resolved-provider's API key is empty. Local Ollama requires no key;
+  // Ollama Cloud (`cloud: true` or `https://ollama.com`) requires `OLLAMA_API_KEY`.
+  if (!apiKey && (resolvedProvider !== 'ollama' || ollamaRequiresKey)) {
     await logger.notice(
       `No API key set for provider ${resolvedProvider} (model ${config.model}). ` +
         `Skipping review (this is expected on PRs from forks unless you have ` +
@@ -244,7 +301,8 @@ export async function runReviewOrchestrator(
   await logger.info(
     `Config: model=${config.model}, provider=${resolvedProvider}, max_turns=${config.max_turns}, ` +
       `severity_floor=${config.severity.floor}, sticky=${config.review.sticky}, ` +
-      `event=${config.review.event}`,
+      `event=${config.review.event}` +
+      (ollamaBaseUrl !== undefined ? `, ollama_url=${ollamaBaseUrl}` : ''),
   );
 
   // Resolve optional external architecture config (.vor/architecture.yml) when enabled.
@@ -434,6 +492,7 @@ export async function runReviewOrchestrator(
       ...((referenceCorpus?.on_demand_docs.length ?? 0) > 0
         ? { has_on_demand_references: true }
         : {}),
+      ...((referenceCorpus?.docs.length ?? 0) > 0 ? { has_references: true } : {}),
       ...(findings.length > 0
         ? {
             scanner_findings: findings,
@@ -460,18 +519,48 @@ export async function runReviewOrchestrator(
   // Build aggregator + scanner pipeline. The agent and scanners share the
   // same aggregator so the filter pipeline applies uniformly to both.
   const aggregator = new ReviewAggregator();
-  const scanners = ports.buildScanners(config.security);
+  const disableExecScanners =
+    input.allow_workspace_execution === false || input.allow_exec_scanners === false;
+  const untrustedSkippedScanners: Array<{ name: string; reason: string }> = [];
+  // Copy rather than mutate `config.security` because `loadConfig` can return
+  // `DEFAULT_CONFIG` by reference when no `.vor.yml` is found.
+  let effectiveSecurityConfig = config.security;
+  if (disableExecScanners) {
+    const disableSast = config.security.enabled && config.security.scanners.sast.enabled;
+    const disableCoverage =
+      config.security.enabled && config.security.scanners.coverage_delta.enabled;
+    if (disableSast || disableCoverage) {
+      effectiveSecurityConfig = {
+        ...config.security,
+        scanners: {
+          ...config.security.scanners,
+          sast: { ...config.security.scanners.sast, enabled: false },
+          coverage_delta: { ...config.security.scanners.coverage_delta, enabled: false },
+        },
+      };
+      const reason =
+        input.allow_workspace_execution === false
+          ? 'disabled in untrusted PR mode (pass --trust-pr-code to enable)'
+          : 'disabled because allow_exec_scanners is false';
+      if (disableSast) untrustedSkippedScanners.push({ name: 'sast', reason });
+      if (disableCoverage) untrustedSkippedScanners.push({ name: 'coverage-delta', reason });
+      await logger.notice(
+        `Skipping checkout-executing scanner(s) (${untrustedSkippedScanners.map((s) => s.name).join(', ')}): ${reason}.`,
+      );
+    }
+  }
+  const scanners = ports.buildScanners(effectiveSecurityConfig);
   const archScanner =
     archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
-  // Top-level scanner-side abort controller. Held outside ScannerDeps so we
-  // can fire it from the agent-failure branch below: when the agent rejects,
-  // we re-throw its error and would otherwise leak in-flight scanner network
-  // calls (OSV requests, GitHub Contents reads) as detached tasks until
-  // their per-request timeouts elapse. This signal is OR-ed with the
-  // per-scanner timeout inside the runner so either side can fire cancellation.
-  // Operators wanting a hard top-level deadline can wire one in by `abort()`-ing
-  // this controller from a custom timer (v2 work).
   const orchestratorAbort = new AbortController();
+  const onExternalAbort = () => {
+    orchestratorAbort.abort();
+  };
+  if (input.signal?.aborted) {
+    orchestratorAbort.abort();
+  } else {
+    input.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const scannerDeps: ScannerDeps = {
     repoTree: ports.sourceControl.repoTree,
     workspaceResolveLoader: ports.workspaceResolveLoader,
@@ -487,10 +576,10 @@ export async function runReviewOrchestrator(
     // OSV/lockfile lookups are NOT deduped within a single run. Default is
     // true (caching on); operators who explicitly opt out for debugging or
     // forced refresh get the behavior they configured.
-    cache: config.security.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
+    cache: effectiveSecurityConfig.cache.enabled ? new InMemoryScanCache() : new NoopScanCache(),
     ignoreList,
     fileReader,
-    config: config.security,
+    config: effectiveSecurityConfig,
     signal: orchestratorAbort.signal,
   };
 
@@ -586,19 +675,36 @@ export async function runReviewOrchestrator(
           userPrompt: finalUserPrompt,
           model: config.model,
           maxTurns: config.max_turns,
-          maxInputTokens: config.budget.max_input_tokens,
-          maxOutputTokens: config.budget.max_output_tokens,
+          maxInputTokens:
+            resolvedProvider === 'ollama' &&
+            config.budget.max_input_tokens === DEFAULT_CONFIG.budget.max_input_tokens
+              ? OLLAMA_DEFAULT_BUDGET.max_input_tokens
+              : config.budget.max_input_tokens,
+          maxOutputTokens:
+            resolvedProvider === 'ollama' &&
+            config.budget.max_output_tokens === DEFAULT_CONFIG.budget.max_output_tokens
+              ? OLLAMA_DEFAULT_BUDGET.max_output_tokens
+              : config.budget.max_output_tokens,
           apiKey,
           openai: effectiveOpenAI,
           ...(effectiveAnthropic ? { anthropic: effectiveAnthropic } : {}),
+          ...(resolvedProvider === 'ollama' && ollamaBaseUrl !== undefined
+            ? {
+                ollama: {
+                  ...config.providers.ollama,
+                  base_url: ollamaBaseUrl,
+                },
+              }
+            : {}),
           // Always pass the resolved provider — same string we already computed
           // above. Skips one redundant inferProviderFromModel() call inside the
           // runner and pins routing even for model ids that match no known prefix
           // (where the runner's inference would throw).
           providerHint: resolvedProvider,
-          providerFactory: input.providerFactory ?? ports.providerFactory,
+          providerFactory: ports.providerFactory,
           ...(ports.workerFactory ? { workerFactory: ports.workerFactory } : {}),
           ...(ports.visionFactory ? { visionFactory: ports.visionFactory } : {}),
+          abortController: orchestratorAbort,
         });
 
   const injectFindings = config.experimental.scanner_findings_in_user_prompt;
@@ -619,56 +725,62 @@ export async function runReviewOrchestrator(
   let agentOutcome: PromiseSettledResult<Awaited<ReturnType<typeof makeAgentPromise>>>;
   let scanOutcome: PromiseSettledResult<Awaited<ReturnType<typeof runScanners>>>;
 
-  if (injectFindings) {
-    // Sequential mode: scanners first, inject findings into user prompt,
-    // then run agent. Adds wall-clock latency (~scanner duration) but the
-    // agent sees what's already covered so it should skip redundant work
-    // and focus on what scanners can't catch. Opt-in via
-    // `experimental.scanner_findings_in_user_prompt: true`.
-    await logger.info(
-      'Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent.',
-    );
-    scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then((r) => r[0]!);
-    const rawFindings = [
-      ...(archPrepassResult?.findings ?? []),
-      ...(scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : []),
-    ];
-    const findings = filterScannerFindingsForPrompt(rawFindings, config, prContext.files);
-    await logger.info(
-      `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`,
-    );
-    userPrompt = buildPrompt(findings);
-    agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r) => r[0]!);
-  } else {
-    if (archPrepassResult && archPrepassResult.findings.length > 0) {
-      const archFindings = filterScannerFindingsForPrompt(
-        archPrepassResult.findings,
-        config,
-        prContext.files,
+  try {
+    if (injectFindings) {
+      // Sequential mode: scanners first, inject findings into user prompt,
+      // then run agent. Adds wall-clock latency (~scanner duration) but the
+      // agent sees what's already covered so it should skip redundant work
+      // and focus on what scanners can't catch. Opt-in via
+      // `experimental.scanner_findings_in_user_prompt: true`.
+      await logger.info(
+        'Mode: sequential (scanner_findings_in_user_prompt=true). Awaiting scanners before launching agent.',
       );
-      if (archFindings.length > 0) {
-        userPrompt = buildPrompt(archFindings);
+      scanOutcome = await Promise.allSettled([runScanners(scanners, scannerDeps)]).then(
+        (r) => r[0]!,
+      );
+      const rawFindings = [
+        ...(archPrepassResult?.findings ?? []),
+        ...(scanOutcome.status === 'fulfilled' ? scanOutcome.value.findings : []),
+      ];
+      const findings = filterScannerFindingsForPrompt(rawFindings, config, prContext.files);
+      await logger.info(
+        `Scanners settled: ${findings.length}/${rawFindings.length} eligible finding(s) will be injected into the agent's user prompt.`,
+      );
+      userPrompt = buildPrompt(findings);
+      agentOutcome = await Promise.allSettled([makeAgentPromise(userPrompt)]).then((r) => r[0]!);
+    } else {
+      if (archPrepassResult && archPrepassResult.findings.length > 0) {
+        const archFindings = filterScannerFindingsForPrompt(
+          archPrepassResult.findings,
+          config,
+          prContext.files,
+        );
+        if (archFindings.length > 0) {
+          userPrompt = buildPrompt(archFindings);
+        }
       }
+      // Parallel mode (default): fire agent + scanners concurrently and let
+      // them settle independently. Lower wall-clock latency; agent never sees
+      // remaining scanner output. See above comments for the abort / Promise.allSettled
+      // pairing.
+      const agentPromise = makeAgentPromise(userPrompt);
+      const scannerPromise = runScanners(scanners, scannerDeps);
+
+      // Fire the abort the moment the agent rejects — synchronously, before we
+      // even reach `await Promise.allSettled(...)` below. Without this, the abort
+      // can ONLY fire after the await tuple resolves, which means the scanner
+      // branch has already settled (or hit its own per-scanner timeout) and the
+      // signal can no longer cancel anything in flight. Attaching the .catch
+      // here doesn't change rejection semantics — allSettled never propagates
+      // rejection — but it gives us the synchronous side-effect we need.
+      agentPromise.catch(() => {
+        orchestratorAbort.abort();
+      });
+
+      [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
     }
-    // Parallel mode (default): fire agent + scanners concurrently and let
-    // them settle independently. Lower wall-clock latency; agent never sees
-    // remaining scanner output. See above comments for the abort / Promise.allSettled
-    // pairing.
-    const agentPromise = makeAgentPromise(userPrompt);
-    const scannerPromise = runScanners(scanners, scannerDeps);
-
-    // Fire the abort the moment the agent rejects — synchronously, before we
-    // even reach `await Promise.allSettled(...)` below. Without this, the abort
-    // can ONLY fire after the await tuple resolves, which means the scanner
-    // branch has already settled (or hit its own per-scanner timeout) and the
-    // signal can no longer cancel anything in flight. Attaching the .catch
-    // here doesn't change rejection semantics — allSettled never propagates
-    // rejection — but it gives us the synchronous side-effect we need.
-    agentPromise.catch(() => {
-      orchestratorAbort.abort();
-    });
-
-    [agentOutcome, scanOutcome] = await Promise.allSettled([agentPromise, scannerPromise]);
+  } finally {
+    input.signal?.removeEventListener('abort', onExternalAbort);
   }
   if (agentOutcome.status === 'rejected') {
     if (scanOutcome.status === 'fulfilled') {
@@ -862,13 +974,48 @@ export async function runReviewOrchestrator(
         : scanRunResult.perScanner.flatMap((r) =>
             r.errors.map((e) => ({ scanner: r.scanner, message: e.message })),
           ),
-    skipped: scanRunResult.perScanner.flatMap((r) => r.skipped ?? []),
+    skipped: [
+      ...untrustedSkippedScanners,
+      ...scanRunResult.perScanner.flatMap((r) => r.skipped ?? []),
+    ],
   };
+
+  const summaryFindings: SummaryOnlyFinding[] = [
+    ...binaryFindings.map(
+      (f): SummaryOnlyFinding => ({
+        kind: 'binary',
+        scanner: f.scanner,
+        rule_id: f.rule_id,
+        file_path: f.file_path,
+        ...(f.line !== undefined ? { line: f.line } : {}),
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        description: f.description,
+        confidence: f.confidence,
+      }),
+    ),
+    ...unanchoredFindings.map(
+      (f): SummaryOnlyFinding => ({
+        kind: 'unanchored_rename',
+        scanner: f.scanner,
+        rule_id: f.rule_id,
+        file_path: f.file_path,
+        ...(f.line !== undefined ? { line: f.line } : {}),
+        severity: f.severity,
+        category: f.category,
+        title: f.title,
+        description: f.description,
+        confidence: f.confidence,
+      }),
+    ),
+  ];
 
   const rendered = renderSummary({
     draft: aggregator.snapshot(),
     keptComments: filtered.kept,
     truncatedCount: filtered.dropped,
+    truncatedBySeverity: filtered.droppedBySeverity,
     configEvent: config.review.event,
     modelName: config.model,
     agentEnded: result.ended,
@@ -923,6 +1070,9 @@ export async function runReviewOrchestrator(
       cost_usd: result.costUsd,
       dry_run: true,
       kept_comments: filtered.kept,
+      summary_findings: summaryFindings,
+      summary_body: summaryBody,
+      head_sha: prContext.metadata.head_sha,
       telemetry,
     };
   }
@@ -965,6 +1115,9 @@ export async function runReviewOrchestrator(
     cost_usd: result.costUsd,
     dry_run: false,
     kept_comments: filtered.kept,
+    summary_findings: summaryFindings,
+    summary_body: summaryBody,
+    head_sha: prContext.metadata.head_sha,
     telemetry,
   };
 }
@@ -1027,14 +1180,18 @@ async function loadConfig(
     );
   }
 
-  // Fallback: local file in workspace (useful for local testing)
+  // Fallback: local file in config_fallback_dir (or workspace_dir). Best-effort
+  // so missing/unreadable local config degrades cleanly to DEFAULT_CONFIG.
   try {
-    const localPath = resolve(input.workspace_dir, input.config_path);
+    const localPath = resolve(input.config_fallback_dir ?? input.workspace_dir, input.config_path);
     const content = await workspaceFiles.readText(localPath);
     return content != null
       ? loadConfigWithRawFromString(content)
       : { config: DEFAULT_CONFIG, raw: {} };
-  } catch {
+  } catch (err) {
+    await logger.debug(
+      `Could not read local config fallback ${input.config_path}: ${(err as Error).message}. Using defaults.`,
+    );
     return { config: DEFAULT_CONFIG, raw: {} };
   }
 }

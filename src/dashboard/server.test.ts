@@ -1,15 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DashboardDeps } from './api.js';
 import { csrfRejection, hostForUrl, parseBody, startDashboard } from './server.js';
 
-const fakeDeps: DashboardDeps = {
-  runLocalReview: async () => {
-    throw new Error('not used');
-  },
-  saveRun: () => '',
-  listRuns: () => [],
-  getRun: () => null,
-  workspace: '/tmp',
+const stubDeps: DashboardDeps = {
+  runLocalReview: vi.fn(),
+  saveRun: vi.fn(() => '/p'),
+  listRuns: vi.fn(() => []),
+  getRun: vi.fn(() => null),
+  workspace: '/ws',
 };
 
 describe('hostForUrl', () => {
@@ -27,10 +25,10 @@ describe('hostForUrl', () => {
 
 describe('startDashboard bind guard', () => {
   it('refuses to bind to a non-loopback host', async () => {
-    await expect(startDashboard({ port: 0, host: '0.0.0.0', deps: fakeDeps })).rejects.toThrow(
+    await expect(startDashboard({ port: 0, host: '0.0.0.0', deps: stubDeps })).rejects.toThrow(
       /loopback/i,
     );
-    await expect(startDashboard({ port: 0, host: '192.168.1.10', deps: fakeDeps })).rejects.toThrow(
+    await expect(startDashboard({ port: 0, host: '192.168.1.10', deps: stubDeps })).rejects.toThrow(
       /loopback/i,
     );
   });

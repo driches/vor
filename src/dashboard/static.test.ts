@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ServerResponse } from 'node:http';
-import { serveStatic } from './static.js';
+import { serveStatic, syncDashboardAssets } from './static.js';
 
 interface Captured {
   status?: number;
@@ -12,6 +12,7 @@ interface Captured {
 }
 
 function fakeRes(captured: Captured): ServerResponse {
+  // Minimal ServerResponse fake implementing only writeHead/end used by serveStatic.
   return {
     writeHead(status: number, headers?: Record<string, string>) {
       captured.status = status;
@@ -63,5 +64,32 @@ describe('serveStatic', () => {
     // Confined to root → SPA shell, never the traversed file.
     expect(cap.body!.toString()).toContain('vor');
     expect(cap.body!.toString()).not.toContain('root:');
+  });
+});
+
+describe('syncDashboardAssets', () => {
+  it('copies initially, skips when unchanged, and refreshes when index.html changes', () => {
+    const base = mkdtempSync(join(tmpdir(), 'vor-sync-assets-'));
+    try {
+      const packaged = join(base, 'pkg');
+      const target = join(base, 'cache');
+      mkdirSync(packaged, { recursive: true });
+      writeFileSync(join(packaged, 'index.html'), '<script src="v1.js"></script>');
+      writeFileSync(join(packaged, 'v1.js'), 'v1');
+
+      expect(syncDashboardAssets(packaged, target)).toBe(true);
+      expect(readFileSync(join(target, 'v1.js'), 'utf-8')).toBe('v1');
+      expect(syncDashboardAssets(packaged, target)).toBe(false);
+
+      rmSync(join(packaged, 'v1.js'));
+      writeFileSync(join(packaged, 'index.html'), '<script src="v2.js"></script>');
+      writeFileSync(join(packaged, 'v2.js'), 'v2');
+
+      expect(syncDashboardAssets(packaged, target)).toBe(true);
+      expect(existsSync(join(target, 'v1.js'))).toBe(false);
+      expect(readFileSync(join(target, 'v2.js'), 'utf-8')).toBe('v2');
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

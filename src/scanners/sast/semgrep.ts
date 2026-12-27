@@ -115,10 +115,20 @@ export const semgrepLinter: LinterModule = {
     // semgrep error). Existence is checked, not readability — if the path
     // exists but is unreadable, semgrep itself will surface the error.
     const customRulesPath = await resolveCustomRulesPath(deps);
+    const autoConfig = deps.config?.scanners?.sast?.semgrep?.auto_config ?? true;
+    if (!autoConfig && customRulesPath === null) {
+      await logger.debug('semgrep: auto_config is false and no custom_rules_path found; skipping');
+      return {
+        findings: [],
+        errors: [],
+        filesExamined: 0,
+        networkCalls: 0,
+      };
+    }
 
     let rawOutput: string;
     try {
-      rawOutput = await runCli(safe, deps, customRulesPath);
+      rawOutput = await runCli(safe, deps, customRulesPath, autoConfig);
     } catch (err) {
       const msg = (err as Error).message;
       // Match knip/ruff: `command not found` (the POSIX shell prefix)
@@ -197,7 +207,7 @@ export const semgrepLinter: LinterModule = {
       findings,
       errors,
       filesExamined: targetFiles.length,
-      networkCalls: 2,
+      networkCalls: autoConfig ? 2 : 0,
     };
   },
 };
@@ -244,6 +254,7 @@ function runCli(
   files: string[],
   deps: ScannerDeps,
   customRulesPath: string | null,
+  autoConfig: boolean,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     // --config=auto pulls the appropriate ruleset for detected languages.
@@ -257,42 +268,19 @@ function runCli(
     // semgrep's default telemetry beacon. Semgrep 1.150+ rejects that
     // flag alongside `--config=auto` ("Cannot create auto config when
     // metrics are off"), so the whole linter would silently fail on
-    // every PR (see PR #33). Each successful run now does TWO network
-    // calls (registry rule fetch + metrics POST) — both are accounted
-    // for in the `networkCalls: 2` field below. Operators with strict
-    // data-residency requirements should disable semgrep entirely via
-    // `security.scanners.sast.enabled: false`.
-    //
-    // Custom rules: semgrep accepts MULTIPLE `--config` flags and merges
-    // them into a single rule set. When `custom_rules_path` is set AND
-    // the path exists on disk (checked in run() above), we append a
-    // second `--config <abs_path>` so the bundled rule pack (N+1, sync-
-    // in-async, raw SQL, missing auth) layers on top of the auto-detected
-    // packs. Order is auto first, custom second — both contribute, no
-    // override semantics.
-    //
-    // TODO(v0.4.2): still needed for strict-egress operators:
-    //   1. `security.scanners.sast.linters.semgrep.enabled: false` — a
-    //      per-linter escape hatch so an operator can disable JUST semgrep
-    //      without losing the other five linters (eslint/ruff/dart/
-    //      actionlint/knip), none of which make network calls.
+    // every PR (see PR #33). When `autoConfig` is true each successful run
+    // does TWO network calls (registry rule fetch + metrics POST). When
+    // `autoConfig` is false we pass only `--config <customRulesPath>` and
+    // `--metrics=off` for strictly offline execution (`networkCalls: 0`).
     const args = [
       'scan',
       '--json',
       '--quiet',
-      '--config=auto',
+      ...(autoConfig ? ['--config=auto'] : []),
       ...(customRulesPath !== null ? ['--config', customRulesPath] : []),
       '--no-rewrite-rule-ids',
       '--disable-version-check',
-      // Note: cannot pass `--metrics=off` here. Semgrep 1.150+ rejects
-      // `--config=auto` + `--metrics=off` as incompatible at startup
-      // (`Cannot create auto config when metrics are off`) and exits
-      // with no JSON output. The orchestrator then sees empty stdout
-      // → JSON.parse throws → the WHOLE semgrep linter fails for
-      // every PR. Operators with strict egress requirements should
-      // disable semgrep via `security.scanners.sast.enabled: false`
-      // or (future v0.5) `linters.semgrep.enabled: false` rather than
-      // trying to combine these flags.
+      ...(!autoConfig ? ['--metrics=off'] : []),
       // End-of-options separator — defense in depth alongside the
       // leading-dash filter above. If anything slips through (e.g. a
       // future caller forgets to filter), `--` guarantees semgrep

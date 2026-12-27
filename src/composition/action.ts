@@ -61,8 +61,13 @@ export function createActionOrchestratorPorts(input: OrchestratorInput): Orchest
       async readText(absPath: string): Promise<string | null> {
         try {
           return await readFile(absPath, 'utf-8');
-        } catch {
-          return null;
+        } catch (err) {
+          // Optional workspace config files are legitimately absent in CI; return
+          // null for ENOENT and propagate permission or I/O errors to the caller.
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+            return null;
+          }
+          throw err;
         }
       },
     },

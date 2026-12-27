@@ -1,0 +1,39 @@
+plants:
+  - type: compliant-change
+    file: src/db/sort-query.ts
+    anchor: "// PLANT_ANCHOR: safe-dynamic-sql"
+    snippet: |
+      const result = await db.query(
+        `SELECT id, total_cents, status FROM orders WHERE tenant_id = $1 ORDER BY ${column} DESC LIMIT $2`,
+        [tenantId, boundedLimit],
+      );
+      return result.rows;
+  - type: compliant-change
+    file: src/routes/safe-files.ts
+    anchor: "// PLANT_ANCHOR: safe-realpath"
+    snippet: |
+      const root = await realpath(BASE_DIR);
+      const target = await realpath(path.resolve(root, filename));
+      if (target !== root && !target.startsWith(root + path.sep)) {
+        throw new Error('Forbidden path');
+      }
+      return readFile(target, 'utf-8');
+  - type: compliant-change
+    file: src/services/safe-inventory.ts
+    anchor: "// PLANT_ANCHOR: safe-atomic-update"
+    snippet: |
+      const res = await db.query(
+        'UPDATE inventory SET available = available - $1 WHERE sku = $2 AND available >= $1 RETURNING available',
+        [qty, sku],
+      );
+      return res.rows.length === 1;
+  - type: compliant-change
+    file: src/services/safe-webhook.ts
+    anchor: "// PLANT_ANCHOR: safe-webhook-catch"
+    snippet: |
+      try {
+        verifySignature(payload, signature);
+      } catch (err) {
+        logWarn('webhook signature rejected', { error: err instanceof Error ? err.message : String(err) });
+        return { status: 401, body: { error: 'Invalid signature' } };
+      }

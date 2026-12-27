@@ -119,6 +119,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
       debris: { enabled: true },
       migration_safety: { enabled: true },
       dependency_hygiene: { enabled: true },
+      conventions: { enabled: false },
       // image-ocr OCRs committed image files and runs the secret patterns over
       // the extracted text (credentials leaked inside screenshots). Off by
       // default — it needs the vendored OCR assets and adds OCR latency. Enable
@@ -131,6 +132,7 @@ export const DEFAULT_CONFIG: ReviewConfig = {
 
   providers: {
     openai: {},
+    ollama: {},
   },
 
   // Visual understanding of images via a cheap vision model. Off by default —
@@ -183,3 +185,12 @@ export const DEFAULT_CONFIG: ReviewConfig = {
     scanner_findings_in_user_prompt: false,
   },
 };
+
+/**
+ * Higher cumulative token caps applied when the resolved provider is `ollama`
+ * and the operator has not explicitly overridden `budget.*` in `.vor.yml`.
+ */
+export const OLLAMA_DEFAULT_BUDGET = {
+  max_input_tokens: 1_500_000,
+  max_output_tokens: 250_000,
+} as const;

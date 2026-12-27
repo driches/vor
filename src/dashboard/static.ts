@@ -5,7 +5,7 @@
  * there, so the served assets live alongside the rest of VOR's local state.
  */
 
-import { cpSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,9 +60,28 @@ export function findPackagedAssets(): string | null {
 }
 
 /**
- * Copy the packaged assets into `~/.vor/dashboard/<version>` (once per version)
- * and return that directory. Throws a clear, actionable error when the SPA
- * hasn't been built.
+ * Copy `packaged` dashboard assets into `target` when missing or stale (based
+ * on `index.html`, which changes whenever Vite emits new hashed bundles).
+ * Returns true when a copy was performed.
+ */
+export function syncDashboardAssets(packaged: string, target: string): boolean {
+  const srcIndex = join(packaged, 'index.html');
+  const dstIndex = join(target, 'index.html');
+  const needsCopy =
+    !existsSync(dstIndex) || readFileSync(srcIndex, 'utf-8') !== readFileSync(dstIndex, 'utf-8');
+  if (needsCopy) {
+    rmSync(target, { recursive: true, force: true });
+    mkdirSync(target, { recursive: true });
+    cpSync(packaged, target, { recursive: true });
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Copy the packaged assets into `~/.vor/dashboard/<version>` (once per version
+ * or when rebuilt `index.html` differs) and return that directory. Throws a
+ * clear, actionable error when the SPA hasn't been built.
  */
 export function materializeDashboard(version: string): string {
   const packaged = findPackagedAssets();
@@ -73,10 +92,7 @@ export function materializeDashboard(version: string): string {
     );
   }
   const target = join(vorHome(), 'dashboard', version);
-  if (!existsSync(join(target, 'index.html'))) {
-    mkdirSync(target, { recursive: true });
-    cpSync(packaged, target, { recursive: true });
-  }
+  syncDashboardAssets(packaged, target);
   return target;
 }
 

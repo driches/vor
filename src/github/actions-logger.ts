@@ -4,9 +4,9 @@
  */
 
 import * as core from '@actions/core';
-import { setLogSink, type LogSink } from '../util/logger.js';
+import { setLogBackend, type LogBackend } from '../util/logger.js';
 
-function createActionsLogSink(): LogSink {
+function createActionsLogBackend(): LogBackend {
   return {
     debug: core.debug,
     info: core.info,
@@ -20,5 +20,5 @@ function createActionsLogSink(): LogSink {
 }
 
 export function installActionsLogger(): void {
-  setLogSink(createActionsLogSink());
+  setLogBackend(createActionsLogBackend());
 }

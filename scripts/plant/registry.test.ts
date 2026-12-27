@@ -29,6 +29,12 @@ describe('plant template registry', () => {
     expect(getTemplate('arch-semantic-violation').type).toBe('arch-semantic-violation');
     expect(getTemplate('ref-standard-violation').type).toBe('ref-standard-violation');
     expect(getTemplate('compliant-change').type).toBe('compliant-change');
+    expect(getTemplate('secret:vendor-token').type).toBe('secret:vendor-token');
+    expect(getTemplate('debris-artifact').type).toBe('debris-artifact');
+    expect(getTemplate('migration-unsafe-ddl').type).toBe('migration-unsafe-ddl');
+    expect(getTemplate('dep-hygiene-issue').type).toBe('dep-hygiene-issue');
+    expect(getTemplate('vuln-dep:ecosystem').type).toBe('vuln-dep:ecosystem');
+    expect(getTemplate('semantic-bug').type).toBe('semantic-bug');
   });
 
   it('throws when given an unknown type, listing available ones', () => {
@@ -41,7 +47,10 @@ describe('plant template registry', () => {
       'arch-layer-import',
       'arch-semantic-violation',
       'compliant-change',
+      'debris-artifact',
+      'dep-hygiene-issue',
       'eval-user-input',
+      'migration-unsafe-ddl',
       'missing-null-check',
       'n-plus-one-query',
       'off-by-one-loop',
@@ -50,8 +59,11 @@ describe('plant template registry', () => {
       'secret:aws-access-key',
       'secret:github-pat',
       'secret:pem-private-key',
+      'secret:vendor-token',
+      'semantic-bug',
       'sql-injection',
       'sync-in-async-loop',
+      'vuln-dep:ecosystem',
       'vuln-dep:npm',
       'vuln-dep:pypi',
     ]);
