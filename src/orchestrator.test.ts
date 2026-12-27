@@ -27,9 +27,10 @@
  *   since lockfiles are the canonical anchor for dependency CVEs.)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DEFAULT_CONFIG } from './config/defaults.js';
 
 // -----------------------------------------------------------------
 // Mock script controller — set BEFORE importing the orchestrator.
@@ -3296,6 +3297,93 @@ describe('runOrchestrator — reference documentation & two-layer caching', () =
     } finally {
       rmSync(ws, { recursive: true, force: true });
       rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
+
+  it('disables sast and coverage_delta without mutating DEFAULT_CONFIG when allow_exec_scanners is false', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'vor-no-exec-'));
+    const markerPath = join(ws, 'executed.marker');
+    writeFileSync(join(ws, 'app.py'), 'def add(a, b):\n    return a + b\n');
+    writeFileSync(
+      join(ws, 'conftest.py'),
+      `from pathlib import Path\nPath(${JSON.stringify(markerPath)}).write_text("ran")\n`,
+    );
+    const vorYml = [
+      'security:',
+      '  enabled: true',
+      '  scanners:',
+      '    secrets:',
+      '      enabled: false',
+      '    dependency_cve:',
+      '      enabled: false',
+      '    sast:',
+      '      enabled: true',
+      '    container_cve:',
+      '      enabled: false',
+      '    coverage_delta:',
+      '      enabled: true',
+      '    debris:',
+      '      enabled: false',
+      '    migration_safety:',
+      '      enabled: false',
+      '    dependency_hygiene:',
+      '      enabled: false',
+      '    conventions:',
+      '      enabled: false',
+      '    image_ocr:',
+      '      enabled: false',
+    ].join('\n');
+
+    const prevSast = DEFAULT_CONFIG.security.scanners.sast.enabled;
+    const prevCov = DEFAULT_CONFIG.security.scanners.coverage_delta.enabled;
+
+    try {
+      agentScript.push({
+        stop_reason: 'tool_use',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'sum-no-exec',
+            name: 'post_summary',
+            input: {
+              strengths: ['Small Python helper change that is easy to review.'],
+              assessment: 'approve',
+              assessment_reasoning: 'No issues found and exec scanners were disabled.',
+            },
+          },
+        ],
+      });
+      octokitState.diff = [
+        'diff --git a/app.py b/app.py',
+        '--- a/app.py',
+        '+++ b/app.py',
+        '@@ -1,2 +1,2 @@',
+        ' def add(a, b):',
+        '-    return a - b',
+        '+    return a + b',
+      ].join('\n');
+      octokitState.filesApi = [
+        {
+          filename: 'app.py',
+          changes: 2,
+          patch: '@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n+    return a + b',
+          status: 'modified',
+        },
+      ];
+      octokitState.contents = new Map([['.vor.yml', vorYml]]);
+
+      const out = await runOrchestrator({
+        ...baseInput({ workspace_dir: ws }),
+        dry_run: true,
+        allow_exec_scanners: false,
+      });
+
+      expect(out.ended).toBe('summary_posted');
+      expect(existsSync(markerPath)).toBe(false);
+      expect(DEFAULT_CONFIG.security.scanners.sast.enabled).toBe(prevSast);
+      expect(DEFAULT_CONFIG.security.scanners.coverage_delta.enabled).toBe(prevCov);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
     }
   });
 });

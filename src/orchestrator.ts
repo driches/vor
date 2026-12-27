@@ -161,6 +161,12 @@ export interface OrchestratorInput {
   dry_run: boolean;
   workspace_dir: string;
   /**
+   * When `false`, force-disable code-executing scanners (`sast`,
+   * `coverage_delta`) regardless of `.vor.yml` / `config_yaml`. Used for
+   * untrusted client-supplied diffs over MCP (addressing #5066704996).
+   */
+  allow_exec_scanners?: boolean;
+  /**
    * Optional override forwarded to `runAgent`. Production omits this and the
    * runner uses the real `createProvider`. The eval harness
    * (`scripts/eval/orchestrator-adapter.ts`) passes a stub here so it can
@@ -601,7 +607,28 @@ export async function runOrchestrator(input: OrchestratorInput): Promise<Orchest
   // Build aggregator + scanner pipeline. The agent and scanners share the
   // same aggregator so the filter pipeline applies uniformly to both.
   const aggregator = new ReviewAggregator();
-  const scanners = buildEnabledScanners(config.security);
+  // Copy rather than mutate `config.security` because `loadConfig` can return
+  // `DEFAULT_CONFIG` by reference when no `.vor.yml` is found.
+  const effectiveSecurityConfig =
+    input.allow_exec_scanners === false
+      ? {
+          ...config.security,
+          scanners: {
+            ...config.security.scanners,
+            sast: { ...config.security.scanners.sast, enabled: false },
+            coverage_delta: { ...config.security.scanners.coverage_delta, enabled: false },
+          },
+        }
+      : config.security;
+  if (
+    input.allow_exec_scanners === false &&
+    (config.security.scanners.sast.enabled || config.security.scanners.coverage_delta.enabled)
+  ) {
+    await logger.notice(
+      'Disabled code-executing scanners (sast, coverage_delta) because allow_exec_scanners is false.',
+    );
+  }
+  const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner =
     archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   // Top-level scanner-side abort controller. Held outside ScannerDeps so we

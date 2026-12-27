@@ -118795,7 +118795,20 @@ ${base}` : base;
     path: config2.security.ignore_file
   });
   const aggregator = new ReviewAggregator();
-  const scanners = buildEnabledScanners(config2.security);
+  const effectiveSecurityConfig = input2.allow_exec_scanners === false ? {
+    ...config2.security,
+    scanners: {
+      ...config2.security.scanners,
+      sast: { ...config2.security.scanners.sast, enabled: false },
+      coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
+    }
+  } : config2.security;
+  if (input2.allow_exec_scanners === false && (config2.security.scanners.sast.enabled || config2.security.scanners.coverage_delta.enabled)) {
+    await logger.notice(
+      "Disabled code-executing scanners (sast, coverage_delta) because allow_exec_scanners is false."
+    );
+  }
+  const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner = archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   const orchestratorAbort = new AbortController();
   const scannerDeps = {
@@ -131755,7 +131768,8 @@ function createHandlers(deps) {
           ...args.max_turns !== void 0 ? { max_turns_override: args.max_turns } : {},
           config_path: configPath,
           dry_run: args.dry_run ?? true,
-          workspace_dir: tempDir
+          workspace_dir: tempDir,
+          allow_exec_scanners: false
         });
         if (result.ended.startsWith("skipped_no_key_")) {
           const provider = result.ended.slice("skipped_no_key_".length);
@@ -131877,6 +131891,7 @@ function createHandlers(deps) {
           config_path: ".vor.yml",
           dry_run: true,
           workspace_dir: tempDir,
+          allow_exec_scanners: false,
           octokitFactory: () => octokit,
           referenceOctokitFactory: creds.githubToken ? createOctokit : () => null
         });

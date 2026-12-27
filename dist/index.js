@@ -100248,7 +100248,20 @@ ${base}` : base;
     path: config2.security.ignore_file
   });
   const aggregator = new ReviewAggregator();
-  const scanners = buildEnabledScanners(config2.security);
+  const effectiveSecurityConfig = input2.allow_exec_scanners === false ? {
+    ...config2.security,
+    scanners: {
+      ...config2.security.scanners,
+      sast: { ...config2.security.scanners.sast, enabled: false },
+      coverage_delta: { ...config2.security.scanners.coverage_delta, enabled: false }
+    }
+  } : config2.security;
+  if (input2.allow_exec_scanners === false && (config2.security.scanners.sast.enabled || config2.security.scanners.coverage_delta.enabled)) {
+    await logger.notice(
+      "Disabled code-executing scanners (sast, coverage_delta) because allow_exec_scanners is false."
+    );
+  }
+  const scanners = buildEnabledScanners(effectiveSecurityConfig);
   const archScanner = archSpec && archSpec.deterministic_enforcement ? createArchitectureScanner(archSpec) : null;
   const orchestratorAbort = new AbortController();
   const scannerDeps = {
