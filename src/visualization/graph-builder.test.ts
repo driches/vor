@@ -436,6 +436,32 @@ describe('buildArchitectureGraph', () => {
     expect(repoGraph.stats.violationEdgeCount).toBe(0);
   });
 
+  it('recomputes inCycle and isCycle flags when aggregation introduces a module cycle', () => {
+    const fileContents = new Map<string, string>([
+      ['src/a/one.ts', `import { bOne } from '../b/one.js';\nexport const aOne = bOne;\n`],
+      ['src/b/one.ts', `export const bOne = 1;\n`],
+      ['src/b/two.ts', `import { aTwo } from '../a/two.js';\nexport const bTwo = aTwo;\n`],
+      ['src/a/two.ts', `export const aTwo = 2;\n`],
+    ]);
+
+    const fileGraph = buildArchitectureGraph({
+      fileContents,
+      scope: 'repo',
+      now: NOW,
+    });
+
+    expect(fileGraph.cycles).toEqual([]);
+    expect(fileGraph.stats.cycleCount).toBe(0);
+    expect(fileGraph.nodes.every((n) => !n.inCycle)).toBe(true);
+    expect(fileGraph.edges.every((e) => !e.isCycle)).toBe(true);
+
+    const modGraph = aggregateGraph(fileGraph, 'module');
+    expect(modGraph.cycles).toEqual([{ scope: 'context', nodes: ['mod:src/a', 'mod:src/b'] }]);
+    expect(modGraph.stats.cycleCount).toBe(1);
+    expect(modGraph.nodes.every((n) => n.inCycle)).toBe(true);
+    expect(modGraph.edges.every((e) => e.isCycle)).toBe(true);
+  });
+
   it('warns when workspaceDir is provided without workspacePort or fileContents', () => {
     const graph = buildArchitectureGraph({
       workspaceDir: '/virtual/repo',

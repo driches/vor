@@ -199,7 +199,7 @@ export function aggregateGraph(
           ? { highestFindingSeverity: node.highestFindingSeverity }
           : {}),
         violationCount: node.violationCount,
-        inCycle: node.inCycle,
+        inCycle: false,
         fanIn: 0,
         fanOut: 0,
         memberCount: node.memberCount ?? 1,
@@ -219,7 +219,6 @@ export function aggregateGraph(
         node.highestFindingSeverity,
       );
       existing.violationCount += node.violationCount;
-      existing.inCycle = existing.inCycle || node.inCycle;
       existing.memberCount = (existing.memberCount ?? 0) + (node.memberCount ?? 1);
       const nextPaths = new Set([
         ...(existing.memberPaths ?? []),
@@ -231,10 +230,13 @@ export function aggregateGraph(
 
   const aggEdgeMap = new Map<string, GraphEdge>();
   const aggDependencyAdj = new Map<string, Set<string>>();
+  const aggDependencyPairs = new Set<string>();
   for (const edge of graph.edges) {
     const from = nodeToGroupId.get(edge.from);
     const to = nodeToGroupId.get(edge.to);
     if (!from || !to || from === to) continue;
+
+    const pairId = `${from}->${to}`;
 
     // Build SCC adjacency from dependency edges only (excluding `blast_radius`
     // caller hints before pairwise merging) so aggregated cycle detection
@@ -246,9 +248,9 @@ export function aggregateGraph(
         aggDependencyAdj.set(from, set);
       }
       set.add(to);
+      aggDependencyPairs.add(pairId);
     }
 
-    const pairId = `${from}->${to}`;
     const existing = aggEdgeMap.get(pairId);
     if (!existing) {
       aggEdgeMap.set(pairId, {
@@ -257,7 +259,7 @@ export function aggregateGraph(
         to,
         kind: edge.kind,
         diffStatus: edge.diffStatus,
-        isCycle: edge.isCycle,
+        isCycle: false,
         ...(edge.violationRuleId ? { violationRuleId: edge.violationRuleId } : {}),
         ...(edge.violationSeverity ? { violationSeverity: edge.violationSeverity } : {}),
         ...(edge.symbols ? { symbols: [...edge.symbols] } : {}),
@@ -271,7 +273,6 @@ export function aggregateGraph(
       else if (edge.diffStatus === 'removed' && existing.diffStatus === 'unchanged') {
         existing.diffStatus = 'removed';
       }
-      existing.isCycle = existing.isCycle || edge.isCycle;
       if (edge.violationRuleId && !existing.violationRuleId) {
         existing.violationRuleId = edge.violationRuleId;
       }
@@ -291,6 +292,22 @@ export function aggregateGraph(
     scope: targetGranularity === 'layer' ? 'layer' : 'context',
     nodes: scc,
   }));
+
+  // Recompute node/edge cycle flags from aggregated SCC membership so they
+  // match `aggCycles` (and Mermaid truncation priority); addressing #206
+  // (review 5069439155).
+  const aggNodeToScc = new Map<string, number>();
+  aggSccs.forEach((scc, idx) => {
+    for (const nodeId of scc) aggNodeToScc.set(nodeId, idx);
+  });
+  for (const node of groupNodes.values()) {
+    node.inCycle = aggNodeToScc.has(node.id);
+  }
+  for (const edge of aggEdgeMap.values()) {
+    const fromScc = aggNodeToScc.get(edge.from);
+    const toScc = aggNodeToScc.get(edge.to);
+    edge.isCycle = fromScc !== undefined && fromScc === toScc && aggDependencyPairs.has(edge.id);
+  }
 
   const nodes = [...groupNodes.values()].sort((a, b) => a.id.localeCompare(b.id));
   const edges = [...aggEdgeMap.values()].sort((a, b) => a.id.localeCompare(b.id));

@@ -10,6 +10,9 @@ import { VOR_DIAGRAM_COMMENT_MARKER } from './types.js';
 
 export interface PrCommentOctokit {
   rest: {
+    users?: {
+      getAuthenticated(): Promise<{ data: { login: string } }>;
+    };
     issues: {
       listComments(params: {
         owner: string;
@@ -18,7 +21,12 @@ export interface PrCommentOctokit {
         per_page: number;
         page: number;
       }): Promise<{
-        data: Array<{ id: number; body?: string | null; html_url?: string }>;
+        data: Array<{
+          id: number;
+          body?: string | null;
+          html_url?: string;
+          user?: { login?: string | null; type?: string | null } | null;
+        }>;
       }>;
       createComment(params: {
         owner: string;
@@ -41,12 +49,35 @@ export interface UpsertPrDiagramCommentInput {
   repo: string;
   pullNumber: number;
   body: string;
+  authorLogin?: string;
 }
 
 export interface UpsertPrDiagramCommentResult {
   commentId: number;
   htmlUrl?: string;
   action: 'created' | 'updated';
+}
+
+async function resolveExpectedAuthorLogin(
+  octokit: PrCommentOctokit,
+  authorLogin: string | undefined,
+): Promise<string | undefined> {
+  if (authorLogin?.trim()) {
+    return authorLogin.trim().toLowerCase();
+  }
+  if (typeof octokit.rest.users?.getAuthenticated === 'function') {
+    try {
+      const auth = await octokit.rest.users.getAuthenticated();
+      if (auth.data.login.trim()) {
+        return auth.data.login.trim().toLowerCase();
+      }
+    } catch {
+      // GitHub Actions installation tokens return 403 from `users.getAuthenticated`;
+      // fall back to the built-in Actions bot login when running inside Actions.
+      return process.env.GITHUB_ACTIONS === 'true' ? 'github-actions[bot]' : undefined;
+    }
+  }
+  return process.env.GITHUB_ACTIONS === 'true' ? 'github-actions[bot]' : undefined;
 }
 
 export async function upsertPrDiagramComment(
@@ -61,7 +92,8 @@ export async function upsertPrDiagramComment(
   let page = 1;
 
   try {
-    while (existingId === undefined) {
+    const expectedLogin = await resolveExpectedAuthorLogin(octokit, input.authorLogin);
+    while (expectedLogin !== undefined && existingId === undefined) {
       const res = await octokit.rest.issues.listComments({
         owner: input.owner,
         repo: input.repo,
@@ -70,7 +102,14 @@ export async function upsertPrDiagramComment(
         page,
       });
 
-      const match = res.data.find((c) => (c.body ?? '').includes(VOR_DIAGRAM_COMMENT_MARKER));
+      // Restrict marker matches to the publishing identity so another user
+      // pasting the marker cannot cause us to overwrite or fail on their comment;
+      // addressing #206 (review 5069439152).
+      const match = res.data.find(
+        (c) =>
+          (c.body ?? '').includes(VOR_DIAGRAM_COMMENT_MARKER) &&
+          (c.user?.login ?? '').toLowerCase() === expectedLogin,
+      );
       if (match) {
         existingId = match.id;
         break;
