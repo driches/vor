@@ -16,11 +16,11 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.41.10",
+    "@astrojs/starlight": "^0.43.4",
     "astro": "^7.4.13"
   },
   "devDependencies": {
-    "tsx": "^4.19.2"
+    "tsx": "^4.23.16"
   },
   "overrides": {
     "svgo@4": {
