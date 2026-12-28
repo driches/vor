@@ -285,6 +285,31 @@ describe('buildArchitectureGraph', () => {
     expect(layerGraph.edges).toEqual([]);
   });
 
+  it('recomputes cycles on the retained PR subgraph when scoping splits a larger SCC', () => {
+    const fileContents = new Map<string, string>([
+      ['src/a.ts', `import { b } from './b.js';\nexport const a = () => b();\n`],
+      [
+        'src/b.ts',
+        `import { a } from './a.js';\nimport { c } from './c.js';\nexport const b = () => a() + c();\n`,
+      ],
+      ['src/c.ts', `import { d } from './d.js';\nexport const c = () => d();\n`],
+      ['src/d.ts', `import { b } from './b.js';\nexport const d = () => b();\n`],
+    ]);
+
+    const graph = buildArchitectureGraph({
+      fileContents,
+      changedFiles: [{ path: 'src/a.ts', status: 'modified', additions: 1, deletions: 0 }],
+      scope: 'pr',
+      now: NOW,
+    });
+
+    expect(graph.nodes.map((n) => n.id)).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(graph.cycles).toEqual([{ scope: 'file', nodes: ['src/a.ts', 'src/b.ts'] }]);
+    expect(graph.stats.cycleCount).toBe(1);
+    expect(graph.nodes.every((n) => n.inCycle)).toBe(true);
+    expect(graph.edges.every((e) => e.isCycle)).toBe(true);
+  });
+
   it('warns when workspaceDir is provided without workspacePort or fileContents', () => {
     const graph = buildArchitectureGraph({
       workspaceDir: '/virtual/repo',

@@ -422,39 +422,6 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
     if (sourceNode) sourceNode.violationCount += 1;
   }
 
-  // File-level SCC cycle detection.
-  const fileAdj = new Map<string, Set<string>>();
-  for (const edge of edgeMap.values()) {
-    if (edge.from === edge.to) continue;
-    const fromNode = fileNodes.get(edge.from);
-    const toNode = fileNodes.get(edge.to);
-    if (!fromNode || !toNode || fromNode.kind !== 'file' || toNode.kind !== 'file') continue;
-    let set = fileAdj.get(edge.from);
-    if (!set) {
-      set = new Set();
-      fileAdj.set(edge.from, set);
-    }
-    set.add(edge.to);
-  }
-
-  const fileSccs = findStronglyConnectedComponents(fileAdj);
-  const cycles: GraphCycle[] = fileSccs.map((scc) => ({ scope: 'file', nodes: scc }));
-  const nodeToSccIndex = new Map<string, number>();
-  fileSccs.forEach((scc, idx) => {
-    for (const nodeId of scc) {
-      nodeToSccIndex.set(nodeId, idx);
-      const node = fileNodes.get(nodeId);
-      if (node) node.inCycle = true;
-    }
-  });
-  for (const edge of edgeMap.values()) {
-    const fromScc = nodeToSccIndex.get(edge.from);
-    const toScc = nodeToSccIndex.get(edge.to);
-    if (fromScc !== undefined && fromScc === toScc) {
-      edge.isCycle = true;
-    }
-  }
-
   // Overlay blast-radius cross-file caller edges.
   if (opts.blastRadius) {
     for (const entry of opts.blastRadius.entries) {
@@ -518,9 +485,43 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
     .filter((e) => keptNodeIds.has(e.from) && keptNodeIds.has(e.to))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  const keptCycles = cycles
-    .filter((c) => c.nodes.every((n) => keptNodeIds.has(n)))
+  // Compute file-level SCCs on the retained subgraph so PR scoping preserves
+  // cycles still present among kept nodes and never marks acyclic slices as
+  // cyclic; addressing #206 (review 5069180009).
+  const keptFileAdj = new Map<string, Set<string>>();
+  for (const edge of keptEdges) {
+    if (edge.from === edge.to || edge.kind === 'blast_radius') continue;
+    const fromNode = fileNodes.get(edge.from);
+    const toNode = fileNodes.get(edge.to);
+    if (!fromNode || !toNode || fromNode.kind !== 'file' || toNode.kind !== 'file') continue;
+    let set = keptFileAdj.get(edge.from);
+    if (!set) {
+      set = new Set();
+      keptFileAdj.set(edge.from, set);
+    }
+    set.add(edge.to);
+  }
+
+  const keptFileSccs = findStronglyConnectedComponents(keptFileAdj);
+  const keptCycles: GraphCycle[] = keptFileSccs
+    .map((scc): GraphCycle => ({ scope: 'file', nodes: scc }))
     .sort((a, b) => a.nodes[0]!.localeCompare(b.nodes[0]!));
+  const nodeToSccIndex = new Map<string, number>();
+  keptFileSccs.forEach((scc, idx) => {
+    for (const nodeId of scc) {
+      nodeToSccIndex.set(nodeId, idx);
+      const node = fileNodes.get(nodeId);
+      if (node) node.inCycle = true;
+    }
+  });
+  for (const edge of keptEdges) {
+    if (edge.kind === 'blast_radius') continue;
+    const fromScc = nodeToSccIndex.get(edge.from);
+    const toScc = nodeToSccIndex.get(edge.to);
+    if (fromScc !== undefined && fromScc === toScc) {
+      edge.isCycle = true;
+    }
+  }
 
   computeFanCounts(keptNodes, keptEdges);
   const clusters = buildClusters(keptNodes);
