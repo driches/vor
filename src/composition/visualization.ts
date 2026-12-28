@@ -12,10 +12,7 @@
  */
 
 import { resolveWorkspaceArchitectureConfig } from '../architecture/loader.js';
-import {
-  resolveArchitectureSpec,
-  type ResolvedArchitectureSpec,
-} from '../architecture/presets.js';
+import { resolveArchitectureSpec, type ResolvedArchitectureSpec } from '../architecture/presets.js';
 import { loadWorkspaceResolveContext } from '../architecture/workspace-resolve.js';
 import type {
   BuildArchitectureGraphPorts,

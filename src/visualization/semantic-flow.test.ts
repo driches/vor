@@ -77,7 +77,12 @@ describe('generateSemanticFlow', () => {
       }),
       tool_calls: [],
       stop_reason: 'end_turn',
-      usage: { input_tokens: 120, output_tokens: 80, cache_read_tokens: 20, cache_creation_tokens: 0 },
+      usage: {
+        input_tokens: 120,
+        output_tokens: 80,
+        cache_read_tokens: 20,
+        cache_creation_tokens: 0,
+      },
     };
 
     const provider: LLMProvider = {

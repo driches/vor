@@ -4,10 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PrCommentOctokit } from '../visualization/pr-comment.js';
 import { VOR_DIAGRAM_COMMENT_MARKER } from '../visualization/types.js';
-import {
-  buildWorkspaceArchitectureGraph,
-  createPublishPrDiagramPort,
-} from './visualization.js';
+import { buildWorkspaceArchitectureGraph, createPublishPrDiagramPort } from './visualization.js';
 
 const tempDirs: string[] = [];
 

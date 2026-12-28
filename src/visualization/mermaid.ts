@@ -151,9 +151,7 @@ function formatNodeLabel(node: GraphNode): string {
 function formatEdgeLine(edge: GraphEdge, fromId: string, toId: string): string {
   const labelParts: string[] = [];
   if (edge.kind === 'violation') {
-    labelParts.push(
-      edge.violationRuleId ? `violation: ${edge.violationRuleId}` : 'violation',
-    );
+    labelParts.push(edge.violationRuleId ? `violation: ${edge.violationRuleId}` : 'violation');
   } else if (edge.kind === 'blast_radius') {
     labelParts.push(
       edge.symbols && edge.symbols.length > 0

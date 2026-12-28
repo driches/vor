@@ -70,7 +70,9 @@ export interface BuildArchitectureGraphPorts {
   workspaceResolveLoader?: WorkspaceResolveLoader;
 }
 
-export type BuildArchitectureGraphPort = (input: BuildArchitectureGraphInput) => ArchitectureGraphIR;
+export type BuildArchitectureGraphPort = (
+  input: BuildArchitectureGraphInput,
+) => ArchitectureGraphIR;
 
 export interface ChangedFileSummary {
   path: string;

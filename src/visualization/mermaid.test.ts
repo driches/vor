@@ -14,7 +14,10 @@ describe('compileGraphToMermaid', () => {
   it('emits valid flowchart syntax with subgraphs, diff classes, and safe GitHub click links', () => {
     const graph = buildArchitectureGraph({
       fileContents: new Map([
-        ['src/api/handler.ts', `import { store } from '../db/store.js';\nexport const h = store;\n`],
+        [
+          'src/api/handler.ts',
+          `import { store } from '../db/store.js';\nexport const h = store;\n`,
+        ],
         ['src/db/store.ts', `export const store = {};\n`],
       ]),
       changedFiles: [
@@ -31,7 +34,9 @@ describe('compileGraphToMermaid', () => {
     expect(compiled.mermaid).toContain('subgraph ');
     expect(compiled.mermaid).toContain('handler.ts · +12/-3');
     expect(compiled.mermaid).toContain('classDef added');
-    expect(compiled.mermaid).toContain('click n0 "https://github.com/driches/vor/blob/abcdef1234567/src/api/handler.ts"');
+    expect(compiled.mermaid).toContain(
+      'click n0 "https://github.com/driches/vor/blob/abcdef1234567/src/api/handler.ts"',
+    );
   });
 
   it('auto-collapses large file graphs to stay under maxNodes', () => {

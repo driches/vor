@@ -18,12 +18,7 @@ import {
   findStronglyConnectedComponents,
   type ArchEdge,
 } from '../architecture/graph.js';
-import {
-  extractContext,
-  isTestFile,
-  matchesAnyGlob,
-  normalizePath,
-} from '../architecture/glob.js';
+import { extractContext, isTestFile, matchesAnyGlob, normalizePath } from '../architecture/glob.js';
 import {
   detectArchLanguage,
   extractImports,
@@ -59,14 +54,17 @@ import type {
 } from './types.js';
 
 export { aggregateGraph, changedFileToVisualizationInput };
-export type { BuildArchitectureGraphInput, BuildArchitectureGraphPorts, VisualizationWorkspacePort };
+export type {
+  BuildArchitectureGraphInput,
+  BuildArchitectureGraphPorts,
+  VisualizationWorkspacePort,
+};
 
 const MAX_FILE_BYTES = 512 * 1024;
 const DEFAULT_MAX_FILES = 2500;
 
 export interface BuildArchitectureGraphOptions
-  extends BuildArchitectureGraphInput,
-    BuildArchitectureGraphPorts {}
+  extends BuildArchitectureGraphInput, BuildArchitectureGraphPorts {}
 
 function basenameOf(filePath: string): string {
   const norm = normalizePath(filePath);
@@ -165,10 +163,17 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
     ? opts.workspaceResolveLoader(opts.workspaceDir, { knownFiles })
     : { ...(opts.workspaceDir ? { workspaceDir: opts.workspaceDir } : {}), knownFiles };
 
+  // Scan changed files before unchanged files so `maxFiles` truncation cannot
+  // skip analyzing a PR's own imports and violations; addressing #206 (review 5069243229).
+  const scanPaths = [
+    ...allPaths.filter((p) => changedMap.has(p)),
+    ...allPaths.filter((p) => !changedMap.has(p)),
+  ];
+
   const readableFiles: Array<{ path: string; content: string }> = [];
   let truncated = false;
 
-  for (const relPath of allPaths) {
+  for (const relPath of scanPaths) {
     if (detectArchLanguage(relPath) === null) continue;
     if (matchesAnyGlob(relPath, excludePaths)) continue;
     const isChanged = changedMap.has(relPath);
@@ -216,15 +221,12 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
     }
 
     const cf = changedMap.get(norm);
-    const layer =
-      override?.layer ?? (spec ? classifyLayer(norm, spec)?.name : undefined);
+    const layer = override?.layer ?? (spec ? classifyLayer(norm, spec)?.name : undefined);
     const context =
       override?.context ??
       (spec?.contexts ? extractContext(norm, spec.contexts.pattern)?.context : undefined);
     const language = detectArchLanguage(norm) ?? undefined;
-    const diffStatus: DiffStatus = cf
-      ? cf.status
-      : (override?.diffStatus ?? 'unchanged');
+    const diffStatus: DiffStatus = cf ? cf.status : (override?.diffStatus ?? 'unchanged');
 
     const node: GraphNode = {
       id: norm,
@@ -324,8 +326,7 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
     for (const imp of resolvedList) {
       const matchedViolation = violationByLineAndSpec.get(`${imp.line}::${imp.specifier}`);
       const isAddedLine =
-        cf?.status === 'added' ||
-        (cf?.addedLines !== undefined && cf.addedLines.has(imp.line));
+        cf?.status === 'added' || (cf?.addedLines !== undefined && cf.addedLines.has(imp.line));
 
       if (imp.resolvedPath) {
         const targetPath = normalizePath(imp.resolvedPath);

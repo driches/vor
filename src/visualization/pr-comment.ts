@@ -115,9 +115,7 @@ export async function upsertPrDiagramComment(
   }
 }
 
-export function createOctokitPrDiagramCommentPort(
-  octokit: PrCommentOctokit,
-): PrDiagramCommentPort {
+export function createOctokitPrDiagramCommentPort(octokit: PrCommentOctokit): PrDiagramCommentPort {
   return {
     upsertDiagramComment: (input) => upsertPrDiagramComment(octokit, input),
   };

@@ -203,11 +203,7 @@ export function aggregateGraph(
         fanIn: 0,
         fanOut: 0,
         memberCount: node.memberCount ?? 1,
-        memberPaths: node.memberPaths
-          ? [...node.memberPaths]
-          : node.path
-            ? [node.path]
-            : [],
+        memberPaths: node.memberPaths ? [...node.memberPaths] : node.path ? [node.path] : [],
       });
     } else {
       if (targetGranularity === 'module' && existing.layer !== node.layer) {
@@ -234,10 +230,23 @@ export function aggregateGraph(
   }
 
   const aggEdgeMap = new Map<string, GraphEdge>();
+  const aggDependencyAdj = new Map<string, Set<string>>();
   for (const edge of graph.edges) {
     const from = nodeToGroupId.get(edge.from);
     const to = nodeToGroupId.get(edge.to);
     if (!from || !to || from === to) continue;
+
+    // Build SCC adjacency from dependency edges only (excluding `blast_radius`
+    // caller hints before pairwise merging) so aggregated cycle detection
+    // matches file-level semantics; addressing #206 (review 5069243231).
+    if (edge.kind !== 'blast_radius') {
+      let set = aggDependencyAdj.get(from);
+      if (!set) {
+        set = new Set();
+        aggDependencyAdj.set(from, set);
+      }
+      set.add(to);
+    }
 
     const pairId = `${from}->${to}`;
     const existing = aggEdgeMap.get(pairId);
@@ -277,16 +286,7 @@ export function aggregateGraph(
     }
   }
 
-  const aggAdj = new Map<string, Set<string>>();
-  for (const edge of aggEdgeMap.values()) {
-    let set = aggAdj.get(edge.from);
-    if (!set) {
-      set = new Set();
-      aggAdj.set(edge.from, set);
-    }
-    set.add(edge.to);
-  }
-  const aggSccs = findStronglyConnectedComponents(aggAdj);
+  const aggSccs = findStronglyConnectedComponents(aggDependencyAdj);
   const aggCycles: GraphCycle[] = aggSccs.map((scc) => ({
     scope: targetGranularity === 'layer' ? 'layer' : 'context',
     nodes: scc,

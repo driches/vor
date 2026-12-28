@@ -10,8 +10,14 @@ const NOW = new Date('2026-12-26T12:00:00Z');
 describe('buildArchitectureGraph', () => {
   it('builds a PR-scoped graph with 1-hop upstream/downstream neighbors and diff overlay', () => {
     const fileContents = new Map<string, string>([
-      ['src/entry.ts', `import { serviceFn } from './service.js';\nexport const run = () => serviceFn();\n`],
-      ['src/service.ts', `import { helper } from './helper.js';\nexport const serviceFn = () => helper();\n`],
+      [
+        'src/entry.ts',
+        `import { serviceFn } from './service.js';\nexport const run = () => serviceFn();\n`,
+      ],
+      [
+        'src/service.ts',
+        `import { helper } from './helper.js';\nexport const serviceFn = () => helper();\n`,
+      ],
       ['src/helper.ts', `export const helper = () => 1;\n`],
       ['src/unrelated.ts', `export const untouched = () => 2;\n`],
     ]);
@@ -45,7 +51,9 @@ describe('buildArchitectureGraph', () => {
     expect(byId.get('src/entry.ts')?.diffStatus).toBe('impacted');
     expect(byId.get('src/helper.ts')?.diffStatus).toBe('impacted');
 
-    const addedEdge = graph.edges.find((e) => e.from === 'src/service.ts' && e.to === 'src/helper.ts');
+    const addedEdge = graph.edges.find(
+      (e) => e.from === 'src/service.ts' && e.to === 'src/helper.ts',
+    );
     expect(addedEdge?.diffStatus).toBe('added');
 
     expect(graph.stats.changedFilesCount).toBe(1);
@@ -89,7 +97,10 @@ describe('buildArchitectureGraph', () => {
     });
 
     const fileContents = new Map<string, string>([
-      ['src/domain/a.ts', `import { b } from './b.js';\nimport { db } from '../infra/db.js';\nexport const a = () => b() + db;\n`],
+      [
+        'src/domain/a.ts',
+        `import { b } from './b.js';\nimport { db } from '../infra/db.js';\nexport const a = () => b() + db;\n`,
+      ],
       ['src/domain/b.ts', `import { a } from './a.js';\nexport const b = () => a();\n`],
       ['src/infra/db.ts', `export const db = 42;\n`],
     ]);
@@ -144,7 +155,8 @@ describe('buildArchitectureGraph', () => {
     expect(domainA?.highestFindingSeverity).toBe('critical');
 
     const blastEdge = graph.edges.find(
-      (e) => e.from === 'src/cli/main.ts' && e.to === 'src/infra/db.ts' && e.kind === 'blast_radius',
+      (e) =>
+        e.from === 'src/cli/main.ts' && e.to === 'src/infra/db.ts' && e.kind === 'blast_radius',
     );
     expect(blastEdge?.symbols).toEqual(['db']);
   });
@@ -152,15 +164,16 @@ describe('buildArchitectureGraph', () => {
   it('aggregates file nodes to module and layer granularity cleanly', () => {
     const fileContents = new Map<string, string>([
       ['src/api/routes.ts', `import { auth } from '../core/auth.js';\nexport const r = auth;\n`],
-      ['src/api/middleware.ts', `import { auth } from '../core/auth.js';\nexport const m = auth;\n`],
+      [
+        'src/api/middleware.ts',
+        `import { auth } from '../core/auth.js';\nexport const m = auth;\n`,
+      ],
       ['src/core/auth.ts', `export const auth = true;\n`],
     ]);
 
     const fileGraph = buildArchitectureGraph({
       fileContents,
-      changedFiles: [
-        { path: 'src/api/routes.ts', status: 'added', additions: 10, deletions: 0 },
-      ],
+      changedFiles: [{ path: 'src/api/routes.ts', status: 'added', additions: 10, deletions: 0 }],
       scope: 'repo',
       now: NOW,
     });
@@ -308,6 +321,58 @@ describe('buildArchitectureGraph', () => {
     expect(graph.stats.cycleCount).toBe(1);
     expect(graph.nodes.every((n) => n.inCycle)).toBe(true);
     expect(graph.edges.every((e) => e.isCycle)).toBe(true);
+  });
+
+  it('prioritizes changed files before applying the maxFiles scan cap', () => {
+    const fileContents = new Map<string, string>([
+      ['src/a.ts', `export const a = 1;\n`],
+      ['src/z.ts', `import { a } from './a.js';\nexport const z = a;\n`],
+    ]);
+
+    const graph = buildArchitectureGraph({
+      fileContents,
+      changedFiles: [{ path: 'src/z.ts', status: 'modified', additions: 1, deletions: 0 }],
+      scope: 'pr',
+      maxFiles: 1,
+      now: NOW,
+    });
+
+    expect(graph.stats.truncated).toBe(true);
+    expect(graph.nodes.map((n) => n.id)).toEqual(['src/a.ts', 'src/z.ts']);
+    expect(graph.edges.some((e) => e.from === 'src/z.ts' && e.to === 'src/a.ts')).toBe(true);
+  });
+
+  it('excludes blast_radius links from aggregated cycle detection', () => {
+    const fileContents = new Map<string, string>([
+      ['src/a/a.ts', `import { b } from '../b/b.js';\nexport const a = b;\n`],
+      ['src/b/b.ts', `export const b = 1;\n`],
+    ]);
+
+    const blastRadius: BlastRadiusMap = {
+      truncated: false,
+      entries: [
+        {
+          symbol: 'a',
+          defined_in: 'src/a/a.ts',
+          reference_count: 1,
+          referenced_by: [{ path: 'src/b/b.ts', line: 1, excerpt: 'a' }],
+        },
+      ],
+    };
+
+    const fileGraph = buildArchitectureGraph({
+      fileContents,
+      blastRadius,
+      scope: 'repo',
+      now: NOW,
+    });
+
+    expect(fileGraph.cycles).toEqual([]);
+    expect(fileGraph.stats.cycleCount).toBe(0);
+
+    const modGraph = aggregateGraph(fileGraph, 'module');
+    expect(modGraph.cycles).toEqual([]);
+    expect(modGraph.stats.cycleCount).toBe(0);
   });
 
   it('warns when workspaceDir is provided without workspacePort or fileContents', () => {
