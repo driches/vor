@@ -420,16 +420,66 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
   }
 
   // Overlay graph-level architecture violations when a spec is active.
-  const allViolations: ArchViolation[] = [...directViolations];
+  const graphViolations: ArchViolation[] = [];
   if (spec) {
-    const cycleViolations = detectCycleViolations(archEdges, spec);
-    const barrelViolations = detectBarrelViolations(archEdges, spec, directViolations);
-    const couplingViolations = detectCouplingBudgetViolations(
-      archEdges,
-      archScannedFilePaths,
-      spec,
+    graphViolations.push(
+      ...detectCycleViolations(archEdges, spec),
+      ...detectBarrelViolations(archEdges, spec, directViolations),
+      ...detectCouplingBudgetViolations(archEdges, archScannedFilePaths, spec),
     );
-    allViolations.push(...cycleViolations, ...barrelViolations, ...couplingViolations);
+  }
+  const allViolations: ArchViolation[] = [...directViolations, ...graphViolations];
+
+  // Promote anchored edges for graph-level violations (e.g. `barrel_depth`,
+  // cycle, and coupling rules) to `kind: 'violation'` so `stats.violationEdgeCount`
+  // and Mermaid rendering reflect them; addressing #206 (review 5069463711).
+  if (graphViolations.length > 0) {
+    const archEdgesByAnchor = new Map<string, ArchEdge[]>();
+    for (const ae of archEdges) {
+      const key = `${ae.fromFile}::${ae.line}::${ae.specifier}`;
+      const list = archEdgesByAnchor.get(key) ?? [];
+      list.push(ae);
+      archEdgesByAnchor.set(key, list);
+    }
+    for (const v of graphViolations) {
+      const normFrom = normalizePath(v.file_path);
+      const anchored = archEdgesByAnchor.get(`${normFrom}::${v.line}::${v.specifier}`) ?? [];
+      for (const ae of anchored) {
+        const baseKind: GraphEdgeKind = ae.isReExport
+          ? 'reexport'
+          : ae.isTypeOnly
+            ? 'type_import'
+            : 'import';
+        const existingKey = buildEdgeKey(ae.fromFile, ae.toFile, baseKind);
+        const violationKey = buildEdgeKey(ae.fromFile, ae.toFile, 'violation');
+        const baseEdge = edgeMap.get(existingKey);
+        if (baseEdge) {
+          edgeMap.delete(existingKey);
+          upsertEdge({
+            from: baseEdge.from,
+            to: baseEdge.to,
+            kind: 'violation',
+            diffStatus: baseEdge.diffStatus,
+            ...(baseEdge.specifier !== undefined ? { specifier: baseEdge.specifier } : {}),
+            ...(baseEdge.line !== undefined ? { line: baseEdge.line } : {}),
+            isCycle: baseEdge.isCycle,
+            violationRuleId: v.rule_id,
+            violationSeverity: v.severity,
+            ...(baseEdge.symbols !== undefined ? { symbols: baseEdge.symbols } : {}),
+            weight: baseEdge.weight,
+          });
+        } else {
+          const existingViolation = edgeMap.get(violationKey);
+          if (existingViolation) {
+            if (!existingViolation.violationRuleId) existingViolation.violationRuleId = v.rule_id;
+            existingViolation.violationSeverity = higherSeverity(
+              existingViolation.violationSeverity,
+              v.severity,
+            );
+          }
+        }
+      }
+    }
   }
 
   for (const v of allViolations) {

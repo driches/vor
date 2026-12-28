@@ -462,6 +462,44 @@ describe('buildArchitectureGraph', () => {
     expect(modGraph.edges.every((e) => e.isCycle)).toBe(true);
   });
 
+  it('promotes anchored edges to violation for graph-level barrel_depth violations', () => {
+    const spec = resolveArchitectureSpec({
+      enabled: true,
+      preset: 'custom',
+      severity: 'important',
+      llm_enforcement: false,
+      deterministic_enforcement: true,
+      ignore_tests: true,
+      barrel_depth: 1,
+      layers: {
+        domain: { paths: ['src/domain/**'], can_import: ['domain', 'shared'] },
+        shared: { paths: ['src/shared/**'], can_import: ['shared', 'infra'] },
+        infra: { paths: ['src/infra/**'], can_import: ['infra'] },
+      },
+    });
+
+    const fileContents = new Map<string, string>([
+      ['src/domain/a.ts', `import { db } from '../shared/index.js';\nexport const a = db;\n`],
+      ['src/shared/index.ts', `export { db } from '../infra/db.js';\n`],
+      ['src/infra/db.ts', `export const db = 1;\n`],
+    ]);
+
+    const graph = buildArchitectureGraph({
+      fileContents,
+      spec,
+      scope: 'repo',
+      now: NOW,
+    });
+
+    expect(graph.stats.violationEdgeCount).toBe(1);
+    const edge = graph.edges.find(
+      (e) => e.from === 'src/domain/a.ts' && e.to === 'src/shared/index.ts',
+    );
+    expect(edge?.kind).toBe('violation');
+    expect(edge?.violationRuleId).toBeDefined();
+    expect(graph.nodes.find((n) => n.id === 'src/domain/a.ts')?.violationCount).toBe(1);
+  });
+
   it('warns when workspaceDir is provided without workspacePort or fileContents', () => {
     const graph = buildArchitectureGraph({
       workspaceDir: '/virtual/repo',
