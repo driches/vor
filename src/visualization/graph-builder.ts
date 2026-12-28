@@ -204,6 +204,7 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
   const edgeMap = new Map<string, GraphEdge>();
   const directViolations: ArchViolation[] = [];
   const scannedFilePaths: string[] = [];
+  const archScannedFilePaths: string[] = [];
 
   const ensureFileNode = (
     filePath: string,
@@ -293,7 +294,14 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
     let resolvedList: ReturnType<typeof resolveImports>;
     let fileViolations: ArchViolation[] = [];
 
-    if (spec) {
+    // When `spec.ignore_tests` is true, `evaluateFileArchitectureDetailed`
+    // short-circuits test files with empty imports. Extract graph imports
+    // directly for admitted test files while keeping them out of `archEdges`
+    // so graph-level rule checks still respect `ignore_tests`; addressing #206
+    // (review 5069422605).
+    const skippedByArchSpec = Boolean(spec && spec.ignore_tests && isTestFile(filePath));
+    if (spec && !skippedByArchSpec) {
+      archScannedFilePaths.push(filePath);
       const detailed = evaluateFileArchitectureDetailed({
         filePath,
         content,
@@ -332,15 +340,17 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
         const targetPath = normalizePath(imp.resolvedPath);
         ensureFileNode(targetPath);
 
-        archEdges.push({
-          fromFile: filePath,
-          toFile: targetPath,
-          line: imp.line,
-          specifier: imp.specifier,
-          snippet: imp.snippet,
-          isReExport: imp.isReExport === true,
-          isTypeOnly: imp.isTypeOnly === true,
-        });
+        if (!skippedByArchSpec) {
+          archEdges.push({
+            fromFile: filePath,
+            toFile: targetPath,
+            line: imp.line,
+            specifier: imp.specifier,
+            snippet: imp.snippet,
+            isReExport: imp.isReExport === true,
+            isTypeOnly: imp.isTypeOnly === true,
+          });
+        }
 
         const kind: GraphEdgeKind = matchedViolation
           ? 'violation'
@@ -414,7 +424,11 @@ export function buildArchitectureGraph(opts: BuildArchitectureGraphOptions): Arc
   if (spec) {
     const cycleViolations = detectCycleViolations(archEdges, spec);
     const barrelViolations = detectBarrelViolations(archEdges, spec, directViolations);
-    const couplingViolations = detectCouplingBudgetViolations(archEdges, scannedFilePaths, spec);
+    const couplingViolations = detectCouplingBudgetViolations(
+      archEdges,
+      archScannedFilePaths,
+      spec,
+    );
     allViolations.push(...cycleViolations, ...barrelViolations, ...couplingViolations);
   }
 

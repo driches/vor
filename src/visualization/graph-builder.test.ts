@@ -375,6 +375,67 @@ describe('buildArchitectureGraph', () => {
     expect(modGraph.stats.cycleCount).toBe(0);
   });
 
+  it('preserves test-file imports when architecture spec ignores tests', () => {
+    const spec = resolveArchitectureSpec({
+      enabled: true,
+      preset: 'custom',
+      severity: 'important',
+      llm_enforcement: false,
+      deterministic_enforcement: true,
+      ignore_tests: true,
+      layers: {
+        domain: { paths: ['src/domain/**'], can_import: ['domain'] },
+      },
+    });
+
+    const fileContents = new Map<string, string>([
+      ['src/domain/service.ts', `export const runService = () => 1;\n`],
+      [
+        'src/domain/service.test.ts',
+        `import { runService } from './service.js';\nexport const check = runService;\n`,
+      ],
+    ]);
+
+    const prGraph = buildArchitectureGraph({
+      fileContents,
+      spec,
+      changedFiles: [
+        { path: 'src/domain/service.test.ts', status: 'modified', additions: 2, deletions: 0 },
+      ],
+      scope: 'pr',
+      now: NOW,
+    });
+
+    expect(prGraph.nodes.map((n) => n.id)).toEqual([
+      'src/domain/service.test.ts',
+      'src/domain/service.ts',
+    ]);
+    expect(prGraph.nodes.find((n) => n.id === 'src/domain/service.ts')?.diffStatus).toBe(
+      'impacted',
+    );
+    expect(
+      prGraph.edges.some(
+        (e) => e.from === 'src/domain/service.test.ts' && e.to === 'src/domain/service.ts',
+      ),
+    ).toBe(true);
+    expect(prGraph.stats.violationEdgeCount).toBe(0);
+
+    const repoGraph = buildArchitectureGraph({
+      fileContents,
+      spec,
+      ignoreTests: false,
+      scope: 'repo',
+      now: NOW,
+    });
+
+    expect(
+      repoGraph.edges.some(
+        (e) => e.from === 'src/domain/service.test.ts' && e.to === 'src/domain/service.ts',
+      ),
+    ).toBe(true);
+    expect(repoGraph.stats.violationEdgeCount).toBe(0);
+  });
+
   it('warns when workspaceDir is provided without workspacePort or fileContents', () => {
     const graph = buildArchitectureGraph({
       workspaceDir: '/virtual/repo',
