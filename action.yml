@@ -66,9 +66,11 @@ runs:
   using: 'composite'
   steps:
     - name: Setup Node
-      uses: actions/setup-node@v5
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '20'
+        # The bundled action does not install the caller's dependencies.
+        package-manager-cache: false
 
     - name: Run review
       id: run

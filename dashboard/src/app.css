@@ -1698,3 +1698,90 @@ textarea:focus,
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
+
+/* Static declarations live in the stylesheet so the dashboard can enforce style-src self. */
+.diff-path {
+  color: var(--text);
+}
+.diff-position {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.diff-empty {
+  padding: 1.25rem;
+}
+.diff-description {
+  margin: 0.2rem 0 0;
+  color: var(--text-secondary);
+}
+.diff-suggestion {
+  margin-top: 0.45rem;
+}
+.pr-hero-number {
+  font-size: 0.84rem;
+}
+.empty-note {
+  margin: 0;
+}
+.review-author {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.review-author-name {
+  font-size: 0.78rem;
+}
+.review-comment {
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+}
+.thread-badges {
+  display: flex;
+  gap: 0.35rem;
+}
+.thread-reply {
+  display: flex;
+  gap: 0.5rem;
+}
+.triage-center {
+  justify-content: center;
+  margin-bottom: 0.5rem;
+}
+.review-control {
+  margin-bottom: 0.75rem;
+}
+.card-head-compact {
+  margin-bottom: 0;
+}
+.finding-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.finding-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.review-summary {
+  margin-top: 0.5rem;
+}
+.review-summary-toggle {
+  cursor: pointer;
+  font-weight: 600;
+}
+.finding-description {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.submit-actions {
+  margin-top: 0.65rem;
+}
+.workspace-message {
+  padding: 0.75rem;
+}
+.run-cost {
+  font-family: var(--font-mono);
+}
+.run-section-label {
+  margin-top: 0.35rem;
+}

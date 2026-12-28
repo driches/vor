@@ -701,16 +701,16 @@
           <div class="sidebar-list">
             {#if !prsConfigured && !loadingPrs}
               <div class="card">
-                <p class="dim" style="margin:0;">
+                <p class="dim empty-note">
                   Set <code>GITHUB_TOKEN</code>, <code>GH_TOKEN</code>, or run
                   <code>gh auth login</code> with a GitHub origin remote (or pass
                   <code>--repo owner/repo</code>).
                 </p>
               </div>
             {:else if loadingPrs}
-              <p class="dim" style="padding:0.75rem;">Loading pull requests…</p>
+              <p class="dim workspace-message">Loading pull requests…</p>
             {:else if filteredPrs.length === 0}
-              <p class="dim" style="padding:0.75rem;">No matching pull requests.</p>
+              <p class="dim workspace-message">No matching pull requests.</p>
             {:else}
               {#each filteredPrs as pr (pr.number)}
                 {@const status = prStatusKind(pr)}
@@ -787,7 +787,7 @@
                 </div>
               </div>
             {:else}
-              <p class="dim" style="padding:0.75rem;">Loading workspace…</p>
+              <p class="dim workspace-message">Loading workspace…</p>
             {/if}
           </div>
         {:else}
@@ -799,10 +799,10 @@
           </div>
           <div class="sidebar-list">
             {#if loadingRuns}
-              <p class="dim" style="padding:0.75rem;">Loading…</p>
+              <p class="dim workspace-message">Loading…</p>
             {:else if runs.length === 0}
               <div class="card">
-                <p class="dim" style="margin:0;">
+                <p class="dim empty-note">
                   No saved runs yet. Run <code>vor review</code> or click <strong>Review now</strong> in
                   Local Tree.
                 </p>

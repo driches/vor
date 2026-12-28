@@ -26,6 +26,33 @@ describe('normalizeOllamaBaseUrl', () => {
   it('rejects empty or non-HTTP URLs', () => {
     expect(() => normalizeOllamaBaseUrl('')).toThrow(/cannot be empty/);
     expect(() => normalizeOllamaBaseUrl('file:///etc/passwd')).toThrow(/protocol/);
+    expect(() => normalizeOllamaBaseUrl('http://user:pass@bad host/')).toThrow(
+      /^Invalid Ollama base URL\.$/,
+    );
+  });
+
+  it('blocks the IPv6 metadata literal while allowing private Ollama servers', () => {
+    for (const host of ['fd00:ec2::254', 'FD00:0EC2:0000:0000:0000:0000:0000:0254']) {
+      expect(() => normalizeOllamaBaseUrl(`http://[${host}]/v1`)).toThrow(/Blocked Ollama host/);
+    }
+    expect(normalizeOllamaBaseUrl('http://[fd00::1]:11434')).toBe('http://[fd00::1]:11434/v1');
+  });
+
+  it('rejects embedded credentials and cloud metadata hosts', () => {
+    expect(() => normalizeOllamaBaseUrl('https://user:pass@ollama.com/v1')).toThrow(/credentials/);
+    expect(() => normalizeOllamaBaseUrl('http://169.254.169.254/latest/meta-data')).toThrow(
+      /Blocked Ollama host/,
+    );
+    expect(() => normalizeOllamaBaseUrl('http://metadata.google.internal/computeMetadata')).toThrow(
+      /Blocked Ollama host/,
+    );
+    expect(() => normalizeOllamaBaseUrl('http://[fe80::1]/v1')).toThrow(/Blocked Ollama host/);
+    for (const mapped of ['::ffff:a9fe:a9fe', '::ffff:169.254.170.2', '::ffff:6464:64c8']) {
+      expect(() => normalizeOllamaBaseUrl(`http://[${mapped}]/v1`)).toThrow(/Blocked Ollama host/);
+    }
+    expect(normalizeOllamaBaseUrl('http://[::ffff:127.0.0.1]:11434')).toBe(
+      'http://[::ffff:7f00:1]:11434/v1',
+    );
   });
 });
 

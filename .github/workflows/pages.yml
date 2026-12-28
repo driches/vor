@@ -21,10 +21,7 @@ on:
     paths: *site_paths
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
 # Scope by ref so PR builds never queue behind (or block) a production deploy.
 # Let in-flight production deploys finish rather than cancelling them.
@@ -35,11 +32,15 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -53,21 +54,36 @@ jobs:
         run: npm run build
         working-directory: site
 
+      # The uploader needs hidden files enabled for the reporting contact.
+      - name: Verify the Pages artifact contains only expected hidden files
+        working-directory: site
+        run: |
+          cmp public/.well-known/security.txt dist/.well-known/security.txt
+          unexpected="$(find dist -path '*/.*' ! -path 'dist/.well-known' ! -path 'dist/.well-known/security.txt' -print -quit)"
+          if [ -n "$unexpected" ]; then
+            echo "Unexpected hidden path in Pages build: $unexpected" >&2
+            exit 1
+          fi
+
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site/dist
+          include-hidden-files: true
 
   deploy:
     needs: build
     # PR runs validate the build only; deploys happen on push to main / dispatch.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

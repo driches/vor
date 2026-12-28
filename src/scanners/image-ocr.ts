@@ -25,7 +25,7 @@
  * Critical invariant (shared with secrets.ts): the raw match string MUST NEVER
  * appear in `title`, `description`, or any log line — only `evidence.masked_match`.
  */
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../util/hash.js';
 import path from 'node:path';
 import { registerSecret } from '../util/secrets.js';
 import { logger as defaultLogger } from '../util/logger.js';
@@ -87,10 +87,7 @@ export interface ImageOcrScannerOptions {
 
 /** Stable 12-char fingerprint over `${rule_id}:${file_path}:${matchOrdinal}`. */
 function fingerprintOf(rule_id: string, file_path: string, matchOrdinal: number): string {
-  return createHash('sha1')
-    .update(`${rule_id}:${file_path}:${matchOrdinal}`)
-    .digest('hex')
-    .slice(0, 12);
+  return sha256Hex(`${rule_id}:${file_path}:${matchOrdinal}`).slice(0, 12);
 }
 
 function buildDescription(pattern: SecretPattern): string {

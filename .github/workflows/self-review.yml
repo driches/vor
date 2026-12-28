@@ -7,8 +7,8 @@ name: Self Review (dogfood)
 # bug-catching value. Re-enable by adding `pull_request:` back to `on:`
 # once we have better grounding discipline in the review prompt.
 #
-# To (re)trigger from the PR itself instead of the Actions tab, comment
-# `/review` on the PR — see self-review-comment.yml (issue_comment sibling).
+# Dispatch on a trusted PR branch to test its code. The /review comment
+# workflow always builds from the default branch.
 on:
   workflow_dispatch:
     inputs:
@@ -24,14 +24,15 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # Build the bundle from source so we dogfood the actual code in this PR,
       # not the committed dist/index.js. (For consumer repos, the committed
       # dist/ is what runs.)
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           cache: 'npm'

@@ -671,12 +671,18 @@ export function extractDocumentSections(content: string, sourceHint?: string): D
   if (lowerHint.endsWith('.json') || (bodyTrimmed.startsWith('{') && !isMarkdownOrTextExt)) {
     return extractJsonSections(lines, startIdx);
   }
-  if (
-    isYamlExt ||
-    (!isMarkdownOrTextExt &&
-      /^(?:(?:#[^\n]*\n|\s*\n)*)(?:openapi|swagger|asyncapi)\s*:/i.test(bodyTrimmed))
-  ) {
-    return extractYamlOpenApiSections(lines, startIdx);
+  if (isYamlExt) return extractYamlOpenApiSections(lines, startIdx);
+  if (!isMarkdownOrTextExt) {
+    // Inspect each leading comment or blank line once, even for documents
+    // with no OpenAPI header.
+    for (let i = startIdx; i < lines.length; i++) {
+      const line = lines[i]!.trimStart();
+      if (!line || line.startsWith('#')) continue;
+      if (/^(?:openapi|swagger|asyncapi)\s*:/i.test(line)) {
+        return extractYamlOpenApiSections(lines, startIdx);
+      }
+      break;
+    }
   }
 
   const starts: Array<{ level: number; title: string; start_line: number }> = [];

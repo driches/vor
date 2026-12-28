@@ -5,6 +5,8 @@ import { DEFAULT_CONFIG } from './defaults.js';
 import { partialConfigSchema, type PartialConfig } from './schema.js';
 import type { ReviewConfig } from './types.js';
 
+const UNSAFE_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
  * Deep merge: user values override defaults. Arrays are REPLACED, not concatenated.
  */
@@ -15,6 +17,7 @@ export function deepMerge<T>(base: T, override: unknown): T {
 
   const result: Record<string, unknown> = { ...(base as Record<string, unknown>) };
   for (const [key, value] of Object.entries(override as Record<string, unknown>)) {
+    if (UNSAFE_MERGE_KEYS.has(key)) continue;
     result[key] = deepMerge((base as Record<string, unknown>)[key] as unknown, value);
   }
   return result as T;

@@ -6,10 +6,7 @@ import type { PlantTemplate } from './types.js';
 import { applySnippetAtAnchor, requireNonEmptyString } from './arch-ref-helpers.js';
 
 export type MigrationDdlKind =
-  | 'drop-table'
-  | 'drop-column'
-  | 'truncate'
-  | 'add-not-null-without-default';
+  'drop-table' | 'drop-column' | 'truncate' | 'add-not-null-without-default';
 
 const MIGRATION_DEFAULTS: Record<MigrationDdlKind, { sql: string; severity: Severity }> = {
   'drop-table': {

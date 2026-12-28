@@ -94,7 +94,10 @@ export interface CreatePrServiceOptions {
 function unquoteGitPath(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\').replace(/\\t/g, '\t');
+    // Decode each Git escape once so a literal backslash before 't' stays literal.
+    return trimmed
+      .slice(1, -1)
+      .replace(/\\(["\\t])/g, (_, code: string) => (code === 't' ? '\t' : code));
   }
   return trimmed;
 }
@@ -261,17 +264,15 @@ function buildReviewThreads(
     .sort((a, b) => a.id - b.id)
     .map((root) => {
       const replies = (repliesByRoot.get(root.id) ?? []).sort((a, b) => a.id - b.id);
-      const threadComments = [root, ...replies].map(
-        (c): PrReviewThreadComment => ({
-          id: c.id,
-          author: c.user?.login ?? 'unknown',
-          body: c.body,
-          createdAt: c.created_at,
-          updatedAt: c.updated_at,
-          ...(c.in_reply_to_id != null ? { inReplyToId: c.in_reply_to_id } : {}),
-          ...(c.html_url !== undefined ? { htmlUrl: c.html_url } : {}),
-        }),
-      );
+      const threadComments = [root, ...replies].map((c): PrReviewThreadComment => ({
+        id: c.id,
+        author: c.user?.login ?? 'unknown',
+        body: c.body,
+        createdAt: c.created_at,
+        updatedAt: c.updated_at,
+        ...(c.in_reply_to_id != null ? { inReplyToId: c.in_reply_to_id } : {}),
+        ...(c.html_url !== undefined ? { htmlUrl: c.html_url } : {}),
+      }));
       return {
         id: root.id,
         path: root.path,

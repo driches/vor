@@ -183,7 +183,7 @@
         <div class="diff-header">
           <div class="diff-header-left">
             <span class={`file-status ${activeFile.status}`}>{statusLetter(activeFile.status)}</span>
-            <span class="loc" style="color:var(--text);">{activeFile.path}</span>
+            <span class="loc diff-path">{activeFile.path}</span>
             <button class="btn-pill" onclick={copyPath}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
           <div class="diff-header-right">
@@ -194,7 +194,7 @@
             <button class="btn-pill" onclick={() => stepFile(-1)} disabled={activeIdx <= 0}>
               ← Prev
             </button>
-            <span class="dim" style="font-family:var(--font-mono);font-size:0.72rem;">
+            <span class="dim diff-position">
               {activeIdx + 1}/{files.length}
             </span>
             <button
@@ -208,9 +208,9 @@
         </div>
 
         {#if activeFile.isBinary}
-          <p class="dim" style="padding:1.25rem;">Binary file — patch omitted.</p>
+          <p class="dim diff-empty">Binary file — patch omitted.</p>
         {:else if diffLines.length === 0}
-          <p class="dim" style="padding:1.25rem;">No textual diff available for this file.</p>
+          <p class="dim diff-empty">No textual diff available for this file.</p>
         {:else}
           <div class="diff-table">
             {#each diffLines as l, i (i)}
@@ -227,9 +227,9 @@
                     <strong>{f.title}</strong>
                     <span class="badge vor">VOR</span>
                   </div>
-                  <p style="margin:0.2rem 0 0;color:var(--text-secondary);">{f.why_it_matters}</p>
+                  <p class="diff-description">{f.why_it_matters}</p>
                   {#if f.suggestion}
-                    <pre class="suggestion" style="margin-top:0.45rem;">{f.suggestion}</pre>
+                    <pre class="suggestion diff-suggestion">{f.suggestion}</pre>
                   {/if}
                 </div>
               {/each}

@@ -6,6 +6,7 @@ import { createLocalDashboardDeps } from '../composition/workbench.js';
 import type { LocalRunRecord } from '../local/types.js';
 import type { PrService } from '../ports/pr-workbench.js';
 import { NothingToReviewError, ReviewSkippedError } from '../util/errors.js';
+import { _clearRegisteredSecrets, registerSecret } from '../util/secrets.js';
 import { handleApi, type DashboardDeps, type ReviewJob } from './api.js';
 
 function record(id: string): LocalRunRecord {
@@ -98,6 +99,49 @@ describe('dashboard API', () => {
   it('rejects an invalid review body', async () => {
     const res = await handleApi('POST', '/api/review', { target: 'bogus' }, deps());
     expect(res.status).toBe(400);
+  });
+
+  it('rejects leading-dash git refs in POST /api/review', async () => {
+    const baseRes = await handleApi('POST', '/api/review', { base: '--output=/tmp/x' }, deps());
+    expect(baseRes.status).toBe(400);
+    const headRes = await handleApi('POST', '/api/review', { head: '-v' }, deps());
+    expect(headRes.status).toBe(400);
+  });
+
+  it('returns 400 on malformed percent-encoding in GET /api/runs/:id', async () => {
+    const res = await handleApi('GET', '/api/runs/%E0%A4%A', undefined, deps());
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toBe('invalid_run_id');
+    const job = await handleApi('GET', '/api/jobs/%E0%A4%A', undefined, deps());
+    expect(job.status).toBe(400);
+    expect(job.body).toMatchObject({ error: 'invalid_job_id' });
+  });
+
+  it('redacts registered secrets from 500 error responses', async () => {
+    const secret = 'sk-super-secret-value-987654321';
+    registerSecret(secret);
+    try {
+      const d = deps({
+        runLocalReview: vi.fn(async () => {
+          throw new Error(`upstream failed with ${secret}`);
+        }),
+      });
+      const res = await handleApi('POST', '/api/review', {}, d);
+      expect(res.status).toBe(500);
+      expect((res.body as { message: string }).message).not.toContain(secret);
+      expect((res.body as { message: string }).message).toContain('***');
+
+      const queued = await handleApi('POST', '/api/review', { async: true }, d);
+      const { jobId } = queued.body as { jobId: string };
+      await vi.waitFor(() => {
+        expect(d.jobs?.get(jobId)).toMatchObject({
+          status: 'error',
+          error: 'upstream failed with ***',
+        });
+      });
+    } finally {
+      _clearRegisteredSecrets();
+    }
   });
 
   it('maps NothingToReviewError to 422', async () => {

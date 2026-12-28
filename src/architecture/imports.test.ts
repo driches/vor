@@ -7,6 +7,7 @@ import {
   detectArchLanguage,
   extractImports,
   extractKotlinDeclarations,
+  listTsConfigAliasCandidates,
   parseCargoManifest,
   parseGoModModule,
   parseGoModReplaces,
@@ -70,6 +71,21 @@ describe('comment stripping preserves line numbers', () => {
 });
 
 describe('extractImports & resolveImport across languages', () => {
+  it('substitutes tsconfig aliases literally and skips targets with multiple stars', () => {
+    const tsconfig = { paths: { '@/*': ['invalid/*/*', 'src/*', 'fallback'] } };
+    const paths = listTsConfigAliasCandidates('@/$&-file', tsconfig);
+    expect(paths).toContain('src/$&-file.ts');
+    expect(paths).toContain('fallback.ts');
+    expect(paths.some((path) => path.startsWith('invalid/'))).toBe(false);
+    const { imports } = extractImports('index.ts', "import lib from '@/$&-file';");
+    const item = imports[0]!;
+    expect(resolveImport(item, 'index.ts', { tsconfig })?.resolvedPath).toBe('src/$&-file');
+    const knownFiles = new Set(['src/$&-file.ts']);
+    expect(resolveImport(item, 'index.ts', { tsconfig, knownFiles })?.resolvedPath).toBe(
+      'src/$&-file.ts',
+    );
+  });
+
   it('extracts and resolves TS/JS static, multi-line, dynamic, require, and tsconfig paths', () => {
     const src = [
       "import { Order } from './order.js';",

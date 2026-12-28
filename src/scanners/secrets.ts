@@ -37,7 +37,7 @@
  * `description`, `suggestion`, or any logger output. Only `evidence.masked_match`
  * (already masked by {@link maskSecret}) is allowed to expose any portion of it.
  */
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../util/hash.js';
 import path from 'node:path';
 import { registerSecret } from '../util/secrets.js';
 import { logger as defaultLogger } from '../util/logger.js';
@@ -89,7 +89,7 @@ export function maskSecret(match: string): string {
 }
 
 /**
- * Deterministic 12-char SHA-1 fingerprint over
+ * Deterministic 12-char SHA-256 fingerprint over
  * `${rule_id}:${file_path}:${line}:${matchIndex}`.
  *
  * `matchIndex` disambiguates multiple matches of the same pattern on the
@@ -97,8 +97,6 @@ export function maskSecret(match: string): string {
  * fingerprints and pass-1 dedup would silently collapse them to one
  * finding (so the second credential never gets flagged). Stable across
  * re-runs because pattern iteration + match ordering are both deterministic.
- *
- * SHA-1 is fine — this is not a security primitive, it's a stable identifier.
  */
 function fingerprintOf(
   rule_id: string,
@@ -106,10 +104,7 @@ function fingerprintOf(
   line: number,
   matchIndex: number,
 ): string {
-  return createHash('sha1')
-    .update(`${rule_id}:${file_path}:${line}:${matchIndex}`)
-    .digest('hex')
-    .slice(0, 12);
+  return sha256Hex(`${rule_id}:${file_path}:${line}:${matchIndex}`).slice(0, 12);
 }
 
 /**
@@ -182,7 +177,7 @@ export function createSecretsScanner(options: SecretsScannerOptions = {}): Scann
             // the fingerprint depends ONLY on (rule, file, line, ordinal-
             // within-this-line). Stable across reruns — e.g. adding a new
             // match in an earlier file no longer shifts subsequent
-            // fingerprints, which would otherwise break ignore-list pinning.
+            // fingerprints.
             let lineMatchIndex = 0;
             try {
               // Reset shared regex state. Patterns carry the `g` flag and

@@ -98,6 +98,8 @@ A local web UI for browsing run history and kicking off new reviews:
 vor dashboard              # serves http://127.0.0.1:4310 (loopback only)
 ```
 
+Use `--port` to select a port from 1 through 65535. The dashboard accepts JSON POST requests up to 1 MiB and allows 30 seconds to upload the body. These limits apply to both local reviews and GitHub PR submissions.
+
 ## MCP server
 
 Expose Vor to agents (e.g. Claude Code) over stdio or Streamable HTTP (local or Tailscale). Available tools: `list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `explain_architecture`, `list_references`, `read_reference`.

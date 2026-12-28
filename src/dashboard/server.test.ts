@@ -74,6 +74,12 @@ describe('csrfRejection', () => {
     expect(r?.status).toBe(403);
   });
 
+  it('allows an implicit HTTP port only when listening on port 80', () => {
+    const headers = { contentType: 'application/json', origin: 'http://127.0.0.1' };
+    expect(csrfRejection('POST', headers, 80)).toBeNull();
+    expect(csrfRejection('POST', headers, port)?.status).toBe(403);
+  });
+
   it('allows a same-origin loopback JSON POST', () => {
     expect(
       csrfRejection(
