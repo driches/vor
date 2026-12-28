@@ -1,6 +1,6 @@
 {
   "name": "@driches/vor",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Vor — Grounded like a scanner, adaptive like a reviewer. Deterministic security & architecture checks + agentic LLM code review (Claude, OpenAI, or Ollama).",
   "license": "MIT",
   "author": "Doug Riches",
