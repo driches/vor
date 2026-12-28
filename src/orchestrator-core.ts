@@ -624,12 +624,7 @@ export async function runReviewOrchestrator(
     finalUserPrompt: string,
   ): Promise<{
     ended:
-      | 'summary_posted'
-      | 'max_turns'
-      | 'output_truncated'
-      | 'budget_exceeded'
-      | 'aborted'
-      | 'error';
+      'summary_posted' | 'max_turns' | 'output_truncated' | 'budget_exceeded' | 'aborted' | 'error';
     turns: number;
     inputTokens: number;
     outputTokens: number;
@@ -981,34 +976,30 @@ export async function runReviewOrchestrator(
   };
 
   const summaryFindings: SummaryOnlyFinding[] = [
-    ...binaryFindings.map(
-      (f): SummaryOnlyFinding => ({
-        kind: 'binary',
-        scanner: f.scanner,
-        rule_id: f.rule_id,
-        file_path: f.file_path,
-        ...(f.line !== undefined ? { line: f.line } : {}),
-        severity: f.severity,
-        category: f.category,
-        title: f.title,
-        description: f.description,
-        confidence: f.confidence,
-      }),
-    ),
-    ...unanchoredFindings.map(
-      (f): SummaryOnlyFinding => ({
-        kind: 'unanchored_rename',
-        scanner: f.scanner,
-        rule_id: f.rule_id,
-        file_path: f.file_path,
-        ...(f.line !== undefined ? { line: f.line } : {}),
-        severity: f.severity,
-        category: f.category,
-        title: f.title,
-        description: f.description,
-        confidence: f.confidence,
-      }),
-    ),
+    ...binaryFindings.map((f): SummaryOnlyFinding => ({
+      kind: 'binary',
+      scanner: f.scanner,
+      rule_id: f.rule_id,
+      file_path: f.file_path,
+      ...(f.line !== undefined ? { line: f.line } : {}),
+      severity: f.severity,
+      category: f.category,
+      title: f.title,
+      description: f.description,
+      confidence: f.confidence,
+    })),
+    ...unanchoredFindings.map((f): SummaryOnlyFinding => ({
+      kind: 'unanchored_rename',
+      scanner: f.scanner,
+      rule_id: f.rule_id,
+      file_path: f.file_path,
+      ...(f.line !== undefined ? { line: f.line } : {}),
+      severity: f.severity,
+      category: f.category,
+      title: f.title,
+      description: f.description,
+      confidence: f.confidence,
+    })),
   ];
 
   const rendered = renderSummary({

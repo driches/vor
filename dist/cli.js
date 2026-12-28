@@ -3662,36 +3662,38 @@ var require_Alias = __commonJS({
           if (node2.anchor === this.source)
             found = node2;
         }
+        if (found && ctx) {
+          const { anchors: anchors2, doc: doc2, maxAliasCount } = ctx;
+          let data = anchors2.get(found);
+          if (!data) {
+            toJS.toJS(found, null, ctx);
+            data = anchors2.get(found);
+          }
+          if (data?.res === void 0) {
+            const msg = "This should not happen: Alias anchor was not resolved?";
+            throw new ReferenceError(msg);
+          }
+          if (maxAliasCount >= 0) {
+            data.count += 1;
+            if (data.aliasCount === 0)
+              data.aliasCount = getAliasCount(doc2, found, anchors2);
+            if (data.count * data.aliasCount > maxAliasCount) {
+              const msg = "Excessive alias count indicates a resource exhaustion attack";
+              throw new ReferenceError(msg);
+            }
+          }
+        }
         return found;
       }
       toJSON(_arg, ctx) {
         if (!ctx)
           return { source: this.source };
-        const { anchors: anchors2, doc, maxAliasCount } = ctx;
-        const source = this.resolve(doc, ctx);
+        const source = this.resolve(ctx.doc, ctx);
         if (!source) {
           const msg = `Unresolved alias (the anchor must be set before the alias): ${this.source}`;
           throw new ReferenceError(msg);
         }
-        let data = anchors2.get(source);
-        if (!data) {
-          toJS.toJS(source, null, ctx);
-          data = anchors2.get(source);
-        }
-        if (data?.res === void 0) {
-          const msg = "This should not happen: Alias anchor was not resolved?";
-          throw new ReferenceError(msg);
-        }
-        if (maxAliasCount >= 0) {
-          data.count += 1;
-          if (data.aliasCount === 0)
-            data.aliasCount = getAliasCount(doc, source, anchors2);
-          if (data.count * data.aliasCount > maxAliasCount) {
-            const msg = "Excessive alias count indicates a resource exhaustion attack";
-            throw new ReferenceError(msg);
-          }
-        }
-        return data.res;
+        return ctx.anchors.get(source).res;
       }
       toString(ctx, _onComment, _onChompKeep) {
         const src = `*${this.source}`;
@@ -7693,37 +7695,38 @@ var require_resolve_flow_scalar = __commonJS({
       }
       if (badChar)
         onError(0, "BAD_SCALAR_START", `Plain value cannot start with ${badChar}`);
-      return foldLines(source);
+      return unfoldLines(source);
     }
     function singleQuotedValue(source, onError) {
       if (source[source.length - 1] !== "'" || source.length === 1)
         onError(source.length, "MISSING_CHAR", "Missing closing 'quote");
-      return foldLines(source.slice(1, -1)).replace(/''/g, "'");
+      return unfoldLines(source.slice(1, -1)).replace(/''/g, "'");
     }
-    function foldLines(source) {
-      let first, line;
-      try {
-        first = new RegExp("(.*?)(?<![ 	])[ 	]*\r?\n", "sy");
-        line = new RegExp("[ 	]*(.*?)(?:(?<![ 	])[ 	]*)?\r?\n", "sy");
-      } catch {
-        first = /(.*?)[ \t]*\r?\n/sy;
-        line = /[ \t]*(.*?)[ \t]*\r?\n/sy;
-      }
-      let match = first.exec(source);
+    function unfoldLines(source) {
+      const line = /(.*?)\r?\n/sy;
+      let match = line.exec(source);
       if (!match)
         return source;
-      let res = match[1];
+      let trimEnd, trimBoth;
+      try {
+        trimEnd = new RegExp("(?<![ 	])[ 	]+$");
+        trimBoth = new RegExp("^[ 	]+|(?<![ 	])[ 	]+$", "g");
+      } catch {
+        trimEnd = /[ \t]+$/;
+        trimBoth = /^[ \t]+|[ \t]+$/g;
+      }
+      let res = match[1].replace(trimEnd, "");
       let sep4 = " ";
-      let pos = first.lastIndex;
-      line.lastIndex = pos;
+      let pos = line.lastIndex;
       while (match = line.exec(source)) {
-        if (match[1] === "") {
+        const lm = match[1].replace(trimBoth, "");
+        if (lm === "") {
           if (sep4 === "\n")
             res += sep4;
           else
             sep4 = "\n";
         } else {
-          res += sep4 + match[1];
+          res += sep4 + lm;
           sep4 = " ";
         }
         pos = line.lastIndex;
@@ -11784,294 +11787,90 @@ var require_light = __commonJS({
 var require_parse_diff = __commonJS({
   "node_modules/parse-diff/index.js"(exports2, module2) {
     "use strict";
-    function _typeof(obj) {
-      "@babel/helpers - typeof";
-      return _typeof = "function" == typeof Symbol && "symbol" == typeof Symbol.iterator ? function(obj2) {
-        return typeof obj2;
-      } : function(obj2) {
-        return obj2 && "function" == typeof Symbol && obj2.constructor === Symbol && obj2 !== Symbol.prototype ? "symbol" : typeof obj2;
-      }, _typeof(obj);
-    }
-    function _createForOfIteratorHelper(o2, allowArrayLike) {
-      var it2 = typeof Symbol !== "undefined" && o2[Symbol.iterator] || o2["@@iterator"];
-      if (!it2) {
-        if (Array.isArray(o2) || (it2 = _unsupportedIterableToArray(o2)) || allowArrayLike && o2 && typeof o2.length === "number") {
-          if (it2) o2 = it2;
-          var i2 = 0;
-          var F2 = function F3() {
-          };
-          return { s: F2, n: function n2() {
-            if (i2 >= o2.length) return { done: true };
-            return { done: false, value: o2[i2++] };
-          }, e: function e2(_e2) {
-            throw _e2;
-          }, f: F2 };
-        }
-        throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
-      }
-      var normalCompletion = true, didErr = false, err;
-      return { s: function s2() {
-        it2 = it2.call(o2);
-      }, n: function n2() {
-        var step = it2.next();
-        normalCompletion = step.done;
-        return step;
-      }, e: function e2(_e3) {
-        didErr = true;
-        err = _e3;
-      }, f: function f2() {
-        try {
-          if (!normalCompletion && it2["return"] != null) it2["return"]();
-        } finally {
-          if (didErr) throw err;
-        }
-      } };
-    }
-    function _defineProperty(obj, key, value) {
-      key = _toPropertyKey(key);
-      if (key in obj) {
-        Object.defineProperty(obj, key, { value, enumerable: true, configurable: true, writable: true });
-      } else {
-        obj[key] = value;
-      }
-      return obj;
-    }
-    function _toPropertyKey(arg) {
-      var key = _toPrimitive(arg, "string");
-      return _typeof(key) === "symbol" ? key : String(key);
-    }
-    function _toPrimitive(input2, hint) {
-      if (_typeof(input2) !== "object" || input2 === null) return input2;
-      var prim = input2[Symbol.toPrimitive];
-      if (prim !== void 0) {
-        var res = prim.call(input2, hint || "default");
-        if (_typeof(res) !== "object") return res;
-        throw new TypeError("@@toPrimitive must return a primitive value.");
-      }
-      return (hint === "string" ? String : Number)(input2);
-    }
-    function _slicedToArray(arr, i2) {
-      return _arrayWithHoles(arr) || _iterableToArrayLimit(arr, i2) || _unsupportedIterableToArray(arr, i2) || _nonIterableRest();
-    }
-    function _nonIterableRest() {
-      throw new TypeError("Invalid attempt to destructure non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
-    }
-    function _unsupportedIterableToArray(o2, minLen) {
-      if (!o2) return;
-      if (typeof o2 === "string") return _arrayLikeToArray(o2, minLen);
-      var n2 = Object.prototype.toString.call(o2).slice(8, -1);
-      if (n2 === "Object" && o2.constructor) n2 = o2.constructor.name;
-      if (n2 === "Map" || n2 === "Set") return Array.from(o2);
-      if (n2 === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n2)) return _arrayLikeToArray(o2, minLen);
-    }
-    function _arrayLikeToArray(arr, len) {
-      if (len == null || len > arr.length) len = arr.length;
-      for (var i2 = 0, arr2 = new Array(len); i2 < len; i2++) {
-        arr2[i2] = arr[i2];
-      }
-      return arr2;
-    }
-    function _iterableToArrayLimit(arr, i2) {
-      var _i = null == arr ? null : "undefined" != typeof Symbol && arr[Symbol.iterator] || arr["@@iterator"];
-      if (null != _i) {
-        var _s, _e2, _x, _r2, _arr = [], _n = true, _d = false;
-        try {
-          if (_x = (_i = _i.call(arr)).next, 0 === i2) {
-            if (Object(_i) !== _i) return;
-            _n = false;
-          } else for (; !(_n = (_s = _x.call(_i)).done) && (_arr.push(_s.value), _arr.length !== i2); _n = true) {
-            ;
-          }
-        } catch (err) {
-          _d = true, _e2 = err;
-        } finally {
-          try {
-            if (!_n && null != _i["return"] && (_r2 = _i["return"](), Object(_r2) !== _r2)) return;
-          } finally {
-            if (_d) throw _e2;
-          }
-        }
-        return _arr;
-      }
-    }
-    function _arrayWithHoles(arr) {
-      if (Array.isArray(arr)) return arr;
-    }
-    module2.exports = function(input2) {
-      if (!input2) return [];
-      if (typeof input2 !== "string" || input2.match(/^\s+$/)) return [];
-      var lines = input2.split("\n");
-      if (lines.length === 0) return [];
-      var files = [];
-      var currentFile = null;
-      var currentChunk = null;
-      var deletedLineCounter = 0;
-      var addedLineCounter = 0;
-      var currentFileChanges = null;
-      var normal = function normal2(line2) {
-        var _currentChunk;
-        (_currentChunk = currentChunk) === null || _currentChunk === void 0 ? void 0 : _currentChunk.changes.push({ type: "normal", normal: true, ln1: deletedLineCounter++, ln2: addedLineCounter++, content: line2 });
-        currentFileChanges.oldLines--;
-        currentFileChanges.newLines--;
-      };
-      var start = function start2(line2) {
-        var _parseFiles;
-        var _ref = (_parseFiles = parseFiles(line2)) !== null && _parseFiles !== void 0 ? _parseFiles : [], _ref2 = _slicedToArray(_ref, 2), fromFileName = _ref2[0], toFileName = _ref2[1];
-        currentFile = { chunks: [], deletions: 0, additions: 0, from: fromFileName, to: toFileName };
-        files.push(currentFile);
-      };
-      var restart = function restart2() {
-        if (!currentFile || currentFile.chunks.length) start();
-      };
-      var newFile = function newFile2(_2, match) {
-        restart();
-        currentFile["new"] = true;
-        currentFile.newMode = match[1];
-        currentFile.from = "/dev/null";
-      };
-      var deletedFile = function deletedFile2(_2, match) {
-        restart();
-        currentFile.deleted = true;
-        currentFile.oldMode = match[1];
-        currentFile.to = "/dev/null";
-      };
-      var oldMode = function oldMode2(_2, match) {
-        restart();
-        currentFile.oldMode = match[1];
-      };
-      var newMode = function newMode2(_2, match) {
-        restart();
-        currentFile.newMode = match[1];
-      };
-      var index = function index2(line2, match) {
-        restart();
-        currentFile.index = line2.split(" ").slice(1);
-        if (match[1]) {
-          currentFile.oldMode = currentFile.newMode = match[1].trim();
-        }
-      };
-      var fromFile = function fromFile2(line2) {
-        restart();
-        currentFile.from = parseOldOrNewFile(line2);
-      };
-      var toFile3 = function toFile4(line2) {
-        restart();
-        currentFile.to = parseOldOrNewFile(line2);
-      };
-      var toNumOfLines = function toNumOfLines2(number4) {
-        return +(number4 || 1);
-      };
-      var chunk2 = function chunk3(line2, match) {
-        if (!currentFile) {
-          start(line2);
-        }
-        var _match$slice = match.slice(1), _match$slice2 = _slicedToArray(_match$slice, 4), oldStart = _match$slice2[0], oldNumLines = _match$slice2[1], newStart = _match$slice2[2], newNumLines = _match$slice2[3];
-        deletedLineCounter = +oldStart;
-        addedLineCounter = +newStart;
-        currentChunk = { content: line2, changes: [], oldStart: +oldStart, oldLines: toNumOfLines(oldNumLines), newStart: +newStart, newLines: toNumOfLines(newNumLines) };
-        currentFileChanges = { oldLines: toNumOfLines(oldNumLines), newLines: toNumOfLines(newNumLines) };
-        currentFile.chunks.push(currentChunk);
-      };
-      var del = function del2(line2) {
-        if (!currentChunk) return;
-        currentChunk.changes.push({ type: "del", del: true, ln: deletedLineCounter++, content: line2 });
-        currentFile.deletions++;
-        currentFileChanges.oldLines--;
-      };
-      var add = function add2(line2) {
-        if (!currentChunk) return;
-        currentChunk.changes.push({ type: "add", add: true, ln: addedLineCounter++, content: line2 });
-        currentFile.additions++;
-        currentFileChanges.newLines--;
-      };
-      var eof = function eof2(line2) {
-        var _currentChunk$changes3;
-        if (!currentChunk) return;
-        var _currentChunk$changes = currentChunk.changes.slice(-1), _currentChunk$changes2 = _slicedToArray(_currentChunk$changes, 1), mostRecentChange = _currentChunk$changes2[0];
-        currentChunk.changes.push((_currentChunk$changes3 = { type: mostRecentChange.type }, _defineProperty(_currentChunk$changes3, mostRecentChange.type, true), _defineProperty(_currentChunk$changes3, "ln1", mostRecentChange.ln1), _defineProperty(_currentChunk$changes3, "ln2", mostRecentChange.ln2), _defineProperty(_currentChunk$changes3, "ln", mostRecentChange.ln), _defineProperty(_currentChunk$changes3, "content", line2), _currentChunk$changes3));
-      };
-      var schemaHeaders = [[/^diff\s/, start], [/^new file mode (\d+)$/, newFile], [/^deleted file mode (\d+)$/, deletedFile], [/^old mode (\d+)$/, oldMode], [/^new mode (\d+)$/, newMode], [/^index\s[\da-zA-Z]+\.\.[\da-zA-Z]+(\s(\d+))?$/, index], [/^---\s/, fromFile], [/^\+\+\+\s/, toFile3], [/^@@\s+-(\d+),?(\d+)?\s+\+(\d+),?(\d+)?\s@@/, chunk2], [/^\\ No newline at end of file$/, eof]];
-      var schemaContent = [[/^\\ No newline at end of file$/, eof], [/^-/, del], [/^\+/, add], [/^\s+/, normal]];
-      var parseContentLine = function parseContentLine2(line2) {
-        for (var _i2 = 0, _schemaContent = schemaContent; _i2 < _schemaContent.length; _i2++) {
-          var _schemaContent$_i = _slicedToArray(_schemaContent[_i2], 2), pattern = _schemaContent$_i[0], handler2 = _schemaContent$_i[1];
-          var match = line2.match(pattern);
-          if (match) {
-            handler2(line2, match);
+    var z3 = (t2) => {
+      if (!t2) return [];
+      if (typeof t2 != "string" || t2.match(/^\s+$/)) return [];
+      const o2 = t2.split(`
+`);
+      if (o2.length === 0) return [];
+      const c2 = [];
+      let i2 = null, d2 = null, g2 = 0, f2 = 0, l2 = null;
+      const F2 = (e2) => {
+        l2 && (d2?.changes.push({ type: "normal", normal: true, ln1: g2++, ln2: f2++, content: e2 }), l2.oldLines--, l2.newLines--);
+      }, h2 = (e2) => {
+        const [r2, n2] = q2(e2) ?? [], s2 = { chunks: [], deletions: 0, additions: 0, from: r2, to: n2 };
+        return i2 = s2, c2.push(s2), s2;
+      }, a2 = () => !i2 || i2.chunks.length ? h2() : i2, H2 = (e2, r2) => {
+        const n2 = a2();
+        n2.new = true, n2.newMode = r2[1], n2.from = "/dev/null";
+      }, $2 = (e2, r2) => {
+        const n2 = a2();
+        n2.deleted = true, n2.oldMode = r2[1], n2.to = "/dev/null";
+      }, y2 = (e2, r2) => {
+        a2().oldMode = r2[1];
+      }, N2 = (e2, r2) => {
+        a2().newMode = r2[1];
+      }, k2 = (e2, r2) => {
+        const n2 = a2();
+        n2.index = e2.split(" ").slice(1), r2[1] && (n2.oldMode = n2.newMode = r2[1].trim());
+      }, R2 = (e2) => {
+        a2().from = b2(e2);
+      }, S2 = (e2) => {
+        a2().to = b2(e2);
+      }, u2 = (e2) => +(e2 || 1), M2 = (e2, r2) => {
+        const n2 = i2 ?? h2(e2), [s2, m2, p2, x2] = r2.slice(1);
+        g2 = +s2, f2 = +p2, d2 = { content: e2, changes: [], oldStart: +s2, oldLines: u2(m2), newStart: +p2, newLines: u2(x2) }, l2 = { oldLines: u2(m2), newLines: u2(x2) }, n2.chunks.push(d2);
+      }, E2 = (e2) => {
+        !d2 || !i2 || !l2 || (d2.changes.push({ type: "del", del: true, ln: g2++, content: e2 }), i2.deletions++, l2.oldLines--);
+      }, A2 = (e2) => {
+        !d2 || !i2 || !l2 || (d2.changes.push({ type: "add", add: true, ln: f2++, content: e2 }), i2.additions++, l2.newLines--);
+      }, w2 = (e2) => {
+        if (!d2) return;
+        const [r2] = d2.changes.slice(-1), { type: n2, ln1: s2, ln2: m2, ln: p2 } = r2;
+        d2.changes.push({ type: n2, [n2]: true, ln1: s2, ln2: m2, ln: p2, content: e2 });
+      }, T2 = [[/^diff\s/, h2], [/^new file mode (\d+)$/, H2], [/^deleted file mode (\d+)$/, $2], [/^old mode (\d+)$/, y2], [/^new mode (\d+)$/, N2], [/^index\s[\da-zA-Z]+\.\.[\da-zA-Z]+(\s(\d+))?$/, k2], [/^---\s/, R2], [/^\+\+\+\s/, S2], [/^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s@@/, M2], [/^\\ No newline at end of file$/, w2]], v2 = [[/^\\ No newline at end of file$/, w2], [/^-/, E2], [/^\+/, A2], [/^\s*/, F2]], _2 = (e2) => {
+        for (const [r2, n2] of v2) {
+          const s2 = e2.match(r2);
+          if (s2) {
+            n2(e2, s2);
             break;
           }
         }
-        if (currentFileChanges.oldLines === 0 && currentFileChanges.newLines === 0) {
-          currentFileChanges = null;
-        }
-      };
-      var parseHeaderLine = function parseHeaderLine2(line2) {
-        for (var _i3 = 0, _schemaHeaders = schemaHeaders; _i3 < _schemaHeaders.length; _i3++) {
-          var _schemaHeaders$_i = _slicedToArray(_schemaHeaders[_i3], 2), pattern = _schemaHeaders$_i[0], handler2 = _schemaHeaders$_i[1];
-          var match = line2.match(pattern);
-          if (match) {
-            handler2(line2, match);
+        l2?.oldLines === 0 && l2.newLines === 0 && (l2 = null);
+      }, D2 = (e2) => {
+        for (const [r2, n2] of T2) {
+          const s2 = e2.match(r2);
+          if (s2) {
+            n2(e2, s2);
             break;
           }
         }
+      }, O2 = (e2) => {
+        l2 ? _2(e2) : D2(e2);
       };
-      var parseLine = function parseLine2(line2) {
-        if (currentFileChanges) {
-          parseContentLine(line2);
-        } else {
-          parseHeaderLine(line2);
-        }
-        return;
-      };
-      var _iterator = _createForOfIteratorHelper(lines), _step;
-      try {
-        for (_iterator.s(); !(_step = _iterator.n()).done; ) {
-          var line = _step.value;
-          parseLine(line);
-        }
-      } catch (err) {
-        _iterator.e(err);
-      } finally {
-        _iterator.f();
-      }
-      return files;
+      for (const e2 of o2) O2(e2);
+      return c2;
     };
-    var fileNameDiffRegex = /(a|i|w|c|o|1|2)\/.*(?=["']? ["']?(b|i|w|c|o|1|2)\/)|(b|i|w|c|o|1|2)\/.*$/g;
-    var gitFileHeaderRegex = /^(a|b|i|w|c|o|1|2)\//;
-    var parseFiles = function parseFiles2(line) {
-      var fileNames = line === null || line === void 0 ? void 0 : line.match(fileNameDiffRegex);
-      return fileNames === null || fileNames === void 0 ? void 0 : fileNames.map(function(fileName) {
-        return fileName.replace(gitFileHeaderRegex, "").replace(/("|')$/, "");
-      });
+    var Z2 = /(a|i|w|c|o|1|2)\/.*(?=["']? ["']?(b|i|w|c|o|1|2)\/)|(b|i|w|c|o|1|2)\/.*$/g;
+    var L2 = /^(a|b|i|w|c|o|1|2)\//;
+    var q2 = (t2) => t2?.match(Z2)?.map((c2) => c2.replace(L2, "").replace(/("|')$/, ""));
+    var j2 = /^\\?['"]|\\?['"]$/g;
+    var b2 = (t2) => {
+      let o2 = B2(t2, "-+").trim();
+      return o2 = I2(o2), o2.replace(j2, "").replace(L2, "");
     };
-    var qoutedFileNameRegex = /^\\?['"]|\\?['"]$/g;
-    var parseOldOrNewFile = function parseOldOrNewFile2(line) {
-      var fileName = leftTrimChars(line, "-+").trim();
-      fileName = removeTimeStamp(fileName);
-      return fileName.replace(qoutedFileNameRegex, "").replace(gitFileHeaderRegex, "");
+    var B2 = (t2, o2) => {
+      const c2 = J2(o2);
+      return C2(t2).replace(new RegExp(`^${c2}+`), "");
     };
-    var leftTrimChars = function leftTrimChars2(string4, trimmingChars) {
-      string4 = makeString(string4);
-      if (!trimmingChars && String.prototype.trimLeft) return string4.trimLeft();
-      var trimmingString = formTrimmingString(trimmingChars);
-      return string4.replace(new RegExp("^".concat(trimmingString, "+")), "");
+    var G2 = /\t.*|\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d(.\d+)?\s(\+|-)\d\d\d\d/;
+    var I2 = (t2) => {
+      const o2 = G2.exec(t2);
+      return o2 && (t2 = t2.substring(0, o2.index).trim()), t2;
     };
-    var timeStampRegex = /\t.*|\d{4}-\d\d-\d\d\s\d\d:\d\d:\d\d(.\d+)?\s(\+|-)\d\d\d\d/;
-    var removeTimeStamp = function removeTimeStamp2(string4) {
-      var timeStamp = timeStampRegex.exec(string4);
-      if (timeStamp) {
-        string4 = string4.substring(0, timeStamp.index).trim();
-      }
-      return string4;
-    };
-    var formTrimmingString = function formTrimmingString2(trimmingChars) {
-      if (trimmingChars === null || trimmingChars === void 0) return "\\s";
-      else if (trimmingChars instanceof RegExp) return trimmingChars.source;
-      return "[".concat(makeString(trimmingChars).replace(/([.*+?^=!:${}()|[\]/\\])/g, "\\$1"), "]");
-    };
-    var makeString = function makeString2(itemToConvert) {
-      return (itemToConvert !== null && itemToConvert !== void 0 ? itemToConvert : "") + "";
-    };
+    var J2 = (t2) => t2 instanceof RegExp ? t2.source : `[${C2(t2).replace(/([.*+?^=!:${}()|[\]/\\])/g, "\\$1")}]`;
+    var C2 = (t2) => `${t2 ?? ""}`;
+    module2.exports = z3;
   }
 });
 
@@ -96277,34 +96076,30 @@ ${base}` : base;
     ]
   };
   const summaryFindings = [
-    ...binaryFindings.map(
-      (f2) => ({
-        kind: "binary",
-        scanner: f2.scanner,
-        rule_id: f2.rule_id,
-        file_path: f2.file_path,
-        ...f2.line !== void 0 ? { line: f2.line } : {},
-        severity: f2.severity,
-        category: f2.category,
-        title: f2.title,
-        description: f2.description,
-        confidence: f2.confidence
-      })
-    ),
-    ...unanchoredFindings.map(
-      (f2) => ({
-        kind: "unanchored_rename",
-        scanner: f2.scanner,
-        rule_id: f2.rule_id,
-        file_path: f2.file_path,
-        ...f2.line !== void 0 ? { line: f2.line } : {},
-        severity: f2.severity,
-        category: f2.category,
-        title: f2.title,
-        description: f2.description,
-        confidence: f2.confidence
-      })
-    )
+    ...binaryFindings.map((f2) => ({
+      kind: "binary",
+      scanner: f2.scanner,
+      rule_id: f2.rule_id,
+      file_path: f2.file_path,
+      ...f2.line !== void 0 ? { line: f2.line } : {},
+      severity: f2.severity,
+      category: f2.category,
+      title: f2.title,
+      description: f2.description,
+      confidence: f2.confidence
+    })),
+    ...unanchoredFindings.map((f2) => ({
+      kind: "unanchored_rename",
+      scanner: f2.scanner,
+      rule_id: f2.rule_id,
+      file_path: f2.file_path,
+      ...f2.line !== void 0 ? { line: f2.line } : {},
+      severity: f2.severity,
+      category: f2.category,
+      title: f2.title,
+      description: f2.description,
+      confidence: f2.confidence
+    }))
   ];
   const rendered = renderSummary({
     draft: aggregator.snapshot(),
@@ -97009,17 +96804,15 @@ function buildReviewThreads(comments, vorReviewIds) {
   }
   return roots.sort((a2, b2) => a2.id - b2.id).map((root) => {
     const replies = (repliesByRoot.get(root.id) ?? []).sort((a2, b2) => a2.id - b2.id);
-    const threadComments = [root, ...replies].map(
-      (c2) => ({
-        id: c2.id,
-        author: c2.user?.login ?? "unknown",
-        body: c2.body,
-        createdAt: c2.created_at,
-        updatedAt: c2.updated_at,
-        ...c2.in_reply_to_id != null ? { inReplyToId: c2.in_reply_to_id } : {},
-        ...c2.html_url !== void 0 ? { htmlUrl: c2.html_url } : {}
-      })
-    );
+    const threadComments = [root, ...replies].map((c2) => ({
+      id: c2.id,
+      author: c2.user?.login ?? "unknown",
+      body: c2.body,
+      createdAt: c2.created_at,
+      updatedAt: c2.updated_at,
+      ...c2.in_reply_to_id != null ? { inReplyToId: c2.in_reply_to_id } : {},
+      ...c2.html_url !== void 0 ? { htmlUrl: c2.html_url } : {}
+    }));
     return {
       id: root.id,
       path: root.path,
@@ -102166,6 +101959,66 @@ async function readRequestBody(request4, maxBytes = DEFAULT_MAX_REQUEST_BODY_SIZ
   return { tooLarge: false, text: text + decoder.decode() };
 }
 
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/sessionEventStore.js
+var STANDALONE_STREAM_ID = "_GET_stream";
+var STORED_STANDALONE_NAME = "000000000000";
+async function streamIdPrefix(sessionId) {
+  if (!crypto.subtle)
+    return crypto.randomUUID().slice(0, 24);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sessionId));
+  const hex3 = Array.from(new Uint8Array(digest, 0, 9), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-4${hex3.slice(12, 15)}-8${hex3.slice(15)}-`;
+}
+function toTransportId(storedId, prefix) {
+  if (prefix !== void 0 && !storedId?.startsWith(prefix))
+    return void 0;
+  return storedId?.endsWith(`-${STORED_STANDALONE_NAME}`) ? STANDALONE_STREAM_ID : storedId?.slice(prefix?.length);
+}
+function sessionEventStore(store, getSessionId) {
+  let cached2;
+  const getPrefix = () => {
+    const sessionId = getSessionId();
+    if (sessionId === void 0)
+      return void 0;
+    if (cached2?.sessionId !== sessionId)
+      cached2 = { sessionId, prefix: streamIdPrefix(sessionId) };
+    return cached2.prefix;
+  };
+  return {
+    ready: getPrefix,
+    newStreamId: () => getSessionId() === void 0 ? crypto.randomUUID() : crypto.randomUUID().slice(-12),
+    async storeEvent(streamId, message) {
+      const prefix = getPrefix();
+      if (prefix === void 0)
+        return store.storeEvent(streamId, message);
+      return store.storeEvent(await prefix + (streamId === STANDALONE_STREAM_ID ? STORED_STANDALONE_NAME : streamId), message);
+    },
+    get getStreamIdForEventId() {
+      if (!store.getStreamIdForEventId)
+        return;
+      return async (eventId) => toTransportId(await store.getStreamIdForEventId?.(eventId), await getPrefix());
+    },
+    async replayEventsAfter(lastEventId, { send }) {
+      const prefix = await getPrefix();
+      let replayed = false;
+      let detached = false;
+      const storedId = await store.replayEventsAfter(lastEventId, {
+        send: (eventId, message) => {
+          if (detached)
+            return Promise.resolve();
+          replayed = true;
+          return send(eventId, message);
+        }
+      });
+      const streamId = toTransportId(storedId, prefix);
+      detached = streamId === void 0;
+      if (!detached || replayed)
+        return streamId;
+      return storedId === STANDALONE_STREAM_ID ? storedId : "";
+    }
+  };
+}
+
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/sseKeepAlive.js
 var DEFAULT_SSE_KEEP_ALIVE_MS = 15e3;
 var MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
@@ -102179,6 +102032,47 @@ function armSseKeepAlive(intervalMs, onTick) {
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/types.js
+var MAX_ISSUES = 10;
+function limitIssues(schema) {
+  let count = 0;
+  let limited;
+  function build() {
+    const def = schema._zod.def;
+    const item = def.type === "array" ? def.element : def.valueType;
+    const counted = clone(item);
+    counted._zod.run = (payload, ctx) => {
+      if (count >= MAX_ISSUES)
+        return payload;
+      const result = item._zod.run(payload, ctx);
+      count += result.issues.length;
+      return result;
+    };
+    return clone(schema, { ...def, [def.type === "array" ? "element" : "valueType"]: counted });
+  }
+  schema._zod.run = (payload, ctx) => {
+    const outer = count;
+    count = 0;
+    try {
+      const result = (limited ?? (limited = build()))._zod.run(payload, ctx);
+      if (count >= MAX_ISSUES) {
+        if (result.issues.length === 0)
+          result.issues.push({ code: "custom", input: payload.value });
+        for (const issue2 of result.issues)
+          Object.assign(issue2, { continue: false });
+      }
+      return result;
+    } finally {
+      count = outer;
+    }
+  };
+  return schema;
+}
+function arrayOf(item) {
+  return limitIssues(array(item));
+}
+function recordOf(value) {
+  return limitIssues(record(string2(), value));
+}
 var LATEST_PROTOCOL_VERSION = "2025-11-25";
 var DEFAULT_NEGOTIATED_PROTOCOL_VERSION = "2025-03-26";
 var SUPPORTED_PROTOCOL_VERSIONS = [LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
@@ -102340,7 +102234,7 @@ var IconSchema = object({
    *
    * If not provided, the client should assume that the icon can be used at any size.
    */
-  sizes: array(string2()).optional(),
+  sizes: arrayOf(string2()).optional(),
   /**
    * Optional specifier for the theme this icon is designed for. `light` indicates
    * the icon is designed to be used with a light background, and `dark` indicates
@@ -102362,7 +102256,7 @@ var IconsSchema = object({
    * - `image/svg+xml` - SVG images (scalable but requires security precautions)
    * - `image/webp` - WebP images (modern, efficient format)
    */
-  icons: array(IconSchema).optional()
+  icons: arrayOf(IconSchema).optional()
 });
 var BaseMetadataSchema = object({
   /** Intended for programmatic or logical use, but used as a display name in past specs or fallback */
@@ -102404,10 +102298,14 @@ var ElicitationCapabilitySchema = preprocess((value) => {
     }
   }
   return value;
-}, intersection(object({
-  form: FormElicitationCapabilitySchema.optional(),
-  url: AssertObjectSchema.optional()
-}), record(string2(), unknown()).optional()));
+}, intersection(
+  object({
+    form: FormElicitationCapabilitySchema.optional(),
+    url: AssertObjectSchema.optional()
+  }),
+  // The left side already returns form.
+  record(string2(), unknown()).overwrite(({ form: _form, ...rest }) => rest).optional()
+));
 var ClientTasksCapabilitySchema = looseObject({
   /**
    * Present if the client supports listing tasks.
@@ -102460,7 +102358,7 @@ var ClientCapabilitiesSchema = object({
   /**
    * Experimental, non-standard capabilities that the client supports.
    */
-  experimental: record(string2(), AssertObjectSchema).optional(),
+  experimental: recordOf(AssertObjectSchema).optional(),
   /**
    * Present if the client supports sampling from an LLM.
    */
@@ -102495,7 +102393,7 @@ var ClientCapabilitiesSchema = object({
   /**
    * Extensions that the client supports. Keys are extension identifiers (vendor-prefix/extension-name).
    */
-  extensions: record(string2(), AssertObjectSchema).optional()
+  extensions: recordOf(AssertObjectSchema).optional()
 });
 var InitializeRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -102514,7 +102412,7 @@ var ServerCapabilitiesSchema = object({
   /**
    * Experimental, non-standard capabilities that the server supports.
    */
-  experimental: record(string2(), AssertObjectSchema).optional(),
+  experimental: recordOf(AssertObjectSchema).optional(),
   /**
    * Present if the server supports sending log messages to the client.
    */
@@ -102561,7 +102459,7 @@ var ServerCapabilitiesSchema = object({
   /**
    * Extensions that the server supports. Keys are extension identifiers (vendor-prefix/extension-name).
    */
-  extensions: record(string2(), AssertObjectSchema).optional()
+  extensions: recordOf(AssertObjectSchema).optional()
 });
 var InitializeResultSchema = ResultSchema.extend({
   /**
@@ -102677,7 +102575,7 @@ var ListTasksRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tasks/list")
 });
 var ListTasksResultSchema = PaginatedResultSchema.extend({
-  tasks: array(TaskSchema)
+  tasks: arrayOf(TaskSchema)
 });
 var CancelTaskRequestSchema = RequestSchema.extend({
   method: literal("tasks/cancel"),
@@ -102726,7 +102624,7 @@ var AnnotationsSchema = object({
   /**
    * Intended audience(s) for the resource.
    */
-  audience: array(RoleSchema).optional(),
+  audience: arrayOf(RoleSchema).optional(),
   /**
    * Importance hint for the resource, from 0 (least) to 1 (most).
    */
@@ -102800,13 +102698,13 @@ var ListResourcesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/list")
 });
 var ListResourcesResultSchema = PaginatedResultSchema.extend({
-  resources: array(ResourceSchema)
+  resources: arrayOf(ResourceSchema)
 });
 var ListResourceTemplatesRequestSchema = PaginatedRequestSchema.extend({
   method: literal("resources/templates/list")
 });
 var ListResourceTemplatesResultSchema = PaginatedResultSchema.extend({
-  resourceTemplates: array(ResourceTemplateSchema)
+  resourceTemplates: arrayOf(ResourceTemplateSchema)
 });
 var ResourceRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -102822,7 +102720,7 @@ var ReadResourceRequestSchema = RequestSchema.extend({
   params: ReadResourceRequestParamsSchema
 });
 var ReadResourceResultSchema = ResultSchema.extend({
-  contents: array(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
+  contents: arrayOf(union([TextResourceContentsSchema, BlobResourceContentsSchema]))
 });
 var ResourceListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/resources/list_changed"),
@@ -102872,7 +102770,7 @@ var PromptSchema = object({
   /**
    * A list of arguments to use for templating the prompt.
    */
-  arguments: optional(array(PromptArgumentSchema)),
+  arguments: optional(arrayOf(PromptArgumentSchema)),
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
    * for notes on _meta usage.
@@ -102883,7 +102781,7 @@ var ListPromptsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("prompts/list")
 });
 var ListPromptsResultSchema = PaginatedResultSchema.extend({
-  prompts: array(PromptSchema)
+  prompts: arrayOf(PromptSchema)
 });
 var GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
@@ -102893,7 +102791,7 @@ var GetPromptRequestParamsSchema = BaseRequestParamsSchema.extend({
   /**
    * Arguments to use for templating the prompt.
    */
-  arguments: record(string2(), string2()).optional()
+  arguments: recordOf(string2()).optional()
 });
 var GetPromptRequestSchema = RequestSchema.extend({
   method: literal("prompts/get"),
@@ -103010,7 +102908,7 @@ var GetPromptResultSchema = ResultSchema.extend({
    * An optional description for the prompt.
    */
   description: string2().optional(),
-  messages: array(PromptMessageSchema)
+  messages: arrayOf(PromptMessageSchema)
 });
 var PromptListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/prompts/list_changed"),
@@ -103079,8 +102977,8 @@ var ToolSchema = object({
    */
   inputSchema: object({
     type: literal("object"),
-    properties: record(string2(), AssertObjectSchema).optional(),
-    required: array(string2()).optional()
+    properties: recordOf(AssertObjectSchema).optional(),
+    required: arrayOf(string2()).optional()
   }).catchall(unknown()),
   /**
    * An optional JSON Schema 2020-12 object defining the structure of the tool's output
@@ -103089,8 +102987,8 @@ var ToolSchema = object({
    */
   outputSchema: object({
     type: literal("object"),
-    properties: record(string2(), AssertObjectSchema).optional(),
-    required: array(string2()).optional()
+    properties: recordOf(AssertObjectSchema).optional(),
+    required: arrayOf(string2()).optional()
   }).catchall(unknown()).optional(),
   /**
    * Optional additional tool information.
@@ -103110,7 +103008,7 @@ var ListToolsRequestSchema = PaginatedRequestSchema.extend({
   method: literal("tools/list")
 });
 var ListToolsResultSchema = PaginatedResultSchema.extend({
-  tools: array(ToolSchema)
+  tools: arrayOf(ToolSchema)
 });
 var CallToolResultSchema = ResultSchema.extend({
   /**
@@ -103119,7 +103017,7 @@ var CallToolResultSchema = ResultSchema.extend({
    * If the Tool does not define an outputSchema, this field MUST be present in the result.
    * For backwards compatibility, this field is always present, but it may be empty.
    */
-  content: array(ContentBlockSchema).default([]),
+  content: arrayOf(ContentBlockSchema).default([]),
   /**
    * An object containing structured tool output.
    *
@@ -103222,7 +103120,7 @@ var ModelPreferencesSchema = object({
   /**
    * Optional hints to use for model selection.
    */
-  hints: array(ModelHintSchema).optional(),
+  hints: arrayOf(ModelHintSchema).optional(),
   /**
    * How much to prioritize cost when selecting a model.
    */
@@ -103248,7 +103146,7 @@ var ToolChoiceSchema = object({
 var ToolResultContentSchema = object({
   type: literal("tool_result"),
   toolUseId: string2().describe("The unique identifier for the corresponding tool call."),
-  content: array(ContentBlockSchema).default([]),
+  content: arrayOf(ContentBlockSchema).default([]),
   structuredContent: object({}).loose().optional(),
   isError: boolean2().optional(),
   /**
@@ -103267,7 +103165,7 @@ var SamplingMessageContentBlockSchema = discriminatedUnion("type", [
 ]);
 var SamplingMessageSchema = object({
   role: RoleSchema,
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)]),
+  content: union([SamplingMessageContentBlockSchema, arrayOf(SamplingMessageContentBlockSchema)]),
   /**
    * See [MCP specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/47339c03c143bb4ec01a26e721a1b8fe66634ebe/docs/specification/draft/basic/index.mdx#general-fields)
    * for notes on _meta usage.
@@ -103275,7 +103173,7 @@ var SamplingMessageSchema = object({
   _meta: record(string2(), unknown()).optional()
 });
 var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
-  messages: array(SamplingMessageSchema),
+  messages: arrayOf(SamplingMessageSchema),
   /**
    * The server's preferences for which model to select. The client MAY modify or omit this request.
    */
@@ -103299,7 +103197,7 @@ var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    * The client MAY choose to sample fewer tokens than the requested maximum.
    */
   maxTokens: number2().int(),
-  stopSequences: array(string2()).optional(),
+  stopSequences: arrayOf(string2()).optional(),
   /**
    * Optional metadata to pass through to the LLM provider. The format of this metadata is provider-specific.
    */
@@ -103308,7 +103206,7 @@ var CreateMessageRequestParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    * Tools that the model may use during generation.
    * The client MUST return an error if this field is provided but ClientCapabilities.sampling.tools is not declared.
    */
-  tools: array(ToolSchema).optional(),
+  tools: arrayOf(ToolSchema).optional(),
   /**
    * Controls how the model uses tools.
    * The client MUST return an error if this field is provided but ClientCapabilities.sampling.tools is not declared.
@@ -103363,7 +103261,7 @@ var CreateMessageResultWithToolsSchema = ResultSchema.extend({
   /**
    * Response content. May be a single block or array. May include ToolUseContent if stopReason is "toolUse".
    */
-  content: union([SamplingMessageContentBlockSchema, array(SamplingMessageContentBlockSchema)])
+  content: union([SamplingMessageContentBlockSchema, arrayOf(SamplingMessageContentBlockSchema)])
 });
 var BooleanSchemaSchema = object({
   type: literal("boolean"),
@@ -103392,14 +103290,14 @@ var UntitledSingleSelectEnumSchemaSchema = object({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
+  enum: arrayOf(string2()),
   default: string2().optional()
 });
 var TitledSingleSelectEnumSchemaSchema = object({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  oneOf: array(object({
+  oneOf: arrayOf(object({
     const: string2(),
     title: string2()
   })),
@@ -103409,8 +103307,8 @@ var LegacyTitledEnumSchemaSchema = object({
   type: literal("string"),
   title: string2().optional(),
   description: string2().optional(),
-  enum: array(string2()),
-  enumNames: array(string2()).optional(),
+  enum: arrayOf(string2()),
+  enumNames: arrayOf(string2()).optional(),
   default: string2().optional()
 });
 var SingleSelectEnumSchemaSchema = union([UntitledSingleSelectEnumSchemaSchema, TitledSingleSelectEnumSchemaSchema]);
@@ -103422,9 +103320,9 @@ var UntitledMultiSelectEnumSchemaSchema = object({
   maxItems: number2().optional(),
   items: object({
     type: literal("string"),
-    enum: array(string2())
+    enum: arrayOf(string2())
   }),
-  default: array(string2()).optional()
+  default: arrayOf(string2()).optional()
 });
 var TitledMultiSelectEnumSchemaSchema = object({
   type: literal("array"),
@@ -103433,12 +103331,12 @@ var TitledMultiSelectEnumSchemaSchema = object({
   minItems: number2().optional(),
   maxItems: number2().optional(),
   items: object({
-    anyOf: array(object({
+    anyOf: arrayOf(object({
       const: string2(),
       title: string2()
     }))
   }),
-  default: array(string2()).optional()
+  default: arrayOf(string2()).optional()
 });
 var MultiSelectEnumSchemaSchema = union([UntitledMultiSelectEnumSchemaSchema, TitledMultiSelectEnumSchemaSchema]);
 var EnumSchemaSchema = union([LegacyTitledEnumSchemaSchema, SingleSelectEnumSchemaSchema, MultiSelectEnumSchemaSchema]);
@@ -103460,8 +103358,8 @@ var ElicitRequestFormParamsSchema = TaskAugmentedRequestParamsSchema.extend({
    */
   requestedSchema: object({
     type: literal("object"),
-    properties: record(string2(), PrimitiveSchemaDefinitionSchema),
-    required: array(string2()).optional()
+    properties: recordOf(PrimitiveSchemaDefinitionSchema),
+    required: arrayOf(string2()).optional()
   })
 });
 var ElicitRequestURLParamsSchema = TaskAugmentedRequestParamsSchema.extend({
@@ -103512,7 +103410,7 @@ var ElicitResultSchema = ResultSchema.extend({
    * Per MCP spec, content is "typically omitted" for decline/cancel actions.
    * We normalize null to undefined for leniency while maintaining type compatibility.
    */
-  content: preprocess((val) => val === null ? void 0 : val, record(string2(), union([string2(), number2(), boolean2(), array(string2())])).optional())
+  content: preprocess((val) => val === null ? void 0 : val, recordOf(union([string2(), number2(), boolean2(), arrayOf(string2())])).optional())
 });
 var ResourceTemplateReferenceSchema = object({
   type: literal("ref/resource"),
@@ -103547,7 +103445,7 @@ var CompleteRequestParamsSchema = BaseRequestParamsSchema.extend({
     /**
      * Previously-resolved variables in a URI template or prompt.
      */
-    arguments: record(string2(), string2()).optional()
+    arguments: recordOf(string2()).optional()
   }).optional()
 });
 var CompleteRequestSchema = RequestSchema.extend({
@@ -103571,7 +103469,7 @@ var CompleteResultSchema = ResultSchema.extend({
     /**
      * An array of completion values. Must not exceed 100 items.
      */
-    values: array(string2()).max(100),
+    values: limitIssues(array(string2()).max(100)),
     /**
      * The total number of completion options available. This can exceed the number of values actually sent in the response.
      */
@@ -103602,7 +103500,7 @@ var ListRootsRequestSchema = RequestSchema.extend({
   params: BaseRequestParamsSchema.optional()
 });
 var ListRootsResultSchema = ResultSchema.extend({
-  roots: array(RootSchema)
+  roots: arrayOf(RootSchema)
 });
 var RootsListChangedNotificationSchema = NotificationSchema.extend({
   method: literal("notifications/roots/list_changed"),
@@ -103722,11 +103620,11 @@ var WebStandardStreamableHTTPServerTransport = class {
     this._requestResponseMap = /* @__PURE__ */ new Map();
     this._initialized = false;
     this._enableJsonResponse = false;
-    this._standaloneSseStreamId = "_GET_stream";
+    this._standaloneSseStreamId = STANDALONE_STREAM_ID;
     this._closed = false;
     this.sessionIdGenerator = options.sessionIdGenerator;
     this._enableJsonResponse = options.enableJsonResponse ?? false;
-    this._eventStore = options.eventStore;
+    this._eventStore = options.eventStore ? sessionEventStore(options.eventStore, () => this.sessionId) : void 0;
     this._onsessioninitialized = options.onsessioninitialized;
     this._onsessionclosed = options.onsessionclosed;
     this._allowedHosts = options.allowedHosts;
@@ -104007,6 +103905,10 @@ data:
         }
         return this.createJsonErrorResponse(404, -32001, "Session not found");
       }
+      if (replayedStreamId === void 0) {
+        this.onerror?.(new Error("Unknown stream for event ID"));
+        return this.createJsonErrorResponse(400, -32e3, "Unknown stream for event ID");
+      }
       this._streamMapping.get(replayedStreamId)?.cleanup();
       this._streamMapping.set(replayedStreamId, {
         controller: streamController,
@@ -104141,6 +104043,8 @@ data:
         if (this.sessionId && this._onsessioninitialized) {
           await Promise.resolve(this._onsessioninitialized(this.sessionId));
         }
+        if (this._eventStore)
+          await this._eventStore.ready();
       }
       if (!isInitializationRequest) {
         const sessionError = this.validateSession(req);
@@ -104162,7 +104066,7 @@ data:
         }
         return new Response(null, { status: 202 });
       }
-      const streamId = crypto.randomUUID();
+      const streamId = this._eventStore?.newStreamId() ?? crypto.randomUUID();
       const initRequest = messages.find((m2) => isInitializeRequest(m2));
       const clientProtocolVersion = initRequest ? initRequest.params.protocolVersion : req.headers.get("mcp-protocol-version") ?? DEFAULT_NEGOTIATED_PROTOCOL_VERSION;
       if (this._enableJsonResponse) {

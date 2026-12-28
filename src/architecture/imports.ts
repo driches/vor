@@ -22,15 +22,7 @@ import {
 } from './workspaces.js';
 
 export type ArchLanguage =
-  | 'typescript'
-  | 'javascript'
-  | 'python'
-  | 'go'
-  | 'dart'
-  | 'rust'
-  | 'java'
-  | 'kotlin'
-  | 'csharp';
+  'typescript' | 'javascript' | 'python' | 'go' | 'dart' | 'rust' | 'java' | 'kotlin' | 'csharp';
 
 export interface ExtractedImport {
   /** Raw module/package/path specifier as written in source. */

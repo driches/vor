@@ -784,8 +784,7 @@ export function createDependencyCveScanner(options?: DependencyCveScannerOptions
         // ordering assumptions about Promise.all output (which IS index-stable
         // but the explicit id makes failure handling self-evident).
         type FetchOutcome =
-          | { id: string; ok: true; vuln: OsvVuln }
-          | { id: string; ok: false; error: Error };
+          { id: string; ok: true; vuln: OsvVuln } | { id: string; ok: false; error: Error };
         // Cap concurrency to avoid thundering-herd against OSV. A PR with
         // a fresh lockfile section can easily yield 50+ unique vuln ids;
         // firing them all at once invites 429s + retry exhaustion that

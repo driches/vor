@@ -124,12 +124,7 @@ export interface ReferencesConfig {
 }
 
 export type ArchitecturePresetId =
-  | 'hexagonal'
-  | 'ddd'
-  | 'clean'
-  | 'layered'
-  | 'modular-monolith'
-  | 'custom';
+  'hexagonal' | 'ddd' | 'clean' | 'layered' | 'modular-monolith' | 'custom';
 
 export interface ArchitectureLayerDef {
   paths: string[];

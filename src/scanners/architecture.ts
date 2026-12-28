@@ -184,9 +184,7 @@ async function readHeadFileContent(
 }
 
 type MetadataReadResult =
-  | { status: 'found'; content: string }
-  | { status: 'absent' }
-  | { status: 'error' };
+  { status: 'found'; content: string } | { status: 'absent' } | { status: 'error' };
 
 async function readMetadataFile(
   deps: ScannerDeps,
