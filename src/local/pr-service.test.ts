@@ -178,6 +178,15 @@ function mockOctokit() {
 }
 
 describe('splitUnifiedDiffByFile', () => {
+  it('keeps a quoted backslash followed by t distinct from a tab', () => {
+    const diff = [
+      String.raw`diff --git "a/a\\test" "b/a\\test"`,
+      String.raw`diff --git "a/a\ttest" "b/a\ttest"`,
+      String.raw`diff --git "a/a\"test" "b/a\"test"`,
+    ].join('\n');
+    expect([...splitUnifiedDiffByFile(diff).keys()]).toEqual(['a\\test', 'a\ttest', 'a"test']);
+  });
+
   it('splits multi-file diffs including deleted files', () => {
     const diff = [
       'diff --git a/src/foo.ts b/src/foo.ts',

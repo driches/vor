@@ -26590,7 +26590,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes3, createHash: createHash12 } = __require("crypto");
+    var { randomBytes: randomBytes3, createHash: createHash10 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -27297,7 +27297,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash12("sha1").update(key + GUID).digest("base64");
+        const digest = createHash10("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -27682,7 +27682,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter3 = __require("events");
     var http2 = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash12 } = __require("crypto");
+    var { createHash: createHash10 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -27996,7 +27996,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash12("sha1").update(key + GUID).digest("base64");
+        const digest = createHash10("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -64167,7 +64167,6 @@ function findMatchingTsConfigPaths(specifier, tsconfig) {
           exact: true,
           prefixLen: pattern2.length,
           suffixLen: 0,
-          wildcard: "",
           targets
         });
       }
@@ -64177,13 +64176,16 @@ function findMatchingTsConfigPaths(specifier, tsconfig) {
     const prefix = pattern2.slice(0, starIdx);
     const suffix = pattern2.slice(starIdx + 1);
     if (specifier.length >= prefix.length + suffix.length && specifier.startsWith(prefix) && specifier.endsWith(suffix)) {
-      matches.push({
-        exact: false,
-        prefixLen: prefix.length,
-        suffixLen: suffix.length,
-        wildcard: specifier.slice(prefix.length, specifier.length - suffix.length),
-        targets
-      });
+      const wildcard = specifier.slice(prefix.length, specifier.length - suffix.length);
+      const expanded = targets.filter((target) => target.indexOf("*") === target.lastIndexOf("*")).map((target) => target.replaceAll("*", () => wildcard));
+      if (expanded.length > 0) {
+        matches.push({
+          exact: false,
+          prefixLen: prefix.length,
+          suffixLen: suffix.length,
+          targets: expanded
+        });
+      }
     }
   }
   matches.sort((a2, b2) => {
@@ -64209,8 +64211,7 @@ function listTsConfigAliasCandidates(specifier, tsconfig) {
   };
   for (const match of findMatchingTsConfigPaths(specifier, tsconfig)) {
     for (const target of match.targets) {
-      const substituted = match.exact ? target : target.replace("*", match.wildcard);
-      pushAll(substituted);
+      pushAll(target);
     }
   }
   if (tsconfig.baseUrl) {
@@ -64225,8 +64226,7 @@ function matchTsConfigAlias(specifier, tsconfig, ctx) {
     const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
     for (const match of matches) {
       for (const target of match.targets) {
-        const substituted = match.exact ? target : target.replace("*", match.wildcard);
-        const joined = normalizePath(substituted);
+        const joined = normalizePath(target);
         const resolved = resolveTsJsCandidate(joined, ctx);
         if (existsRepoFile(resolved, ctx)) {
           return resolved;
@@ -64237,8 +64237,7 @@ function matchTsConfigAlias(specifier, tsconfig, ctx) {
     const firstTarget = top.targets[0];
     const isCatchAllWildcard = !top.exact && top.prefixLen === 0 && top.suffixLen === 0;
     if (!hasRepoTree && !isCatchAllWildcard && firstTarget !== void 0) {
-      const substituted = top.exact ? firstTarget : firstTarget.replace("*", top.wildcard);
-      return normalizePath(substituted);
+      return normalizePath(firstTarget);
     }
   }
   if (tsconfig.baseUrl) {
@@ -102659,8 +102658,16 @@ function extractDocumentSections(content, sourceHint) {
   if (lowerHint.endsWith(".json") || bodyTrimmed.startsWith("{") && !isMarkdownOrTextExt) {
     return extractJsonSections(lines, startIdx);
   }
-  if (isYamlExt || !isMarkdownOrTextExt && /^(?:(?:#[^\n]*\n|\s*\n)*)(?:openapi|swagger|asyncapi)\s*:/i.test(bodyTrimmed)) {
-    return extractYamlOpenApiSections(lines, startIdx);
+  if (isYamlExt) return extractYamlOpenApiSections(lines, startIdx);
+  if (!isMarkdownOrTextExt) {
+    for (let i2 = startIdx; i2 < lines.length; i2++) {
+      const line = lines[i2].trimStart();
+      if (!line || line.startsWith("#")) continue;
+      if (/^(?:openapi|swagger|asyncapi)\s*:/i.test(line)) {
+        return extractYamlOpenApiSections(lines, startIdx);
+      }
+      break;
+    }
   }
   const starts = [];
   let fenceChar = null;
@@ -102763,10 +102770,12 @@ function truncateUtf8Bytes(text, maxBytes) {
   return { content: `${sliced.trimEnd()}${notice}`, truncated: true };
 }
 
-// src/references/prompt.ts
+// src/util/markdown.ts
 function escapeMarkdownTableCell(value) {
-  return value.replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
+  return value.replace(/[\r\n]+/g, " ").replace(/[\\|]/g, "\\$&");
 }
+
+// src/references/prompt.ts
 function escapeXmlAttr(value) {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
@@ -105682,7 +105691,6 @@ function buildFinding(r2, vuln) {
 }
 
 // src/scanners/secrets.ts
-import { createHash as createHash3 } from "node:crypto";
 import path10 from "node:path";
 
 // src/scanners/secrets-patterns.ts
@@ -105925,7 +105933,7 @@ function maskSecret(match) {
   return `${match.slice(0, 4)}...${match.slice(-4)}`;
 }
 function fingerprintOf2(rule_id, file_path, line, matchIndex) {
-  return createHash3("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return sha256Hex(`${rule_id}:${file_path}:${line}:${matchIndex}`).slice(0, 12);
 }
 function effectivePatterns(options, deps) {
   if (options.patterns !== void 0) return options.patterns;
@@ -108398,7 +108406,7 @@ function finalize2(started, findings, errors, files_examined) {
 }
 
 // src/scanners/debris.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import path19 from "node:path";
 var SCANNER_ID5 = "debris";
 var JS_TS_EXT = /\.(?:m|c)?[jt]sx?$/i;
@@ -108486,7 +108494,7 @@ var DEFAULT_DEBRIS_RULES = [
   }
 ];
 function fingerprintOf3(rule_id, file_path, line, matchIndex) {
-  return createHash4("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return createHash3("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
 }
 function snippetOf(text) {
   const trimmed = text.trim();
@@ -108580,7 +108588,7 @@ function buildMetrics3(started, files_examined) {
 }
 
 // src/scanners/migration-safety.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import path20 from "node:path";
 var SCANNER_ID6 = "migration-safety";
 var MIGRATION_PATH = /(?:^|\/)(?:migrations?|db\/migrate|alembic\/versions)\/|\.sql$/i;
@@ -108640,7 +108648,7 @@ var DEFAULT_MIGRATION_RULES = [
   }
 ];
 function fingerprintOf4(rule_id, file_path, line, matchIndex) {
-  return createHash5("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
+  return createHash4("sha1").update(`${rule_id}:${file_path}:${line}:${matchIndex}`).digest("hex").slice(0, 12);
 }
 function statementOf(text) {
   const trimmed = text.trim();
@@ -108732,7 +108740,7 @@ function buildMetrics4(started, files_examined) {
 
 // src/scanners/dependency-hygiene.ts
 var import_parse_diff2 = __toESM(require_parse_diff(), 1);
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 import path21 from "node:path";
 var SCANNER_ID7 = "dependency-hygiene";
 var MANIFEST_BASENAME = "package.json";
@@ -108840,7 +108848,7 @@ function parseDependencyMap(content) {
   return out;
 }
 function fingerprintOf5(rule_id, file_path, discriminator) {
-  return createHash6("sha1").update(`${rule_id}:${file_path}:${discriminator}`).digest("hex").slice(0, 12);
+  return createHash5("sha1").update(`${rule_id}:${file_path}:${discriminator}`).digest("hex").slice(0, 12);
 }
 function createDependencyHygieneScanner(options = {}) {
   const log2 = options.logger ?? logger;
@@ -108987,14 +108995,14 @@ function buildMetrics5(started, files_examined) {
 }
 
 // src/scanners/conventions.ts
-import { createHash as createHash7 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 import path22 from "node:path";
 var SCANNER_ID8 = "conventions";
 var URL_PATTERN = /https?:\/\//i;
 var MAX_TITLE_CHARS = 120;
 var MAX_SNIPPET_CHARS = 120;
 function fingerprintOf6(ruleId, filePath, line) {
-  return createHash7("sha1").update(`${ruleId}:${filePath}:${line}`).digest("hex").slice(0, 12);
+  return createHash6("sha1").update(`${ruleId}:${filePath}:${line}`).digest("hex").slice(0, 12);
 }
 function truncateText(text, maxChars) {
   return text.length > maxChars ? `${text.slice(0, maxChars - 3)}...` : text;
@@ -109206,7 +109214,6 @@ function createConventionsScanner(options = {}) {
 }
 
 // src/scanners/image-ocr.ts
-import { createHash as createHash8 } from "node:crypto";
 import path23 from "node:path";
 var SCANNER_ID9 = "image-ocr";
 var IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp)$/i;
@@ -109216,7 +109223,7 @@ function normalizeOcrConfusables(text) {
 }
 var OCR_SCANNER_TIMEOUT_MS = 12e4;
 function fingerprintOf7(rule_id, file_path, matchOrdinal) {
-  return createHash8("sha1").update(`${rule_id}:${file_path}:${matchOrdinal}`).digest("hex").slice(0, 12);
+  return sha256Hex(`${rule_id}:${file_path}:${matchOrdinal}`).slice(0, 12);
 }
 function buildDescription3(pattern2) {
   return `OCR of this image found a string matching the ${pattern2.display_name} format. If this is a real credential it should be revoked immediately and the image removed from version control \u2014 committed images are public history.`;
@@ -110210,7 +110217,7 @@ function makeGrepRepoAtRefTool(deps) {
 }
 
 // src/architecture/evaluator.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash7 } from "node:crypto";
 function isDirectoryTarget(normPath) {
   return detectArchLanguage(normPath) === null && !/\.(?:json|ya?ml|md|txt|toml|xml|csproj|fsproj|sln|lock|mod|sum)$/i.test(normPath);
 }
@@ -110279,7 +110286,7 @@ function matchesPackagePattern(packageName, rawSpecifier, pattern2) {
   return packageName === p2 || rawSpecifier === p2 || rawSpecifier.startsWith(`${p2}/`);
 }
 function fingerprintOf8(rule_id, file_path, specifier, occurrence) {
-  return createHash9("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
+  return createHash7("sha256").update(`${rule_id}:${file_path}:${specifier}:${occurrence}`).digest("hex").slice(0, 12);
 }
 function isSharedContextRoot(contextRoot, spec) {
   return spec.contexts?.shared !== void 0 && matchesTargetPatterns(contextRoot, spec.contexts.shared, true);
@@ -117193,7 +117200,7 @@ async function runOrchestrator(input2) {
 
 // src/local/git.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 import { existsSync as existsSync10, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, realpathSync as realpathSync4, rmSync as rmSync2, symlinkSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { dirname as dirname3, isAbsolute as isAbsolute5, join as join4, relative as relative5, resolve as resolve9 } from "node:path";
@@ -117207,7 +117214,7 @@ function git(args, cwd2) {
   });
 }
 function computeDiffFingerprint(diff2) {
-  return createHash10("sha256").update(diff2).digest("hex");
+  return createHash8("sha256").update(diff2).digest("hex");
 }
 function gitBytes(args, cwd2) {
   return execFileSync4("git", args, {
@@ -117638,7 +117645,7 @@ function newPathFromSection(section) {
 }
 
 // src/local/store.ts
-import { createHash as createHash11, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash9, randomBytes as randomBytes2 } from "node:crypto";
 import { existsSync as existsSync11, mkdirSync as mkdirSync3, readdirSync as readdirSync5, readFileSync as readFileSync10, writeFileSync as writeFileSync3 } from "node:fs";
 import { basename as basename4, join as join6, resolve as resolve11 } from "node:path";
 
@@ -117653,7 +117660,7 @@ function vorHome() {
 // src/local/store.ts
 function projectSlug(workspace) {
   const abs = resolve11(workspace);
-  const hash2 = createHash11("sha256").update(abs).digest("hex").slice(0, 8);
+  const hash2 = createHash9("sha256").update(abs).digest("hex").slice(0, 8);
   const name = basename4(abs).replace(/[^a-zA-Z0-9._-]/g, "-") || "repo";
   return `${name}-${hash2}`;
 }
@@ -117841,7 +117848,7 @@ async function runLocalReview(opts = {}, deps = {}) {
 function unquoteGitPath(raw) {
   const trimmed = raw.trim();
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\").replace(/\\t/g, "	");
+    return trimmed.slice(1, -1).replace(/\\(["\\t])/g, (_2, code) => code === "t" ? "	" : code);
   }
   return trimmed;
 }

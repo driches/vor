@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dashboard and MCP request limits.** `vor dashboard --port` now accepts only integers from 1 to 65535. Dashboard POST bodies are limited to 1 MiB. Dashboard and MCP clients must send `Content-Type: application/json` for POST requests and finish uploads within 30 seconds. When Bearer authentication is configured, anonymous MCP health checks omit the version and repeated failed authentication returns `429` with `Retry-After`.
 - **Ollama and local review inputs.** Ollama URLs reject embedded credentials, link-local addresses and known cloud metadata hosts. Set `OLLAMA_API_KEY` separately for authenticated requests. Git refs beginning with a dash or containing whitespace or control characters are rejected. Dashboard and MCP error messages mask registered secrets.
 
+- **Review inputs.** Quoted Git paths decode once, Markdown table cells preserve backslashes and pipes, and TypeScript path aliases substitute dollar signs literally. Reference detection scans leading comments and blank lines once.
+- **Scanner fingerprints.** Secret and screenshot findings use SHA-256 for their 12-character identifiers. Existing fingerprint values change. File and rule ignore entries still apply.
+- **Golden evaluation scripts.** `--filter` and `--repo-filter` use RE2 syntax. Empty expressions, lookaround and backreferences are rejected before any review runs.
+
 - **Terminal dashboard.** Submitting a review immediately after typing now sends the full summary shown on screen. Keyboard shortcuts also use the currently displayed pull request.
 
 - **Repository self-review.** The `/review` command builds Vor from the default branch and reviews the PR diff through GitHub. Use manual dispatch on a trusted PR branch to exercise its code and local scanners.

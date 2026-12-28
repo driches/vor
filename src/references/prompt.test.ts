@@ -79,7 +79,7 @@ describe('renderReferencesPrompt', () => {
   it('escapes pipe characters in on-demand table cells', () => {
     const doc = {
       id: 'api|v1',
-      title: 'API | Contracts',
+      title: 'API \\| Contracts\r\nV1',
       source: 'docs/api.md',
       kind: 'repo' as const,
       placement: 'on_demand' as const,
@@ -97,7 +97,9 @@ describe('renderReferencesPrompt', () => {
         on_demand_docs: [doc],
       }),
     );
-    expect(rendered).toContain('| `api\\|v1` | API \\| Contracts | 1 KB | Auth \\| Tokens |');
+    expect(rendered).toContain(
+      '| `api\\|v1` | API \\\\\\| Contracts V1 | 1 KB | Auth \\| Tokens |',
+    );
   });
 
   it('wraps external url/github docs in <reference_doc> tags, escapes closing tags, and demotes headings', () => {

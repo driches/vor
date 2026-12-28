@@ -8,10 +8,7 @@
  */
 
 import type { LoadedReferenceCorpus, LoadedReferenceDoc } from '../ports/references.js';
-
-function escapeMarkdownTableCell(value: string): string {
-  return value.replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');
-}
+import { escapeMarkdownTableCell } from '../util/markdown.js';
 
 function escapeXmlAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

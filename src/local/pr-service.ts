@@ -94,7 +94,10 @@ export interface CreatePrServiceOptions {
 function unquoteGitPath(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\').replace(/\\t/g, '\t');
+    // Decode each Git escape once so a literal backslash before 't' stays literal.
+    return trimmed
+      .slice(1, -1)
+      .replace(/\\(["\\t])/g, (_, code: string) => (code === 't' ? '\t' : code));
   }
   return trimmed;
 }

@@ -3,7 +3,7 @@
  * report against Codex's stored findings.
  *
  *   npm run golden:eval -- --case <case-id>
- *   npm run golden:eval -- --all [--filter <regex>]
+ *   npm run golden:eval -- --all [--filter <RE2-expression>]
  *   npm run golden:eval -- --case <case-id> --model claude-sonnet-4-6
  *
  * For each case:
@@ -41,11 +41,12 @@ import { filterComments } from '../../src/output/filter.js';
 import { renderSummary } from '../../src/output/formatter.js';
 import { logger } from '../../src/util/logger.js';
 import { parse as parseYaml } from 'yaml';
+import { compileNameFilter } from './name-filter.js';
 
 interface Args {
   case?: string;
   all: boolean;
-  filter?: RegExp;
+  filter?: (name: string) => boolean;
   modelOverride?: string;
   maxTurnsOverride?: number;
   workerDelegation?: boolean;
@@ -256,7 +257,7 @@ function parseArgs(argv: readonly string[]): Args {
     const a = argv[i];
     if (a === '--case') args.case = argv[++i];
     else if (a === '--all') args.all = true;
-    else if (a === '--filter') args.filter = new RegExp(argv[++i] ?? '');
+    else if (a === '--filter') args.filter = compileNameFilter(argv[++i]);
     else if (a === '--model') args.modelOverride = argv[++i];
     else if (a === '--max-turns') args.maxTurnsOverride = Number.parseInt(argv[++i] ?? '0', 10);
     else if (a === '--worker-delegation') args.workerDelegation = true;
@@ -285,7 +286,7 @@ function selectCases(casesRoot: string, args: Args): string[] {
       return false;
     }
   });
-  return args.filter ? valid.filter((id) => args.filter!.test(id)) : valid;
+  return args.filter ? valid.filter(args.filter) : valid;
 }
 
 /**
@@ -341,7 +342,7 @@ function die(msg: string): never {
 const USAGE = `
 Usage:
   npm run golden:eval -- --case <id>
-  npm run golden:eval -- --all [--filter <regex>]
+  npm run golden:eval -- --all [--filter <RE2-expression>]
 
 Optional:
   --model <name>      Override the model from .vor.yml

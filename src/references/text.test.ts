@@ -291,6 +291,17 @@ describe('parseYamlFrontmatter applies_to & extractDocumentSections', () => {
     ]);
   });
 
+  it('detects extensionless API documents after comments and blank lines', () => {
+    const spec = '# API\n \n# Summary\n\nopenapi: 3.1.0\npaths:\n  /orders: {}';
+    expect(extractDocumentSections(spec)).toEqual([
+      { level: 1, title: 'openapi', start_line: 5, end_line: 5 },
+      { level: 1, title: 'paths', start_line: 6, end_line: 7 },
+      { level: 2, title: '/orders', start_line: 7, end_line: 7 },
+    ]);
+    expect(extractDocumentSections(spec, 'notes.md')[0]?.title).toBe('API');
+    expect(extractDocumentSections('# Memo\nIntro\nopenapi: example')[0]?.title).toBe('Memo');
+  });
+
   it('extracts top-level keys and OpenAPI paths from JSON and YAML specs', () => {
     const json = [
       '{',

@@ -152,7 +152,7 @@ describe('renderReport', () => {
           line: 12,
           severity: 'important',
           category: 'bug',
-          title: 'has | pipe',
+          title: 'has \\| pipe\r\nnext',
           body: 'b',
           raw: {},
         },
@@ -166,6 +166,6 @@ describe('renderReport', () => {
       modelName: 'm',
     });
     expect(md).toContain('src/a\\|b.ts');
-    expect(md).toContain('has \\| pipe');
+    expect(md).toContain('has \\\\\\| pipe next');
   });
 });

@@ -3997,7 +3997,6 @@ interface BestTsConfigPathMatch {
   exact: boolean;
   prefixLen: number;
   suffixLen: number;
-  wildcard: string;
   targets: string[];
 }
 
@@ -4016,7 +4015,6 @@ function findMatchingTsConfigPaths(
           exact: true,
           prefixLen: pattern.length,
           suffixLen: 0,
-          wildcard: '',
           targets,
         });
       }
@@ -4030,13 +4028,20 @@ function findMatchingTsConfigPaths(
       specifier.startsWith(prefix) &&
       specifier.endsWith(suffix)
     ) {
-      matches.push({
-        exact: false,
-        prefixLen: prefix.length,
-        suffixLen: suffix.length,
-        wildcard: specifier.slice(prefix.length, specifier.length - suffix.length),
-        targets,
-      });
+      const wildcard = specifier.slice(prefix.length, specifier.length - suffix.length);
+      // TypeScript permits one star per substitution. The matched path may
+      // contain dollar signs that have special meaning in a replacement string.
+      const expanded = targets
+        .filter((target) => target.indexOf('*') === target.lastIndexOf('*'))
+        .map((target) => target.replaceAll('*', () => wildcard));
+      if (expanded.length > 0) {
+        matches.push({
+          exact: false,
+          prefixLen: prefix.length,
+          suffixLen: suffix.length,
+          targets: expanded,
+        });
+      }
     }
   }
 
@@ -4074,8 +4079,7 @@ export function listTsConfigAliasCandidates(specifier: string, tsconfig: TsConfi
 
   for (const match of findMatchingTsConfigPaths(specifier, tsconfig)) {
     for (const target of match.targets) {
-      const substituted = match.exact ? target : target.replace('*', match.wildcard);
-      pushAll(substituted);
+      pushAll(target);
     }
   }
   if (tsconfig.baseUrl) {
@@ -4096,8 +4100,7 @@ function matchTsConfigAlias(
     const hasRepoTree = Boolean(ctx.knownFiles || ctx.workspaceDir);
     for (const match of matches) {
       for (const target of match.targets) {
-        const substituted = match.exact ? target : target.replace('*', match.wildcard);
-        const joined = normalizePath(substituted);
+        const joined = normalizePath(target);
         const resolved = resolveTsJsCandidate(joined, ctx);
         if (existsRepoFile(resolved, ctx)) {
           return resolved;
@@ -4108,8 +4111,7 @@ function matchTsConfigAlias(
     const firstTarget = top.targets[0];
     const isCatchAllWildcard = !top.exact && top.prefixLen === 0 && top.suffixLen === 0;
     if (!hasRepoTree && !isCatchAllWildcard && firstTarget !== undefined) {
-      const substituted = top.exact ? firstTarget : firstTarget.replace('*', top.wildcard);
-      return normalizePath(substituted);
+      return normalizePath(firstTarget);
     }
   }
 
