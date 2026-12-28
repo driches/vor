@@ -2,7 +2,7 @@ import type { Command } from 'commander';
 import { isLoopbackHost } from '../../mcp/http-security.js';
 import { startHttpMcpServer } from '../../mcp/http-server.js';
 import { startMcpServer } from '../../mcp/server.js';
-import type { VorToolDeps } from '../../mcp/tools.js';
+import type { McpToolDeps } from '../../ports/mcp.js';
 import { parseListEnv } from '../../mcp/workspaces.js';
 import { logger } from '../../util/logger.js';
 
@@ -47,7 +47,7 @@ function parsePort(raw: string): number {
   return parsed;
 }
 
-export function registerMcp(program: Command, createDeps: () => VorToolDeps): void {
+export function registerMcp(program: Command, createDeps: () => McpToolDeps): void {
   program
     .command('mcp')
     .description('Run VOR as an MCP server over stdio or Streamable HTTP (local or Tailscale)')

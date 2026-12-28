@@ -102,7 +102,7 @@ Use `--port` to select a port from 1 through 65535. The dashboard accepts JSON P
 
 ## MCP server
 
-Expose Vor to agents (e.g. Claude Code) over stdio or Streamable HTTP (local or Tailscale). Available tools: `list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `list_references`, `read_reference`.
+Expose Vor to agents (e.g. Claude Code) over stdio or Streamable HTTP (local or Tailscale). Available tools: `list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `explain_architecture`, `list_references`, `read_reference`.
 
 ```sh
 # Local stdio

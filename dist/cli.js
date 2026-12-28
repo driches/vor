@@ -25678,50 +25678,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative11, options, skipNormalization) {
+    function resolveComponent(base, relative10, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse4(serialize(base, options), options);
-        relative11 = parse4(serialize(relative11, options), options);
+        relative10 = parse4(serialize(relative10, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative11.scheme) {
-        target.scheme = relative11.scheme;
-        target.userinfo = relative11.userinfo;
-        target.host = relative11.host;
-        target.port = relative11.port;
-        target.path = removeDotSegments(relative11.path || "");
-        target.query = relative11.query;
+      if (!options.tolerant && relative10.scheme) {
+        target.scheme = relative10.scheme;
+        target.userinfo = relative10.userinfo;
+        target.host = relative10.host;
+        target.port = relative10.port;
+        target.path = removeDotSegments(relative10.path || "");
+        target.query = relative10.query;
       } else {
-        if (relative11.userinfo !== void 0 || relative11.host !== void 0 || relative11.port !== void 0) {
-          target.userinfo = relative11.userinfo;
-          target.host = relative11.host;
-          target.port = relative11.port;
-          target.path = removeDotSegments(relative11.path || "");
-          target.query = relative11.query;
+        if (relative10.userinfo !== void 0 || relative10.host !== void 0 || relative10.port !== void 0) {
+          target.userinfo = relative10.userinfo;
+          target.host = relative10.host;
+          target.port = relative10.port;
+          target.path = removeDotSegments(relative10.path || "");
+          target.query = relative10.query;
         } else {
-          if (!relative11.path) {
+          if (!relative10.path) {
             target.path = base.path;
-            if (relative11.query !== void 0) {
-              target.query = relative11.query;
+            if (relative10.query !== void 0) {
+              target.query = relative10.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative11.path[0] === "/") {
-              target.path = removeDotSegments(relative11.path);
+            if (relative10.path[0] === "/") {
+              target.path = removeDotSegments(relative10.path);
             } else {
               const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
               if (baseHasAuthority && !base.path) {
-                target.path = "/" + relative11.path;
+                target.path = "/" + relative10.path;
               } else if (!base.path) {
-                target.path = relative11.path;
+                target.path = relative10.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative11.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative10.path;
               }
               target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative11.query;
+            target.query = relative10.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -25729,7 +25729,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative11.fragment;
+      target.fragment = relative10.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -34744,6 +34744,11 @@ var {
 
 // src/cli/index.ts
 var import_node_url4 = require("node:url");
+
+// src/composition/local.ts
+var import_node_fs15 = require("node:fs");
+var import_node_os5 = require("node:os");
+var import_node_path35 = require("node:path");
 
 // src/architecture/workspace-resolve.ts
 var import_node_fs = require("node:fs");
@@ -44517,6 +44522,11 @@ function newPathFromSection(section) {
   const header = section.split("\n", 1)[0] ?? "";
   const m2 = header.match(/ b\/(.+)$/);
   return m2 ? m2[1] : null;
+}
+
+// src/local/git-source-control.ts
+function createLocalSourceControl(opts) {
+  return createOctokitSourceControl(buildLocalOctokit(opts));
 }
 
 // src/local/git.ts
@@ -96480,6 +96490,29 @@ async function runLocalReview(opts = {}, deps = {}) {
 }
 
 // src/composition/local.ts
+function createFsTempWorkspacePort() {
+  return {
+    create(prefix) {
+      const dir = (0, import_node_fs15.mkdtempSync)((0, import_node_path35.join)((0, import_node_os5.tmpdir)(), prefix));
+      return {
+        dir,
+        writeFiles(files) {
+          for (const [relPath, content] of files) {
+            if (!isSafeRelativePath(dir, relPath)) {
+              throw new Error(`Invalid file path "${relPath}". Path escapes temporary workspace.`);
+            }
+            const dest = (0, import_node_path35.resolve)(dir, relPath);
+            (0, import_node_fs15.mkdirSync)((0, import_node_path35.dirname)(dest), { recursive: true });
+            (0, import_node_fs15.writeFileSync)(dest, content, "utf-8");
+          }
+        },
+        cleanup() {
+          (0, import_node_fs15.rmSync)(dir, { recursive: true, force: true });
+        }
+      };
+    }
+  };
+}
 function createOptionalRemoteRepo() {
   const token = process.env.GITHUB_TOKEN?.trim();
   if (!token) return null;
@@ -96505,10 +96538,11 @@ function createLocalMcpDeps(workspace) {
     workspaceResolveLoader: loadWorkspaceResolveContext,
     loadReferences: createReferenceLoader(),
     createOptionalRemoteRepo,
+    createRemoteRepo: (token) => createOctokitRemoteRepoContent(createOctokit({ auth: token })),
     runOrchestrator,
     parseUnifiedDiff,
-    createDiffOctokit: buildLocalOctokit,
-    createReferenceOctokit: createOctokit,
+    createDiffSourceControl: createLocalSourceControl,
+    tempWorkspace: createFsTempWorkspacePort(),
     ...workspace !== void 0 ? { workspace } : {}
   };
 }
@@ -96530,7 +96564,7 @@ function createCliDeps() {
 }
 
 // src/composition/workbench.ts
-var import_node_path36 = require("node:path");
+var import_node_path37 = require("node:path");
 var import_node_url2 = require("node:url");
 
 // src/local/open-url.ts
@@ -96553,9 +96587,9 @@ function openExternalUrl(url2) {
 }
 
 // src/local/pr-service.ts
-var import_node_fs15 = require("node:fs");
-var import_node_os5 = require("node:os");
-var import_node_path35 = require("node:path");
+var import_node_fs16 = require("node:fs");
+var import_node_os6 = require("node:os");
+var import_node_path36 = require("node:path");
 
 // src/local/github-auth.ts
 var import_node_child_process14 = require("node:child_process");
@@ -96882,10 +96916,10 @@ async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha, tr
     await logger.notice(
       `PR #${pullNumber}: running in untrusted PR mode (checkout-executing scanners disabled; pass --trust-pr-code to enable).`
     );
-    const tempDir2 = (0, import_node_fs15.mkdtempSync)((0, import_node_path35.join)((0, import_node_os5.tmpdir)(), "vor-pr-review-"));
+    const tempDir2 = (0, import_node_fs16.mkdtempSync)((0, import_node_path36.join)((0, import_node_os6.tmpdir)(), "vor-pr-review-"));
     return {
       dir: tempDir2,
-      cleanup: () => (0, import_node_fs15.rmSync)(tempDir2, { recursive: true, force: true })
+      cleanup: () => (0, import_node_fs16.rmSync)(tempDir2, { recursive: true, force: true })
     };
   }
   await logger.notice(
@@ -96919,10 +96953,10 @@ async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha, tr
       );
     }
   }
-  const tempDir = (0, import_node_fs15.mkdtempSync)((0, import_node_path35.join)((0, import_node_os5.tmpdir)(), "vor-pr-review-"));
+  const tempDir = (0, import_node_fs16.mkdtempSync)((0, import_node_path36.join)((0, import_node_os6.tmpdir)(), "vor-pr-review-"));
   return {
     dir: tempDir,
-    cleanup: () => (0, import_node_fs15.rmSync)(tempDir, { recursive: true, force: true })
+    cleanup: () => (0, import_node_fs16.rmSync)(tempDir, { recursive: true, force: true })
   };
 }
 function createPrService(opts = {}) {
@@ -97423,7 +97457,7 @@ ${combinedBody || "VOR interactive review"}`,
 // src/composition/workbench.ts
 async function loadLaunchTui() {
   if (typeof require !== "undefined") {
-    const tuiUrl = (0, import_node_url2.pathToFileURL)((0, import_node_path36.join)(__dirname, "tui.mjs")).href;
+    const tuiUrl = (0, import_node_url2.pathToFileURL)((0, import_node_path37.join)(__dirname, "tui.mjs")).href;
     const mod2 = await import(tuiUrl);
     return mod2.launchTui;
   }
@@ -97519,13 +97553,13 @@ function status(line = "") {
 }
 
 // src/cli/commands/arch.ts
-var import_node_fs17 = require("node:fs");
-var import_node_path38 = require("node:path");
+var import_node_fs18 = require("node:fs");
+var import_node_path39 = require("node:path");
 
 // src/architecture/repo-scan.ts
 var import_node_child_process15 = require("node:child_process");
-var import_node_fs16 = require("node:fs");
-var import_node_path37 = require("node:path");
+var import_node_fs17 = require("node:fs");
+var import_node_path38 = require("node:path");
 
 // src/architecture/graph.ts
 function findStronglyConnectedComponents(adjacency) {
@@ -98134,7 +98168,7 @@ function enumerateRepoFiles(workspaceDir) {
     const walk = (dir, relBase) => {
       let entries;
       try {
-        entries = (0, import_node_fs16.readdirSync)(dir, { withFileTypes: true });
+        entries = (0, import_node_fs17.readdirSync)(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -98142,7 +98176,7 @@ function enumerateRepoFiles(workspaceDir) {
         const isCargoBinDir = entry.name === "bin" && (relBase === "src" || relBase.endsWith("/src"));
         if (WALK_SKIP_DIRS2.has(entry.name) && !isCargoBinDir) continue;
         if (entry.isSymbolicLink()) continue;
-        const abs = (0, import_node_path37.join)(dir, entry.name);
+        const abs = (0, import_node_path38.join)(dir, entry.name);
         const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
           walk(abs, rel);
@@ -98160,7 +98194,7 @@ function loadLocalIgnoreList(workspaceDir, ignoreFilePath) {
     return IgnoreList.empty();
   }
   try {
-    const raw = (0, import_node_fs16.readFileSync)((0, import_node_path37.resolve)(workspaceDir, ignoreFilePath), "utf-8");
+    const raw = (0, import_node_fs17.readFileSync)((0, import_node_path38.resolve)(workspaceDir, ignoreFilePath), "utf-8");
     return IgnoreList.fromString(raw, ignoreFilePath);
   } catch {
     return IgnoreList.empty();
@@ -98203,7 +98237,7 @@ function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, excludeGlobs, 
   }
   prodFiles.sort();
   testFiles.sort();
-  const root = (0, import_node_path37.resolve)(workspaceDir);
+  const root = (0, import_node_path38.resolve)(workspaceDir);
   let scanned = 0;
   for (const list of [prodFiles, testFiles]) {
     for (const relPath of list) {
@@ -98211,12 +98245,12 @@ function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, excludeGlobs, 
         onCapHit?.(prodFiles.length + testFiles.length);
         return;
       }
-      const absPath = (0, import_node_path37.resolve)(root, relPath);
+      const absPath = (0, import_node_path38.resolve)(root, relPath);
       let content;
       try {
-        const st2 = (0, import_node_fs16.lstatSync)(absPath);
+        const st2 = (0, import_node_fs17.lstatSync)(absPath);
         if (st2.isSymbolicLink() || !st2.isFile() || st2.size > MAX_INDEX_FILE_BYTES) continue;
-        content = (0, import_node_fs16.readFileSync)(absPath, "utf-8");
+        content = (0, import_node_fs17.readFileSync)(absPath, "utf-8");
       } catch {
         continue;
       }
@@ -98332,8 +98366,8 @@ function scanRepoArchitecture(opts) {
     if (opts.spec.ignore_tests && isTestFile(filePath)) continue;
     let content;
     try {
-      const absPath = (0, import_node_path37.resolve)(opts.workspaceDir, filePath);
-      const st2 = (0, import_node_fs16.lstatSync)(absPath);
+      const absPath = (0, import_node_path38.resolve)(opts.workspaceDir, filePath);
+      const st2 = (0, import_node_fs17.lstatSync)(absPath);
       if (st2.isSymbolicLink() || !st2.isFile() || st2.size > MAX_INDEX_FILE_BYTES) continue;
       if (filesScanned >= MAX_SCAN_FILES) {
         const capMsg = `Architecture scan capped at ${MAX_SCAN_FILES} scanned source files; narrow spec.exclude or root to scan remaining files.`;
@@ -98341,7 +98375,7 @@ function scanRepoArchitecture(opts) {
         void logger.warn(capMsg);
         break;
       }
-      content = (0, import_node_fs16.readFileSync)(absPath, "utf-8");
+      content = (0, import_node_fs17.readFileSync)(absPath, "utf-8");
     } catch {
       continue;
     }
@@ -98617,8 +98651,8 @@ async function buildRepoArchitectureGraph(opts) {
   };
 }
 function explainFileArchitecture(workspaceDir, filePath, spec, excludePaths = [], knownFiles, workspaceResolveLoader) {
-  const root = (0, import_node_path37.resolve)(workspaceDir);
-  const rawRel = (0, import_node_path37.isAbsolute)(filePath) ? (0, import_node_path37.relative)(root, filePath) : filePath;
+  const root = (0, import_node_path38.resolve)(workspaceDir);
+  const rawRel = (0, import_node_path38.isAbsolute)(filePath) ? (0, import_node_path38.relative)(root, filePath) : filePath;
   if (!isSafeRelativePath(workspaceDir, rawRel)) {
     throw new ConfigError(`File path '${filePath}' escapes workspace root.`);
   }
@@ -98659,7 +98693,7 @@ function explainFileArchitecture(workspaceDir, filePath, spec, excludePaths = []
   }
   let content;
   try {
-    content = (0, import_node_fs16.readFileSync)((0, import_node_path37.resolve)(root, relPath), "utf-8");
+    content = (0, import_node_fs17.readFileSync)((0, import_node_path38.resolve)(root, relPath), "utf-8");
   } catch (err) {
     throw new ConfigError(
       `Cannot read file '${relPath}': ${err instanceof Error ? err.message : String(err)}`
@@ -99329,12 +99363,12 @@ function registerArch(program2, deps) {
         status(color("red", err.message));
         process.exit(2);
       }
-      if ((0, import_node_fs17.existsSync)(target) && !flags.force) {
+      if ((0, import_node_fs18.existsSync)(target) && !flags.force) {
         status(color("red", `${flags.file} already exists. Re-run with --force to overwrite.`));
         process.exit(1);
       }
-      (0, import_node_fs17.mkdirSync)((0, import_node_path38.dirname)(target), { recursive: true });
-      (0, import_node_fs17.writeFileSync)(target, yaml, "utf-8");
+      (0, import_node_fs18.mkdirSync)((0, import_node_path39.dirname)(target), { recursive: true });
+      (0, import_node_fs18.writeFileSync)(target, yaml, "utf-8");
       status(color("blue", `Wrote ${flags.file} (preset: ${chosenPreset}).`));
       status(
         `To enable during PR reviews, add \`architecture: { enabled: true, file: ${flags.file} }\` to .vor.yml (or run \`vor arch check\` directly).`
@@ -99437,21 +99471,21 @@ function registerArch(program2, deps) {
 }
 
 // src/cli/commands/config.ts
-var import_node_fs18 = require("node:fs");
-var import_node_path39 = require("node:path");
+var import_node_fs19 = require("node:fs");
+var import_node_path40 = require("node:path");
 var import_yaml8 = __toESM(require_dist(), 1);
 var REF_GLOB_SKIP_DIRS = /* @__PURE__ */ new Set([".git", "node_modules", "dist", "build", "coverage"]);
 function walkWorkspaceRelPaths(root) {
   const results = [];
   const visit2 = (dir) => {
-    for (const entry of (0, import_node_fs18.readdirSync)(dir, { withFileTypes: true })) {
+    for (const entry of (0, import_node_fs19.readdirSync)(dir, { withFileTypes: true })) {
       if (REF_GLOB_SKIP_DIRS.has(entry.name)) continue;
-      const abs = (0, import_node_path39.join)(dir, entry.name);
+      const abs = (0, import_node_path40.join)(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         visit2(abs);
       } else if (entry.isFile()) {
-        results.push(normalizePath((0, import_node_path39.relative)(root, abs)));
+        results.push(normalizePath((0, import_node_path40.relative)(root, abs)));
       }
     }
   };
@@ -99491,7 +99525,7 @@ function validateLocalReferences(ws, config2) {
       if (!isSafeRelativePath(ws, refPath)) {
         throw new ConfigError(`Reference path '${refPath}' escapes workspace root.`);
       }
-      if (!(0, import_node_fs18.existsSync)((0, import_node_path39.join)(ws, refPath))) {
+      if (!(0, import_node_fs19.existsSync)((0, import_node_path40.join)(ws, refPath))) {
         throw new ConfigError(`Referenced file '${refPath}' in references.sources was not found.`);
       }
       if (includeSet.has(normalizePath(refPath))) {
@@ -99510,7 +99544,7 @@ function validateLocalReferences(ws, config2) {
 }
 function readOptionalFile3(filePath) {
   try {
-    return (0, import_node_fs18.readFileSync)(filePath, "utf-8");
+    return (0, import_node_fs19.readFileSync)(filePath, "utf-8");
   } catch {
     return null;
   }
@@ -99526,7 +99560,7 @@ function registerConfig(program2, deps = {}) {
   const config2 = program2.command("config").description("Inspect the resolved .vor.yml configuration");
   config2.command("show").description("Print the effective config, including any unsafe overrides").option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").option("--json", "Emit as JSON instead of YAML").action((flags) => {
     const ws = resolveWorkspace();
-    const raw = readOptionalFile3((0, import_node_path39.join)(ws, flags.config));
+    const raw = readOptionalFile3((0, import_node_path40.join)(ws, flags.config));
     const resolvedArch = resolveWorkspaceArchitectureConfig({
       workspaceDir: ws,
       configPath: flags.config,
@@ -99545,8 +99579,8 @@ function registerConfig(program2, deps = {}) {
   });
   config2.command("validate").description("Validate .vor.yml against the schema (exits non-zero on error)").option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").action((flags) => {
     const ws = resolveWorkspace();
-    const hasConfig = (0, import_node_fs18.existsSync)((0, import_node_path39.join)(ws, flags.config));
-    const hasDefaultArch = (0, import_node_fs18.existsSync)((0, import_node_path39.join)(ws, DEFAULT_ARCH_FILE));
+    const hasConfig = (0, import_node_fs19.existsSync)((0, import_node_path40.join)(ws, flags.config));
+    const hasDefaultArch = (0, import_node_fs19.existsSync)((0, import_node_path40.join)(ws, DEFAULT_ARCH_FILE));
     if (!hasConfig && !hasDefaultArch) {
       status(color("dim", `No ${flags.config} found \u2014 defaults are valid.`));
       return;
@@ -100278,8 +100312,8 @@ async function handleApi(method, pathname, body, deps, searchParams) {
 }
 
 // src/dashboard/static.ts
-var import_node_fs19 = require("node:fs");
-var import_node_path40 = require("node:path");
+var import_node_fs20 = require("node:fs");
+var import_node_path41 = require("node:path");
 var import_node_url3 = require("node:url");
 function thisDir() {
   if (typeof require !== "undefined") return __dirname;
@@ -100302,24 +100336,24 @@ function contentTypeFor(path24) {
 }
 function findPackagedAssets() {
   const candidates = [
-    (0, import_node_path40.join)(moduleDir, "dashboard"),
+    (0, import_node_path41.join)(moduleDir, "dashboard"),
     // bundled: dist/cli.js → dist/dashboard
-    (0, import_node_path40.resolve)(moduleDir, "..", "..", "dist", "dashboard")
+    (0, import_node_path41.resolve)(moduleDir, "..", "..", "dist", "dashboard")
     // tsx dev: src/dashboard → dist/dashboard
   ];
   for (const dir of candidates) {
-    if ((0, import_node_fs19.existsSync)((0, import_node_path40.join)(dir, "index.html"))) return dir;
+    if ((0, import_node_fs20.existsSync)((0, import_node_path41.join)(dir, "index.html"))) return dir;
   }
   return null;
 }
 function syncDashboardAssets(packaged, target) {
-  const srcIndex = (0, import_node_path40.join)(packaged, "index.html");
-  const dstIndex = (0, import_node_path40.join)(target, "index.html");
-  const needsCopy = !(0, import_node_fs19.existsSync)(dstIndex) || (0, import_node_fs19.readFileSync)(srcIndex, "utf-8") !== (0, import_node_fs19.readFileSync)(dstIndex, "utf-8");
+  const srcIndex = (0, import_node_path41.join)(packaged, "index.html");
+  const dstIndex = (0, import_node_path41.join)(target, "index.html");
+  const needsCopy = !(0, import_node_fs20.existsSync)(dstIndex) || (0, import_node_fs20.readFileSync)(srcIndex, "utf-8") !== (0, import_node_fs20.readFileSync)(dstIndex, "utf-8");
   if (needsCopy) {
-    (0, import_node_fs19.rmSync)(target, { recursive: true, force: true });
-    (0, import_node_fs19.mkdirSync)(target, { recursive: true });
-    (0, import_node_fs19.cpSync)(packaged, target, { recursive: true });
+    (0, import_node_fs20.rmSync)(target, { recursive: true, force: true });
+    (0, import_node_fs20.mkdirSync)(target, { recursive: true });
+    (0, import_node_fs20.cpSync)(packaged, target, { recursive: true });
     return true;
   }
   return false;
@@ -100331,7 +100365,7 @@ function materializeDashboard(version2) {
       "Dashboard assets not found. Build them with `npm run build:dashboard` (or reinstall the published package)."
     );
   }
-  const target = (0, import_node_path40.join)(vorHome(), "dashboard", version2);
+  const target = (0, import_node_path41.join)(vorHome(), "dashboard", version2);
   syncDashboardAssets(packaged, target);
   return target;
 }
@@ -100345,14 +100379,14 @@ function serveStatic(res, rootDir, urlPath, req) {
   const hasNullByte = decodedPath.includes("\0");
   const rel = hasNullByte || decodedPath === "/" || decodedPath === "" ? "index.html" : decodedPath.replace(/^\/+/, "");
   try {
-    const root = (0, import_node_path40.resolve)(rootDir);
-    const realRoot = (0, import_node_fs19.realpathSync)(root);
+    const root = (0, import_node_path41.resolve)(rootDir);
+    const realRoot = (0, import_node_fs20.realpathSync)(root);
     const confinedFile = (candidate) => {
       try {
-        const path24 = (0, import_node_path40.resolve)(root, candidate);
-        if (!path24.startsWith(root + import_node_path40.sep)) return void 0;
-        const realPath = (0, import_node_fs19.realpathSync)(path24);
-        if (!realPath.startsWith(realRoot + import_node_path40.sep) || !(0, import_node_fs19.statSync)(realPath).isFile()) {
+        const path24 = (0, import_node_path41.resolve)(root, candidate);
+        if (!path24.startsWith(root + import_node_path41.sep)) return void 0;
+        const realPath = (0, import_node_fs20.realpathSync)(path24);
+        if (!realPath.startsWith(realRoot + import_node_path41.sep) || !(0, import_node_fs20.statSync)(realPath).isFile()) {
           return void 0;
         }
         return realPath;
@@ -100362,7 +100396,7 @@ function serveStatic(res, rootDir, urlPath, req) {
     };
     const filePath = (!hasNullByte ? confinedFile(rel) : void 0) ?? confinedFile("index.html");
     if (!filePath) throw new Error("No confined static asset or SPA index");
-    const data = (0, import_node_fs19.readFileSync)(filePath);
+    const data = (0, import_node_fs20.readFileSync)(filePath);
     const contentType3 = contentTypeFor(filePath);
     const baseHeaders = contentType3.startsWith("text/html") ? DASHBOARD_HTML_SECURITY_HEADERS : DASHBOARD_ASSET_SECURITY_HEADERS;
     const headers = buildSecurityHeaders(baseHeaders, req);
@@ -112618,33 +112652,28 @@ var StdioServerTransport = class {
   }
 };
 
-// src/mcp/tools.ts
-var import_node_fs21 = require("node:fs");
-var import_node_os6 = require("node:os");
-var import_node_path42 = require("node:path");
-
 // src/mcp/workspaces.ts
-var import_node_fs20 = require("node:fs");
-var import_node_path41 = require("node:path");
+var import_node_fs21 = require("node:fs");
+var import_node_path42 = require("node:path");
 function parseListEnv(raw) {
   if (!raw) return [];
   return raw.split(",").map((s2) => s2.trim()).filter((s2) => s2.length > 0);
 }
 function canonicalPath(path24) {
-  const abs = (0, import_node_path41.resolve)(path24);
+  const abs = (0, import_node_path42.resolve)(path24);
   try {
-    return (0, import_node_fs20.realpathSync)(abs);
+    return (0, import_node_fs21.realpathSync)(abs);
   } catch {
     return abs;
   }
 }
 function isContained(root, target) {
   if (target === root) return true;
-  const rel = (0, import_node_path41.relative)(root, target);
-  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path41.isAbsolute)(rel);
+  const rel = (0, import_node_path42.relative)(root, target);
+  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path42.isAbsolute)(rel);
 }
 function createWorkspaceRegistry(opts = {}) {
-  const resolveRepoRoot = opts.repoRoot ?? ((p2) => (0, import_node_path41.resolve)(p2));
+  const resolveRepoRoot = opts.repoRoot ?? ((p2) => (0, import_node_path42.resolve)(p2));
   const dedupedRoots = [];
   const seen = /* @__PURE__ */ new Set();
   const addRoot = (root) => {
@@ -112675,7 +112704,7 @@ function createWorkspaceRegistry(opts = {}) {
   }
   const allowedRoots = dedupedRoots;
   const resolveWorkspace = (requested) => {
-    const canonicalTarget = requested === void 0 || requested.trim() === "" ? defaultWorkspace : canonicalPath((0, import_node_path41.isAbsolute)(requested) ? requested : (0, import_node_path41.resolve)(defaultWorkspace, requested));
+    const canonicalTarget = requested === void 0 || requested.trim() === "" ? defaultWorkspace : canonicalPath((0, import_node_path42.isAbsolute)(requested) ? requested : (0, import_node_path42.resolve)(defaultWorkspace, requested));
     if (!allowedRoots.some((root) => isContained(root, canonicalTarget))) {
       throw new Error(
         `Workspace "${requested ?? defaultWorkspace}" is outside the allowed workspace roots. Start \`vor mcp\` with --workspace <dir> to allow additional roots.`
@@ -112852,12 +112881,8 @@ function createHandlers(deps) {
     };
   };
   const readWorkspaceConfig = (workspace, configPath) => {
-    const root = (0, import_node_path42.resolve)(workspace);
     const relArg = configPath ?? ".vor.yml";
-    const path24 = (0, import_node_path42.resolve)(root, relArg);
-    const rel = (0, import_node_path42.relative)(root, path24);
-    const inside = rel !== "" && !rel.startsWith("..") && !(0, import_node_path42.isAbsolute)(rel);
-    if (!inside) {
+    if (!isSafeRelativePath(workspace, relArg)) {
       return DEFAULT_CONFIG;
     }
     const resolved = resolveWorkspaceArchitectureConfig({
@@ -112867,8 +112892,9 @@ function createHandlers(deps) {
     });
     return { ...resolved.reviewConfig, architecture: resolved.architecture };
   };
-  const resolveRemoteRepo = () => {
+  const resolveRemoteRepo = (githubToken) => {
     if (deps.remoteRepo) return deps.remoteRepo;
+    if (githubToken && deps.createRemoteRepo) return deps.createRemoteRepo(githubToken);
     return deps.createOptionalRemoteRepo ? deps.createOptionalRemoteRepo() : null;
   };
   const corpusCache = /* @__PURE__ */ new Map();
@@ -113098,6 +113124,9 @@ function createHandlers(deps) {
       if (!runOrchestratorImpl) {
         return fail("MCP orchestrator port is not configured.");
       }
+      if (!deps.tempWorkspace) {
+        return fail("MCP temp workspace port is not configured.");
+      }
       const creds = resolveCredentials();
       if (!creds.githubToken) {
         return fail(
@@ -113113,7 +113142,7 @@ function createHandlers(deps) {
         creds.ollamaHost,
         creds.ollamaApiKey
       );
-      const tempDir = (0, import_node_fs21.mkdtempSync)((0, import_node_path42.join)((0, import_node_os6.tmpdir)(), "vor-mcp-pr-"));
+      const temp = deps.tempWorkspace.create("vor-mcp-pr-");
       try {
         const result = await runOrchestratorImpl({
           owner: args.owner,
@@ -113129,7 +113158,7 @@ function createHandlers(deps) {
           ...args.max_turns !== void 0 ? { max_turns_override: args.max_turns } : {},
           config_path: configPath,
           dry_run: args.dry_run ?? true,
-          workspace_dir: tempDir,
+          workspace_dir: temp.dir,
           allow_exec_scanners: false
         });
         if (result.ended.startsWith("skipped_no_key_")) {
@@ -113152,11 +113181,11 @@ function createHandlers(deps) {
       } catch (err) {
         return fail(`PR review failed: ${err.message}`);
       } finally {
-        (0, import_node_fs21.rmSync)(tempDir, { recursive: true, force: true });
+        temp.cleanup();
       }
     },
     review_diff: async (args) => {
-      if (!runOrchestratorImpl || !deps.parseUnifiedDiff || !deps.createDiffOctokit) {
+      if (!runOrchestratorImpl || !deps.parseUnifiedDiff || !deps.createDiffSourceControl || !deps.tempWorkspace) {
         return fail("MCP diff review ports are not configured.");
       }
       if (Buffer.byteLength(args.diff, "utf-8") > MAX_DIFF_BYTES) {
@@ -113194,9 +113223,6 @@ function createHandlers(deps) {
       if (args.config_yaml !== void 0) {
         contentMap.set(".vor.yml", args.config_yaml);
       }
-      if (!runOrchestratorImpl) {
-        return fail("MCP orchestrator port is not configured.");
-      }
       const creds = resolveCredentials();
       const ollamaAuth = resolveMcpOllamaAuth(
         args.ollama_host,
@@ -113205,18 +113231,10 @@ function createHandlers(deps) {
       );
       const additions = parsedFiles.reduce((sum, f2) => sum + f2.additions, 0);
       const deletions = parsedFiles.reduce((sum, f2) => sum + f2.deletions, 0);
-      const tempDir = (0, import_node_fs21.mkdtempSync)((0, import_node_path42.join)((0, import_node_os6.tmpdir)(), "vor-mcp-diff-"));
+      const temp = deps.tempWorkspace.create("vor-mcp-diff-");
       try {
-        for (const [relPath, content] of contentMap) {
-          const dest = (0, import_node_path42.resolve)(tempDir, relPath);
-          const rel = (0, import_node_path42.relative)(tempDir, dest);
-          if (!rel || rel.startsWith("..") || (0, import_node_path42.isAbsolute)(rel)) {
-            return fail(`Invalid file path "${relPath}". Path escapes temporary workspace.`);
-          }
-          (0, import_node_fs21.mkdirSync)((0, import_node_path42.dirname)(dest), { recursive: true });
-          (0, import_node_fs21.writeFileSync)(dest, content, "utf-8");
-        }
-        const octokit = deps.createDiffOctokit({
+        temp.writeFiles(contentMap);
+        const sourceControl = deps.createDiffSourceControl({
           owner: "remote",
           repo: "diff",
           baseSha: "remote-base",
@@ -113243,6 +113261,7 @@ function createHandlers(deps) {
             return content !== void 0 ? Buffer.from(content, "utf-8") : null;
           }
         });
+        const referenceRemoteRepo = resolveRemoteRepo(creds.githubToken);
         const result = await runOrchestratorImpl({
           owner: "remote",
           repo: "diff",
@@ -113257,10 +113276,12 @@ function createHandlers(deps) {
           ...args.max_turns !== void 0 ? { max_turns_override: args.max_turns } : {},
           config_path: ".vor.yml",
           dry_run: true,
-          workspace_dir: tempDir,
+          workspace_dir: temp.dir,
           allow_exec_scanners: false,
-          octokitFactory: () => octokit,
-          referenceOctokitFactory: creds.githubToken && deps.createReferenceOctokit ? deps.createReferenceOctokit : () => null
+          ports: {
+            sourceControl,
+            referenceRemoteRepo
+          }
         });
         if (result.ended.startsWith("skipped_no_key_")) {
           const provider = result.ended.slice("skipped_no_key_".length);
@@ -113281,7 +113302,7 @@ function createHandlers(deps) {
       } catch (err) {
         return fail(`Diff review failed: ${err.message}`);
       } finally {
-        (0, import_node_fs21.rmSync)(tempDir, { recursive: true, force: true });
+        temp.cleanup();
       }
     }
   };

@@ -29,7 +29,7 @@ One orchestrator and one `.vor.yml` config power every surface:
 |---|---|---|
 | **Local CLI** | Pre-push reviews, non-GitHub repos, offline/local Ollama reviews, whole-repo architecture checks, and reference cache management | `npx @driches/vor review` |
 | **Web Dashboard** | Browsing past local review runs and launching new reviews from a browser (loopback-only UI) | `vor dashboard` |
-| **MCP Server** | Exposing Vor to coding agents over **stdio** (local) or **Streamable HTTP** (local or Tailscale-hosted) with 10 tools including `review_pr`, `review_diff`, and multi-workspace allowlisting | `vor mcp` |
+| **MCP Server** | Exposing Vor to coding agents over **stdio** (local) or **Streamable HTTP** (local or Tailscale-hosted) with 11 tools including `review_pr`, `review_diff`, and multi-workspace allowlisting | `vor mcp` |
 | **GitHub Action** | Automated PR reviews with inline comments, one-click suggestions, and sticky updates in CI | `uses: driches/vor@v0` |
 
 ## Why Vor
@@ -69,7 +69,7 @@ See [Local usage →](https://driches.github.io/vor/local/) for the full CLI ref
 
 ### 2. MCP server (local stdio or Tailscale Streamable HTTP)
 
-Expose 10 tools (`list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `list_references`, `read_reference`) to Claude Code or any MCP client:
+Expose 11 tools (`list_workspaces`, `review_local_changes`, `review_pr`, `review_diff`, `list_runs`, `get_run`, `get_config`, `check_architecture`, `explain_architecture`, `list_references`, `read_reference`) to Claude Code or any MCP client:
 
 ```sh
 # Local stdio (default)
