@@ -192,7 +192,7 @@ function wrapOctokitWithVirtualFiles(
           const tree = Array.isArray(res.data?.tree) ? [...res.data.tree] : [];
           for (const path of virtualFiles.keys()) {
             if (!tree.some((item) => item.path === path)) {
-              tree.push({ path, type: 'blob', sha: 'virtual' });
+              tree.push({ path, type: 'blob', mode: '100644', sha: 'virtual' });
             }
           }
           return { ...res, data: { ...res.data, tree } };
