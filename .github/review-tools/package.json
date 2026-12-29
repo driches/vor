@@ -1,0 +1,7 @@
+{
+  "name": "vor-review-tools",
+  "private": true,
+  "dependencies": {
+    "knip": "6.59.0"
+  }
+}
