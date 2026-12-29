@@ -1,0 +1,14 @@
+name: Install review tools
+description: Install the locked Linux x64 tools for Vor's manual reviews.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.12'
+
+    - name: Install Knip and Semgrep
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: bash install.sh

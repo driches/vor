@@ -40,12 +40,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
 
-      - name: Install static analysis tools (knip, semgrep)
-        run: |
-          npm ci --ignore-scripts --prefix .github/review-tools
-          pipx install semgrep
-          ln -s "$GITHUB_WORKSPACE/.github/review-tools/node_modules/.bin/knip" "$HOME/.local/bin/knip"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/review-tools
 
       - uses: ./
         with:
