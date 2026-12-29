@@ -116,7 +116,7 @@ If your change touches the agent prompt, scanners, or tools in `src/tools/`, run
 
 ## Releasing
 
-The release checklist (version bump, `npm run build && npm run build:dashboard && npm run verify-dist`, npm Trusted Publishing / `NPM_TOKEN` prerequisite, tag push, and `npx @driches/vor --version` verification) lives in [AGENTS.md §8](AGENTS.md#8-releasing-maintainer-only).
+The release checklist (version bump, `npm run build && npm run build:dashboard && npm run verify-dist`, npm Trusted Publishing (OIDC) prerequisite, tag push, and `npx @driches/vor --version` verification) lives in [AGENTS.md §8](AGENTS.md#8-releasing-maintainer-only).
 
 ## Architecture
 

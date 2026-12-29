@@ -288,11 +288,11 @@ For PRs that touch the prompt, tools, or scanners, get a self-review dispatched 
 
 1. Bump `version` in `package.json` and `package-lock.json`
 2. Move `## [Unreleased]` content to a new `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md`
-3. `npm run build && npm run build:dashboard && npm run verify-dist` — must be clean, and `npm pack --dry-run` must list `dist/cli.js`, `dist/index.js`, `dist/dashboard/index.html`, and `assets/ocr/tesseract-worker.cjs`
+3. `npm run build && npm run build:dashboard && npm run verify-dist` — must be clean, and `npm pack --dry-run` must list `dist/cli.js`, `dist/index.js`, `dist/tui.mjs`, `dist/dashboard/index.html`, and `assets/ocr/tesseract-worker.cjs`
 4. Open release PR, merge
-5. Ensure npm publishing auth is configured on the repo (either npm Trusted Publishing OIDC for `.github/workflows/release.yml` or an `NPM_TOKEN` repository secret with publish rights to `@driches/vor`)
+5. Ensure npm **Trusted Publishing (OIDC)** is configured on `npmjs.com` for `driches/vor` and `.github/workflows/release.yml` (no `NPM_TOKEN` secret — 2FA-bypass Granular Access Tokens are deprecated and removed from `release.yml`). For a brand-new package that does not exist on npm yet, run one interactive local bootstrap publish with 2FA (`npm login && npm publish --access public`), register the Trusted Publisher immediately afterward, and trigger a validating release run within 2 days.
 6. From main: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`
-7. The [`release.yml` workflow](.github/workflows/release.yml) handles: full test + build + dashboard build + tarball/version verification, `npm publish --provenance --access public`, moving the `v0` major tag to point at the new release, and creating the GitHub release with auto notes
+7. The [`release.yml` workflow](.github/workflows/release.yml) runs two least-privilege jobs: `verify` (Node 20, `npm ci --ignore-scripts`, typecheck, tests, build, `verify-dist`, dashboard build, tarball/version check) and `publish` (Node 24, `npm ci --ignore-scripts`, tokenless `npm publish --provenance --access public` via OIDC Trusted Publishing, moving the `v0` major tag, and creating the GitHub release with auto notes)
 8. Verify publication from a clean directory: `npm view @driches/vor version` returns `X.Y.Z` and `npx -y @driches/vor --version` prints `X.Y.Z`
 
 Pre-1.0, breaking changes can land in minor versions; just call them out in the CHANGELOG.
