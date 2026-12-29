@@ -20,6 +20,8 @@
 
 ## Local stdio mode (default)
 
+Use Node 24 for the MCP server. Check the Node version on the host that launches it.
+
 ```sh
 claude mcp add vor -- npx -y @driches/vor mcp
 ```

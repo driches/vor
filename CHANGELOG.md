@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **npm OIDC Trusted Publishing and install-time security.** Migrated `.github/workflows/release.yml` to two least-privilege jobs (`verify` on Node 20 and `publish` on Node 24) using tokenless GitHub Actions OIDC Trusted Publishing, removing deprecated `NPM_TOKEN` / 2FA-bypass GAT support. Added `npm ci --ignore-scripts` across `release.yml`, `pages.yml`, and `self-review.yml` (matching `ci.yml` and `self-review-comment.yml`), and updated release docs in `AGENTS.md` §8 and `CONTRIBUTING.md`.
+- **Breaking change.** Vor drops Node 20. Use Node 24 for the CLI, dashboard, MCP server and development. The GitHub Action sets up Node 24, and the required test job now runs on GitHub-hosted Linux.
+- **Toolchain.** The CLI uses Commander 15.1.0. Vitest 5.1.2 runs the tests and TypeScript 7.1.2 checks the project. A private workspace keeps the TypeScript 6 compiler API available to ESLint.
+- **npm OIDC Trusted Publishing and install-time security.** Migrated `.github/workflows/release.yml` to two least-privilege jobs (`verify` and `publish` on Node 24) using tokenless GitHub Actions OIDC Trusted Publishing, removing deprecated `NPM_TOKEN` / 2FA-bypass GAT support. Added `npm ci --ignore-scripts` across `release.yml`, `pages.yml`, and `self-review.yml` (matching `ci.yml` and `self-review-comment.yml`), and updated release docs in `AGENTS.md` §8 and `CONTRIBUTING.md`.
 
 ## [0.8.0] - 2026-12-28
 

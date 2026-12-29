@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-29
+
+- Updated the [overview](overview.md) and [toolchain](tech-stack.md) for Node 24 on GitHub-hosted Linux, Commander 15, Vitest 5 and TypeScript 7. Documented the private ESLint workspace and synchronized the MCP tool count with the current server.
+
 ## 2026-12-27
 
 - **Hexagonal alignment for MCP subsystem (matching PR #188)** Added `src/ports/mcp.ts` and `hexagonal-mcp-inbound-ports-only` in `.vor/architecture.yml`; inverted `review_diff` and temp workspace I/O behind core ports in `src/composition/local.ts` (`createLocalSourceControl`, `createFsTempWorkspacePort`, `createRemoteRepo`) and `src/mcp/tools.ts` (`ports: { sourceControl, referenceRemoteRepo }`). Synced `explain_architecture` (11 MCP tools) in docs.

@@ -123,7 +123,7 @@ async function runSastScenario(): Promise<ScoreResult> {
     writeFileSync(
       join(wsDir, 'eslint.config.mjs'),
       [
-        "import tsparser from '@typescript-eslint/parser';",
+        "import { tsparser } from '@driches/vor-lint';",
         'export default [',
         "  { ignores: ['eslint.config.mjs'] },",
         '  {',

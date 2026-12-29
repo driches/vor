@@ -52,6 +52,23 @@ describe('vor CLI program', () => {
     );
   });
 
+  it('keeps every MCP host and workspace in repeated CLI options', () => {
+    const mcp = buildProgram().commands.find((cmd) => cmd.name() === 'mcp')!;
+    mcp.parseOptions([
+      '--allowed-host',
+      'first.example',
+      '--workspace',
+      'first project',
+      '--allowed-host=second.example',
+      '--workspace=second project',
+    ]);
+    expect(mcp.opts()).toMatchObject({
+      allowedHost: ['first.example', 'second.example'],
+      workspace: ['first project', 'second project'],
+      allowUnauthenticated: false,
+    });
+  });
+
   it('rejects dashboard port zero rather than advertise an unusable origin', async () => {
     await expect(
       buildProgram().parseAsync(['dashboard', '--port', '0'], { from: 'user' }),

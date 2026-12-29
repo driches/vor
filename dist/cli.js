@@ -45,2999 +45,6 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// node_modules/commander/lib/error.js
-var require_error = __commonJS({
-  "node_modules/commander/lib/error.js"(exports2) {
-    var CommanderError2 = class extends Error {
-      /**
-       * Constructs the CommanderError class
-       * @param {number} exitCode suggested exit code which could be used with process.exit
-       * @param {string} code an id string representing the error
-       * @param {string} message human-readable description of the error
-       */
-      constructor(exitCode, code, message) {
-        super(message);
-        Error.captureStackTrace(this, this.constructor);
-        this.name = this.constructor.name;
-        this.code = code;
-        this.exitCode = exitCode;
-        this.nestedError = void 0;
-      }
-    };
-    var InvalidArgumentError2 = class extends CommanderError2 {
-      /**
-       * Constructs the InvalidArgumentError class
-       * @param {string} [message] explanation of why argument is invalid
-       */
-      constructor(message) {
-        super(1, "commander.invalidArgument", message);
-        Error.captureStackTrace(this, this.constructor);
-        this.name = this.constructor.name;
-      }
-    };
-    exports2.CommanderError = CommanderError2;
-    exports2.InvalidArgumentError = InvalidArgumentError2;
-  }
-});
-
-// node_modules/commander/lib/argument.js
-var require_argument = __commonJS({
-  "node_modules/commander/lib/argument.js"(exports2) {
-    var { InvalidArgumentError: InvalidArgumentError2 } = require_error();
-    var Argument2 = class {
-      /**
-       * Initialize a new command argument with the given name and description.
-       * The default is that the argument is required, and you can explicitly
-       * indicate this with <> around the name. Put [] around the name for an optional argument.
-       *
-       * @param {string} name
-       * @param {string} [description]
-       */
-      constructor(name, description) {
-        this.description = description || "";
-        this.variadic = false;
-        this.parseArg = void 0;
-        this.defaultValue = void 0;
-        this.defaultValueDescription = void 0;
-        this.argChoices = void 0;
-        switch (name[0]) {
-          case "<":
-            this.required = true;
-            this._name = name.slice(1, -1);
-            break;
-          case "[":
-            this.required = false;
-            this._name = name.slice(1, -1);
-            break;
-          default:
-            this.required = true;
-            this._name = name;
-            break;
-        }
-        if (this._name.length > 3 && this._name.slice(-3) === "...") {
-          this.variadic = true;
-          this._name = this._name.slice(0, -3);
-        }
-      }
-      /**
-       * Return argument name.
-       *
-       * @return {string}
-       */
-      name() {
-        return this._name;
-      }
-      /**
-       * @package
-       */
-      _concatValue(value, previous) {
-        if (previous === this.defaultValue || !Array.isArray(previous)) {
-          return [value];
-        }
-        return previous.concat(value);
-      }
-      /**
-       * Set the default value, and optionally supply the description to be displayed in the help.
-       *
-       * @param {*} value
-       * @param {string} [description]
-       * @return {Argument}
-       */
-      default(value, description) {
-        this.defaultValue = value;
-        this.defaultValueDescription = description;
-        return this;
-      }
-      /**
-       * Set the custom handler for processing CLI command arguments into argument values.
-       *
-       * @param {Function} [fn]
-       * @return {Argument}
-       */
-      argParser(fn) {
-        this.parseArg = fn;
-        return this;
-      }
-      /**
-       * Only allow argument value to be one of choices.
-       *
-       * @param {string[]} values
-       * @return {Argument}
-       */
-      choices(values) {
-        this.argChoices = values.slice();
-        this.parseArg = (arg, previous) => {
-          if (!this.argChoices.includes(arg)) {
-            throw new InvalidArgumentError2(
-              `Allowed choices are ${this.argChoices.join(", ")}.`
-            );
-          }
-          if (this.variadic) {
-            return this._concatValue(arg, previous);
-          }
-          return arg;
-        };
-        return this;
-      }
-      /**
-       * Make argument required.
-       *
-       * @returns {Argument}
-       */
-      argRequired() {
-        this.required = true;
-        return this;
-      }
-      /**
-       * Make argument optional.
-       *
-       * @returns {Argument}
-       */
-      argOptional() {
-        this.required = false;
-        return this;
-      }
-    };
-    function humanReadableArgName(arg) {
-      const nameOutput = arg.name() + (arg.variadic === true ? "..." : "");
-      return arg.required ? "<" + nameOutput + ">" : "[" + nameOutput + "]";
-    }
-    exports2.Argument = Argument2;
-    exports2.humanReadableArgName = humanReadableArgName;
-  }
-});
-
-// node_modules/commander/lib/help.js
-var require_help = __commonJS({
-  "node_modules/commander/lib/help.js"(exports2) {
-    var { humanReadableArgName } = require_argument();
-    var Help2 = class {
-      constructor() {
-        this.helpWidth = void 0;
-        this.sortSubcommands = false;
-        this.sortOptions = false;
-        this.showGlobalOptions = false;
-      }
-      /**
-       * Get an array of the visible subcommands. Includes a placeholder for the implicit help command, if there is one.
-       *
-       * @param {Command} cmd
-       * @returns {Command[]}
-       */
-      visibleCommands(cmd) {
-        const visibleCommands = cmd.commands.filter((cmd2) => !cmd2._hidden);
-        const helpCommand = cmd._getHelpCommand();
-        if (helpCommand && !helpCommand._hidden) {
-          visibleCommands.push(helpCommand);
-        }
-        if (this.sortSubcommands) {
-          visibleCommands.sort((a2, b2) => {
-            return a2.name().localeCompare(b2.name());
-          });
-        }
-        return visibleCommands;
-      }
-      /**
-       * Compare options for sort.
-       *
-       * @param {Option} a
-       * @param {Option} b
-       * @returns {number}
-       */
-      compareOptions(a2, b2) {
-        const getSortKey = (option) => {
-          return option.short ? option.short.replace(/^-/, "") : option.long.replace(/^--/, "");
-        };
-        return getSortKey(a2).localeCompare(getSortKey(b2));
-      }
-      /**
-       * Get an array of the visible options. Includes a placeholder for the implicit help option, if there is one.
-       *
-       * @param {Command} cmd
-       * @returns {Option[]}
-       */
-      visibleOptions(cmd) {
-        const visibleOptions = cmd.options.filter((option) => !option.hidden);
-        const helpOption = cmd._getHelpOption();
-        if (helpOption && !helpOption.hidden) {
-          const removeShort = helpOption.short && cmd._findOption(helpOption.short);
-          const removeLong = helpOption.long && cmd._findOption(helpOption.long);
-          if (!removeShort && !removeLong) {
-            visibleOptions.push(helpOption);
-          } else if (helpOption.long && !removeLong) {
-            visibleOptions.push(
-              cmd.createOption(helpOption.long, helpOption.description)
-            );
-          } else if (helpOption.short && !removeShort) {
-            visibleOptions.push(
-              cmd.createOption(helpOption.short, helpOption.description)
-            );
-          }
-        }
-        if (this.sortOptions) {
-          visibleOptions.sort(this.compareOptions);
-        }
-        return visibleOptions;
-      }
-      /**
-       * Get an array of the visible global options. (Not including help.)
-       *
-       * @param {Command} cmd
-       * @returns {Option[]}
-       */
-      visibleGlobalOptions(cmd) {
-        if (!this.showGlobalOptions) return [];
-        const globalOptions = [];
-        for (let ancestorCmd = cmd.parent; ancestorCmd; ancestorCmd = ancestorCmd.parent) {
-          const visibleOptions = ancestorCmd.options.filter(
-            (option) => !option.hidden
-          );
-          globalOptions.push(...visibleOptions);
-        }
-        if (this.sortOptions) {
-          globalOptions.sort(this.compareOptions);
-        }
-        return globalOptions;
-      }
-      /**
-       * Get an array of the arguments if any have a description.
-       *
-       * @param {Command} cmd
-       * @returns {Argument[]}
-       */
-      visibleArguments(cmd) {
-        if (cmd._argsDescription) {
-          cmd.registeredArguments.forEach((argument) => {
-            argument.description = argument.description || cmd._argsDescription[argument.name()] || "";
-          });
-        }
-        if (cmd.registeredArguments.find((argument) => argument.description)) {
-          return cmd.registeredArguments;
-        }
-        return [];
-      }
-      /**
-       * Get the command term to show in the list of subcommands.
-       *
-       * @param {Command} cmd
-       * @returns {string}
-       */
-      subcommandTerm(cmd) {
-        const args = cmd.registeredArguments.map((arg) => humanReadableArgName(arg)).join(" ");
-        return cmd._name + (cmd._aliases[0] ? "|" + cmd._aliases[0] : "") + (cmd.options.length ? " [options]" : "") + // simplistic check for non-help option
-        (args ? " " + args : "");
-      }
-      /**
-       * Get the option term to show in the list of options.
-       *
-       * @param {Option} option
-       * @returns {string}
-       */
-      optionTerm(option) {
-        return option.flags;
-      }
-      /**
-       * Get the argument term to show in the list of arguments.
-       *
-       * @param {Argument} argument
-       * @returns {string}
-       */
-      argumentTerm(argument) {
-        return argument.name();
-      }
-      /**
-       * Get the longest command term length.
-       *
-       * @param {Command} cmd
-       * @param {Help} helper
-       * @returns {number}
-       */
-      longestSubcommandTermLength(cmd, helper) {
-        return helper.visibleCommands(cmd).reduce((max, command) => {
-          return Math.max(max, helper.subcommandTerm(command).length);
-        }, 0);
-      }
-      /**
-       * Get the longest option term length.
-       *
-       * @param {Command} cmd
-       * @param {Help} helper
-       * @returns {number}
-       */
-      longestOptionTermLength(cmd, helper) {
-        return helper.visibleOptions(cmd).reduce((max, option) => {
-          return Math.max(max, helper.optionTerm(option).length);
-        }, 0);
-      }
-      /**
-       * Get the longest global option term length.
-       *
-       * @param {Command} cmd
-       * @param {Help} helper
-       * @returns {number}
-       */
-      longestGlobalOptionTermLength(cmd, helper) {
-        return helper.visibleGlobalOptions(cmd).reduce((max, option) => {
-          return Math.max(max, helper.optionTerm(option).length);
-        }, 0);
-      }
-      /**
-       * Get the longest argument term length.
-       *
-       * @param {Command} cmd
-       * @param {Help} helper
-       * @returns {number}
-       */
-      longestArgumentTermLength(cmd, helper) {
-        return helper.visibleArguments(cmd).reduce((max, argument) => {
-          return Math.max(max, helper.argumentTerm(argument).length);
-        }, 0);
-      }
-      /**
-       * Get the command usage to be displayed at the top of the built-in help.
-       *
-       * @param {Command} cmd
-       * @returns {string}
-       */
-      commandUsage(cmd) {
-        let cmdName = cmd._name;
-        if (cmd._aliases[0]) {
-          cmdName = cmdName + "|" + cmd._aliases[0];
-        }
-        let ancestorCmdNames = "";
-        for (let ancestorCmd = cmd.parent; ancestorCmd; ancestorCmd = ancestorCmd.parent) {
-          ancestorCmdNames = ancestorCmd.name() + " " + ancestorCmdNames;
-        }
-        return ancestorCmdNames + cmdName + " " + cmd.usage();
-      }
-      /**
-       * Get the description for the command.
-       *
-       * @param {Command} cmd
-       * @returns {string}
-       */
-      commandDescription(cmd) {
-        return cmd.description();
-      }
-      /**
-       * Get the subcommand summary to show in the list of subcommands.
-       * (Fallback to description for backwards compatibility.)
-       *
-       * @param {Command} cmd
-       * @returns {string}
-       */
-      subcommandDescription(cmd) {
-        return cmd.summary() || cmd.description();
-      }
-      /**
-       * Get the option description to show in the list of options.
-       *
-       * @param {Option} option
-       * @return {string}
-       */
-      optionDescription(option) {
-        const extraInfo = [];
-        if (option.argChoices) {
-          extraInfo.push(
-            // use stringify to match the display of the default value
-            `choices: ${option.argChoices.map((choice) => JSON.stringify(choice)).join(", ")}`
-          );
-        }
-        if (option.defaultValue !== void 0) {
-          const showDefault = option.required || option.optional || option.isBoolean() && typeof option.defaultValue === "boolean";
-          if (showDefault) {
-            extraInfo.push(
-              `default: ${option.defaultValueDescription || JSON.stringify(option.defaultValue)}`
-            );
-          }
-        }
-        if (option.presetArg !== void 0 && option.optional) {
-          extraInfo.push(`preset: ${JSON.stringify(option.presetArg)}`);
-        }
-        if (option.envVar !== void 0) {
-          extraInfo.push(`env: ${option.envVar}`);
-        }
-        if (extraInfo.length > 0) {
-          return `${option.description} (${extraInfo.join(", ")})`;
-        }
-        return option.description;
-      }
-      /**
-       * Get the argument description to show in the list of arguments.
-       *
-       * @param {Argument} argument
-       * @return {string}
-       */
-      argumentDescription(argument) {
-        const extraInfo = [];
-        if (argument.argChoices) {
-          extraInfo.push(
-            // use stringify to match the display of the default value
-            `choices: ${argument.argChoices.map((choice) => JSON.stringify(choice)).join(", ")}`
-          );
-        }
-        if (argument.defaultValue !== void 0) {
-          extraInfo.push(
-            `default: ${argument.defaultValueDescription || JSON.stringify(argument.defaultValue)}`
-          );
-        }
-        if (extraInfo.length > 0) {
-          const extraDescripton = `(${extraInfo.join(", ")})`;
-          if (argument.description) {
-            return `${argument.description} ${extraDescripton}`;
-          }
-          return extraDescripton;
-        }
-        return argument.description;
-      }
-      /**
-       * Generate the built-in help text.
-       *
-       * @param {Command} cmd
-       * @param {Help} helper
-       * @returns {string}
-       */
-      formatHelp(cmd, helper) {
-        const termWidth = helper.padWidth(cmd, helper);
-        const helpWidth = helper.helpWidth || 80;
-        const itemIndentWidth = 2;
-        const itemSeparatorWidth = 2;
-        function formatItem(term, description) {
-          if (description) {
-            const fullText = `${term.padEnd(termWidth + itemSeparatorWidth)}${description}`;
-            return helper.wrap(
-              fullText,
-              helpWidth - itemIndentWidth,
-              termWidth + itemSeparatorWidth
-            );
-          }
-          return term;
-        }
-        function formatList(textArray) {
-          return textArray.join("\n").replace(/^/gm, " ".repeat(itemIndentWidth));
-        }
-        let output2 = [`Usage: ${helper.commandUsage(cmd)}`, ""];
-        const commandDescription = helper.commandDescription(cmd);
-        if (commandDescription.length > 0) {
-          output2 = output2.concat([
-            helper.wrap(commandDescription, helpWidth, 0),
-            ""
-          ]);
-        }
-        const argumentList = helper.visibleArguments(cmd).map((argument) => {
-          return formatItem(
-            helper.argumentTerm(argument),
-            helper.argumentDescription(argument)
-          );
-        });
-        if (argumentList.length > 0) {
-          output2 = output2.concat(["Arguments:", formatList(argumentList), ""]);
-        }
-        const optionList = helper.visibleOptions(cmd).map((option) => {
-          return formatItem(
-            helper.optionTerm(option),
-            helper.optionDescription(option)
-          );
-        });
-        if (optionList.length > 0) {
-          output2 = output2.concat(["Options:", formatList(optionList), ""]);
-        }
-        if (this.showGlobalOptions) {
-          const globalOptionList = helper.visibleGlobalOptions(cmd).map((option) => {
-            return formatItem(
-              helper.optionTerm(option),
-              helper.optionDescription(option)
-            );
-          });
-          if (globalOptionList.length > 0) {
-            output2 = output2.concat([
-              "Global Options:",
-              formatList(globalOptionList),
-              ""
-            ]);
-          }
-        }
-        const commandList = helper.visibleCommands(cmd).map((cmd2) => {
-          return formatItem(
-            helper.subcommandTerm(cmd2),
-            helper.subcommandDescription(cmd2)
-          );
-        });
-        if (commandList.length > 0) {
-          output2 = output2.concat(["Commands:", formatList(commandList), ""]);
-        }
-        return output2.join("\n");
-      }
-      /**
-       * Calculate the pad width from the maximum term length.
-       *
-       * @param {Command} cmd
-       * @param {Help} helper
-       * @returns {number}
-       */
-      padWidth(cmd, helper) {
-        return Math.max(
-          helper.longestOptionTermLength(cmd, helper),
-          helper.longestGlobalOptionTermLength(cmd, helper),
-          helper.longestSubcommandTermLength(cmd, helper),
-          helper.longestArgumentTermLength(cmd, helper)
-        );
-      }
-      /**
-       * Wrap the given string to width characters per line, with lines after the first indented.
-       * Do not wrap if insufficient room for wrapping (minColumnWidth), or string is manually formatted.
-       *
-       * @param {string} str
-       * @param {number} width
-       * @param {number} indent
-       * @param {number} [minColumnWidth=40]
-       * @return {string}
-       *
-       */
-      wrap(str2, width, indent, minColumnWidth = 40) {
-        const indents = " \\f\\t\\v\xA0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF";
-        const manualIndent = new RegExp(`[\\n][${indents}]+`);
-        if (str2.match(manualIndent)) return str2;
-        const columnWidth = width - indent;
-        if (columnWidth < minColumnWidth) return str2;
-        const leadingStr = str2.slice(0, indent);
-        const columnText = str2.slice(indent).replace("\r\n", "\n");
-        const indentString = " ".repeat(indent);
-        const zeroWidthSpace = "\u200B";
-        const breaks = `\\s${zeroWidthSpace}`;
-        const regex2 = new RegExp(
-          `
-|.{1,${columnWidth - 1}}([${breaks}]|$)|[^${breaks}]+?([${breaks}]|$)`,
-          "g"
-        );
-        const lines = columnText.match(regex2) || [];
-        return leadingStr + lines.map((line, i2) => {
-          if (line === "\n") return "";
-          return (i2 > 0 ? indentString : "") + line.trimEnd();
-        }).join("\n");
-      }
-    };
-    exports2.Help = Help2;
-  }
-});
-
-// node_modules/commander/lib/option.js
-var require_option = __commonJS({
-  "node_modules/commander/lib/option.js"(exports2) {
-    var { InvalidArgumentError: InvalidArgumentError2 } = require_error();
-    var Option2 = class {
-      /**
-       * Initialize a new `Option` with the given `flags` and `description`.
-       *
-       * @param {string} flags
-       * @param {string} [description]
-       */
-      constructor(flags, description) {
-        this.flags = flags;
-        this.description = description || "";
-        this.required = flags.includes("<");
-        this.optional = flags.includes("[");
-        this.variadic = /\w\.\.\.[>\]]$/.test(flags);
-        this.mandatory = false;
-        const optionFlags = splitOptionFlags(flags);
-        this.short = optionFlags.shortFlag;
-        this.long = optionFlags.longFlag;
-        this.negate = false;
-        if (this.long) {
-          this.negate = this.long.startsWith("--no-");
-        }
-        this.defaultValue = void 0;
-        this.defaultValueDescription = void 0;
-        this.presetArg = void 0;
-        this.envVar = void 0;
-        this.parseArg = void 0;
-        this.hidden = false;
-        this.argChoices = void 0;
-        this.conflictsWith = [];
-        this.implied = void 0;
-      }
-      /**
-       * Set the default value, and optionally supply the description to be displayed in the help.
-       *
-       * @param {*} value
-       * @param {string} [description]
-       * @return {Option}
-       */
-      default(value, description) {
-        this.defaultValue = value;
-        this.defaultValueDescription = description;
-        return this;
-      }
-      /**
-       * Preset to use when option used without option-argument, especially optional but also boolean and negated.
-       * The custom processing (parseArg) is called.
-       *
-       * @example
-       * new Option('--color').default('GREYSCALE').preset('RGB');
-       * new Option('--donate [amount]').preset('20').argParser(parseFloat);
-       *
-       * @param {*} arg
-       * @return {Option}
-       */
-      preset(arg) {
-        this.presetArg = arg;
-        return this;
-      }
-      /**
-       * Add option name(s) that conflict with this option.
-       * An error will be displayed if conflicting options are found during parsing.
-       *
-       * @example
-       * new Option('--rgb').conflicts('cmyk');
-       * new Option('--js').conflicts(['ts', 'jsx']);
-       *
-       * @param {(string | string[])} names
-       * @return {Option}
-       */
-      conflicts(names) {
-        this.conflictsWith = this.conflictsWith.concat(names);
-        return this;
-      }
-      /**
-       * Specify implied option values for when this option is set and the implied options are not.
-       *
-       * The custom processing (parseArg) is not called on the implied values.
-       *
-       * @example
-       * program
-       *   .addOption(new Option('--log', 'write logging information to file'))
-       *   .addOption(new Option('--trace', 'log extra details').implies({ log: 'trace.txt' }));
-       *
-       * @param {object} impliedOptionValues
-       * @return {Option}
-       */
-      implies(impliedOptionValues) {
-        let newImplied = impliedOptionValues;
-        if (typeof impliedOptionValues === "string") {
-          newImplied = { [impliedOptionValues]: true };
-        }
-        this.implied = Object.assign(this.implied || {}, newImplied);
-        return this;
-      }
-      /**
-       * Set environment variable to check for option value.
-       *
-       * An environment variable is only used if when processed the current option value is
-       * undefined, or the source of the current value is 'default' or 'config' or 'env'.
-       *
-       * @param {string} name
-       * @return {Option}
-       */
-      env(name) {
-        this.envVar = name;
-        return this;
-      }
-      /**
-       * Set the custom handler for processing CLI option arguments into option values.
-       *
-       * @param {Function} [fn]
-       * @return {Option}
-       */
-      argParser(fn) {
-        this.parseArg = fn;
-        return this;
-      }
-      /**
-       * Whether the option is mandatory and must have a value after parsing.
-       *
-       * @param {boolean} [mandatory=true]
-       * @return {Option}
-       */
-      makeOptionMandatory(mandatory = true) {
-        this.mandatory = !!mandatory;
-        return this;
-      }
-      /**
-       * Hide option in help.
-       *
-       * @param {boolean} [hide=true]
-       * @return {Option}
-       */
-      hideHelp(hide2 = true) {
-        this.hidden = !!hide2;
-        return this;
-      }
-      /**
-       * @package
-       */
-      _concatValue(value, previous) {
-        if (previous === this.defaultValue || !Array.isArray(previous)) {
-          return [value];
-        }
-        return previous.concat(value);
-      }
-      /**
-       * Only allow option value to be one of choices.
-       *
-       * @param {string[]} values
-       * @return {Option}
-       */
-      choices(values) {
-        this.argChoices = values.slice();
-        this.parseArg = (arg, previous) => {
-          if (!this.argChoices.includes(arg)) {
-            throw new InvalidArgumentError2(
-              `Allowed choices are ${this.argChoices.join(", ")}.`
-            );
-          }
-          if (this.variadic) {
-            return this._concatValue(arg, previous);
-          }
-          return arg;
-        };
-        return this;
-      }
-      /**
-       * Return option name.
-       *
-       * @return {string}
-       */
-      name() {
-        if (this.long) {
-          return this.long.replace(/^--/, "");
-        }
-        return this.short.replace(/^-/, "");
-      }
-      /**
-       * Return option name, in a camelcase format that can be used
-       * as a object attribute key.
-       *
-       * @return {string}
-       */
-      attributeName() {
-        return camelcase(this.name().replace(/^no-/, ""));
-      }
-      /**
-       * Check if `arg` matches the short or long flag.
-       *
-       * @param {string} arg
-       * @return {boolean}
-       * @package
-       */
-      is(arg) {
-        return this.short === arg || this.long === arg;
-      }
-      /**
-       * Return whether a boolean option.
-       *
-       * Options are one of boolean, negated, required argument, or optional argument.
-       *
-       * @return {boolean}
-       * @package
-       */
-      isBoolean() {
-        return !this.required && !this.optional && !this.negate;
-      }
-    };
-    var DualOptions = class {
-      /**
-       * @param {Option[]} options
-       */
-      constructor(options) {
-        this.positiveOptions = /* @__PURE__ */ new Map();
-        this.negativeOptions = /* @__PURE__ */ new Map();
-        this.dualOptions = /* @__PURE__ */ new Set();
-        options.forEach((option) => {
-          if (option.negate) {
-            this.negativeOptions.set(option.attributeName(), option);
-          } else {
-            this.positiveOptions.set(option.attributeName(), option);
-          }
-        });
-        this.negativeOptions.forEach((value, key) => {
-          if (this.positiveOptions.has(key)) {
-            this.dualOptions.add(key);
-          }
-        });
-      }
-      /**
-       * Did the value come from the option, and not from possible matching dual option?
-       *
-       * @param {*} value
-       * @param {Option} option
-       * @returns {boolean}
-       */
-      valueFromOption(value, option) {
-        const optionKey = option.attributeName();
-        if (!this.dualOptions.has(optionKey)) return true;
-        const preset = this.negativeOptions.get(optionKey).presetArg;
-        const negativeValue = preset !== void 0 ? preset : false;
-        return option.negate === (negativeValue === value);
-      }
-    };
-    function camelcase(str2) {
-      return str2.split("-").reduce((str3, word) => {
-        return str3 + word[0].toUpperCase() + word.slice(1);
-      });
-    }
-    function splitOptionFlags(flags) {
-      let shortFlag;
-      let longFlag;
-      const flagParts = flags.split(/[ |,]+/);
-      if (flagParts.length > 1 && !/^[[<]/.test(flagParts[1]))
-        shortFlag = flagParts.shift();
-      longFlag = flagParts.shift();
-      if (!shortFlag && /^-[^-]$/.test(longFlag)) {
-        shortFlag = longFlag;
-        longFlag = void 0;
-      }
-      return { shortFlag, longFlag };
-    }
-    exports2.Option = Option2;
-    exports2.DualOptions = DualOptions;
-  }
-});
-
-// node_modules/commander/lib/suggestSimilar.js
-var require_suggestSimilar = __commonJS({
-  "node_modules/commander/lib/suggestSimilar.js"(exports2) {
-    var maxDistance = 3;
-    function editDistance(a2, b2) {
-      if (Math.abs(a2.length - b2.length) > maxDistance)
-        return Math.max(a2.length, b2.length);
-      const d2 = [];
-      for (let i2 = 0; i2 <= a2.length; i2++) {
-        d2[i2] = [i2];
-      }
-      for (let j2 = 0; j2 <= b2.length; j2++) {
-        d2[0][j2] = j2;
-      }
-      for (let j2 = 1; j2 <= b2.length; j2++) {
-        for (let i2 = 1; i2 <= a2.length; i2++) {
-          let cost = 1;
-          if (a2[i2 - 1] === b2[j2 - 1]) {
-            cost = 0;
-          } else {
-            cost = 1;
-          }
-          d2[i2][j2] = Math.min(
-            d2[i2 - 1][j2] + 1,
-            // deletion
-            d2[i2][j2 - 1] + 1,
-            // insertion
-            d2[i2 - 1][j2 - 1] + cost
-            // substitution
-          );
-          if (i2 > 1 && j2 > 1 && a2[i2 - 1] === b2[j2 - 2] && a2[i2 - 2] === b2[j2 - 1]) {
-            d2[i2][j2] = Math.min(d2[i2][j2], d2[i2 - 2][j2 - 2] + 1);
-          }
-        }
-      }
-      return d2[a2.length][b2.length];
-    }
-    function suggestSimilar(word, candidates) {
-      if (!candidates || candidates.length === 0) return "";
-      candidates = Array.from(new Set(candidates));
-      const searchingOptions = word.startsWith("--");
-      if (searchingOptions) {
-        word = word.slice(2);
-        candidates = candidates.map((candidate) => candidate.slice(2));
-      }
-      let similar = [];
-      let bestDistance = maxDistance;
-      const minSimilarity = 0.4;
-      candidates.forEach((candidate) => {
-        if (candidate.length <= 1) return;
-        const distance = editDistance(word, candidate);
-        const length = Math.max(word.length, candidate.length);
-        const similarity = (length - distance) / length;
-        if (similarity > minSimilarity) {
-          if (distance < bestDistance) {
-            bestDistance = distance;
-            similar = [candidate];
-          } else if (distance === bestDistance) {
-            similar.push(candidate);
-          }
-        }
-      });
-      similar.sort((a2, b2) => a2.localeCompare(b2));
-      if (searchingOptions) {
-        similar = similar.map((candidate) => `--${candidate}`);
-      }
-      if (similar.length > 1) {
-        return `
-(Did you mean one of ${similar.join(", ")}?)`;
-      }
-      if (similar.length === 1) {
-        return `
-(Did you mean ${similar[0]}?)`;
-      }
-      return "";
-    }
-    exports2.suggestSimilar = suggestSimilar;
-  }
-});
-
-// node_modules/commander/lib/command.js
-var require_command = __commonJS({
-  "node_modules/commander/lib/command.js"(exports2) {
-    var EventEmitter = require("node:events").EventEmitter;
-    var childProcess = require("node:child_process");
-    var path24 = require("node:path");
-    var fs2 = require("node:fs");
-    var process3 = require("node:process");
-    var { Argument: Argument2, humanReadableArgName } = require_argument();
-    var { CommanderError: CommanderError2 } = require_error();
-    var { Help: Help2 } = require_help();
-    var { Option: Option2, DualOptions } = require_option();
-    var { suggestSimilar } = require_suggestSimilar();
-    var Command2 = class _Command extends EventEmitter {
-      /**
-       * Initialize a new `Command`.
-       *
-       * @param {string} [name]
-       */
-      constructor(name) {
-        super();
-        this.commands = [];
-        this.options = [];
-        this.parent = null;
-        this._allowUnknownOption = false;
-        this._allowExcessArguments = true;
-        this.registeredArguments = [];
-        this._args = this.registeredArguments;
-        this.args = [];
-        this.rawArgs = [];
-        this.processedArgs = [];
-        this._scriptPath = null;
-        this._name = name || "";
-        this._optionValues = {};
-        this._optionValueSources = {};
-        this._storeOptionsAsProperties = false;
-        this._actionHandler = null;
-        this._executableHandler = false;
-        this._executableFile = null;
-        this._executableDir = null;
-        this._defaultCommandName = null;
-        this._exitCallback = null;
-        this._aliases = [];
-        this._combineFlagAndOptionalValue = true;
-        this._description = "";
-        this._summary = "";
-        this._argsDescription = void 0;
-        this._enablePositionalOptions = false;
-        this._passThroughOptions = false;
-        this._lifeCycleHooks = {};
-        this._showHelpAfterError = false;
-        this._showSuggestionAfterError = true;
-        this._outputConfiguration = {
-          writeOut: (str2) => process3.stdout.write(str2),
-          writeErr: (str2) => process3.stderr.write(str2),
-          getOutHelpWidth: () => process3.stdout.isTTY ? process3.stdout.columns : void 0,
-          getErrHelpWidth: () => process3.stderr.isTTY ? process3.stderr.columns : void 0,
-          outputError: (str2, write) => write(str2)
-        };
-        this._hidden = false;
-        this._helpOption = void 0;
-        this._addImplicitHelpCommand = void 0;
-        this._helpCommand = void 0;
-        this._helpConfiguration = {};
-      }
-      /**
-       * Copy settings that are useful to have in common across root command and subcommands.
-       *
-       * (Used internally when adding a command using `.command()` so subcommands inherit parent settings.)
-       *
-       * @param {Command} sourceCommand
-       * @return {Command} `this` command for chaining
-       */
-      copyInheritedSettings(sourceCommand) {
-        this._outputConfiguration = sourceCommand._outputConfiguration;
-        this._helpOption = sourceCommand._helpOption;
-        this._helpCommand = sourceCommand._helpCommand;
-        this._helpConfiguration = sourceCommand._helpConfiguration;
-        this._exitCallback = sourceCommand._exitCallback;
-        this._storeOptionsAsProperties = sourceCommand._storeOptionsAsProperties;
-        this._combineFlagAndOptionalValue = sourceCommand._combineFlagAndOptionalValue;
-        this._allowExcessArguments = sourceCommand._allowExcessArguments;
-        this._enablePositionalOptions = sourceCommand._enablePositionalOptions;
-        this._showHelpAfterError = sourceCommand._showHelpAfterError;
-        this._showSuggestionAfterError = sourceCommand._showSuggestionAfterError;
-        return this;
-      }
-      /**
-       * @returns {Command[]}
-       * @private
-       */
-      _getCommandAndAncestors() {
-        const result = [];
-        for (let command = this; command; command = command.parent) {
-          result.push(command);
-        }
-        return result;
-      }
-      /**
-       * Define a command.
-       *
-       * There are two styles of command: pay attention to where to put the description.
-       *
-       * @example
-       * // Command implemented using action handler (description is supplied separately to `.command`)
-       * program
-       *   .command('clone <source> [destination]')
-       *   .description('clone a repository into a newly created directory')
-       *   .action((source, destination) => {
-       *     console.log('clone command called');
-       *   });
-       *
-       * // Command implemented using separate executable file (description is second parameter to `.command`)
-       * program
-       *   .command('start <service>', 'start named service')
-       *   .command('stop [service]', 'stop named service, or all if no name supplied');
-       *
-       * @param {string} nameAndArgs - command name and arguments, args are `<required>` or `[optional]` and last may also be `variadic...`
-       * @param {(object | string)} [actionOptsOrExecDesc] - configuration options (for action), or description (for executable)
-       * @param {object} [execOpts] - configuration options (for executable)
-       * @return {Command} returns new command for action handler, or `this` for executable command
-       */
-      command(nameAndArgs, actionOptsOrExecDesc, execOpts) {
-        let desc = actionOptsOrExecDesc;
-        let opts = execOpts;
-        if (typeof desc === "object" && desc !== null) {
-          opts = desc;
-          desc = null;
-        }
-        opts = opts || {};
-        const [, name, args] = nameAndArgs.match(/([^ ]+) *(.*)/);
-        const cmd = this.createCommand(name);
-        if (desc) {
-          cmd.description(desc);
-          cmd._executableHandler = true;
-        }
-        if (opts.isDefault) this._defaultCommandName = cmd._name;
-        cmd._hidden = !!(opts.noHelp || opts.hidden);
-        cmd._executableFile = opts.executableFile || null;
-        if (args) cmd.arguments(args);
-        this._registerCommand(cmd);
-        cmd.parent = this;
-        cmd.copyInheritedSettings(this);
-        if (desc) return this;
-        return cmd;
-      }
-      /**
-       * Factory routine to create a new unattached command.
-       *
-       * See .command() for creating an attached subcommand, which uses this routine to
-       * create the command. You can override createCommand to customise subcommands.
-       *
-       * @param {string} [name]
-       * @return {Command} new command
-       */
-      createCommand(name) {
-        return new _Command(name);
-      }
-      /**
-       * You can customise the help with a subclass of Help by overriding createHelp,
-       * or by overriding Help properties using configureHelp().
-       *
-       * @return {Help}
-       */
-      createHelp() {
-        return Object.assign(new Help2(), this.configureHelp());
-      }
-      /**
-       * You can customise the help by overriding Help properties using configureHelp(),
-       * or with a subclass of Help by overriding createHelp().
-       *
-       * @param {object} [configuration] - configuration options
-       * @return {(Command | object)} `this` command for chaining, or stored configuration
-       */
-      configureHelp(configuration) {
-        if (configuration === void 0) return this._helpConfiguration;
-        this._helpConfiguration = configuration;
-        return this;
-      }
-      /**
-       * The default output goes to stdout and stderr. You can customise this for special
-       * applications. You can also customise the display of errors by overriding outputError.
-       *
-       * The configuration properties are all functions:
-       *
-       *     // functions to change where being written, stdout and stderr
-       *     writeOut(str)
-       *     writeErr(str)
-       *     // matching functions to specify width for wrapping help
-       *     getOutHelpWidth()
-       *     getErrHelpWidth()
-       *     // functions based on what is being written out
-       *     outputError(str, write) // used for displaying errors, and not used for displaying help
-       *
-       * @param {object} [configuration] - configuration options
-       * @return {(Command | object)} `this` command for chaining, or stored configuration
-       */
-      configureOutput(configuration) {
-        if (configuration === void 0) return this._outputConfiguration;
-        Object.assign(this._outputConfiguration, configuration);
-        return this;
-      }
-      /**
-       * Display the help or a custom message after an error occurs.
-       *
-       * @param {(boolean|string)} [displayHelp]
-       * @return {Command} `this` command for chaining
-       */
-      showHelpAfterError(displayHelp = true) {
-        if (typeof displayHelp !== "string") displayHelp = !!displayHelp;
-        this._showHelpAfterError = displayHelp;
-        return this;
-      }
-      /**
-       * Display suggestion of similar commands for unknown commands, or options for unknown options.
-       *
-       * @param {boolean} [displaySuggestion]
-       * @return {Command} `this` command for chaining
-       */
-      showSuggestionAfterError(displaySuggestion = true) {
-        this._showSuggestionAfterError = !!displaySuggestion;
-        return this;
-      }
-      /**
-       * Add a prepared subcommand.
-       *
-       * See .command() for creating an attached subcommand which inherits settings from its parent.
-       *
-       * @param {Command} cmd - new subcommand
-       * @param {object} [opts] - configuration options
-       * @return {Command} `this` command for chaining
-       */
-      addCommand(cmd, opts) {
-        if (!cmd._name) {
-          throw new Error(`Command passed to .addCommand() must have a name
-- specify the name in Command constructor or using .name()`);
-        }
-        opts = opts || {};
-        if (opts.isDefault) this._defaultCommandName = cmd._name;
-        if (opts.noHelp || opts.hidden) cmd._hidden = true;
-        this._registerCommand(cmd);
-        cmd.parent = this;
-        cmd._checkForBrokenPassThrough();
-        return this;
-      }
-      /**
-       * Factory routine to create a new unattached argument.
-       *
-       * See .argument() for creating an attached argument, which uses this routine to
-       * create the argument. You can override createArgument to return a custom argument.
-       *
-       * @param {string} name
-       * @param {string} [description]
-       * @return {Argument} new argument
-       */
-      createArgument(name, description) {
-        return new Argument2(name, description);
-      }
-      /**
-       * Define argument syntax for command.
-       *
-       * The default is that the argument is required, and you can explicitly
-       * indicate this with <> around the name. Put [] around the name for an optional argument.
-       *
-       * @example
-       * program.argument('<input-file>');
-       * program.argument('[output-file]');
-       *
-       * @param {string} name
-       * @param {string} [description]
-       * @param {(Function|*)} [fn] - custom argument processing function
-       * @param {*} [defaultValue]
-       * @return {Command} `this` command for chaining
-       */
-      argument(name, description, fn, defaultValue) {
-        const argument = this.createArgument(name, description);
-        if (typeof fn === "function") {
-          argument.default(defaultValue).argParser(fn);
-        } else {
-          argument.default(fn);
-        }
-        this.addArgument(argument);
-        return this;
-      }
-      /**
-       * Define argument syntax for command, adding multiple at once (without descriptions).
-       *
-       * See also .argument().
-       *
-       * @example
-       * program.arguments('<cmd> [env]');
-       *
-       * @param {string} names
-       * @return {Command} `this` command for chaining
-       */
-      arguments(names) {
-        names.trim().split(/ +/).forEach((detail) => {
-          this.argument(detail);
-        });
-        return this;
-      }
-      /**
-       * Define argument syntax for command, adding a prepared argument.
-       *
-       * @param {Argument} argument
-       * @return {Command} `this` command for chaining
-       */
-      addArgument(argument) {
-        const previousArgument = this.registeredArguments.slice(-1)[0];
-        if (previousArgument && previousArgument.variadic) {
-          throw new Error(
-            `only the last argument can be variadic '${previousArgument.name()}'`
-          );
-        }
-        if (argument.required && argument.defaultValue !== void 0 && argument.parseArg === void 0) {
-          throw new Error(
-            `a default value for a required argument is never used: '${argument.name()}'`
-          );
-        }
-        this.registeredArguments.push(argument);
-        return this;
-      }
-      /**
-       * Customise or override default help command. By default a help command is automatically added if your command has subcommands.
-       *
-       * @example
-       *    program.helpCommand('help [cmd]');
-       *    program.helpCommand('help [cmd]', 'show help');
-       *    program.helpCommand(false); // suppress default help command
-       *    program.helpCommand(true); // add help command even if no subcommands
-       *
-       * @param {string|boolean} enableOrNameAndArgs - enable with custom name and/or arguments, or boolean to override whether added
-       * @param {string} [description] - custom description
-       * @return {Command} `this` command for chaining
-       */
-      helpCommand(enableOrNameAndArgs, description) {
-        if (typeof enableOrNameAndArgs === "boolean") {
-          this._addImplicitHelpCommand = enableOrNameAndArgs;
-          return this;
-        }
-        enableOrNameAndArgs = enableOrNameAndArgs ?? "help [command]";
-        const [, helpName, helpArgs] = enableOrNameAndArgs.match(/([^ ]+) *(.*)/);
-        const helpDescription = description ?? "display help for command";
-        const helpCommand = this.createCommand(helpName);
-        helpCommand.helpOption(false);
-        if (helpArgs) helpCommand.arguments(helpArgs);
-        if (helpDescription) helpCommand.description(helpDescription);
-        this._addImplicitHelpCommand = true;
-        this._helpCommand = helpCommand;
-        return this;
-      }
-      /**
-       * Add prepared custom help command.
-       *
-       * @param {(Command|string|boolean)} helpCommand - custom help command, or deprecated enableOrNameAndArgs as for `.helpCommand()`
-       * @param {string} [deprecatedDescription] - deprecated custom description used with custom name only
-       * @return {Command} `this` command for chaining
-       */
-      addHelpCommand(helpCommand, deprecatedDescription) {
-        if (typeof helpCommand !== "object") {
-          this.helpCommand(helpCommand, deprecatedDescription);
-          return this;
-        }
-        this._addImplicitHelpCommand = true;
-        this._helpCommand = helpCommand;
-        return this;
-      }
-      /**
-       * Lazy create help command.
-       *
-       * @return {(Command|null)}
-       * @package
-       */
-      _getHelpCommand() {
-        const hasImplicitHelpCommand = this._addImplicitHelpCommand ?? (this.commands.length && !this._actionHandler && !this._findCommand("help"));
-        if (hasImplicitHelpCommand) {
-          if (this._helpCommand === void 0) {
-            this.helpCommand(void 0, void 0);
-          }
-          return this._helpCommand;
-        }
-        return null;
-      }
-      /**
-       * Add hook for life cycle event.
-       *
-       * @param {string} event
-       * @param {Function} listener
-       * @return {Command} `this` command for chaining
-       */
-      hook(event, listener) {
-        const allowedValues = ["preSubcommand", "preAction", "postAction"];
-        if (!allowedValues.includes(event)) {
-          throw new Error(`Unexpected value for event passed to hook : '${event}'.
-Expecting one of '${allowedValues.join("', '")}'`);
-        }
-        if (this._lifeCycleHooks[event]) {
-          this._lifeCycleHooks[event].push(listener);
-        } else {
-          this._lifeCycleHooks[event] = [listener];
-        }
-        return this;
-      }
-      /**
-       * Register callback to use as replacement for calling process.exit.
-       *
-       * @param {Function} [fn] optional callback which will be passed a CommanderError, defaults to throwing
-       * @return {Command} `this` command for chaining
-       */
-      exitOverride(fn) {
-        if (fn) {
-          this._exitCallback = fn;
-        } else {
-          this._exitCallback = (err) => {
-            if (err.code !== "commander.executeSubCommandAsync") {
-              throw err;
-            } else {
-            }
-          };
-        }
-        return this;
-      }
-      /**
-       * Call process.exit, and _exitCallback if defined.
-       *
-       * @param {number} exitCode exit code for using with process.exit
-       * @param {string} code an id string representing the error
-       * @param {string} message human-readable description of the error
-       * @return never
-       * @private
-       */
-      _exit(exitCode, code, message) {
-        if (this._exitCallback) {
-          this._exitCallback(new CommanderError2(exitCode, code, message));
-        }
-        process3.exit(exitCode);
-      }
-      /**
-       * Register callback `fn` for the command.
-       *
-       * @example
-       * program
-       *   .command('serve')
-       *   .description('start service')
-       *   .action(function() {
-       *      // do work here
-       *   });
-       *
-       * @param {Function} fn
-       * @return {Command} `this` command for chaining
-       */
-      action(fn) {
-        const listener = (args) => {
-          const expectedArgsCount = this.registeredArguments.length;
-          const actionArgs = args.slice(0, expectedArgsCount);
-          if (this._storeOptionsAsProperties) {
-            actionArgs[expectedArgsCount] = this;
-          } else {
-            actionArgs[expectedArgsCount] = this.opts();
-          }
-          actionArgs.push(this);
-          return fn.apply(this, actionArgs);
-        };
-        this._actionHandler = listener;
-        return this;
-      }
-      /**
-       * Factory routine to create a new unattached option.
-       *
-       * See .option() for creating an attached option, which uses this routine to
-       * create the option. You can override createOption to return a custom option.
-       *
-       * @param {string} flags
-       * @param {string} [description]
-       * @return {Option} new option
-       */
-      createOption(flags, description) {
-        return new Option2(flags, description);
-      }
-      /**
-       * Wrap parseArgs to catch 'commander.invalidArgument'.
-       *
-       * @param {(Option | Argument)} target
-       * @param {string} value
-       * @param {*} previous
-       * @param {string} invalidArgumentMessage
-       * @private
-       */
-      _callParseArg(target, value, previous, invalidArgumentMessage) {
-        try {
-          return target.parseArg(value, previous);
-        } catch (err) {
-          if (err.code === "commander.invalidArgument") {
-            const message = `${invalidArgumentMessage} ${err.message}`;
-            this.error(message, { exitCode: err.exitCode, code: err.code });
-          }
-          throw err;
-        }
-      }
-      /**
-       * Check for option flag conflicts.
-       * Register option if no conflicts found, or throw on conflict.
-       *
-       * @param {Option} option
-       * @private
-       */
-      _registerOption(option) {
-        const matchingOption = option.short && this._findOption(option.short) || option.long && this._findOption(option.long);
-        if (matchingOption) {
-          const matchingFlag = option.long && this._findOption(option.long) ? option.long : option.short;
-          throw new Error(`Cannot add option '${option.flags}'${this._name && ` to command '${this._name}'`} due to conflicting flag '${matchingFlag}'
--  already used by option '${matchingOption.flags}'`);
-        }
-        this.options.push(option);
-      }
-      /**
-       * Check for command name and alias conflicts with existing commands.
-       * Register command if no conflicts found, or throw on conflict.
-       *
-       * @param {Command} command
-       * @private
-       */
-      _registerCommand(command) {
-        const knownBy = (cmd) => {
-          return [cmd.name()].concat(cmd.aliases());
-        };
-        const alreadyUsed = knownBy(command).find(
-          (name) => this._findCommand(name)
-        );
-        if (alreadyUsed) {
-          const existingCmd = knownBy(this._findCommand(alreadyUsed)).join("|");
-          const newCmd = knownBy(command).join("|");
-          throw new Error(
-            `cannot add command '${newCmd}' as already have command '${existingCmd}'`
-          );
-        }
-        this.commands.push(command);
-      }
-      /**
-       * Add an option.
-       *
-       * @param {Option} option
-       * @return {Command} `this` command for chaining
-       */
-      addOption(option) {
-        this._registerOption(option);
-        const oname = option.name();
-        const name = option.attributeName();
-        if (option.negate) {
-          const positiveLongFlag = option.long.replace(/^--no-/, "--");
-          if (!this._findOption(positiveLongFlag)) {
-            this.setOptionValueWithSource(
-              name,
-              option.defaultValue === void 0 ? true : option.defaultValue,
-              "default"
-            );
-          }
-        } else if (option.defaultValue !== void 0) {
-          this.setOptionValueWithSource(name, option.defaultValue, "default");
-        }
-        const handleOptionValue = (val, invalidValueMessage, valueSource) => {
-          if (val == null && option.presetArg !== void 0) {
-            val = option.presetArg;
-          }
-          const oldValue = this.getOptionValue(name);
-          if (val !== null && option.parseArg) {
-            val = this._callParseArg(option, val, oldValue, invalidValueMessage);
-          } else if (val !== null && option.variadic) {
-            val = option._concatValue(val, oldValue);
-          }
-          if (val == null) {
-            if (option.negate) {
-              val = false;
-            } else if (option.isBoolean() || option.optional) {
-              val = true;
-            } else {
-              val = "";
-            }
-          }
-          this.setOptionValueWithSource(name, val, valueSource);
-        };
-        this.on("option:" + oname, (val) => {
-          const invalidValueMessage = `error: option '${option.flags}' argument '${val}' is invalid.`;
-          handleOptionValue(val, invalidValueMessage, "cli");
-        });
-        if (option.envVar) {
-          this.on("optionEnv:" + oname, (val) => {
-            const invalidValueMessage = `error: option '${option.flags}' value '${val}' from env '${option.envVar}' is invalid.`;
-            handleOptionValue(val, invalidValueMessage, "env");
-          });
-        }
-        return this;
-      }
-      /**
-       * Internal implementation shared by .option() and .requiredOption()
-       *
-       * @return {Command} `this` command for chaining
-       * @private
-       */
-      _optionEx(config2, flags, description, fn, defaultValue) {
-        if (typeof flags === "object" && flags instanceof Option2) {
-          throw new Error(
-            "To add an Option object use addOption() instead of option() or requiredOption()"
-          );
-        }
-        const option = this.createOption(flags, description);
-        option.makeOptionMandatory(!!config2.mandatory);
-        if (typeof fn === "function") {
-          option.default(defaultValue).argParser(fn);
-        } else if (fn instanceof RegExp) {
-          const regex2 = fn;
-          fn = (val, def) => {
-            const m2 = regex2.exec(val);
-            return m2 ? m2[0] : def;
-          };
-          option.default(defaultValue).argParser(fn);
-        } else {
-          option.default(fn);
-        }
-        return this.addOption(option);
-      }
-      /**
-       * Define option with `flags`, `description`, and optional argument parsing function or `defaultValue` or both.
-       *
-       * The `flags` string contains the short and/or long flags, separated by comma, a pipe or space. A required
-       * option-argument is indicated by `<>` and an optional option-argument by `[]`.
-       *
-       * See the README for more details, and see also addOption() and requiredOption().
-       *
-       * @example
-       * program
-       *     .option('-p, --pepper', 'add pepper')
-       *     .option('-p, --pizza-type <TYPE>', 'type of pizza') // required option-argument
-       *     .option('-c, --cheese [CHEESE]', 'add extra cheese', 'mozzarella') // optional option-argument with default
-       *     .option('-t, --tip <VALUE>', 'add tip to purchase cost', parseFloat) // custom parse function
-       *
-       * @param {string} flags
-       * @param {string} [description]
-       * @param {(Function|*)} [parseArg] - custom option processing function or default value
-       * @param {*} [defaultValue]
-       * @return {Command} `this` command for chaining
-       */
-      option(flags, description, parseArg, defaultValue) {
-        return this._optionEx({}, flags, description, parseArg, defaultValue);
-      }
-      /**
-       * Add a required option which must have a value after parsing. This usually means
-       * the option must be specified on the command line. (Otherwise the same as .option().)
-       *
-       * The `flags` string contains the short and/or long flags, separated by comma, a pipe or space.
-       *
-       * @param {string} flags
-       * @param {string} [description]
-       * @param {(Function|*)} [parseArg] - custom option processing function or default value
-       * @param {*} [defaultValue]
-       * @return {Command} `this` command for chaining
-       */
-      requiredOption(flags, description, parseArg, defaultValue) {
-        return this._optionEx(
-          { mandatory: true },
-          flags,
-          description,
-          parseArg,
-          defaultValue
-        );
-      }
-      /**
-       * Alter parsing of short flags with optional values.
-       *
-       * @example
-       * // for `.option('-f,--flag [value]'):
-       * program.combineFlagAndOptionalValue(true);  // `-f80` is treated like `--flag=80`, this is the default behaviour
-       * program.combineFlagAndOptionalValue(false) // `-fb` is treated like `-f -b`
-       *
-       * @param {boolean} [combine] - if `true` or omitted, an optional value can be specified directly after the flag.
-       * @return {Command} `this` command for chaining
-       */
-      combineFlagAndOptionalValue(combine = true) {
-        this._combineFlagAndOptionalValue = !!combine;
-        return this;
-      }
-      /**
-       * Allow unknown options on the command line.
-       *
-       * @param {boolean} [allowUnknown] - if `true` or omitted, no error will be thrown for unknown options.
-       * @return {Command} `this` command for chaining
-       */
-      allowUnknownOption(allowUnknown = true) {
-        this._allowUnknownOption = !!allowUnknown;
-        return this;
-      }
-      /**
-       * Allow excess command-arguments on the command line. Pass false to make excess arguments an error.
-       *
-       * @param {boolean} [allowExcess] - if `true` or omitted, no error will be thrown for excess arguments.
-       * @return {Command} `this` command for chaining
-       */
-      allowExcessArguments(allowExcess = true) {
-        this._allowExcessArguments = !!allowExcess;
-        return this;
-      }
-      /**
-       * Enable positional options. Positional means global options are specified before subcommands which lets
-       * subcommands reuse the same option names, and also enables subcommands to turn on passThroughOptions.
-       * The default behaviour is non-positional and global options may appear anywhere on the command line.
-       *
-       * @param {boolean} [positional]
-       * @return {Command} `this` command for chaining
-       */
-      enablePositionalOptions(positional = true) {
-        this._enablePositionalOptions = !!positional;
-        return this;
-      }
-      /**
-       * Pass through options that come after command-arguments rather than treat them as command-options,
-       * so actual command-options come before command-arguments. Turning this on for a subcommand requires
-       * positional options to have been enabled on the program (parent commands).
-       * The default behaviour is non-positional and options may appear before or after command-arguments.
-       *
-       * @param {boolean} [passThrough] for unknown options.
-       * @return {Command} `this` command for chaining
-       */
-      passThroughOptions(passThrough = true) {
-        this._passThroughOptions = !!passThrough;
-        this._checkForBrokenPassThrough();
-        return this;
-      }
-      /**
-       * @private
-       */
-      _checkForBrokenPassThrough() {
-        if (this.parent && this._passThroughOptions && !this.parent._enablePositionalOptions) {
-          throw new Error(
-            `passThroughOptions cannot be used for '${this._name}' without turning on enablePositionalOptions for parent command(s)`
-          );
-        }
-      }
-      /**
-       * Whether to store option values as properties on command object,
-       * or store separately (specify false). In both cases the option values can be accessed using .opts().
-       *
-       * @param {boolean} [storeAsProperties=true]
-       * @return {Command} `this` command for chaining
-       */
-      storeOptionsAsProperties(storeAsProperties = true) {
-        if (this.options.length) {
-          throw new Error("call .storeOptionsAsProperties() before adding options");
-        }
-        if (Object.keys(this._optionValues).length) {
-          throw new Error(
-            "call .storeOptionsAsProperties() before setting option values"
-          );
-        }
-        this._storeOptionsAsProperties = !!storeAsProperties;
-        return this;
-      }
-      /**
-       * Retrieve option value.
-       *
-       * @param {string} key
-       * @return {object} value
-       */
-      getOptionValue(key) {
-        if (this._storeOptionsAsProperties) {
-          return this[key];
-        }
-        return this._optionValues[key];
-      }
-      /**
-       * Store option value.
-       *
-       * @param {string} key
-       * @param {object} value
-       * @return {Command} `this` command for chaining
-       */
-      setOptionValue(key, value) {
-        return this.setOptionValueWithSource(key, value, void 0);
-      }
-      /**
-       * Store option value and where the value came from.
-       *
-       * @param {string} key
-       * @param {object} value
-       * @param {string} source - expected values are default/config/env/cli/implied
-       * @return {Command} `this` command for chaining
-       */
-      setOptionValueWithSource(key, value, source) {
-        if (this._storeOptionsAsProperties) {
-          this[key] = value;
-        } else {
-          this._optionValues[key] = value;
-        }
-        this._optionValueSources[key] = source;
-        return this;
-      }
-      /**
-       * Get source of option value.
-       * Expected values are default | config | env | cli | implied
-       *
-       * @param {string} key
-       * @return {string}
-       */
-      getOptionValueSource(key) {
-        return this._optionValueSources[key];
-      }
-      /**
-       * Get source of option value. See also .optsWithGlobals().
-       * Expected values are default | config | env | cli | implied
-       *
-       * @param {string} key
-       * @return {string}
-       */
-      getOptionValueSourceWithGlobals(key) {
-        let source;
-        this._getCommandAndAncestors().forEach((cmd) => {
-          if (cmd.getOptionValueSource(key) !== void 0) {
-            source = cmd.getOptionValueSource(key);
-          }
-        });
-        return source;
-      }
-      /**
-       * Get user arguments from implied or explicit arguments.
-       * Side-effects: set _scriptPath if args included script. Used for default program name, and subcommand searches.
-       *
-       * @private
-       */
-      _prepareUserArgs(argv, parseOptions) {
-        if (argv !== void 0 && !Array.isArray(argv)) {
-          throw new Error("first parameter to parse must be array or undefined");
-        }
-        parseOptions = parseOptions || {};
-        if (argv === void 0 && parseOptions.from === void 0) {
-          if (process3.versions?.electron) {
-            parseOptions.from = "electron";
-          }
-          const execArgv = process3.execArgv ?? [];
-          if (execArgv.includes("-e") || execArgv.includes("--eval") || execArgv.includes("-p") || execArgv.includes("--print")) {
-            parseOptions.from = "eval";
-          }
-        }
-        if (argv === void 0) {
-          argv = process3.argv;
-        }
-        this.rawArgs = argv.slice();
-        let userArgs;
-        switch (parseOptions.from) {
-          case void 0:
-          case "node":
-            this._scriptPath = argv[1];
-            userArgs = argv.slice(2);
-            break;
-          case "electron":
-            if (process3.defaultApp) {
-              this._scriptPath = argv[1];
-              userArgs = argv.slice(2);
-            } else {
-              userArgs = argv.slice(1);
-            }
-            break;
-          case "user":
-            userArgs = argv.slice(0);
-            break;
-          case "eval":
-            userArgs = argv.slice(1);
-            break;
-          default:
-            throw new Error(
-              `unexpected parse option { from: '${parseOptions.from}' }`
-            );
-        }
-        if (!this._name && this._scriptPath)
-          this.nameFromFilename(this._scriptPath);
-        this._name = this._name || "program";
-        return userArgs;
-      }
-      /**
-       * Parse `argv`, setting options and invoking commands when defined.
-       *
-       * Use parseAsync instead of parse if any of your action handlers are async.
-       *
-       * Call with no parameters to parse `process.argv`. Detects Electron and special node options like `node --eval`. Easy mode!
-       *
-       * Or call with an array of strings to parse, and optionally where the user arguments start by specifying where the arguments are `from`:
-       * - `'node'`: default, `argv[0]` is the application and `argv[1]` is the script being run, with user arguments after that
-       * - `'electron'`: `argv[0]` is the application and `argv[1]` varies depending on whether the electron application is packaged
-       * - `'user'`: just user arguments
-       *
-       * @example
-       * program.parse(); // parse process.argv and auto-detect electron and special node flags
-       * program.parse(process.argv); // assume argv[0] is app and argv[1] is script
-       * program.parse(my-args, { from: 'user' }); // just user supplied arguments, nothing special about argv[0]
-       *
-       * @param {string[]} [argv] - optional, defaults to process.argv
-       * @param {object} [parseOptions] - optionally specify style of options with from: node/user/electron
-       * @param {string} [parseOptions.from] - where the args are from: 'node', 'user', 'electron'
-       * @return {Command} `this` command for chaining
-       */
-      parse(argv, parseOptions) {
-        const userArgs = this._prepareUserArgs(argv, parseOptions);
-        this._parseCommand([], userArgs);
-        return this;
-      }
-      /**
-       * Parse `argv`, setting options and invoking commands when defined.
-       *
-       * Call with no parameters to parse `process.argv`. Detects Electron and special node options like `node --eval`. Easy mode!
-       *
-       * Or call with an array of strings to parse, and optionally where the user arguments start by specifying where the arguments are `from`:
-       * - `'node'`: default, `argv[0]` is the application and `argv[1]` is the script being run, with user arguments after that
-       * - `'electron'`: `argv[0]` is the application and `argv[1]` varies depending on whether the electron application is packaged
-       * - `'user'`: just user arguments
-       *
-       * @example
-       * await program.parseAsync(); // parse process.argv and auto-detect electron and special node flags
-       * await program.parseAsync(process.argv); // assume argv[0] is app and argv[1] is script
-       * await program.parseAsync(my-args, { from: 'user' }); // just user supplied arguments, nothing special about argv[0]
-       *
-       * @param {string[]} [argv]
-       * @param {object} [parseOptions]
-       * @param {string} parseOptions.from - where the args are from: 'node', 'user', 'electron'
-       * @return {Promise}
-       */
-      async parseAsync(argv, parseOptions) {
-        const userArgs = this._prepareUserArgs(argv, parseOptions);
-        await this._parseCommand([], userArgs);
-        return this;
-      }
-      /**
-       * Execute a sub-command executable.
-       *
-       * @private
-       */
-      _executeSubCommand(subcommand, args) {
-        args = args.slice();
-        let launchWithNode = false;
-        const sourceExt = [".js", ".ts", ".tsx", ".mjs", ".cjs"];
-        function findFile(baseDir, baseName) {
-          const localBin = path24.resolve(baseDir, baseName);
-          if (fs2.existsSync(localBin)) return localBin;
-          if (sourceExt.includes(path24.extname(baseName))) return void 0;
-          const foundExt = sourceExt.find(
-            (ext) => fs2.existsSync(`${localBin}${ext}`)
-          );
-          if (foundExt) return `${localBin}${foundExt}`;
-          return void 0;
-        }
-        this._checkForMissingMandatoryOptions();
-        this._checkForConflictingOptions();
-        let executableFile = subcommand._executableFile || `${this._name}-${subcommand._name}`;
-        let executableDir = this._executableDir || "";
-        if (this._scriptPath) {
-          let resolvedScriptPath;
-          try {
-            resolvedScriptPath = fs2.realpathSync(this._scriptPath);
-          } catch (err) {
-            resolvedScriptPath = this._scriptPath;
-          }
-          executableDir = path24.resolve(
-            path24.dirname(resolvedScriptPath),
-            executableDir
-          );
-        }
-        if (executableDir) {
-          let localFile = findFile(executableDir, executableFile);
-          if (!localFile && !subcommand._executableFile && this._scriptPath) {
-            const legacyName = path24.basename(
-              this._scriptPath,
-              path24.extname(this._scriptPath)
-            );
-            if (legacyName !== this._name) {
-              localFile = findFile(
-                executableDir,
-                `${legacyName}-${subcommand._name}`
-              );
-            }
-          }
-          executableFile = localFile || executableFile;
-        }
-        launchWithNode = sourceExt.includes(path24.extname(executableFile));
-        let proc;
-        if (process3.platform !== "win32") {
-          if (launchWithNode) {
-            args.unshift(executableFile);
-            args = incrementNodeInspectorPort(process3.execArgv).concat(args);
-            proc = childProcess.spawn(process3.argv[0], args, { stdio: "inherit" });
-          } else {
-            proc = childProcess.spawn(executableFile, args, { stdio: "inherit" });
-          }
-        } else {
-          args.unshift(executableFile);
-          args = incrementNodeInspectorPort(process3.execArgv).concat(args);
-          proc = childProcess.spawn(process3.execPath, args, { stdio: "inherit" });
-        }
-        if (!proc.killed) {
-          const signals = ["SIGUSR1", "SIGUSR2", "SIGTERM", "SIGINT", "SIGHUP"];
-          signals.forEach((signal) => {
-            process3.on(signal, () => {
-              if (proc.killed === false && proc.exitCode === null) {
-                proc.kill(signal);
-              }
-            });
-          });
-        }
-        const exitCallback = this._exitCallback;
-        proc.on("close", (code) => {
-          code = code ?? 1;
-          if (!exitCallback) {
-            process3.exit(code);
-          } else {
-            exitCallback(
-              new CommanderError2(
-                code,
-                "commander.executeSubCommandAsync",
-                "(close)"
-              )
-            );
-          }
-        });
-        proc.on("error", (err) => {
-          if (err.code === "ENOENT") {
-            const executableDirMessage = executableDir ? `searched for local subcommand relative to directory '${executableDir}'` : "no directory for search for local subcommand, use .executableDir() to supply a custom directory";
-            const executableMissing = `'${executableFile}' does not exist
- - if '${subcommand._name}' is not meant to be an executable command, remove description parameter from '.command()' and use '.description()' instead
- - if the default executable name is not suitable, use the executableFile option to supply a custom name or path
- - ${executableDirMessage}`;
-            throw new Error(executableMissing);
-          } else if (err.code === "EACCES") {
-            throw new Error(`'${executableFile}' not executable`);
-          }
-          if (!exitCallback) {
-            process3.exit(1);
-          } else {
-            const wrappedError = new CommanderError2(
-              1,
-              "commander.executeSubCommandAsync",
-              "(error)"
-            );
-            wrappedError.nestedError = err;
-            exitCallback(wrappedError);
-          }
-        });
-        this.runningCommand = proc;
-      }
-      /**
-       * @private
-       */
-      _dispatchSubcommand(commandName, operands, unknown2) {
-        const subCommand = this._findCommand(commandName);
-        if (!subCommand) this.help({ error: true });
-        let promiseChain;
-        promiseChain = this._chainOrCallSubCommandHook(
-          promiseChain,
-          subCommand,
-          "preSubcommand"
-        );
-        promiseChain = this._chainOrCall(promiseChain, () => {
-          if (subCommand._executableHandler) {
-            this._executeSubCommand(subCommand, operands.concat(unknown2));
-          } else {
-            return subCommand._parseCommand(operands, unknown2);
-          }
-        });
-        return promiseChain;
-      }
-      /**
-       * Invoke help directly if possible, or dispatch if necessary.
-       * e.g. help foo
-       *
-       * @private
-       */
-      _dispatchHelpCommand(subcommandName) {
-        if (!subcommandName) {
-          this.help();
-        }
-        const subCommand = this._findCommand(subcommandName);
-        if (subCommand && !subCommand._executableHandler) {
-          subCommand.help();
-        }
-        return this._dispatchSubcommand(
-          subcommandName,
-          [],
-          [this._getHelpOption()?.long ?? this._getHelpOption()?.short ?? "--help"]
-        );
-      }
-      /**
-       * Check this.args against expected this.registeredArguments.
-       *
-       * @private
-       */
-      _checkNumberOfArguments() {
-        this.registeredArguments.forEach((arg, i2) => {
-          if (arg.required && this.args[i2] == null) {
-            this.missingArgument(arg.name());
-          }
-        });
-        if (this.registeredArguments.length > 0 && this.registeredArguments[this.registeredArguments.length - 1].variadic) {
-          return;
-        }
-        if (this.args.length > this.registeredArguments.length) {
-          this._excessArguments(this.args);
-        }
-      }
-      /**
-       * Process this.args using this.registeredArguments and save as this.processedArgs!
-       *
-       * @private
-       */
-      _processArguments() {
-        const myParseArg = (argument, value, previous) => {
-          let parsedValue = value;
-          if (value !== null && argument.parseArg) {
-            const invalidValueMessage = `error: command-argument value '${value}' is invalid for argument '${argument.name()}'.`;
-            parsedValue = this._callParseArg(
-              argument,
-              value,
-              previous,
-              invalidValueMessage
-            );
-          }
-          return parsedValue;
-        };
-        this._checkNumberOfArguments();
-        const processedArgs = [];
-        this.registeredArguments.forEach((declaredArg, index) => {
-          let value = declaredArg.defaultValue;
-          if (declaredArg.variadic) {
-            if (index < this.args.length) {
-              value = this.args.slice(index);
-              if (declaredArg.parseArg) {
-                value = value.reduce((processed, v2) => {
-                  return myParseArg(declaredArg, v2, processed);
-                }, declaredArg.defaultValue);
-              }
-            } else if (value === void 0) {
-              value = [];
-            }
-          } else if (index < this.args.length) {
-            value = this.args[index];
-            if (declaredArg.parseArg) {
-              value = myParseArg(declaredArg, value, declaredArg.defaultValue);
-            }
-          }
-          processedArgs[index] = value;
-        });
-        this.processedArgs = processedArgs;
-      }
-      /**
-       * Once we have a promise we chain, but call synchronously until then.
-       *
-       * @param {(Promise|undefined)} promise
-       * @param {Function} fn
-       * @return {(Promise|undefined)}
-       * @private
-       */
-      _chainOrCall(promise2, fn) {
-        if (promise2 && promise2.then && typeof promise2.then === "function") {
-          return promise2.then(() => fn());
-        }
-        return fn();
-      }
-      /**
-       *
-       * @param {(Promise|undefined)} promise
-       * @param {string} event
-       * @return {(Promise|undefined)}
-       * @private
-       */
-      _chainOrCallHooks(promise2, event) {
-        let result = promise2;
-        const hooks = [];
-        this._getCommandAndAncestors().reverse().filter((cmd) => cmd._lifeCycleHooks[event] !== void 0).forEach((hookedCommand) => {
-          hookedCommand._lifeCycleHooks[event].forEach((callback) => {
-            hooks.push({ hookedCommand, callback });
-          });
-        });
-        if (event === "postAction") {
-          hooks.reverse();
-        }
-        hooks.forEach((hookDetail) => {
-          result = this._chainOrCall(result, () => {
-            return hookDetail.callback(hookDetail.hookedCommand, this);
-          });
-        });
-        return result;
-      }
-      /**
-       *
-       * @param {(Promise|undefined)} promise
-       * @param {Command} subCommand
-       * @param {string} event
-       * @return {(Promise|undefined)}
-       * @private
-       */
-      _chainOrCallSubCommandHook(promise2, subCommand, event) {
-        let result = promise2;
-        if (this._lifeCycleHooks[event] !== void 0) {
-          this._lifeCycleHooks[event].forEach((hook2) => {
-            result = this._chainOrCall(result, () => {
-              return hook2(this, subCommand);
-            });
-          });
-        }
-        return result;
-      }
-      /**
-       * Process arguments in context of this command.
-       * Returns action result, in case it is a promise.
-       *
-       * @private
-       */
-      _parseCommand(operands, unknown2) {
-        const parsed = this.parseOptions(unknown2);
-        this._parseOptionsEnv();
-        this._parseOptionsImplied();
-        operands = operands.concat(parsed.operands);
-        unknown2 = parsed.unknown;
-        this.args = operands.concat(unknown2);
-        if (operands && this._findCommand(operands[0])) {
-          return this._dispatchSubcommand(operands[0], operands.slice(1), unknown2);
-        }
-        if (this._getHelpCommand() && operands[0] === this._getHelpCommand().name()) {
-          return this._dispatchHelpCommand(operands[1]);
-        }
-        if (this._defaultCommandName) {
-          this._outputHelpIfRequested(unknown2);
-          return this._dispatchSubcommand(
-            this._defaultCommandName,
-            operands,
-            unknown2
-          );
-        }
-        if (this.commands.length && this.args.length === 0 && !this._actionHandler && !this._defaultCommandName) {
-          this.help({ error: true });
-        }
-        this._outputHelpIfRequested(parsed.unknown);
-        this._checkForMissingMandatoryOptions();
-        this._checkForConflictingOptions();
-        const checkForUnknownOptions = () => {
-          if (parsed.unknown.length > 0) {
-            this.unknownOption(parsed.unknown[0]);
-          }
-        };
-        const commandEvent = `command:${this.name()}`;
-        if (this._actionHandler) {
-          checkForUnknownOptions();
-          this._processArguments();
-          let promiseChain;
-          promiseChain = this._chainOrCallHooks(promiseChain, "preAction");
-          promiseChain = this._chainOrCall(
-            promiseChain,
-            () => this._actionHandler(this.processedArgs)
-          );
-          if (this.parent) {
-            promiseChain = this._chainOrCall(promiseChain, () => {
-              this.parent.emit(commandEvent, operands, unknown2);
-            });
-          }
-          promiseChain = this._chainOrCallHooks(promiseChain, "postAction");
-          return promiseChain;
-        }
-        if (this.parent && this.parent.listenerCount(commandEvent)) {
-          checkForUnknownOptions();
-          this._processArguments();
-          this.parent.emit(commandEvent, operands, unknown2);
-        } else if (operands.length) {
-          if (this._findCommand("*")) {
-            return this._dispatchSubcommand("*", operands, unknown2);
-          }
-          if (this.listenerCount("command:*")) {
-            this.emit("command:*", operands, unknown2);
-          } else if (this.commands.length) {
-            this.unknownCommand();
-          } else {
-            checkForUnknownOptions();
-            this._processArguments();
-          }
-        } else if (this.commands.length) {
-          checkForUnknownOptions();
-          this.help({ error: true });
-        } else {
-          checkForUnknownOptions();
-          this._processArguments();
-        }
-      }
-      /**
-       * Find matching command.
-       *
-       * @private
-       * @return {Command | undefined}
-       */
-      _findCommand(name) {
-        if (!name) return void 0;
-        return this.commands.find(
-          (cmd) => cmd._name === name || cmd._aliases.includes(name)
-        );
-      }
-      /**
-       * Return an option matching `arg` if any.
-       *
-       * @param {string} arg
-       * @return {Option}
-       * @package
-       */
-      _findOption(arg) {
-        return this.options.find((option) => option.is(arg));
-      }
-      /**
-       * Display an error message if a mandatory option does not have a value.
-       * Called after checking for help flags in leaf subcommand.
-       *
-       * @private
-       */
-      _checkForMissingMandatoryOptions() {
-        this._getCommandAndAncestors().forEach((cmd) => {
-          cmd.options.forEach((anOption) => {
-            if (anOption.mandatory && cmd.getOptionValue(anOption.attributeName()) === void 0) {
-              cmd.missingMandatoryOptionValue(anOption);
-            }
-          });
-        });
-      }
-      /**
-       * Display an error message if conflicting options are used together in this.
-       *
-       * @private
-       */
-      _checkForConflictingLocalOptions() {
-        const definedNonDefaultOptions = this.options.filter((option) => {
-          const optionKey = option.attributeName();
-          if (this.getOptionValue(optionKey) === void 0) {
-            return false;
-          }
-          return this.getOptionValueSource(optionKey) !== "default";
-        });
-        const optionsWithConflicting = definedNonDefaultOptions.filter(
-          (option) => option.conflictsWith.length > 0
-        );
-        optionsWithConflicting.forEach((option) => {
-          const conflictingAndDefined = definedNonDefaultOptions.find(
-            (defined) => option.conflictsWith.includes(defined.attributeName())
-          );
-          if (conflictingAndDefined) {
-            this._conflictingOption(option, conflictingAndDefined);
-          }
-        });
-      }
-      /**
-       * Display an error message if conflicting options are used together.
-       * Called after checking for help flags in leaf subcommand.
-       *
-       * @private
-       */
-      _checkForConflictingOptions() {
-        this._getCommandAndAncestors().forEach((cmd) => {
-          cmd._checkForConflictingLocalOptions();
-        });
-      }
-      /**
-       * Parse options from `argv` removing known options,
-       * and return argv split into operands and unknown arguments.
-       *
-       * Examples:
-       *
-       *     argv => operands, unknown
-       *     --known kkk op => [op], []
-       *     op --known kkk => [op], []
-       *     sub --unknown uuu op => [sub], [--unknown uuu op]
-       *     sub -- --unknown uuu op => [sub --unknown uuu op], []
-       *
-       * @param {string[]} argv
-       * @return {{operands: string[], unknown: string[]}}
-       */
-      parseOptions(argv) {
-        const operands = [];
-        const unknown2 = [];
-        let dest = operands;
-        const args = argv.slice();
-        function maybeOption(arg) {
-          return arg.length > 1 && arg[0] === "-";
-        }
-        let activeVariadicOption = null;
-        while (args.length) {
-          const arg = args.shift();
-          if (arg === "--") {
-            if (dest === unknown2) dest.push(arg);
-            dest.push(...args);
-            break;
-          }
-          if (activeVariadicOption && !maybeOption(arg)) {
-            this.emit(`option:${activeVariadicOption.name()}`, arg);
-            continue;
-          }
-          activeVariadicOption = null;
-          if (maybeOption(arg)) {
-            const option = this._findOption(arg);
-            if (option) {
-              if (option.required) {
-                const value = args.shift();
-                if (value === void 0) this.optionMissingArgument(option);
-                this.emit(`option:${option.name()}`, value);
-              } else if (option.optional) {
-                let value = null;
-                if (args.length > 0 && !maybeOption(args[0])) {
-                  value = args.shift();
-                }
-                this.emit(`option:${option.name()}`, value);
-              } else {
-                this.emit(`option:${option.name()}`);
-              }
-              activeVariadicOption = option.variadic ? option : null;
-              continue;
-            }
-          }
-          if (arg.length > 2 && arg[0] === "-" && arg[1] !== "-") {
-            const option = this._findOption(`-${arg[1]}`);
-            if (option) {
-              if (option.required || option.optional && this._combineFlagAndOptionalValue) {
-                this.emit(`option:${option.name()}`, arg.slice(2));
-              } else {
-                this.emit(`option:${option.name()}`);
-                args.unshift(`-${arg.slice(2)}`);
-              }
-              continue;
-            }
-          }
-          if (/^--[^=]+=/.test(arg)) {
-            const index = arg.indexOf("=");
-            const option = this._findOption(arg.slice(0, index));
-            if (option && (option.required || option.optional)) {
-              this.emit(`option:${option.name()}`, arg.slice(index + 1));
-              continue;
-            }
-          }
-          if (maybeOption(arg)) {
-            dest = unknown2;
-          }
-          if ((this._enablePositionalOptions || this._passThroughOptions) && operands.length === 0 && unknown2.length === 0) {
-            if (this._findCommand(arg)) {
-              operands.push(arg);
-              if (args.length > 0) unknown2.push(...args);
-              break;
-            } else if (this._getHelpCommand() && arg === this._getHelpCommand().name()) {
-              operands.push(arg);
-              if (args.length > 0) operands.push(...args);
-              break;
-            } else if (this._defaultCommandName) {
-              unknown2.push(arg);
-              if (args.length > 0) unknown2.push(...args);
-              break;
-            }
-          }
-          if (this._passThroughOptions) {
-            dest.push(arg);
-            if (args.length > 0) dest.push(...args);
-            break;
-          }
-          dest.push(arg);
-        }
-        return { operands, unknown: unknown2 };
-      }
-      /**
-       * Return an object containing local option values as key-value pairs.
-       *
-       * @return {object}
-       */
-      opts() {
-        if (this._storeOptionsAsProperties) {
-          const result = {};
-          const len = this.options.length;
-          for (let i2 = 0; i2 < len; i2++) {
-            const key = this.options[i2].attributeName();
-            result[key] = key === this._versionOptionName ? this._version : this[key];
-          }
-          return result;
-        }
-        return this._optionValues;
-      }
-      /**
-       * Return an object containing merged local and global option values as key-value pairs.
-       *
-       * @return {object}
-       */
-      optsWithGlobals() {
-        return this._getCommandAndAncestors().reduce(
-          (combinedOptions, cmd) => Object.assign(combinedOptions, cmd.opts()),
-          {}
-        );
-      }
-      /**
-       * Display error message and exit (or call exitOverride).
-       *
-       * @param {string} message
-       * @param {object} [errorOptions]
-       * @param {string} [errorOptions.code] - an id string representing the error
-       * @param {number} [errorOptions.exitCode] - used with process.exit
-       */
-      error(message, errorOptions) {
-        this._outputConfiguration.outputError(
-          `${message}
-`,
-          this._outputConfiguration.writeErr
-        );
-        if (typeof this._showHelpAfterError === "string") {
-          this._outputConfiguration.writeErr(`${this._showHelpAfterError}
-`);
-        } else if (this._showHelpAfterError) {
-          this._outputConfiguration.writeErr("\n");
-          this.outputHelp({ error: true });
-        }
-        const config2 = errorOptions || {};
-        const exitCode = config2.exitCode || 1;
-        const code = config2.code || "commander.error";
-        this._exit(exitCode, code, message);
-      }
-      /**
-       * Apply any option related environment variables, if option does
-       * not have a value from cli or client code.
-       *
-       * @private
-       */
-      _parseOptionsEnv() {
-        this.options.forEach((option) => {
-          if (option.envVar && option.envVar in process3.env) {
-            const optionKey = option.attributeName();
-            if (this.getOptionValue(optionKey) === void 0 || ["default", "config", "env"].includes(
-              this.getOptionValueSource(optionKey)
-            )) {
-              if (option.required || option.optional) {
-                this.emit(`optionEnv:${option.name()}`, process3.env[option.envVar]);
-              } else {
-                this.emit(`optionEnv:${option.name()}`);
-              }
-            }
-          }
-        });
-      }
-      /**
-       * Apply any implied option values, if option is undefined or default value.
-       *
-       * @private
-       */
-      _parseOptionsImplied() {
-        const dualHelper = new DualOptions(this.options);
-        const hasCustomOptionValue = (optionKey) => {
-          return this.getOptionValue(optionKey) !== void 0 && !["default", "implied"].includes(this.getOptionValueSource(optionKey));
-        };
-        this.options.filter(
-          (option) => option.implied !== void 0 && hasCustomOptionValue(option.attributeName()) && dualHelper.valueFromOption(
-            this.getOptionValue(option.attributeName()),
-            option
-          )
-        ).forEach((option) => {
-          Object.keys(option.implied).filter((impliedKey) => !hasCustomOptionValue(impliedKey)).forEach((impliedKey) => {
-            this.setOptionValueWithSource(
-              impliedKey,
-              option.implied[impliedKey],
-              "implied"
-            );
-          });
-        });
-      }
-      /**
-       * Argument `name` is missing.
-       *
-       * @param {string} name
-       * @private
-       */
-      missingArgument(name) {
-        const message = `error: missing required argument '${name}'`;
-        this.error(message, { code: "commander.missingArgument" });
-      }
-      /**
-       * `Option` is missing an argument.
-       *
-       * @param {Option} option
-       * @private
-       */
-      optionMissingArgument(option) {
-        const message = `error: option '${option.flags}' argument missing`;
-        this.error(message, { code: "commander.optionMissingArgument" });
-      }
-      /**
-       * `Option` does not have a value, and is a mandatory option.
-       *
-       * @param {Option} option
-       * @private
-       */
-      missingMandatoryOptionValue(option) {
-        const message = `error: required option '${option.flags}' not specified`;
-        this.error(message, { code: "commander.missingMandatoryOptionValue" });
-      }
-      /**
-       * `Option` conflicts with another option.
-       *
-       * @param {Option} option
-       * @param {Option} conflictingOption
-       * @private
-       */
-      _conflictingOption(option, conflictingOption) {
-        const findBestOptionFromValue = (option2) => {
-          const optionKey = option2.attributeName();
-          const optionValue = this.getOptionValue(optionKey);
-          const negativeOption = this.options.find(
-            (target) => target.negate && optionKey === target.attributeName()
-          );
-          const positiveOption = this.options.find(
-            (target) => !target.negate && optionKey === target.attributeName()
-          );
-          if (negativeOption && (negativeOption.presetArg === void 0 && optionValue === false || negativeOption.presetArg !== void 0 && optionValue === negativeOption.presetArg)) {
-            return negativeOption;
-          }
-          return positiveOption || option2;
-        };
-        const getErrorMessage = (option2) => {
-          const bestOption = findBestOptionFromValue(option2);
-          const optionKey = bestOption.attributeName();
-          const source = this.getOptionValueSource(optionKey);
-          if (source === "env") {
-            return `environment variable '${bestOption.envVar}'`;
-          }
-          return `option '${bestOption.flags}'`;
-        };
-        const message = `error: ${getErrorMessage(option)} cannot be used with ${getErrorMessage(conflictingOption)}`;
-        this.error(message, { code: "commander.conflictingOption" });
-      }
-      /**
-       * Unknown option `flag`.
-       *
-       * @param {string} flag
-       * @private
-       */
-      unknownOption(flag) {
-        if (this._allowUnknownOption) return;
-        let suggestion = "";
-        if (flag.startsWith("--") && this._showSuggestionAfterError) {
-          let candidateFlags = [];
-          let command = this;
-          do {
-            const moreFlags = command.createHelp().visibleOptions(command).filter((option) => option.long).map((option) => option.long);
-            candidateFlags = candidateFlags.concat(moreFlags);
-            command = command.parent;
-          } while (command && !command._enablePositionalOptions);
-          suggestion = suggestSimilar(flag, candidateFlags);
-        }
-        const message = `error: unknown option '${flag}'${suggestion}`;
-        this.error(message, { code: "commander.unknownOption" });
-      }
-      /**
-       * Excess arguments, more than expected.
-       *
-       * @param {string[]} receivedArgs
-       * @private
-       */
-      _excessArguments(receivedArgs) {
-        if (this._allowExcessArguments) return;
-        const expected = this.registeredArguments.length;
-        const s2 = expected === 1 ? "" : "s";
-        const forSubcommand = this.parent ? ` for '${this.name()}'` : "";
-        const message = `error: too many arguments${forSubcommand}. Expected ${expected} argument${s2} but got ${receivedArgs.length}.`;
-        this.error(message, { code: "commander.excessArguments" });
-      }
-      /**
-       * Unknown command.
-       *
-       * @private
-       */
-      unknownCommand() {
-        const unknownName = this.args[0];
-        let suggestion = "";
-        if (this._showSuggestionAfterError) {
-          const candidateNames = [];
-          this.createHelp().visibleCommands(this).forEach((command) => {
-            candidateNames.push(command.name());
-            if (command.alias()) candidateNames.push(command.alias());
-          });
-          suggestion = suggestSimilar(unknownName, candidateNames);
-        }
-        const message = `error: unknown command '${unknownName}'${suggestion}`;
-        this.error(message, { code: "commander.unknownCommand" });
-      }
-      /**
-       * Get or set the program version.
-       *
-       * This method auto-registers the "-V, --version" option which will print the version number.
-       *
-       * You can optionally supply the flags and description to override the defaults.
-       *
-       * @param {string} [str]
-       * @param {string} [flags]
-       * @param {string} [description]
-       * @return {(this | string | undefined)} `this` command for chaining, or version string if no arguments
-       */
-      version(str2, flags, description) {
-        if (str2 === void 0) return this._version;
-        this._version = str2;
-        flags = flags || "-V, --version";
-        description = description || "output the version number";
-        const versionOption = this.createOption(flags, description);
-        this._versionOptionName = versionOption.attributeName();
-        this._registerOption(versionOption);
-        this.on("option:" + versionOption.name(), () => {
-          this._outputConfiguration.writeOut(`${str2}
-`);
-          this._exit(0, "commander.version", str2);
-        });
-        return this;
-      }
-      /**
-       * Set the description.
-       *
-       * @param {string} [str]
-       * @param {object} [argsDescription]
-       * @return {(string|Command)}
-       */
-      description(str2, argsDescription) {
-        if (str2 === void 0 && argsDescription === void 0)
-          return this._description;
-        this._description = str2;
-        if (argsDescription) {
-          this._argsDescription = argsDescription;
-        }
-        return this;
-      }
-      /**
-       * Set the summary. Used when listed as subcommand of parent.
-       *
-       * @param {string} [str]
-       * @return {(string|Command)}
-       */
-      summary(str2) {
-        if (str2 === void 0) return this._summary;
-        this._summary = str2;
-        return this;
-      }
-      /**
-       * Set an alias for the command.
-       *
-       * You may call more than once to add multiple aliases. Only the first alias is shown in the auto-generated help.
-       *
-       * @param {string} [alias]
-       * @return {(string|Command)}
-       */
-      alias(alias) {
-        if (alias === void 0) return this._aliases[0];
-        let command = this;
-        if (this.commands.length !== 0 && this.commands[this.commands.length - 1]._executableHandler) {
-          command = this.commands[this.commands.length - 1];
-        }
-        if (alias === command._name)
-          throw new Error("Command alias can't be the same as its name");
-        const matchingCommand = this.parent?._findCommand(alias);
-        if (matchingCommand) {
-          const existingCmd = [matchingCommand.name()].concat(matchingCommand.aliases()).join("|");
-          throw new Error(
-            `cannot add alias '${alias}' to command '${this.name()}' as already have command '${existingCmd}'`
-          );
-        }
-        command._aliases.push(alias);
-        return this;
-      }
-      /**
-       * Set aliases for the command.
-       *
-       * Only the first alias is shown in the auto-generated help.
-       *
-       * @param {string[]} [aliases]
-       * @return {(string[]|Command)}
-       */
-      aliases(aliases) {
-        if (aliases === void 0) return this._aliases;
-        aliases.forEach((alias) => this.alias(alias));
-        return this;
-      }
-      /**
-       * Set / get the command usage `str`.
-       *
-       * @param {string} [str]
-       * @return {(string|Command)}
-       */
-      usage(str2) {
-        if (str2 === void 0) {
-          if (this._usage) return this._usage;
-          const args = this.registeredArguments.map((arg) => {
-            return humanReadableArgName(arg);
-          });
-          return [].concat(
-            this.options.length || this._helpOption !== null ? "[options]" : [],
-            this.commands.length ? "[command]" : [],
-            this.registeredArguments.length ? args : []
-          ).join(" ");
-        }
-        this._usage = str2;
-        return this;
-      }
-      /**
-       * Get or set the name of the command.
-       *
-       * @param {string} [str]
-       * @return {(string|Command)}
-       */
-      name(str2) {
-        if (str2 === void 0) return this._name;
-        this._name = str2;
-        return this;
-      }
-      /**
-       * Set the name of the command from script filename, such as process.argv[1],
-       * or require.main.filename, or __filename.
-       *
-       * (Used internally and public although not documented in README.)
-       *
-       * @example
-       * program.nameFromFilename(require.main.filename);
-       *
-       * @param {string} filename
-       * @return {Command}
-       */
-      nameFromFilename(filename) {
-        this._name = path24.basename(filename, path24.extname(filename));
-        return this;
-      }
-      /**
-       * Get or set the directory for searching for executable subcommands of this command.
-       *
-       * @example
-       * program.executableDir(__dirname);
-       * // or
-       * program.executableDir('subcommands');
-       *
-       * @param {string} [path]
-       * @return {(string|null|Command)}
-       */
-      executableDir(path25) {
-        if (path25 === void 0) return this._executableDir;
-        this._executableDir = path25;
-        return this;
-      }
-      /**
-       * Return program help documentation.
-       *
-       * @param {{ error: boolean }} [contextOptions] - pass {error:true} to wrap for stderr instead of stdout
-       * @return {string}
-       */
-      helpInformation(contextOptions) {
-        const helper = this.createHelp();
-        if (helper.helpWidth === void 0) {
-          helper.helpWidth = contextOptions && contextOptions.error ? this._outputConfiguration.getErrHelpWidth() : this._outputConfiguration.getOutHelpWidth();
-        }
-        return helper.formatHelp(this, helper);
-      }
-      /**
-       * @private
-       */
-      _getHelpContext(contextOptions) {
-        contextOptions = contextOptions || {};
-        const context = { error: !!contextOptions.error };
-        let write;
-        if (context.error) {
-          write = (arg) => this._outputConfiguration.writeErr(arg);
-        } else {
-          write = (arg) => this._outputConfiguration.writeOut(arg);
-        }
-        context.write = contextOptions.write || write;
-        context.command = this;
-        return context;
-      }
-      /**
-       * Output help information for this command.
-       *
-       * Outputs built-in help, and custom text added using `.addHelpText()`.
-       *
-       * @param {{ error: boolean } | Function} [contextOptions] - pass {error:true} to write to stderr instead of stdout
-       */
-      outputHelp(contextOptions) {
-        let deprecatedCallback;
-        if (typeof contextOptions === "function") {
-          deprecatedCallback = contextOptions;
-          contextOptions = void 0;
-        }
-        const context = this._getHelpContext(contextOptions);
-        this._getCommandAndAncestors().reverse().forEach((command) => command.emit("beforeAllHelp", context));
-        this.emit("beforeHelp", context);
-        let helpInformation = this.helpInformation(context);
-        if (deprecatedCallback) {
-          helpInformation = deprecatedCallback(helpInformation);
-          if (typeof helpInformation !== "string" && !Buffer.isBuffer(helpInformation)) {
-            throw new Error("outputHelp callback must return a string or a Buffer");
-          }
-        }
-        context.write(helpInformation);
-        if (this._getHelpOption()?.long) {
-          this.emit(this._getHelpOption().long);
-        }
-        this.emit("afterHelp", context);
-        this._getCommandAndAncestors().forEach(
-          (command) => command.emit("afterAllHelp", context)
-        );
-      }
-      /**
-       * You can pass in flags and a description to customise the built-in help option.
-       * Pass in false to disable the built-in help option.
-       *
-       * @example
-       * program.helpOption('-?, --help' 'show help'); // customise
-       * program.helpOption(false); // disable
-       *
-       * @param {(string | boolean)} flags
-       * @param {string} [description]
-       * @return {Command} `this` command for chaining
-       */
-      helpOption(flags, description) {
-        if (typeof flags === "boolean") {
-          if (flags) {
-            this._helpOption = this._helpOption ?? void 0;
-          } else {
-            this._helpOption = null;
-          }
-          return this;
-        }
-        flags = flags ?? "-h, --help";
-        description = description ?? "display help for command";
-        this._helpOption = this.createOption(flags, description);
-        return this;
-      }
-      /**
-       * Lazy create help option.
-       * Returns null if has been disabled with .helpOption(false).
-       *
-       * @returns {(Option | null)} the help option
-       * @package
-       */
-      _getHelpOption() {
-        if (this._helpOption === void 0) {
-          this.helpOption(void 0, void 0);
-        }
-        return this._helpOption;
-      }
-      /**
-       * Supply your own option to use for the built-in help option.
-       * This is an alternative to using helpOption() to customise the flags and description etc.
-       *
-       * @param {Option} option
-       * @return {Command} `this` command for chaining
-       */
-      addHelpOption(option) {
-        this._helpOption = option;
-        return this;
-      }
-      /**
-       * Output help information and exit.
-       *
-       * Outputs built-in help, and custom text added using `.addHelpText()`.
-       *
-       * @param {{ error: boolean }} [contextOptions] - pass {error:true} to write to stderr instead of stdout
-       */
-      help(contextOptions) {
-        this.outputHelp(contextOptions);
-        let exitCode = process3.exitCode || 0;
-        if (exitCode === 0 && contextOptions && typeof contextOptions !== "function" && contextOptions.error) {
-          exitCode = 1;
-        }
-        this._exit(exitCode, "commander.help", "(outputHelp)");
-      }
-      /**
-       * Add additional text to be displayed with the built-in help.
-       *
-       * Position is 'before' or 'after' to affect just this command,
-       * and 'beforeAll' or 'afterAll' to affect this command and all its subcommands.
-       *
-       * @param {string} position - before or after built-in help
-       * @param {(string | Function)} text - string to add, or a function returning a string
-       * @return {Command} `this` command for chaining
-       */
-      addHelpText(position, text) {
-        const allowedValues = ["beforeAll", "before", "after", "afterAll"];
-        if (!allowedValues.includes(position)) {
-          throw new Error(`Unexpected value for position to addHelpText.
-Expecting one of '${allowedValues.join("', '")}'`);
-        }
-        const helpEvent = `${position}Help`;
-        this.on(helpEvent, (context) => {
-          let helpStr;
-          if (typeof text === "function") {
-            helpStr = text({ error: context.error, command: context.command });
-          } else {
-            helpStr = text;
-          }
-          if (helpStr) {
-            context.write(`${helpStr}
-`);
-          }
-        });
-        return this;
-      }
-      /**
-       * Output help information if help flags specified
-       *
-       * @param {Array} args - array of options to search for help flags
-       * @private
-       */
-      _outputHelpIfRequested(args) {
-        const helpOption = this._getHelpOption();
-        const helpRequested = helpOption && args.find((arg) => helpOption.is(arg));
-        if (helpRequested) {
-          this.outputHelp();
-          this._exit(0, "commander.helpDisplayed", "(outputHelp)");
-        }
-      }
-    };
-    function incrementNodeInspectorPort(args) {
-      return args.map((arg) => {
-        if (!arg.startsWith("--inspect")) {
-          return arg;
-        }
-        let debugOption;
-        let debugHost = "127.0.0.1";
-        let debugPort = "9229";
-        let match;
-        if ((match = arg.match(/^(--inspect(-brk)?)$/)) !== null) {
-          debugOption = match[1];
-        } else if ((match = arg.match(/^(--inspect(-brk|-port)?)=([^:]+)$/)) !== null) {
-          debugOption = match[1];
-          if (/^\d+$/.test(match[3])) {
-            debugPort = match[3];
-          } else {
-            debugHost = match[3];
-          }
-        } else if ((match = arg.match(/^(--inspect(-brk|-port)?)=([^:]+):(\d+)$/)) !== null) {
-          debugOption = match[1];
-          debugHost = match[3];
-          debugPort = match[4];
-        }
-        if (debugOption && debugPort !== "0") {
-          return `${debugOption}=${debugHost}:${parseInt(debugPort) + 1}`;
-        }
-        return arg;
-      });
-    }
-    exports2.Command = Command2;
-  }
-});
-
-// node_modules/commander/index.js
-var require_commander = __commonJS({
-  "node_modules/commander/index.js"(exports2) {
-    var { Argument: Argument2 } = require_argument();
-    var { Command: Command2 } = require_command();
-    var { CommanderError: CommanderError2, InvalidArgumentError: InvalidArgumentError2 } = require_error();
-    var { Help: Help2 } = require_help();
-    var { Option: Option2 } = require_option();
-    exports2.program = new Command2();
-    exports2.createCommand = (name) => new Command2(name);
-    exports2.createOption = (flags, description) => new Option2(flags, description);
-    exports2.createArgument = (name, description) => new Argument2(name, description);
-    exports2.Command = Command2;
-    exports2.Option = Option2;
-    exports2.Argument = Argument2;
-    exports2.Help = Help2;
-    exports2.CommanderError = CommanderError2;
-    exports2.InvalidArgumentError = InvalidArgumentError2;
-    exports2.InvalidOptionArgumentError = InvalidArgumentError2;
-  }
-});
-
 // node_modules/yaml/dist/nodes/identity.js
 var require_identity = __commonJS({
   "node_modules/yaml/dist/nodes/identity.js"(exports2) {
@@ -3115,17 +122,17 @@ var require_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    function visit_(key, node2, visitor, path24) {
-      const ctrl = callVisitor(key, node2, visitor, path24);
+    function visit_(key, node2, visitor, path25) {
+      const ctrl = callVisitor(key, node2, visitor, path25);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path24, ctrl);
-        return visit_(key, ctrl, visitor, path24);
+        replaceNode(key, path25, ctrl);
+        return visit_(key, ctrl, visitor, path25);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path24 = Object.freeze(path24.concat(node2));
+          path25 = Object.freeze(path25.concat(node2));
           for (let i2 = 0; i2 < node2.items.length; ++i2) {
-            const ci = visit_(i2, node2.items[i2], visitor, path24);
+            const ci = visit_(i2, node2.items[i2], visitor, path25);
             if (typeof ci === "number")
               i2 = ci - 1;
             else if (ci === BREAK)
@@ -3136,13 +143,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path24 = Object.freeze(path24.concat(node2));
-          const ck = visit_("key", node2.key, visitor, path24);
+          path25 = Object.freeze(path25.concat(node2));
+          const ck = visit_("key", node2.key, visitor, path25);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = visit_("value", node2.value, visitor, path24);
+          const cv = visit_("value", node2.value, visitor, path25);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -3163,17 +170,17 @@ var require_visit = __commonJS({
     visitAsync.BREAK = BREAK;
     visitAsync.SKIP = SKIP;
     visitAsync.REMOVE = REMOVE;
-    async function visitAsync_(key, node2, visitor, path24) {
-      const ctrl = await callVisitor(key, node2, visitor, path24);
+    async function visitAsync_(key, node2, visitor, path25) {
+      const ctrl = await callVisitor(key, node2, visitor, path25);
       if (identity.isNode(ctrl) || identity.isPair(ctrl)) {
-        replaceNode(key, path24, ctrl);
-        return visitAsync_(key, ctrl, visitor, path24);
+        replaceNode(key, path25, ctrl);
+        return visitAsync_(key, ctrl, visitor, path25);
       }
       if (typeof ctrl !== "symbol") {
         if (identity.isCollection(node2)) {
-          path24 = Object.freeze(path24.concat(node2));
+          path25 = Object.freeze(path25.concat(node2));
           for (let i2 = 0; i2 < node2.items.length; ++i2) {
-            const ci = await visitAsync_(i2, node2.items[i2], visitor, path24);
+            const ci = await visitAsync_(i2, node2.items[i2], visitor, path25);
             if (typeof ci === "number")
               i2 = ci - 1;
             else if (ci === BREAK)
@@ -3184,13 +191,13 @@ var require_visit = __commonJS({
             }
           }
         } else if (identity.isPair(node2)) {
-          path24 = Object.freeze(path24.concat(node2));
-          const ck = await visitAsync_("key", node2.key, visitor, path24);
+          path25 = Object.freeze(path25.concat(node2));
+          const ck = await visitAsync_("key", node2.key, visitor, path25);
           if (ck === BREAK)
             return BREAK;
           else if (ck === REMOVE)
             node2.key = null;
-          const cv = await visitAsync_("value", node2.value, visitor, path24);
+          const cv = await visitAsync_("value", node2.value, visitor, path25);
           if (cv === BREAK)
             return BREAK;
           else if (cv === REMOVE)
@@ -3217,23 +224,23 @@ var require_visit = __commonJS({
       }
       return visitor;
     }
-    function callVisitor(key, node2, visitor, path24) {
+    function callVisitor(key, node2, visitor, path25) {
       if (typeof visitor === "function")
-        return visitor(key, node2, path24);
+        return visitor(key, node2, path25);
       if (identity.isMap(node2))
-        return visitor.Map?.(key, node2, path24);
+        return visitor.Map?.(key, node2, path25);
       if (identity.isSeq(node2))
-        return visitor.Seq?.(key, node2, path24);
+        return visitor.Seq?.(key, node2, path25);
       if (identity.isPair(node2))
-        return visitor.Pair?.(key, node2, path24);
+        return visitor.Pair?.(key, node2, path25);
       if (identity.isScalar(node2))
-        return visitor.Scalar?.(key, node2, path24);
+        return visitor.Scalar?.(key, node2, path25);
       if (identity.isAlias(node2))
-        return visitor.Alias?.(key, node2, path24);
+        return visitor.Alias?.(key, node2, path25);
       return void 0;
     }
-    function replaceNode(key, path24, node2) {
-      const parent = path24[path24.length - 1];
+    function replaceNode(key, path25, node2) {
+      const parent = path25[path25.length - 1];
       if (identity.isCollection(parent)) {
         parent.items[key] = node2;
       } else if (identity.isPair(parent)) {
@@ -3845,10 +852,10 @@ var require_Collection = __commonJS({
     var createNode = require_createNode();
     var identity = require_identity();
     var Node = require_Node();
-    function collectionFromPath(schema, path24, value) {
+    function collectionFromPath(schema, path25, value) {
       let v2 = value;
-      for (let i2 = path24.length - 1; i2 >= 0; --i2) {
-        const k2 = path24[i2];
+      for (let i2 = path25.length - 1; i2 >= 0; --i2) {
+        const k2 = path25[i2];
         if (typeof k2 === "number" && Number.isInteger(k2) && k2 >= 0) {
           const a2 = [];
           a2[k2] = v2;
@@ -3867,7 +874,7 @@ var require_Collection = __commonJS({
         sourceObjects: /* @__PURE__ */ new Map()
       });
     }
-    var isEmptyPath = (path24) => path24 == null || typeof path24 === "object" && !!path24[Symbol.iterator]().next().done;
+    var isEmptyPath = (path25) => path25 == null || typeof path25 === "object" && !!path25[Symbol.iterator]().next().done;
     var Collection2 = class extends Node.NodeBase {
       constructor(type, schema) {
         super(type);
@@ -3897,11 +904,11 @@ var require_Collection = __commonJS({
        * be a Pair instance or a `{ key, value }` object, which may not have a key
        * that already exists in the map.
        */
-      addIn(path24, value) {
-        if (isEmptyPath(path24))
+      addIn(path25, value) {
+        if (isEmptyPath(path25))
           this.add(value);
         else {
-          const [key, ...rest] = path24;
+          const [key, ...rest] = path25;
           const node2 = this.get(key, true);
           if (identity.isCollection(node2))
             node2.addIn(rest, value);
@@ -3915,8 +922,8 @@ var require_Collection = __commonJS({
        * Removes a value from the collection.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path24) {
-        const [key, ...rest] = path24;
+      deleteIn(path25) {
+        const [key, ...rest] = path25;
         if (rest.length === 0)
           return this.delete(key);
         const node2 = this.get(key, true);
@@ -3930,8 +937,8 @@ var require_Collection = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path24, keepScalar) {
-        const [key, ...rest] = path24;
+      getIn(path25, keepScalar) {
+        const [key, ...rest] = path25;
         const node2 = this.get(key, true);
         if (rest.length === 0)
           return !keepScalar && identity.isScalar(node2) ? node2.value : node2;
@@ -3949,8 +956,8 @@ var require_Collection = __commonJS({
       /**
        * Checks if the collection includes a value with the key `key`.
        */
-      hasIn(path24) {
-        const [key, ...rest] = path24;
+      hasIn(path25) {
+        const [key, ...rest] = path25;
         if (rest.length === 0)
           return this.has(key);
         const node2 = this.get(key, true);
@@ -3960,8 +967,8 @@ var require_Collection = __commonJS({
        * Sets a value in this collection. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path24, value) {
-        const [key, ...rest] = path24;
+      setIn(path25, value) {
+        const [key, ...rest] = path25;
         if (rest.length === 0) {
           this.set(key, value);
         } else {
@@ -6476,9 +3483,9 @@ var require_Document = __commonJS({
           this.contents.add(value);
       }
       /** Adds a value to the document. */
-      addIn(path24, value) {
+      addIn(path25, value) {
         if (assertCollection(this.contents))
-          this.contents.addIn(path24, value);
+          this.contents.addIn(path25, value);
       }
       /**
        * Create a new `Alias` node, ensuring that the target `node` has the required anchor.
@@ -6553,14 +3560,14 @@ var require_Document = __commonJS({
        * Removes a value from the document.
        * @returns `true` if the item was found and removed.
        */
-      deleteIn(path24) {
-        if (Collection2.isEmptyPath(path24)) {
+      deleteIn(path25) {
+        if (Collection2.isEmptyPath(path25)) {
           if (this.contents == null)
             return false;
           this.contents = null;
           return true;
         }
-        return assertCollection(this.contents) ? this.contents.deleteIn(path24) : false;
+        return assertCollection(this.contents) ? this.contents.deleteIn(path25) : false;
       }
       /**
        * Returns item at `key`, or `undefined` if not found. By default unwraps
@@ -6575,10 +3582,10 @@ var require_Document = __commonJS({
        * scalar values from their surrounding node; to disable set `keepScalar` to
        * `true` (collections are always returned intact).
        */
-      getIn(path24, keepScalar) {
-        if (Collection2.isEmptyPath(path24))
+      getIn(path25, keepScalar) {
+        if (Collection2.isEmptyPath(path25))
           return !keepScalar && identity.isScalar(this.contents) ? this.contents.value : this.contents;
-        return identity.isCollection(this.contents) ? this.contents.getIn(path24, keepScalar) : void 0;
+        return identity.isCollection(this.contents) ? this.contents.getIn(path25, keepScalar) : void 0;
       }
       /**
        * Checks if the document includes a value with the key `key`.
@@ -6589,10 +3596,10 @@ var require_Document = __commonJS({
       /**
        * Checks if the document includes a value at `path`.
        */
-      hasIn(path24) {
-        if (Collection2.isEmptyPath(path24))
+      hasIn(path25) {
+        if (Collection2.isEmptyPath(path25))
           return this.contents !== void 0;
-        return identity.isCollection(this.contents) ? this.contents.hasIn(path24) : false;
+        return identity.isCollection(this.contents) ? this.contents.hasIn(path25) : false;
       }
       /**
        * Sets a value in this document. For `!!set`, `value` needs to be a
@@ -6609,13 +3616,13 @@ var require_Document = __commonJS({
        * Sets a value in this document. For `!!set`, `value` needs to be a
        * boolean to add/remove the item from the set.
        */
-      setIn(path24, value) {
-        if (Collection2.isEmptyPath(path24)) {
+      setIn(path25, value) {
+        if (Collection2.isEmptyPath(path25)) {
           this.contents = value;
         } else if (this.contents == null) {
-          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path24), value);
+          this.contents = Collection2.collectionFromPath(this.schema, Array.from(path25), value);
         } else if (assertCollection(this.contents)) {
-          this.contents.setIn(path24, value);
+          this.contents.setIn(path25, value);
         }
       }
       /**
@@ -8576,9 +5583,9 @@ var require_cst_visit = __commonJS({
     visit2.BREAK = BREAK;
     visit2.SKIP = SKIP;
     visit2.REMOVE = REMOVE;
-    visit2.itemAtPath = (cst, path24) => {
+    visit2.itemAtPath = (cst, path25) => {
       let item = cst;
-      for (const [field, index] of path24) {
+      for (const [field, index] of path25) {
         const tok = item?.[field];
         if (tok && "items" in tok) {
           item = tok.items[index];
@@ -8587,23 +5594,23 @@ var require_cst_visit = __commonJS({
       }
       return item;
     };
-    visit2.parentCollection = (cst, path24) => {
-      const parent = visit2.itemAtPath(cst, path24.slice(0, -1));
-      const field = path24[path24.length - 1][0];
+    visit2.parentCollection = (cst, path25) => {
+      const parent = visit2.itemAtPath(cst, path25.slice(0, -1));
+      const field = path25[path25.length - 1][0];
       const coll = parent?.[field];
       if (coll && "items" in coll)
         return coll;
       throw new Error("Parent collection not found");
     };
-    function _visit(path24, item, visitor) {
-      let ctrl = visitor(item, path24);
+    function _visit(path25, item, visitor) {
+      let ctrl = visitor(item, path25);
       if (typeof ctrl === "symbol")
         return ctrl;
       for (const field of ["key", "value"]) {
         const token = item[field];
         if (token && "items" in token) {
           for (let i2 = 0; i2 < token.items.length; ++i2) {
-            const ci = _visit(Object.freeze(path24.concat([[field, i2]])), token.items[i2], visitor);
+            const ci = _visit(Object.freeze(path25.concat([[field, i2]])), token.items[i2], visitor);
             if (typeof ci === "number")
               i2 = ci - 1;
             else if (ci === BREAK)
@@ -8614,10 +5621,10 @@ var require_cst_visit = __commonJS({
             }
           }
           if (typeof ctrl === "function" && field === "key")
-            ctrl = ctrl(item, path24);
+            ctrl = ctrl(item, path25);
         }
       }
-      return typeof ctrl === "function" ? ctrl(item, path24) : ctrl;
+      return typeof ctrl === "function" ? ctrl(item, path25) : ctrl;
     }
     exports2.visit = visit2;
   }
@@ -9919,14 +6926,14 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs2 = this.flowScalar(this.type);
+              const fs3 = this.flowScalar(this.type);
               if (atNextItem || it2.value) {
-                map2.items.push({ start, key: fs2, sep: [] });
+                map2.items.push({ start, key: fs3, sep: [] });
                 this.onKeyLine = true;
               } else if (it2.sep) {
-                this.stack.push(fs2);
+                this.stack.push(fs3);
               } else {
-                Object.assign(it2, { key: fs2, sep: [] });
+                Object.assign(it2, { key: fs3, sep: [] });
                 this.onKeyLine = true;
               }
               return;
@@ -10054,13 +7061,13 @@ var require_parser = __commonJS({
             case "scalar":
             case "single-quoted-scalar":
             case "double-quoted-scalar": {
-              const fs2 = this.flowScalar(this.type);
+              const fs3 = this.flowScalar(this.type);
               if (!it2 || it2.value)
-                fc.items.push({ start: [], key: fs2, sep: [] });
+                fc.items.push({ start: [], key: fs3, sep: [] });
               else if (it2.sep)
-                this.stack.push(fs2);
+                this.stack.push(fs3);
               else
-                Object.assign(it2, { key: fs2, sep: [] });
+                Object.assign(it2, { key: fs3, sep: [] });
               return;
             }
             case "flow-map-end":
@@ -12606,14 +9613,14 @@ var require_url_state_machine = __commonJS({
       return url2.replace(/\u0009|\u000A|\u000D/g, "");
     }
     function shortenPath(url2) {
-      const path24 = url2.path;
-      if (path24.length === 0) {
+      const path25 = url2.path;
+      if (path25.length === 0) {
         return;
       }
-      if (url2.scheme === "file" && path24.length === 1 && isNormalizedWindowsDriveLetter(path24[0])) {
+      if (url2.scheme === "file" && path25.length === 1 && isNormalizedWindowsDriveLetter(path25[0])) {
         return;
       }
-      path24.pop();
+      path25.pop();
     }
     function includesCredentials(url2) {
       return url2.username !== "" || url2.password !== "";
@@ -18192,14 +15199,14 @@ __export(fileFromPath_exports, {
   fileFromPathSync: () => fileFromPathSync,
   isFile: () => isFile
 });
-function createFileFromPath(path24, { mtimeMs, size }, filenameOrOptions, options = {}) {
+function createFileFromPath(path25, { mtimeMs, size }, filenameOrOptions, options = {}) {
   let filename;
   if (isPlainObject_default2(filenameOrOptions)) {
     [options, filename] = [filenameOrOptions, void 0];
   } else {
     filename = filenameOrOptions;
   }
-  const file2 = new FileFromPath({ path: path24, size, lastModified: mtimeMs });
+  const file2 = new FileFromPath({ path: path25, size, lastModified: mtimeMs });
   if (!filename) {
     filename = file2.name;
   }
@@ -18208,13 +15215,13 @@ function createFileFromPath(path24, { mtimeMs, size }, filenameOrOptions, option
     lastModified: file2.lastModified
   });
 }
-function fileFromPathSync(path24, filenameOrOptions, options = {}) {
-  const stats = (0, import_fs.statSync)(path24);
-  return createFileFromPath(path24, stats, filenameOrOptions, options);
+function fileFromPathSync(path25, filenameOrOptions, options = {}) {
+  const stats = (0, import_fs.statSync)(path25);
+  return createFileFromPath(path25, stats, filenameOrOptions, options);
 }
-async function fileFromPath2(path24, filenameOrOptions, options) {
-  const stats = await import_fs.promises.stat(path24);
-  return createFileFromPath(path24, stats, filenameOrOptions, options);
+async function fileFromPath2(path25, filenameOrOptions, options) {
+  const stats = await import_fs.promises.stat(path25);
+  return createFileFromPath(path25, stats, filenameOrOptions, options);
 }
 var import_fs, import_path, import_node_domexception, __classPrivateFieldSet4, __classPrivateFieldGet5, _FileFromPath_path, _FileFromPath_start, MESSAGE, FileFromPath;
 var init_fileFromPath = __esm({
@@ -18985,11 +15992,11 @@ var require_defaultOptions = __commonJS({
 var require_defaultOptions2 = __commonJS({
   "node_modules/tesseract.js/src/worker/node/defaultOptions.js"(exports2, module2) {
     "use strict";
-    var path24 = require("path");
+    var path25 = require("path");
     var defaultOptions3 = require_defaultOptions();
     module2.exports = {
       ...defaultOptions3,
-      workerPath: path24.join(__dirname, "..", "..", "worker-script", "node", "index.js")
+      workerPath: path25.join(__dirname, "..", "..", "worker-script", "node", "index.js")
     };
   }
 });
@@ -19065,10 +16072,10 @@ var require_loadImage = __commonJS({
   "node_modules/tesseract.js/src/worker/node/loadImage.js"(exports2, module2) {
     "use strict";
     var util2 = require("util");
-    var fs2 = require("fs");
+    var fs3 = require("fs");
     var fetch3 = global.fetch || require_lib2();
     var isURL = require_is_url();
-    var readFile2 = util2.promisify(fs2.readFile);
+    var readFile2 = util2.promisify(fs3.readFile);
     module2.exports = async (image) => {
       let data = image;
       if (typeof image === "undefined") {
@@ -19174,20 +16181,20 @@ var require_createWorker = __commonJS({
         action: "load",
         payload: { options: { lstmOnly: lstmOnlyCore, corePath: options.corePath, logging: options.logging } }
       }));
-      const writeText = (path24, text, jobId) => startJob(createJob({
+      const writeText = (path25, text, jobId) => startJob(createJob({
         id: jobId,
         action: "FS",
-        payload: { method: "writeFile", args: [path24, text] }
+        payload: { method: "writeFile", args: [path25, text] }
       }));
-      const readText = (path24, jobId) => startJob(createJob({
+      const readText = (path25, jobId) => startJob(createJob({
         id: jobId,
         action: "FS",
-        payload: { method: "readFile", args: [path24, { encoding: "utf8" }] }
+        payload: { method: "readFile", args: [path25, { encoding: "utf8" }] }
       }));
-      const removeFile = (path24, jobId) => startJob(createJob({
+      const removeFile = (path25, jobId) => startJob(createJob({
         id: jobId,
         action: "FS",
-        payload: { method: "unlink", args: [path24] }
+        payload: { method: "unlink", args: [path25] }
       }));
       const FS = (method, args, jobId) => startJob(createJob({
         id: jobId,
@@ -25029,8 +22036,8 @@ var require_utils2 = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path24) {
-      let input2 = path24;
+    function removeDotSegments(path25) {
+      let input2 = path25;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -25104,11 +22111,11 @@ var require_utils2 = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path24) {
-      if (path24 === "" || path24[0] === "/") {
-        return removeDotSegments(path24);
+    function removeDotSegmentsRelative(path25) {
+      if (path25 === "" || path25[0] === "/") {
+        return removeDotSegments(path25);
       }
-      const segments = path24.split("/");
+      const segments = path25.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -25471,8 +22478,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path24 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path24 && path24 !== "/" ? path24 : void 0;
+        const path25 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path25 && path25 !== "/" ? path25 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -34704,12 +31711,12 @@ var require_dist2 = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f2;
     };
-    function addFormats(ajv, list, fs2, exportName) {
+    function addFormats(ajv, list, fs3, exportName) {
       var _a6;
       var _b;
       (_a6 = (_b = ajv.opts.code).formats) !== null && _a6 !== void 0 ? _a6 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f2 of list)
-        ajv.addFormat(f2, fs2[f2]);
+        ajv.addFormat(f2, fs3[f2]);
     }
     module2.exports = exports2 = formatsPlugin;
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -34725,34 +31732,3389 @@ __export(index_exports, {
 });
 module.exports = __toCommonJS(index_exports);
 
-// node_modules/commander/esm.mjs
-var import_index = __toESM(require_commander(), 1);
-var {
-  program,
-  createCommand,
-  createArgument,
-  createOption,
-  CommanderError,
-  InvalidArgumentError,
-  InvalidOptionArgumentError,
-  // deprecated old name
-  Command,
-  Argument,
-  Option,
-  Help
-} = import_index.default;
+// node_modules/commander/lib/error.js
+var CommanderError = class extends Error {
+  /**
+   * Constructs the CommanderError class
+   * @param {number} exitCode suggested exit code which could be used with process.exit
+   * @param {string} code an id string representing the error
+   * @param {string} message human-readable description of the error
+   */
+  constructor(exitCode, code, message) {
+    super(message);
+    Error.captureStackTrace(this, this.constructor);
+    this.name = this.constructor.name;
+    this.code = code;
+    this.exitCode = exitCode;
+    this.nestedError = void 0;
+  }
+};
+var InvalidArgumentError = class extends CommanderError {
+  /**
+   * Constructs the InvalidArgumentError class
+   * @param {string} [message] explanation of why argument is invalid
+   */
+  constructor(message) {
+    super(1, "commander.invalidArgument", message);
+    Error.captureStackTrace(this, this.constructor);
+    this.name = this.constructor.name;
+  }
+};
+
+// node_modules/commander/lib/argument.js
+var Argument = class {
+  /**
+   * Initialize a new command argument with the given name and description.
+   * The default is that the argument is required, and you can explicitly
+   * indicate this with <> around the name. Put [] around the name for an optional argument.
+   *
+   * @param {string} name
+   * @param {string} [description]
+   */
+  constructor(name, description) {
+    this.description = description || "";
+    this.variadic = false;
+    this.parseArg = void 0;
+    this.defaultValue = void 0;
+    this.defaultValueDescription = void 0;
+    this.argChoices = void 0;
+    switch (name[0]) {
+      case "<":
+        this.required = true;
+        this._name = name.slice(1, -1);
+        break;
+      case "[":
+        this.required = false;
+        this._name = name.slice(1, -1);
+        break;
+      default:
+        this.required = true;
+        this._name = name;
+        break;
+    }
+    if (this._name.endsWith("...")) {
+      this.variadic = true;
+      this._name = this._name.slice(0, -3);
+    }
+  }
+  /**
+   * Return argument name.
+   *
+   * @return {string}
+   */
+  name() {
+    return this._name;
+  }
+  /**
+   * @package
+   */
+  _collectValue(value, previous) {
+    if (previous === this.defaultValue || !Array.isArray(previous)) {
+      return [value];
+    }
+    previous.push(value);
+    return previous;
+  }
+  /**
+   * Set the default value, and optionally supply the description to be displayed in the help.
+   *
+   * @param {*} value
+   * @param {string} [description]
+   * @return {Argument}
+   */
+  default(value, description) {
+    this.defaultValue = value;
+    this.defaultValueDescription = description;
+    return this;
+  }
+  /**
+   * Set the custom handler for processing CLI command arguments into argument values.
+   *
+   * @param {Function} [fn]
+   * @return {Argument}
+   */
+  argParser(fn) {
+    this.parseArg = fn;
+    return this;
+  }
+  /**
+   * Only allow argument value to be one of choices.
+   *
+   * @param {string[]} values
+   * @return {Argument}
+   */
+  choices(values) {
+    this.argChoices = values.slice();
+    this.parseArg = (arg, previous) => {
+      if (!this.argChoices.includes(arg)) {
+        throw new InvalidArgumentError(
+          `Allowed choices are ${this.argChoices.join(", ")}.`
+        );
+      }
+      if (this.variadic) {
+        return this._collectValue(arg, previous);
+      }
+      return arg;
+    };
+    return this;
+  }
+  /**
+   * Make argument required.
+   *
+   * @returns {Argument}
+   */
+  argRequired() {
+    this.required = true;
+    return this;
+  }
+  /**
+   * Make argument optional.
+   *
+   * @returns {Argument}
+   */
+  argOptional() {
+    this.required = false;
+    return this;
+  }
+};
+function humanReadableArgName(arg) {
+  const nameOutput = arg.name() + (arg.variadic === true ? "..." : "");
+  return arg.required ? "<" + nameOutput + ">" : "[" + nameOutput + "]";
+}
+
+// node_modules/commander/lib/command.js
+var import_node_events = require("node:events");
+var import_node_child_process = __toESM(require("node:child_process"), 1);
+var import_node_path = __toESM(require("node:path"), 1);
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_process = __toESM(require("node:process"), 1);
+var import_node_util2 = require("node:util");
+
+// node_modules/commander/lib/help.js
+var import_node_util = require("node:util");
+var Help = class {
+  constructor() {
+    this.helpWidth = void 0;
+    this.minWidthToWrap = 40;
+    this.sortSubcommands = false;
+    this.sortOptions = false;
+    this.showGlobalOptions = false;
+  }
+  /**
+   * prepareContext is called by Commander after applying overrides from `Command.configureHelp()`
+   * and just before calling `formatHelp()`.
+   *
+   * Commander just uses the helpWidth and the rest is provided for optional use by more complex subclasses.
+   *
+   * @param {{ error?: boolean, helpWidth?: number, outputHasColors?: boolean }} contextOptions
+   */
+  prepareContext(contextOptions) {
+    this.helpWidth = this.helpWidth ?? contextOptions.helpWidth ?? 80;
+  }
+  /**
+   * Get an array of the visible subcommands. Includes a placeholder for the implicit help command, if there is one.
+   *
+   * @param {Command} cmd
+   * @returns {Command[]}
+   */
+  visibleCommands(cmd) {
+    const visibleCommands = cmd.commands.filter((cmd2) => !cmd2._hidden);
+    const helpCommand = cmd._getHelpCommand();
+    if (helpCommand && !helpCommand._hidden) {
+      visibleCommands.push(helpCommand);
+    }
+    if (this.sortSubcommands) {
+      visibleCommands.sort((a2, b2) => {
+        return a2.name().localeCompare(b2.name());
+      });
+    }
+    return visibleCommands;
+  }
+  /**
+   * Compare options for sort.
+   *
+   * @param {Option} a
+   * @param {Option} b
+   * @returns {number}
+   */
+  compareOptions(a2, b2) {
+    const getSortKey = (option) => {
+      return option.short ? option.short.replace(/^-/, "") : option.long.replace(/^--/, "");
+    };
+    return getSortKey(a2).localeCompare(getSortKey(b2));
+  }
+  /**
+   * Get an array of the visible options. Includes a placeholder for the implicit help option, if there is one.
+   *
+   * @param {Command} cmd
+   * @returns {Option[]}
+   */
+  visibleOptions(cmd) {
+    const visibleOptions = cmd.options.filter((option) => !option.hidden);
+    const helpOption = cmd._getHelpOption();
+    if (helpOption && !helpOption.hidden) {
+      const removeShort = helpOption.short && cmd._findOption(helpOption.short);
+      const removeLong = helpOption.long && cmd._findOption(helpOption.long);
+      if (!removeShort && !removeLong) {
+        visibleOptions.push(helpOption);
+      } else if (helpOption.long && !removeLong) {
+        visibleOptions.push(
+          cmd.createOption(helpOption.long, helpOption.description).helpGroup(helpOption.helpGroupHeading)
+        );
+      } else if (helpOption.short && !removeShort) {
+        visibleOptions.push(
+          cmd.createOption(helpOption.short, helpOption.description).helpGroup(helpOption.helpGroupHeading)
+        );
+      }
+    }
+    if (this.sortOptions) {
+      visibleOptions.sort(this.compareOptions);
+    }
+    return visibleOptions;
+  }
+  /**
+   * Get an array of the visible global options. (Not including help.)
+   *
+   * @param {Command} cmd
+   * @returns {Option[]}
+   */
+  visibleGlobalOptions(cmd) {
+    if (!this.showGlobalOptions) return [];
+    const globalOptions = [];
+    for (let ancestorCmd = cmd.parent; ancestorCmd; ancestorCmd = ancestorCmd.parent) {
+      const visibleOptions = ancestorCmd.options.filter(
+        (option) => !option.hidden
+      );
+      globalOptions.push(...visibleOptions);
+    }
+    if (this.sortOptions) {
+      globalOptions.sort(this.compareOptions);
+    }
+    return globalOptions;
+  }
+  /**
+   * Get an array of the arguments if any have a description.
+   *
+   * @param {Command} cmd
+   * @returns {Argument[]}
+   */
+  visibleArguments(cmd) {
+    if (cmd._argsDescription) {
+      cmd.registeredArguments.forEach((argument) => {
+        argument.description = argument.description || cmd._argsDescription[argument.name()] || "";
+      });
+    }
+    if (cmd.registeredArguments.find((argument) => argument.description)) {
+      return cmd.registeredArguments;
+    }
+    return [];
+  }
+  /**
+   * Get the command term to show in the list of subcommands.
+   *
+   * @param {Command} cmd
+   * @returns {string}
+   */
+  subcommandTerm(cmd) {
+    const args = cmd.registeredArguments.map((arg) => humanReadableArgName(arg)).join(" ");
+    return cmd._name + (cmd._aliases[0] ? "|" + cmd._aliases[0] : "") + (cmd.options.length ? " [options]" : "") + // simplistic check for non-help option
+    (args ? " " + args : "");
+  }
+  /**
+   * Get the option term to show in the list of options.
+   *
+   * @param {Option} option
+   * @returns {string}
+   */
+  optionTerm(option) {
+    return option.flags;
+  }
+  /**
+   * Get the argument term to show in the list of arguments.
+   *
+   * @param {Argument} argument
+   * @returns {string}
+   */
+  argumentTerm(argument) {
+    return argument.name();
+  }
+  /**
+   * Get the longest command term length.
+   *
+   * @param {Command} cmd
+   * @param {Help} helper
+   * @returns {number}
+   */
+  longestSubcommandTermLength(cmd, helper) {
+    return helper.visibleCommands(cmd).reduce((max, command) => {
+      return Math.max(
+        max,
+        this.displayWidth(
+          helper.styleSubcommandTerm(helper.subcommandTerm(command))
+        )
+      );
+    }, 0);
+  }
+  /**
+   * Get the longest option term length.
+   *
+   * @param {Command} cmd
+   * @param {Help} helper
+   * @returns {number}
+   */
+  longestOptionTermLength(cmd, helper) {
+    return helper.visibleOptions(cmd).reduce((max, option) => {
+      return Math.max(
+        max,
+        this.displayWidth(helper.styleOptionTerm(helper.optionTerm(option)))
+      );
+    }, 0);
+  }
+  /**
+   * Get the longest global option term length.
+   *
+   * @param {Command} cmd
+   * @param {Help} helper
+   * @returns {number}
+   */
+  longestGlobalOptionTermLength(cmd, helper) {
+    return helper.visibleGlobalOptions(cmd).reduce((max, option) => {
+      return Math.max(
+        max,
+        this.displayWidth(helper.styleOptionTerm(helper.optionTerm(option)))
+      );
+    }, 0);
+  }
+  /**
+   * Get the longest argument term length.
+   *
+   * @param {Command} cmd
+   * @param {Help} helper
+   * @returns {number}
+   */
+  longestArgumentTermLength(cmd, helper) {
+    return helper.visibleArguments(cmd).reduce((max, argument) => {
+      return Math.max(
+        max,
+        this.displayWidth(
+          helper.styleArgumentTerm(helper.argumentTerm(argument))
+        )
+      );
+    }, 0);
+  }
+  /**
+   * Get the command usage to be displayed at the top of the built-in help.
+   *
+   * @param {Command} cmd
+   * @returns {string}
+   */
+  commandUsage(cmd) {
+    let cmdName = cmd._name;
+    if (cmd._aliases[0]) {
+      cmdName = cmdName + "|" + cmd._aliases[0];
+    }
+    let ancestorCmdNames = "";
+    for (let ancestorCmd = cmd.parent; ancestorCmd; ancestorCmd = ancestorCmd.parent) {
+      ancestorCmdNames = ancestorCmd.name() + " " + ancestorCmdNames;
+    }
+    return ancestorCmdNames + cmdName + " " + cmd.usage();
+  }
+  /**
+   * Get the description for the command.
+   *
+   * @param {Command} cmd
+   * @returns {string}
+   */
+  commandDescription(cmd) {
+    return cmd.description();
+  }
+  /**
+   * Get the subcommand summary to show in the list of subcommands.
+   * (Fallback to description for backwards compatibility.)
+   *
+   * @param {Command} cmd
+   * @returns {string}
+   */
+  subcommandDescription(cmd) {
+    return cmd.summary() || cmd.description();
+  }
+  /**
+   * Get the option description to show in the list of options.
+   *
+   * @param {Option} option
+   * @return {string}
+   */
+  optionDescription(option) {
+    const extraInfo = [];
+    if (option.argChoices) {
+      extraInfo.push(
+        // use stringify to match the display of the default value
+        `choices: ${option.argChoices.map((choice) => JSON.stringify(choice)).join(", ")}`
+      );
+    }
+    if (option.defaultValue !== void 0) {
+      const showDefault = option.required || option.optional || option.isBoolean() && typeof option.defaultValue === "boolean";
+      if (showDefault) {
+        extraInfo.push(
+          `default: ${option.defaultValueDescription || JSON.stringify(option.defaultValue)}`
+        );
+      }
+    }
+    if (option.presetArg !== void 0 && option.optional) {
+      extraInfo.push(`preset: ${JSON.stringify(option.presetArg)}`);
+    }
+    if (option.envVar !== void 0) {
+      extraInfo.push(`env: ${option.envVar}`);
+    }
+    if (extraInfo.length > 0) {
+      const extraDescription = `(${extraInfo.join(", ")})`;
+      if (option.description) {
+        return `${option.description} ${extraDescription}`;
+      }
+      return extraDescription;
+    }
+    return option.description;
+  }
+  /**
+   * Get the argument description to show in the list of arguments.
+   *
+   * @param {Argument} argument
+   * @return {string}
+   */
+  argumentDescription(argument) {
+    const extraInfo = [];
+    if (argument.argChoices) {
+      extraInfo.push(
+        // use stringify to match the display of the default value
+        `choices: ${argument.argChoices.map((choice) => JSON.stringify(choice)).join(", ")}`
+      );
+    }
+    if (argument.defaultValue !== void 0) {
+      extraInfo.push(
+        `default: ${argument.defaultValueDescription || JSON.stringify(argument.defaultValue)}`
+      );
+    }
+    if (extraInfo.length > 0) {
+      const extraDescription = `(${extraInfo.join(", ")})`;
+      if (argument.description) {
+        return `${argument.description} ${extraDescription}`;
+      }
+      return extraDescription;
+    }
+    return argument.description;
+  }
+  /**
+   * Format a list of items, given a heading and an array of formatted items.
+   *
+   * @param {string} heading
+   * @param {string[]} items
+   * @param {Help} helper
+   * @returns string[]
+   */
+  formatItemList(heading, items, helper) {
+    if (items.length === 0) return [];
+    return [helper.styleTitle(heading), ...items, ""];
+  }
+  /**
+   * Group items by their help group heading.
+   *
+   * @param {Command[] | Option[]} unsortedItems
+   * @param {Command[] | Option[]} visibleItems
+   * @param {Function} getGroup
+   * @returns {Map<string, Command[] | Option[]>}
+   */
+  groupItems(unsortedItems, visibleItems, getGroup) {
+    const result = /* @__PURE__ */ new Map();
+    unsortedItems.forEach((item) => {
+      const group = getGroup(item);
+      if (!result.has(group)) result.set(group, []);
+    });
+    visibleItems.forEach((item) => {
+      const group = getGroup(item);
+      if (!result.has(group)) {
+        result.set(group, []);
+      }
+      result.get(group).push(item);
+    });
+    return result;
+  }
+  /**
+   * Generate the built-in help text.
+   *
+   * @param {Command} cmd
+   * @param {Help} helper
+   * @returns {string}
+   */
+  formatHelp(cmd, helper) {
+    const termWidth = helper.padWidth(cmd, helper);
+    const helpWidth = helper.helpWidth ?? 80;
+    function callFormatItem(term, description) {
+      return helper.formatItem(term, termWidth, description, helper);
+    }
+    let output2 = [
+      `${helper.styleTitle("Usage:")} ${helper.styleUsage(helper.commandUsage(cmd))}`,
+      ""
+    ];
+    const commandDescription = helper.commandDescription(cmd);
+    if (commandDescription.length > 0) {
+      output2 = output2.concat([
+        helper.boxWrap(
+          helper.styleCommandDescription(commandDescription),
+          helpWidth
+        ),
+        ""
+      ]);
+    }
+    const argumentList = helper.visibleArguments(cmd).map((argument) => {
+      return callFormatItem(
+        helper.styleArgumentTerm(helper.argumentTerm(argument)),
+        helper.styleArgumentDescription(helper.argumentDescription(argument))
+      );
+    });
+    output2 = output2.concat(
+      this.formatItemList("Arguments:", argumentList, helper)
+    );
+    const optionGroups = this.groupItems(
+      cmd.options,
+      helper.visibleOptions(cmd),
+      (option) => option.helpGroupHeading ?? "Options:"
+    );
+    optionGroups.forEach((options, group) => {
+      const optionList = options.map((option) => {
+        return callFormatItem(
+          helper.styleOptionTerm(helper.optionTerm(option)),
+          helper.styleOptionDescription(helper.optionDescription(option))
+        );
+      });
+      output2 = output2.concat(this.formatItemList(group, optionList, helper));
+    });
+    if (helper.showGlobalOptions) {
+      const globalOptionList = helper.visibleGlobalOptions(cmd).map((option) => {
+        return callFormatItem(
+          helper.styleOptionTerm(helper.optionTerm(option)),
+          helper.styleOptionDescription(helper.optionDescription(option))
+        );
+      });
+      output2 = output2.concat(
+        this.formatItemList("Global Options:", globalOptionList, helper)
+      );
+    }
+    const commandGroups = this.groupItems(
+      cmd.commands,
+      helper.visibleCommands(cmd),
+      (sub) => sub.helpGroup() || "Commands:"
+    );
+    commandGroups.forEach((commands, group) => {
+      const commandList = commands.map((sub) => {
+        return callFormatItem(
+          helper.styleSubcommandTerm(helper.subcommandTerm(sub)),
+          helper.styleSubcommandDescription(helper.subcommandDescription(sub))
+        );
+      });
+      output2 = output2.concat(this.formatItemList(group, commandList, helper));
+    });
+    return output2.join("\n");
+  }
+  /**
+   * Return display width of string, ignoring ANSI escape sequences. Used in padding and wrapping calculations.
+   *
+   * @param {string} str
+   * @returns {number}
+   */
+  displayWidth(str2) {
+    return (0, import_node_util.stripVTControlCharacters)(str2).length;
+  }
+  /**
+   * Style the title for displaying in the help. Called with 'Usage:', 'Options:', etc.
+   *
+   * @param {string} str
+   * @returns {string}
+   */
+  styleTitle(str2) {
+    return str2;
+  }
+  styleUsage(str2) {
+    return str2.split(" ").map((word) => {
+      if (word === "[options]") return this.styleOptionText(word);
+      if (word === "[command]") return this.styleSubcommandText(word);
+      if (word[0] === "[" || word[0] === "<")
+        return this.styleArgumentText(word);
+      return this.styleCommandText(word);
+    }).join(" ");
+  }
+  styleCommandDescription(str2) {
+    return this.styleDescriptionText(str2);
+  }
+  styleOptionDescription(str2) {
+    return this.styleDescriptionText(str2);
+  }
+  styleSubcommandDescription(str2) {
+    return this.styleDescriptionText(str2);
+  }
+  styleArgumentDescription(str2) {
+    return this.styleDescriptionText(str2);
+  }
+  styleDescriptionText(str2) {
+    return str2;
+  }
+  styleOptionTerm(str2) {
+    return this.styleOptionText(str2);
+  }
+  styleSubcommandTerm(str2) {
+    return str2.split(" ").map((word) => {
+      if (word === "[options]") return this.styleOptionText(word);
+      if (word[0] === "[" || word[0] === "<")
+        return this.styleArgumentText(word);
+      return this.styleSubcommandText(word);
+    }).join(" ");
+  }
+  styleArgumentTerm(str2) {
+    return this.styleArgumentText(str2);
+  }
+  styleOptionText(str2) {
+    return str2;
+  }
+  styleArgumentText(str2) {
+    return str2;
+  }
+  styleSubcommandText(str2) {
+    return str2;
+  }
+  styleCommandText(str2) {
+    return str2;
+  }
+  /**
+   * Calculate the pad width from the maximum term length.
+   *
+   * @param {Command} cmd
+   * @param {Help} helper
+   * @returns {number}
+   */
+  padWidth(cmd, helper) {
+    return Math.max(
+      helper.longestOptionTermLength(cmd, helper),
+      helper.longestGlobalOptionTermLength(cmd, helper),
+      helper.longestSubcommandTermLength(cmd, helper),
+      helper.longestArgumentTermLength(cmd, helper)
+    );
+  }
+  /**
+   * Detect manually wrapped and indented strings by checking for line break followed by whitespace.
+   *
+   * @param {string} str
+   * @returns {boolean}
+   */
+  preformatted(str2) {
+    return /\n[^\S\r\n]/.test(str2);
+  }
+  /**
+   * Format the "item", which consists of a term and description. Pad the term and wrap the description, indenting the following lines.
+   *
+   * So "TTT", 5, "DDD DDDD DD DDD" might be formatted for this.helpWidth=17 like so:
+   *   TTT  DDD DDDD
+   *        DD DDD
+   *
+   * @param {string} term
+   * @param {number} termWidth
+   * @param {string} description
+   * @param {Help} helper
+   * @returns {string}
+   */
+  formatItem(term, termWidth, description, helper) {
+    const itemIndent = 2;
+    const itemIndentStr = " ".repeat(itemIndent);
+    if (!description) return itemIndentStr + term;
+    const paddedTerm = term.padEnd(
+      termWidth + term.length - helper.displayWidth(term)
+    );
+    const spacerWidth = 2;
+    const helpWidth = this.helpWidth ?? 80;
+    const remainingWidth = helpWidth - termWidth - spacerWidth - itemIndent;
+    let formattedDescription;
+    if (remainingWidth < this.minWidthToWrap || helper.preformatted(description)) {
+      formattedDescription = description;
+    } else {
+      const wrappedDescription = helper.boxWrap(description, remainingWidth);
+      formattedDescription = wrappedDescription.replace(
+        /\n/g,
+        "\n" + " ".repeat(termWidth + spacerWidth)
+      );
+    }
+    return itemIndentStr + paddedTerm + " ".repeat(spacerWidth) + formattedDescription.replace(/\n/g, `
+${itemIndentStr}`);
+  }
+  /**
+   * Wrap a string at whitespace, preserving existing line breaks.
+   * Wrapping is skipped if the width is less than `minWidthToWrap`.
+   *
+   * @param {string} str
+   * @param {number} width
+   * @returns {string}
+   */
+  boxWrap(str2, width) {
+    if (width < this.minWidthToWrap) return str2;
+    const rawLines = str2.split(/\r\n|\n/);
+    const chunkPattern = /[\s]*[^\s]+/g;
+    const wrappedLines = [];
+    rawLines.forEach((line) => {
+      const chunks = line.match(chunkPattern);
+      if (chunks === null) {
+        wrappedLines.push("");
+        return;
+      }
+      let sumChunks = [chunks.shift()];
+      let sumWidth = this.displayWidth(sumChunks[0]);
+      chunks.forEach((chunk2) => {
+        const visibleWidth = this.displayWidth(chunk2);
+        if (sumWidth + visibleWidth <= width) {
+          sumChunks.push(chunk2);
+          sumWidth += visibleWidth;
+          return;
+        }
+        wrappedLines.push(sumChunks.join(""));
+        const nextChunk = chunk2.trimStart();
+        sumChunks = [nextChunk];
+        sumWidth = this.displayWidth(nextChunk);
+      });
+      wrappedLines.push(sumChunks.join(""));
+    });
+    return wrappedLines.join("\n");
+  }
+};
+
+// node_modules/commander/lib/option.js
+var Option = class {
+  /**
+   * Initialize a new `Option` with the given `flags` and `description`.
+   *
+   * @param {string} flags
+   * @param {string} [description]
+   */
+  constructor(flags, description) {
+    this.flags = flags;
+    this.description = description || "";
+    this.required = flags.includes("<");
+    this.optional = flags.includes("[");
+    this.variadic = new RegExp("\\p{ID_Continue}\\.\\.\\.[>\\]]$", "u").test(flags);
+    this.mandatory = false;
+    const optionFlags = splitOptionFlags(flags);
+    this.short = optionFlags.shortFlag;
+    this.long = optionFlags.longFlag;
+    this.negate = false;
+    if (this.long) {
+      this.negate = this.long.startsWith("--no-");
+    }
+    this.defaultValue = void 0;
+    this.defaultValueDescription = void 0;
+    this.presetArg = void 0;
+    this.envVar = void 0;
+    this.parseArg = void 0;
+    this.hidden = false;
+    this.argChoices = void 0;
+    this.conflictsWith = [];
+    this.implied = void 0;
+    this.helpGroupHeading = void 0;
+  }
+  /**
+   * Set the default value, and optionally supply the description to be displayed in the help.
+   *
+   * @param {*} value
+   * @param {string} [description]
+   * @return {Option}
+   */
+  default(value, description) {
+    this.defaultValue = value;
+    this.defaultValueDescription = description;
+    return this;
+  }
+  /**
+   * Preset to use when option used without option-argument, especially optional but also boolean and negated.
+   * The custom processing (parseArg) is called.
+   *
+   * @example
+   * new Option('--color').default('GREYSCALE').preset('RGB');
+   * new Option('--donate [amount]').preset('20').argParser(parseFloat);
+   *
+   * @param {*} arg
+   * @return {Option}
+   */
+  preset(arg) {
+    this.presetArg = arg;
+    return this;
+  }
+  /**
+   * Add option name(s) that conflict with this option.
+   * An error will be displayed if conflicting options are found during parsing.
+   *
+   * @example
+   * new Option('--rgb').conflicts('cmyk');
+   * new Option('--js').conflicts(['ts', 'jsx']);
+   *
+   * @param {(string | string[])} names
+   * @return {Option}
+   */
+  conflicts(names) {
+    this.conflictsWith = this.conflictsWith.concat(names);
+    return this;
+  }
+  /**
+   * Specify implied option values for when this option is set and the implied options are not.
+   *
+   * The custom processing (parseArg) is not called on the implied values.
+   *
+   * @example
+   * program
+   *   .addOption(new Option('--log', 'write logging information to file'))
+   *   .addOption(new Option('--trace', 'log extra details').implies({ log: 'trace.txt' }));
+   *
+   * @param {object} impliedOptionValues
+   * @return {Option}
+   */
+  implies(impliedOptionValues) {
+    let newImplied = impliedOptionValues;
+    if (typeof impliedOptionValues === "string") {
+      newImplied = { [impliedOptionValues]: true };
+    }
+    this.implied = Object.assign(this.implied || {}, newImplied);
+    return this;
+  }
+  /**
+   * Set environment variable to check for option value.
+   *
+   * An environment variable is only used if when processed the current option value is
+   * undefined, or the source of the current value is 'default' or 'config' or 'env'.
+   *
+   * @param {string} name
+   * @return {Option}
+   */
+  env(name) {
+    this.envVar = name;
+    return this;
+  }
+  /**
+   * Set the custom handler for processing CLI option arguments into option values.
+   *
+   * @param {Function} [fn]
+   * @return {Option}
+   */
+  argParser(fn) {
+    this.parseArg = fn;
+    return this;
+  }
+  /**
+   * Whether the option is mandatory and must have a value after parsing.
+   *
+   * @param {boolean} [mandatory=true]
+   * @return {Option}
+   */
+  makeOptionMandatory(mandatory = true) {
+    this.mandatory = !!mandatory;
+    return this;
+  }
+  /**
+   * Hide option in help.
+   *
+   * @param {boolean} [hide=true]
+   * @return {Option}
+   */
+  hideHelp(hide2 = true) {
+    this.hidden = !!hide2;
+    return this;
+  }
+  /**
+   * @package
+   */
+  _collectValue(value, previous) {
+    if (previous === this.defaultValue || !Array.isArray(previous)) {
+      return [value];
+    }
+    previous.push(value);
+    return previous;
+  }
+  /**
+   * Only allow option value to be one of choices.
+   *
+   * @param {string[]} values
+   * @return {Option}
+   */
+  choices(values) {
+    this.argChoices = values.slice();
+    this.parseArg = (arg, previous) => {
+      if (!this.argChoices.includes(arg)) {
+        throw new InvalidArgumentError(
+          `Allowed choices are ${this.argChoices.join(", ")}.`
+        );
+      }
+      if (this.variadic) {
+        return this._collectValue(arg, previous);
+      }
+      return arg;
+    };
+    return this;
+  }
+  /**
+   * Return option name.
+   *
+   * @return {string}
+   */
+  name() {
+    if (this.long) {
+      return this.long.replace(/^--/, "");
+    }
+    return this.short.replace(/^-/, "");
+  }
+  /**
+   * Return option name, in a camelcase format that can be used
+   * as an object attribute key.
+   *
+   * @return {string}
+   */
+  attributeName() {
+    if (this.negate) {
+      return camelcase(this.name().replace(/^no-/, ""));
+    }
+    return camelcase(this.name());
+  }
+  /**
+   * Set the help group heading.
+   *
+   * @param {string} heading
+   * @return {Option}
+   */
+  helpGroup(heading) {
+    this.helpGroupHeading = heading;
+    return this;
+  }
+  /**
+   * Check if `arg` matches the short or long flag.
+   *
+   * @param {string} arg
+   * @return {boolean}
+   * @package
+   */
+  is(arg) {
+    return this.short === arg || this.long === arg;
+  }
+  /**
+   * Return whether a boolean option.
+   *
+   * Options are one of boolean, negated, required argument, or optional argument.
+   *
+   * @return {boolean}
+   * @package
+   */
+  isBoolean() {
+    return !this.required && !this.optional && !this.negate;
+  }
+};
+var DualOptions = class {
+  /**
+   * @param {Option[]} options
+   */
+  constructor(options) {
+    this.positiveOptions = /* @__PURE__ */ new Map();
+    this.negativeOptions = /* @__PURE__ */ new Map();
+    this.dualOptions = /* @__PURE__ */ new Set();
+    options.forEach((option) => {
+      if (option.negate) {
+        this.negativeOptions.set(option.attributeName(), option);
+      } else {
+        this.positiveOptions.set(option.attributeName(), option);
+      }
+    });
+    this.negativeOptions.forEach((value, key) => {
+      if (this.positiveOptions.has(key)) {
+        this.dualOptions.add(key);
+      }
+    });
+  }
+  /**
+   * Did the value come from the option, and not from possible matching dual option?
+   *
+   * @param {*} value
+   * @param {Option} option
+   * @returns {boolean}
+   */
+  valueFromOption(value, option) {
+    const optionKey = option.attributeName();
+    if (!this.dualOptions.has(optionKey)) return true;
+    const preset = this.negativeOptions.get(optionKey).presetArg;
+    const negativeValue = preset !== void 0 ? preset : false;
+    return option.negate === (negativeValue === value);
+  }
+};
+function camelcase(str2) {
+  return str2.split("-").reduce((str3, word) => {
+    return str3 + word[0].toUpperCase() + word.slice(1);
+  });
+}
+function splitOptionFlags(flags) {
+  let shortFlag;
+  let longFlag;
+  const shortFlagExp = /^-[^-]$/;
+  const longFlagExp = /^--[^-]/;
+  const flagParts = flags.split(/[ |,]+/).concat("guard");
+  if (shortFlagExp.test(flagParts[0])) shortFlag = flagParts.shift();
+  if (longFlagExp.test(flagParts[0])) longFlag = flagParts.shift();
+  if (!shortFlag && shortFlagExp.test(flagParts[0]))
+    shortFlag = flagParts.shift();
+  if (!shortFlag && longFlagExp.test(flagParts[0])) {
+    shortFlag = longFlag;
+    longFlag = flagParts.shift();
+  }
+  if (flagParts[0].startsWith("-")) {
+    const unsupportedFlag = flagParts[0];
+    const baseError = `option creation failed due to '${unsupportedFlag}' in option flags '${flags}'`;
+    if (/^-[^-][^-]/.test(unsupportedFlag))
+      throw new Error(
+        `${baseError}
+- a short flag is a single dash and a single character
+  - either use a single dash and a single character (for a short flag)
+  - or use a double dash for a long option (and can have two, like '--ws, --workspace')`
+      );
+    if (shortFlagExp.test(unsupportedFlag))
+      throw new Error(`${baseError}
+- too many short flags`);
+    if (longFlagExp.test(unsupportedFlag))
+      throw new Error(`${baseError}
+- too many long flags`);
+    throw new Error(`${baseError}
+- unrecognised flag format`);
+  }
+  if (shortFlag === void 0 && longFlag === void 0)
+    throw new Error(
+      `option creation failed due to no flags found in '${flags}'.`
+    );
+  return { shortFlag, longFlag };
+}
+
+// node_modules/commander/lib/suggestSimilar.js
+var maxDistance = 3;
+function editDistance(a2, b2) {
+  if (Math.abs(a2.length - b2.length) > maxDistance)
+    return Math.max(a2.length, b2.length);
+  const d2 = [];
+  for (let i2 = 0; i2 <= a2.length; i2++) {
+    d2[i2] = [i2];
+  }
+  for (let j2 = 0; j2 <= b2.length; j2++) {
+    d2[0][j2] = j2;
+  }
+  for (let j2 = 1; j2 <= b2.length; j2++) {
+    for (let i2 = 1; i2 <= a2.length; i2++) {
+      let cost;
+      if (a2[i2 - 1] === b2[j2 - 1]) {
+        cost = 0;
+      } else {
+        cost = 1;
+      }
+      d2[i2][j2] = Math.min(
+        d2[i2 - 1][j2] + 1,
+        // deletion
+        d2[i2][j2 - 1] + 1,
+        // insertion
+        d2[i2 - 1][j2 - 1] + cost
+        // substitution
+      );
+      if (i2 > 1 && j2 > 1 && a2[i2 - 1] === b2[j2 - 2] && a2[i2 - 2] === b2[j2 - 1]) {
+        d2[i2][j2] = Math.min(d2[i2][j2], d2[i2 - 2][j2 - 2] + 1);
+      }
+    }
+  }
+  return d2[a2.length][b2.length];
+}
+function suggestSimilar(word, candidates) {
+  if (!candidates || candidates.length === 0) return "";
+  candidates = Array.from(new Set(candidates));
+  const searchingOptions = word.startsWith("--");
+  if (searchingOptions) {
+    word = word.slice(2);
+    candidates = candidates.map((candidate) => candidate.slice(2));
+  }
+  let similar = [];
+  let bestDistance = maxDistance;
+  const minSimilarity = 0.4;
+  candidates.forEach((candidate) => {
+    if (candidate.length <= 1) return;
+    const distance = editDistance(word, candidate);
+    const length = Math.max(word.length, candidate.length);
+    const similarity = (length - distance) / length;
+    if (similarity > minSimilarity) {
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        similar = [candidate];
+      } else if (distance === bestDistance) {
+        similar.push(candidate);
+      }
+    }
+  });
+  similar.sort((a2, b2) => a2.localeCompare(b2));
+  if (searchingOptions) {
+    similar = similar.map((candidate) => `--${candidate}`);
+  }
+  if (similar.length > 1) {
+    return `
+(Did you mean one of ${similar.join(", ")}?)`;
+  }
+  if (similar.length === 1) {
+    return `
+(Did you mean ${similar[0]}?)`;
+  }
+  return "";
+}
+
+// node_modules/commander/lib/command.js
+var Command = class _Command extends import_node_events.EventEmitter {
+  /**
+   * Initialize a new `Command`.
+   *
+   * @param {string} [name]
+   */
+  constructor(name) {
+    super();
+    this.commands = [];
+    this.options = [];
+    this.parent = null;
+    this._allowUnknownOption = false;
+    this._allowExcessArguments = false;
+    this.registeredArguments = [];
+    this._args = this.registeredArguments;
+    this.args = [];
+    this.rawArgs = [];
+    this.processedArgs = [];
+    this._scriptPath = null;
+    this._name = name || "";
+    this._optionValues = {};
+    this._optionValueSources = {};
+    this._storeOptionsAsProperties = false;
+    this._actionHandler = null;
+    this._executableHandler = false;
+    this._executableFile = null;
+    this._executableDir = null;
+    this._defaultCommandName = null;
+    this._exitCallback = null;
+    this._aliases = [];
+    this._combineFlagAndOptionalValue = true;
+    this._description = "";
+    this._summary = "";
+    this._argsDescription = void 0;
+    this._enablePositionalOptions = false;
+    this._passThroughOptions = false;
+    this._lifeCycleHooks = {};
+    this._showHelpAfterError = false;
+    this._showSuggestionAfterError = true;
+    this._savedState = null;
+    this._outputConfiguration = {
+      writeOut: (str2) => import_node_process.default.stdout.write(str2),
+      writeErr: (str2) => import_node_process.default.stderr.write(str2),
+      outputError: (str2, write) => write(str2),
+      getOutHelpWidth: () => import_node_process.default.stdout.isTTY ? import_node_process.default.stdout.columns : void 0,
+      getErrHelpWidth: () => import_node_process.default.stderr.isTTY ? import_node_process.default.stderr.columns : void 0,
+      getOutHasColors: () => useColor() ?? (import_node_process.default.stdout.isTTY && import_node_process.default.stdout.hasColors?.()),
+      getErrHasColors: () => useColor() ?? (import_node_process.default.stderr.isTTY && import_node_process.default.stderr.hasColors?.()),
+      stripColor: (str2) => (0, import_node_util2.stripVTControlCharacters)(str2)
+    };
+    this._hidden = false;
+    this._helpOption = void 0;
+    this._addImplicitHelpCommand = void 0;
+    this._helpCommand = void 0;
+    this._helpConfiguration = {};
+    this._helpGroupHeading = void 0;
+    this._defaultCommandGroup = void 0;
+    this._defaultOptionGroup = void 0;
+  }
+  /**
+   * Copy settings that are useful to have in common across root command and subcommands.
+   *
+   * (Used internally when adding a command using `.command()` so subcommands inherit parent settings.)
+   *
+   * @param {Command} sourceCommand
+   * @return {Command} `this` command for chaining
+   */
+  copyInheritedSettings(sourceCommand) {
+    this._outputConfiguration = sourceCommand._outputConfiguration;
+    this._helpOption = sourceCommand._helpOption;
+    this._helpCommand = sourceCommand._helpCommand;
+    this._helpConfiguration = sourceCommand._helpConfiguration;
+    this._exitCallback = sourceCommand._exitCallback;
+    this._storeOptionsAsProperties = sourceCommand._storeOptionsAsProperties;
+    this._combineFlagAndOptionalValue = sourceCommand._combineFlagAndOptionalValue;
+    this._allowExcessArguments = sourceCommand._allowExcessArguments;
+    this._enablePositionalOptions = sourceCommand._enablePositionalOptions;
+    this._showHelpAfterError = sourceCommand._showHelpAfterError;
+    this._showSuggestionAfterError = sourceCommand._showSuggestionAfterError;
+    return this;
+  }
+  /**
+   * @returns {Command[]}
+   * @private
+   */
+  _getCommandAndAncestors() {
+    const result = [];
+    for (let command = this; command; command = command.parent) {
+      result.push(command);
+    }
+    return result;
+  }
+  /**
+   * Define a command.
+   *
+   * There are two styles of command: pay attention to where to put the description.
+   *
+   * @example
+   * // Command implemented using action handler (description is supplied separately to `.command`)
+   * program
+   *   .command('clone <source> [destination]')
+   *   .description('clone a repository into a newly created directory')
+   *   .action((source, destination) => {
+   *     console.log('clone command called');
+   *   });
+   *
+   * // Command implemented using separate executable file (description is second parameter to `.command`)
+   * program
+   *   .command('start <service>', 'start named service')
+   *   .command('stop [service]', 'stop named service, or all if no name supplied');
+   *
+   * @param {string} nameAndArgs - command name and arguments, args are `<required>` or `[optional]` and last may also be `variadic...`
+   * @param {(object | string)} [actionOptsOrExecDesc] - configuration options (for action), or description (for executable)
+   * @param {object} [execOpts] - configuration options (for executable)
+   * @return {Command} returns new command for action handler, or `this` for executable command
+   */
+  command(nameAndArgs, actionOptsOrExecDesc, execOpts) {
+    let desc = actionOptsOrExecDesc;
+    let opts = execOpts;
+    if (typeof desc === "object" && desc !== null) {
+      opts = desc;
+      desc = null;
+    }
+    opts = opts || {};
+    const [, name, args] = nameAndArgs.match(/([^ ]+) *(.*)/);
+    const cmd = this.createCommand(name);
+    if (desc) {
+      cmd.description(desc);
+      cmd._executableHandler = true;
+    }
+    if (opts.isDefault) this._defaultCommandName = cmd._name;
+    cmd._hidden = !!(opts.noHelp || opts.hidden);
+    cmd._executableFile = opts.executableFile || null;
+    if (args) cmd.arguments(args);
+    this._registerCommand(cmd);
+    cmd.parent = this;
+    cmd.copyInheritedSettings(this);
+    if (desc) return this;
+    return cmd;
+  }
+  /**
+   * Factory routine to create a new unattached command.
+   *
+   * See .command() for creating an attached subcommand, which uses this routine to
+   * create the command. You can override createCommand to customise subcommands.
+   *
+   * @param {string} [name]
+   * @return {Command} new command
+   */
+  createCommand(name) {
+    return new _Command(name);
+  }
+  /**
+   * You can customise the help with a subclass of Help by overriding createHelp,
+   * or by overriding Help properties using configureHelp().
+   *
+   * @return {Help}
+   */
+  createHelp() {
+    return Object.assign(new Help(), this.configureHelp());
+  }
+  /**
+   * You can customise the help by overriding Help properties using configureHelp(),
+   * or with a subclass of Help by overriding createHelp().
+   *
+   * @param {object} [configuration] - configuration options
+   * @return {(Command | object)} `this` command for chaining, or stored configuration
+   */
+  configureHelp(configuration) {
+    if (configuration === void 0) return this._helpConfiguration;
+    this._helpConfiguration = configuration;
+    return this;
+  }
+  /**
+   * The default output goes to stdout and stderr. You can customise this for special
+   * applications. You can also customise the display of errors by overriding outputError.
+   *
+   * The configuration properties are all functions:
+   *
+   *     // change how output being written, defaults to stdout and stderr
+   *     writeOut(str)
+   *     writeErr(str)
+   *     // change how output being written for errors, defaults to writeErr
+   *     outputError(str, write) // used for displaying errors and not used for displaying help
+   *     // specify width for wrapping help
+   *     getOutHelpWidth()
+   *     getErrHelpWidth()
+   *     // color support, currently only used with Help
+   *     getOutHasColors()
+   *     getErrHasColors()
+   *     stripColor() // used to remove ANSI escape codes if output does not have colors
+   *
+   * @param {object} [configuration] - configuration options
+   * @return {(Command | object)} `this` command for chaining, or stored configuration
+   */
+  configureOutput(configuration) {
+    if (configuration === void 0) return this._outputConfiguration;
+    this._outputConfiguration = {
+      ...this._outputConfiguration,
+      ...configuration
+    };
+    return this;
+  }
+  /**
+   * Display the help or a custom message after an error occurs.
+   *
+   * @param {(boolean|string)} [displayHelp]
+   * @return {Command} `this` command for chaining
+   */
+  showHelpAfterError(displayHelp = true) {
+    if (typeof displayHelp !== "string") displayHelp = !!displayHelp;
+    this._showHelpAfterError = displayHelp;
+    return this;
+  }
+  /**
+   * Display suggestion of similar commands for unknown commands, or options for unknown options.
+   *
+   * @param {boolean} [displaySuggestion]
+   * @return {Command} `this` command for chaining
+   */
+  showSuggestionAfterError(displaySuggestion = true) {
+    this._showSuggestionAfterError = !!displaySuggestion;
+    return this;
+  }
+  /**
+   * Add a prepared subcommand.
+   *
+   * See .command() for creating an attached subcommand which inherits settings from its parent.
+   *
+   * @param {Command} cmd - new subcommand
+   * @param {object} [opts] - configuration options
+   * @return {Command} `this` command for chaining
+   */
+  addCommand(cmd, opts) {
+    if (!cmd._name) {
+      throw new Error(`Command passed to .addCommand() must have a name
+- specify the name in Command constructor or using .name()`);
+    }
+    opts = opts || {};
+    if (opts.isDefault) this._defaultCommandName = cmd._name;
+    if (opts.noHelp || opts.hidden) cmd._hidden = true;
+    this._registerCommand(cmd);
+    cmd.parent = this;
+    cmd._checkForBrokenPassThrough();
+    return this;
+  }
+  /**
+   * Factory routine to create a new unattached argument.
+   *
+   * See .argument() for creating an attached argument, which uses this routine to
+   * create the argument. You can override createArgument to return a custom argument.
+   *
+   * @param {string} name
+   * @param {string} [description]
+   * @return {Argument} new argument
+   */
+  createArgument(name, description) {
+    return new Argument(name, description);
+  }
+  /**
+   * Define argument syntax for command.
+   *
+   * The default is that the argument is required, and you can explicitly
+   * indicate this with <> around the name. Put [] around the name for an optional argument.
+   *
+   * @example
+   * program.argument('<input-file>');
+   * program.argument('[output-file]');
+   *
+   * @param {string} name
+   * @param {string} [description]
+   * @param {(Function|*)} [parseArg] - custom argument processing function or default value
+   * @param {*} [defaultValue]
+   * @return {Command} `this` command for chaining
+   */
+  argument(name, description, parseArg, defaultValue) {
+    const argument = this.createArgument(name, description);
+    if (typeof parseArg === "function") {
+      argument.default(defaultValue).argParser(parseArg);
+    } else {
+      argument.default(parseArg);
+    }
+    this.addArgument(argument);
+    return this;
+  }
+  /**
+   * Define argument syntax for command, adding multiple at once (without descriptions).
+   *
+   * See also .argument().
+   *
+   * @example
+   * program.arguments('<cmd> [env]');
+   *
+   * @param {string} names
+   * @return {Command} `this` command for chaining
+   */
+  arguments(names) {
+    names.trim().split(/ +/).forEach((detail) => {
+      this.argument(detail);
+    });
+    return this;
+  }
+  /**
+   * Define argument syntax for command, adding a prepared argument.
+   *
+   * @param {Argument} argument
+   * @return {Command} `this` command for chaining
+   */
+  addArgument(argument) {
+    const previousArgument = this.registeredArguments.slice(-1)[0];
+    if (previousArgument?.variadic) {
+      throw new Error(
+        `only the last argument can be variadic '${previousArgument.name()}'`
+      );
+    }
+    if (argument.required && argument.defaultValue !== void 0 && argument.parseArg === void 0) {
+      throw new Error(
+        `a default value for a required argument is never used: '${argument.name()}'`
+      );
+    }
+    this.registeredArguments.push(argument);
+    return this;
+  }
+  /**
+   * Customise or override default help command. By default a help command is automatically added if your command has subcommands.
+   *
+   * @example
+   *    program.helpCommand('help [cmd]');
+   *    program.helpCommand('help [cmd]', 'show help');
+   *    program.helpCommand(false); // suppress default help command
+   *    program.helpCommand(true); // add help command even if no subcommands
+   *
+   * @param {string|boolean} enableOrNameAndArgs - enable with custom name and/or arguments, or boolean to override whether added
+   * @param {string} [description] - custom description
+   * @return {Command} `this` command for chaining
+   */
+  helpCommand(enableOrNameAndArgs, description) {
+    if (typeof enableOrNameAndArgs === "boolean") {
+      this._addImplicitHelpCommand = enableOrNameAndArgs;
+      if (enableOrNameAndArgs && this._defaultCommandGroup) {
+        this._initCommandGroup(this._getHelpCommand());
+      }
+      return this;
+    }
+    const nameAndArgs = enableOrNameAndArgs ?? "help [command]";
+    const [, helpName, helpArgs] = nameAndArgs.match(/([^ ]+) *(.*)/);
+    const helpDescription = description ?? "display help for command";
+    const helpCommand = this.createCommand(helpName);
+    helpCommand.helpOption(false);
+    if (helpArgs) helpCommand.arguments(helpArgs);
+    if (helpDescription) helpCommand.description(helpDescription);
+    this._addImplicitHelpCommand = true;
+    this._helpCommand = helpCommand;
+    if (enableOrNameAndArgs || description) this._initCommandGroup(helpCommand);
+    return this;
+  }
+  /**
+   * Add prepared custom help command.
+   *
+   * @param {(Command|string|boolean)} helpCommand - custom help command, or deprecated enableOrNameAndArgs as for `.helpCommand()`
+   * @param {string} [deprecatedDescription] - deprecated custom description used with custom name only
+   * @return {Command} `this` command for chaining
+   */
+  addHelpCommand(helpCommand, deprecatedDescription) {
+    if (typeof helpCommand !== "object") {
+      this.helpCommand(helpCommand, deprecatedDescription);
+      return this;
+    }
+    this._addImplicitHelpCommand = true;
+    this._helpCommand = helpCommand;
+    this._initCommandGroup(helpCommand);
+    return this;
+  }
+  /**
+   * Lazy create help command.
+   *
+   * @return {(Command|null)}
+   * @package
+   */
+  _getHelpCommand() {
+    const hasImplicitHelpCommand = this._addImplicitHelpCommand ?? (this.commands.length && !this._actionHandler && !this._findCommand("help"));
+    if (hasImplicitHelpCommand) {
+      if (this._helpCommand === void 0) {
+        this.helpCommand(void 0, void 0);
+      }
+      return this._helpCommand;
+    }
+    return null;
+  }
+  /**
+   * Add hook for life cycle event.
+   *
+   * @param {string} event
+   * @param {Function} listener
+   * @return {Command} `this` command for chaining
+   */
+  hook(event, listener) {
+    const allowedValues = ["preSubcommand", "preAction", "postAction"];
+    if (!allowedValues.includes(event)) {
+      throw new Error(`Unexpected value for event passed to hook : '${event}'.
+Expecting one of '${allowedValues.join("', '")}'`);
+    }
+    if (this._lifeCycleHooks[event]) {
+      this._lifeCycleHooks[event].push(listener);
+    } else {
+      this._lifeCycleHooks[event] = [listener];
+    }
+    return this;
+  }
+  /**
+   * Register callback to use as replacement for calling process.exit.
+   *
+   * @param {Function} [fn] optional callback which will be passed a CommanderError, defaults to throwing
+   * @return {Command} `this` command for chaining
+   */
+  exitOverride(fn) {
+    if (fn) {
+      this._exitCallback = fn;
+    } else {
+      this._exitCallback = (err) => {
+        if (err.code !== "commander.executeSubCommandAsync") {
+          throw err;
+        } else {
+        }
+      };
+    }
+    return this;
+  }
+  /**
+   * Call process.exit, and _exitCallback if defined.
+   *
+   * @param {number} exitCode exit code for using with process.exit
+   * @param {string} code an id string representing the error
+   * @param {string} message human-readable description of the error
+   * @return never
+   * @private
+   */
+  _exit(exitCode, code, message) {
+    if (this._exitCallback) {
+      this._exitCallback(new CommanderError(exitCode, code, message));
+    }
+    import_node_process.default.exit(exitCode);
+  }
+  /**
+   * Register callback `fn` for the command.
+   *
+   * @example
+   * program
+   *   .command('serve')
+   *   .description('start service')
+   *   .action(function() {
+   *      // do work here
+   *   });
+   *
+   * @param {Function} fn
+   * @return {Command} `this` command for chaining
+   */
+  action(fn) {
+    const listener = (args) => {
+      const expectedArgsCount = this.registeredArguments.length;
+      const actionArgs = args.slice(0, expectedArgsCount);
+      if (this._storeOptionsAsProperties) {
+        actionArgs[expectedArgsCount] = this;
+      } else {
+        actionArgs[expectedArgsCount] = this.opts();
+      }
+      actionArgs.push(this);
+      return fn.apply(this, actionArgs);
+    };
+    this._actionHandler = listener;
+    return this;
+  }
+  /**
+   * Factory routine to create a new unattached option.
+   *
+   * See .option() for creating an attached option, which uses this routine to
+   * create the option. You can override createOption to return a custom option.
+   *
+   * @param {string} flags
+   * @param {string} [description]
+   * @return {Option} new option
+   */
+  createOption(flags, description) {
+    return new Option(flags, description);
+  }
+  /**
+   * Wrap parseArgs to catch 'commander.invalidArgument'.
+   *
+   * @param {(Option | Argument)} target
+   * @param {string} value
+   * @param {*} previous
+   * @param {string} invalidArgumentMessage
+   * @private
+   */
+  _callParseArg(target, value, previous, invalidArgumentMessage) {
+    try {
+      return target.parseArg(value, previous);
+    } catch (err) {
+      if (err.code === "commander.invalidArgument") {
+        const message = `${invalidArgumentMessage} ${err.message}`;
+        this.error(message, { exitCode: err.exitCode, code: err.code });
+      }
+      throw err;
+    }
+  }
+  /**
+   * Check for option flag conflicts.
+   * Register option if no conflicts found, or throw on conflict.
+   *
+   * @param {Option} option
+   * @private
+   */
+  _registerOption(option) {
+    const matchingOption = option.short && this._findOption(option.short) || option.long && this._findOption(option.long);
+    if (matchingOption) {
+      const matchingFlag = option.long && this._findOption(option.long) ? option.long : option.short;
+      throw new Error(`Cannot add option '${option.flags}'${this._name && ` to command '${this._name}'`} due to conflicting flag '${matchingFlag}'
+-  already used by option '${matchingOption.flags}'`);
+    }
+    this._initOptionGroup(option);
+    this.options.push(option);
+  }
+  /**
+   * Check for command name and alias conflicts with existing commands.
+   * Register command if no conflicts found, or throw on conflict.
+   *
+   * @param {Command} command
+   * @private
+   */
+  _registerCommand(command) {
+    const knownBy = (cmd) => {
+      return [cmd.name()].concat(cmd.aliases());
+    };
+    const alreadyUsed = knownBy(command).find(
+      (name) => this._findCommand(name)
+    );
+    if (alreadyUsed) {
+      const existingCmd = knownBy(this._findCommand(alreadyUsed)).join("|");
+      const newCmd = knownBy(command).join("|");
+      throw new Error(
+        `cannot add command '${newCmd}' as already have command '${existingCmd}'`
+      );
+    }
+    this._initCommandGroup(command);
+    this.commands.push(command);
+  }
+  /**
+   * Add an option.
+   *
+   * @param {Option} option
+   * @return {Command} `this` command for chaining
+   */
+  addOption(option) {
+    this._registerOption(option);
+    const oname = option.name();
+    const name = option.attributeName();
+    if (option.defaultValue !== void 0) {
+      this.setOptionValueWithSource(name, option.defaultValue, "default");
+    }
+    const handleOptionValue = (val, invalidValueMessage, valueSource) => {
+      if (val == null && option.presetArg !== void 0) {
+        val = option.presetArg;
+      }
+      const oldValue = this.getOptionValue(name);
+      if (val !== null && option.parseArg) {
+        val = this._callParseArg(option, val, oldValue, invalidValueMessage);
+      } else if (val !== null && option.variadic) {
+        val = option._collectValue(val, oldValue);
+      }
+      if (val == null) {
+        if (option.negate) {
+          val = false;
+        } else if (option.isBoolean() || option.optional) {
+          val = true;
+        } else {
+          val = "";
+        }
+      }
+      this.setOptionValueWithSource(name, val, valueSource);
+    };
+    this.on("option:" + oname, (val) => {
+      const invalidValueMessage = `error: option '${option.flags}' argument '${val}' is invalid.`;
+      handleOptionValue(val, invalidValueMessage, "cli");
+    });
+    if (option.envVar) {
+      this.on("optionEnv:" + oname, (val) => {
+        const invalidValueMessage = `error: option '${option.flags}' value '${val}' from env '${option.envVar}' is invalid.`;
+        handleOptionValue(val, invalidValueMessage, "env");
+      });
+    }
+    return this;
+  }
+  /**
+   * Internal implementation shared by .option() and .requiredOption()
+   *
+   * @return {Command} `this` command for chaining
+   * @private
+   */
+  _optionEx(config2, flags, description, fn, defaultValue) {
+    if (typeof flags === "object" && flags instanceof Option) {
+      throw new Error(
+        "To add an Option object use addOption() instead of option() or requiredOption()"
+      );
+    }
+    const option = this.createOption(flags, description);
+    option.makeOptionMandatory(!!config2.mandatory);
+    if (typeof fn === "function") {
+      option.default(defaultValue).argParser(fn);
+    } else if (fn instanceof RegExp) {
+      const regex2 = fn;
+      fn = (val, def) => {
+        const m2 = regex2.exec(val);
+        return m2 ? m2[0] : def;
+      };
+      option.default(defaultValue).argParser(fn);
+    } else {
+      option.default(fn);
+    }
+    return this.addOption(option);
+  }
+  /**
+   * Define option with `flags`, `description`, and optional argument parsing function or `defaultValue` or both.
+   *
+   * The `flags` string contains the short and/or long flags, separated by comma, a pipe or space. A required
+   * option-argument is indicated by `<>` and an optional option-argument by `[]`.
+   *
+   * See the README for more details, and see also addOption() and requiredOption().
+   *
+   * @example
+   * program
+   *     .option('-p, --pepper', 'add pepper')
+   *     .option('--pt, --pizza-type <TYPE>', 'type of pizza') // required option-argument
+   *     .option('-c, --cheese [CHEESE]', 'add extra cheese', 'mozzarella') // optional option-argument with default
+   *     .option('-t, --tip <VALUE>', 'add tip to purchase cost', parseFloat) // custom parse function
+   *
+   * @param {string} flags
+   * @param {string} [description]
+   * @param {(Function|*)} [parseArg] - custom option processing function or default value
+   * @param {*} [defaultValue]
+   * @return {Command} `this` command for chaining
+   */
+  option(flags, description, parseArg, defaultValue) {
+    return this._optionEx({}, flags, description, parseArg, defaultValue);
+  }
+  /**
+   * Add a required option which must have a value after parsing. This usually means
+   * the option must be specified on the command line. (Otherwise the same as .option().)
+   *
+   * The `flags` string contains the short and/or long flags, separated by comma, a pipe or space.
+   *
+   * @param {string} flags
+   * @param {string} [description]
+   * @param {(Function|*)} [parseArg] - custom option processing function or default value
+   * @param {*} [defaultValue]
+   * @return {Command} `this` command for chaining
+   */
+  requiredOption(flags, description, parseArg, defaultValue) {
+    return this._optionEx(
+      { mandatory: true },
+      flags,
+      description,
+      parseArg,
+      defaultValue
+    );
+  }
+  /**
+   * Alter parsing of short flags with optional values.
+   *
+   * @example
+   * // for `.option('-f,--flag [value]'):
+   * program.combineFlagAndOptionalValue(true);  // `-f80` is treated like `--flag=80`, this is the default behaviour
+   * program.combineFlagAndOptionalValue(false) // `-fb` is treated like `-f -b`
+   *
+   * @param {boolean} [combine] - if `true` or omitted, an optional value can be specified directly after the flag.
+   * @return {Command} `this` command for chaining
+   */
+  combineFlagAndOptionalValue(combine = true) {
+    this._combineFlagAndOptionalValue = !!combine;
+    return this;
+  }
+  /**
+   * Allow unknown options on the command line.
+   *
+   * @param {boolean} [allowUnknown] - if `true` or omitted, no error will be thrown for unknown options.
+   * @return {Command} `this` command for chaining
+   */
+  allowUnknownOption(allowUnknown = true) {
+    this._allowUnknownOption = !!allowUnknown;
+    return this;
+  }
+  /**
+   * Allow excess command-arguments on the command line. Pass false to make excess arguments an error.
+   *
+   * @param {boolean} [allowExcess] - if `true` or omitted, no error will be thrown for excess arguments.
+   * @return {Command} `this` command for chaining
+   */
+  allowExcessArguments(allowExcess = true) {
+    this._allowExcessArguments = !!allowExcess;
+    return this;
+  }
+  /**
+   * Enable positional options. Positional means global options are specified before subcommands which lets
+   * subcommands reuse the same option names, and also enables subcommands to turn on passThroughOptions.
+   * The default behaviour is non-positional and global options may appear anywhere on the command line.
+   *
+   * @param {boolean} [positional]
+   * @return {Command} `this` command for chaining
+   */
+  enablePositionalOptions(positional = true) {
+    this._enablePositionalOptions = !!positional;
+    return this;
+  }
+  /**
+   * Pass through options that come after command-arguments rather than treat them as command-options,
+   * so actual command-options come before command-arguments. Turning this on for a subcommand requires
+   * positional options to have been enabled on the program (parent commands).
+   * The default behaviour is non-positional and options may appear before or after command-arguments.
+   *
+   * @param {boolean} [passThrough] for unknown options.
+   * @return {Command} `this` command for chaining
+   */
+  passThroughOptions(passThrough = true) {
+    this._passThroughOptions = !!passThrough;
+    this._checkForBrokenPassThrough();
+    return this;
+  }
+  /**
+   * @private
+   */
+  _checkForBrokenPassThrough() {
+    if (this.parent && this._passThroughOptions && !this.parent._enablePositionalOptions) {
+      throw new Error(
+        `passThroughOptions cannot be used for '${this._name}' without turning on enablePositionalOptions for parent command(s)`
+      );
+    }
+  }
+  /**
+   * Whether to store option values as properties on command object,
+   * or store separately (specify false). In both cases the option values can be accessed using .opts().
+   *
+   * @param {boolean} [storeAsProperties=true]
+   * @return {Command} `this` command for chaining
+   */
+  storeOptionsAsProperties(storeAsProperties = true) {
+    if (this.options.length) {
+      throw new Error("call .storeOptionsAsProperties() before adding options");
+    }
+    if (Object.keys(this._optionValues).length) {
+      throw new Error(
+        "call .storeOptionsAsProperties() before setting option values"
+      );
+    }
+    this._storeOptionsAsProperties = !!storeAsProperties;
+    return this;
+  }
+  /**
+   * Retrieve option value.
+   *
+   * @param {string} key
+   * @return {object} value
+   */
+  getOptionValue(key) {
+    if (this._storeOptionsAsProperties) {
+      return this[key];
+    }
+    return this._optionValues[key];
+  }
+  /**
+   * Store option value.
+   *
+   * @param {string} key
+   * @param {object} value
+   * @return {Command} `this` command for chaining
+   */
+  setOptionValue(key, value) {
+    return this.setOptionValueWithSource(key, value, void 0);
+  }
+  /**
+   * Store option value and where the value came from.
+   *
+   * @param {string} key
+   * @param {object} value
+   * @param {string} source - expected values are default/config/env/cli/implied
+   * @return {Command} `this` command for chaining
+   */
+  setOptionValueWithSource(key, value, source) {
+    if (this._storeOptionsAsProperties) {
+      this[key] = value;
+    } else {
+      this._optionValues[key] = value;
+    }
+    this._optionValueSources[key] = source;
+    return this;
+  }
+  /**
+   * Get source of option value.
+   * Expected values are default | config | env | cli | implied
+   *
+   * @param {string} key
+   * @return {string}
+   */
+  getOptionValueSource(key) {
+    return this._optionValueSources[key];
+  }
+  /**
+   * Get source of option value. See also .optsWithGlobals().
+   * Expected values are default | config | env | cli | implied
+   *
+   * @param {string} key
+   * @return {string}
+   */
+  getOptionValueSourceWithGlobals(key) {
+    let source;
+    this._getCommandAndAncestors().forEach((cmd) => {
+      if (Object.hasOwn(cmd._optionValueSources, key)) {
+        source = cmd.getOptionValueSource(key);
+      }
+    });
+    return source;
+  }
+  /**
+   * Get user arguments from implied or explicit arguments.
+   * Side-effects: set _scriptPath if args included script. Used for default program name, and subcommand searches.
+   *
+   * @private
+   */
+  _prepareUserArgs(argv, parseOptions) {
+    if (argv !== void 0 && !Array.isArray(argv)) {
+      throw new Error("first parameter to parse must be array or undefined");
+    }
+    parseOptions = parseOptions || {};
+    if (argv === void 0 && parseOptions.from === void 0) {
+      if (import_node_process.default.versions?.electron) {
+        parseOptions.from = "electron";
+      }
+      const execArgv = import_node_process.default.execArgv ?? [];
+      if (execArgv.includes("-e") || execArgv.includes("--eval") || execArgv.includes("-p") || execArgv.includes("--print")) {
+        parseOptions.from = "eval";
+      }
+    }
+    if (argv === void 0) {
+      argv = import_node_process.default.argv;
+    }
+    this.rawArgs = argv.slice();
+    let userArgs;
+    switch (parseOptions.from) {
+      case void 0:
+      case "node":
+        this._scriptPath = argv[1];
+        userArgs = argv.slice(2);
+        break;
+      case "electron":
+        if (import_node_process.default.defaultApp) {
+          this._scriptPath = argv[1];
+          userArgs = argv.slice(2);
+        } else {
+          userArgs = argv.slice(1);
+        }
+        break;
+      case "user":
+        userArgs = argv.slice(0);
+        break;
+      case "eval":
+        userArgs = argv.slice(1);
+        break;
+      default:
+        throw new Error(
+          `unexpected parse option { from: '${parseOptions.from}' }`
+        );
+    }
+    if (!this._name && this._scriptPath)
+      this.nameFromFilename(this._scriptPath);
+    this._name = this._name || "program";
+    return userArgs;
+  }
+  /**
+   * Parse `argv`, setting options and invoking commands when defined.
+   *
+   * Use parseAsync instead of parse if any of your action handlers are async.
+   *
+   * Call with no parameters to parse `process.argv`. Detects Electron and special node options like `node --eval`. Easy mode!
+   *
+   * Or call with an array of strings to parse, and optionally where the user arguments start by specifying where the arguments are `from`:
+   * - `'node'`: default, `argv[0]` is the application and `argv[1]` is the script being run, with user arguments after that
+   * - `'electron'`: `argv[0]` is the application and `argv[1]` varies depending on whether the electron application is packaged
+   * - `'user'`: just user arguments
+   *
+   * @example
+   * program.parse(); // parse process.argv and auto-detect electron and special node flags
+   * program.parse(process.argv); // assume argv[0] is app and argv[1] is script
+   * program.parse(my-args, { from: 'user' }); // just user supplied arguments, nothing special about argv[0]
+   *
+   * @param {string[]} [argv] - optional, defaults to process.argv
+   * @param {object} [parseOptions] - optionally specify style of options with from: node/user/electron
+   * @param {string} [parseOptions.from] - where the args are from: 'node', 'user', 'electron'
+   * @return {Command} `this` command for chaining
+   */
+  parse(argv, parseOptions) {
+    this._prepareForParse();
+    const userArgs = this._prepareUserArgs(argv, parseOptions);
+    this._parseCommand([], userArgs);
+    return this;
+  }
+  /**
+   * Parse `argv`, setting options and invoking commands when defined.
+   *
+   * Call with no parameters to parse `process.argv`. Detects Electron and special node options like `node --eval`. Easy mode!
+   *
+   * Or call with an array of strings to parse, and optionally where the user arguments start by specifying where the arguments are `from`:
+   * - `'node'`: default, `argv[0]` is the application and `argv[1]` is the script being run, with user arguments after that
+   * - `'electron'`: `argv[0]` is the application and `argv[1]` varies depending on whether the electron application is packaged
+   * - `'user'`: just user arguments
+   *
+   * @example
+   * await program.parseAsync(); // parse process.argv and auto-detect electron and special node flags
+   * await program.parseAsync(process.argv); // assume argv[0] is app and argv[1] is script
+   * await program.parseAsync(my-args, { from: 'user' }); // just user supplied arguments, nothing special about argv[0]
+   *
+   * @param {string[]} [argv]
+   * @param {object} [parseOptions]
+   * @param {string} parseOptions.from - where the args are from: 'node', 'user', 'electron'
+   * @return {Promise}
+   */
+  async parseAsync(argv, parseOptions) {
+    this._prepareForParse();
+    const userArgs = this._prepareUserArgs(argv, parseOptions);
+    await this._parseCommand([], userArgs);
+    return this;
+  }
+  _prepareForParse() {
+    if (this._savedState === null) {
+      this.options.filter(
+        (option) => option.negate && option.defaultValue === void 0 && this.getOptionValue(option.attributeName()) === void 0
+      ).forEach((option) => {
+        const positiveLongFlag = option.long.replace(/^--no-/, "--");
+        if (!this._findOption(positiveLongFlag)) {
+          this.setOptionValueWithSource(
+            option.attributeName(),
+            true,
+            "default"
+          );
+        }
+      });
+      this.saveStateBeforeParse();
+    } else {
+      this.restoreStateBeforeParse();
+    }
+  }
+  /**
+   * Called the first time parse is called to save state and allow a restore before subsequent calls to parse.
+   * Not usually called directly, but available for subclasses to save their custom state.
+   *
+   * This is called in a lazy way. Only commands used in parsing chain will have state saved.
+   */
+  saveStateBeforeParse() {
+    this._savedState = {
+      // name is stable if supplied by author, but may be unspecified for root command and deduced during parsing
+      _name: this._name,
+      // option values before parse have default values (including false for negated options)
+      // shallow clones
+      _optionValues: { ...this._optionValues },
+      _optionValueSources: { ...this._optionValueSources }
+    };
+  }
+  /**
+   * Restore state before parse for calls after the first.
+   * Not usually called directly, but available for subclasses to save their custom state.
+   *
+   * This is called in a lazy way. Only commands used in parsing chain will have state restored.
+   */
+  restoreStateBeforeParse() {
+    if (this._storeOptionsAsProperties)
+      throw new Error(`Can not call parse again when storeOptionsAsProperties is true.
+- either make a new Command for each call to parse, or stop storing options as properties`);
+    this._name = this._savedState._name;
+    this._scriptPath = null;
+    this.rawArgs = [];
+    this._optionValues = { ...this._savedState._optionValues };
+    this._optionValueSources = { ...this._savedState._optionValueSources };
+    this.args = [];
+    this.processedArgs = [];
+  }
+  /**
+   * Throw if expected executable is missing. Add lots of help for author.
+   *
+   * @param {string} executableFile
+   * @param {string} executableDir
+   * @param {string} subcommandName
+   */
+  _checkForMissingExecutable(executableFile, executableDir, subcommandName) {
+    if (import_node_fs.default.existsSync(executableFile)) return;
+    const executableDirMessage = executableDir ? `searched for local subcommand relative to directory '${executableDir}'` : "no directory for search for local subcommand, use .executableDir() to supply a custom directory";
+    const executableMissing = `'${executableFile}' does not exist
+ - if '${subcommandName}' is not meant to be an executable command, remove description parameter from '.command()' and use '.description()' instead
+ - if the default executable name is not suitable, use the executableFile option to supply a custom name or path
+ - ${executableDirMessage}`;
+    throw new Error(executableMissing);
+  }
+  /**
+   * Execute a sub-command executable.
+   *
+   * @private
+   */
+  _executeSubCommand(subcommand, args) {
+    args = args.slice();
+    const sourceExt = [".js", ".ts", ".tsx", ".mjs", ".cjs"];
+    function findFile(baseDir, baseName) {
+      const localBin = import_node_path.default.resolve(baseDir, baseName);
+      if (import_node_fs.default.existsSync(localBin)) return localBin;
+      if (sourceExt.includes(import_node_path.default.extname(baseName))) return void 0;
+      const foundExt = sourceExt.find(
+        (ext) => import_node_fs.default.existsSync(`${localBin}${ext}`)
+      );
+      if (foundExt) return `${localBin}${foundExt}`;
+      return void 0;
+    }
+    this._checkForMissingMandatoryOptions();
+    this._checkForConflictingOptions();
+    let executableFile = subcommand._executableFile || `${this._name}-${subcommand._name}`;
+    let executableDir = this._executableDir || "";
+    if (this._scriptPath) {
+      let resolvedScriptPath;
+      try {
+        resolvedScriptPath = import_node_fs.default.realpathSync(this._scriptPath);
+      } catch {
+        resolvedScriptPath = this._scriptPath;
+      }
+      executableDir = import_node_path.default.resolve(
+        import_node_path.default.dirname(resolvedScriptPath),
+        executableDir
+      );
+    }
+    if (executableDir) {
+      let localFile = findFile(executableDir, executableFile);
+      if (!localFile && !subcommand._executableFile && this._scriptPath) {
+        const legacyName = import_node_path.default.basename(
+          this._scriptPath,
+          import_node_path.default.extname(this._scriptPath)
+        );
+        if (legacyName !== this._name) {
+          localFile = findFile(
+            executableDir,
+            `${legacyName}-${subcommand._name}`
+          );
+        }
+      }
+      executableFile = localFile || executableFile;
+    }
+    const launchWithNode = sourceExt.includes(import_node_path.default.extname(executableFile));
+    let proc;
+    if (import_node_process.default.platform !== "win32") {
+      if (launchWithNode) {
+        args.unshift(executableFile);
+        args = incrementNodeInspectorPort(import_node_process.default.execArgv).concat(args);
+        proc = import_node_child_process.default.spawn(import_node_process.default.argv[0], args, { stdio: "inherit" });
+      } else {
+        proc = import_node_child_process.default.spawn(executableFile, args, { stdio: "inherit" });
+      }
+    } else {
+      this._checkForMissingExecutable(
+        executableFile,
+        executableDir,
+        subcommand._name
+      );
+      args.unshift(executableFile);
+      args = incrementNodeInspectorPort(import_node_process.default.execArgv).concat(args);
+      proc = import_node_child_process.default.spawn(import_node_process.default.execPath, args, { stdio: "inherit" });
+    }
+    if (!proc.killed) {
+      const signals = ["SIGUSR1", "SIGUSR2", "SIGTERM", "SIGINT", "SIGHUP"];
+      signals.forEach((signal) => {
+        import_node_process.default.on(signal, () => {
+          if (proc.killed === false && proc.exitCode === null) {
+            proc.kill(signal);
+          }
+        });
+      });
+    }
+    const exitCallback = this._exitCallback;
+    proc.on("close", (code) => {
+      code = code ?? 1;
+      if (!exitCallback) {
+        import_node_process.default.exit(code);
+      } else {
+        exitCallback(
+          new CommanderError(
+            code,
+            "commander.executeSubCommandAsync",
+            "(close)"
+          )
+        );
+      }
+    });
+    proc.on("error", (err) => {
+      if (err.code === "ENOENT") {
+        this._checkForMissingExecutable(
+          executableFile,
+          executableDir,
+          subcommand._name
+        );
+      } else if (err.code === "EACCES") {
+        throw new Error(`'${executableFile}' not executable`);
+      }
+      if (!exitCallback) {
+        import_node_process.default.exit(1);
+      } else {
+        const wrappedError = new CommanderError(
+          1,
+          "commander.executeSubCommandAsync",
+          "(error)"
+        );
+        wrappedError.nestedError = err;
+        exitCallback(wrappedError);
+      }
+    });
+    this.runningCommand = proc;
+  }
+  /**
+   * @private
+   */
+  _dispatchSubcommand(commandName, operands, unknown2) {
+    const subCommand = this._findCommand(commandName);
+    if (!subCommand) this.help({ error: true });
+    subCommand._prepareForParse();
+    let promiseChain;
+    promiseChain = this._chainOrCallSubCommandHook(
+      promiseChain,
+      subCommand,
+      "preSubcommand"
+    );
+    promiseChain = this._chainOrCall(promiseChain, () => {
+      if (subCommand._executableHandler) {
+        this._executeSubCommand(subCommand, operands.concat(unknown2));
+      } else {
+        return subCommand._parseCommand(operands, unknown2);
+      }
+    });
+    return promiseChain;
+  }
+  /**
+   * Invoke help directly if possible, or dispatch if necessary.
+   * e.g. help foo
+   *
+   * @private
+   */
+  _dispatchHelpCommand(subcommandName) {
+    if (!subcommandName) {
+      this.help();
+    }
+    const subCommand = this._findCommand(subcommandName);
+    if (subCommand && !subCommand._executableHandler) {
+      subCommand.help();
+    }
+    return this._dispatchSubcommand(
+      subcommandName,
+      [],
+      [this._getHelpOption()?.long ?? this._getHelpOption()?.short ?? "--help"]
+    );
+  }
+  /**
+   * Check this.args against expected this.registeredArguments.
+   *
+   * @private
+   */
+  _checkNumberOfArguments() {
+    this.registeredArguments.forEach((arg, i2) => {
+      if (arg.required && this.args[i2] == null) {
+        this.missingArgument(arg.name());
+      }
+    });
+    if (this.registeredArguments.length > 0 && this.registeredArguments[this.registeredArguments.length - 1].variadic) {
+      return;
+    }
+    if (this.args.length > this.registeredArguments.length) {
+      this._excessArguments(this.args);
+    }
+  }
+  /**
+   * Process this.args using this.registeredArguments and save as this.processedArgs!
+   *
+   * @private
+   */
+  _processArguments() {
+    const myParseArg = (argument, value, previous) => {
+      let parsedValue = value;
+      if (value !== null && argument.parseArg) {
+        const invalidValueMessage = `error: command-argument value '${value}' is invalid for argument '${argument.name()}'.`;
+        parsedValue = this._callParseArg(
+          argument,
+          value,
+          previous,
+          invalidValueMessage
+        );
+      }
+      return parsedValue;
+    };
+    this._checkNumberOfArguments();
+    const processedArgs = [];
+    this.registeredArguments.forEach((declaredArg, index) => {
+      let value = declaredArg.defaultValue;
+      if (declaredArg.variadic) {
+        if (index < this.args.length) {
+          value = this.args.slice(index);
+          if (declaredArg.parseArg) {
+            value = value.reduce((processed, v2) => {
+              return myParseArg(declaredArg, v2, processed);
+            }, declaredArg.defaultValue);
+          }
+        } else if (value === void 0) {
+          value = [];
+        }
+      } else if (index < this.args.length) {
+        value = this.args[index];
+        if (declaredArg.parseArg) {
+          value = myParseArg(declaredArg, value, declaredArg.defaultValue);
+        }
+      }
+      processedArgs[index] = value;
+    });
+    this.processedArgs = processedArgs;
+  }
+  /**
+   * Once we have a promise we chain, but call synchronously until then.
+   *
+   * @param {(Promise|undefined)} promise
+   * @param {Function} fn
+   * @return {(Promise|undefined)}
+   * @private
+   */
+  _chainOrCall(promise2, fn) {
+    if (promise2?.then && typeof promise2.then === "function") {
+      return promise2.then(() => fn());
+    }
+    return fn();
+  }
+  /**
+   *
+   * @param {(Promise|undefined)} promise
+   * @param {string} event
+   * @return {(Promise|undefined)}
+   * @private
+   */
+  _chainOrCallHooks(promise2, event) {
+    let result = promise2;
+    const hooks = [];
+    this._getCommandAndAncestors().reverse().filter((cmd) => cmd._lifeCycleHooks[event] !== void 0).forEach((hookedCommand) => {
+      hookedCommand._lifeCycleHooks[event].forEach((callback) => {
+        hooks.push({ hookedCommand, callback });
+      });
+    });
+    if (event === "postAction") {
+      hooks.reverse();
+    }
+    hooks.forEach((hookDetail) => {
+      result = this._chainOrCall(result, () => {
+        return hookDetail.callback(hookDetail.hookedCommand, this);
+      });
+    });
+    return result;
+  }
+  /**
+   *
+   * @param {(Promise|undefined)} promise
+   * @param {Command} subCommand
+   * @param {string} event
+   * @return {(Promise|undefined)}
+   * @private
+   */
+  _chainOrCallSubCommandHook(promise2, subCommand, event) {
+    let result = promise2;
+    if (this._lifeCycleHooks[event] !== void 0) {
+      this._lifeCycleHooks[event].forEach((hook2) => {
+        result = this._chainOrCall(result, () => {
+          return hook2(this, subCommand);
+        });
+      });
+    }
+    return result;
+  }
+  /**
+   * Process arguments in context of this command.
+   * Returns action result, in case it is a promise.
+   *
+   * @private
+   */
+  _parseCommand(operands, unknown2) {
+    const parsed = this.parseOptions(unknown2);
+    this._parseOptionsEnv();
+    this._parseOptionsImplied();
+    operands = operands.concat(parsed.operands);
+    unknown2 = parsed.unknown;
+    this.args = operands.concat(unknown2);
+    if (operands && this._findCommand(operands[0])) {
+      return this._dispatchSubcommand(operands[0], operands.slice(1), unknown2);
+    }
+    if (this._getHelpCommand() && operands[0] === this._getHelpCommand().name()) {
+      return this._dispatchHelpCommand(operands[1]);
+    }
+    if (this._defaultCommandName) {
+      this._outputHelpIfRequested(unknown2);
+      return this._dispatchSubcommand(
+        this._defaultCommandName,
+        operands,
+        unknown2
+      );
+    }
+    if (this.commands.length && this.args.length === 0 && !this._actionHandler && !this._defaultCommandName) {
+      this.help({ error: true });
+    }
+    this._outputHelpIfRequested(parsed.unknown);
+    this._checkForMissingMandatoryOptions();
+    this._checkForConflictingOptions();
+    const checkForUnknownOptions = () => {
+      if (parsed.unknown.length > 0) {
+        this.unknownOption(parsed.unknown[0]);
+      }
+    };
+    const commandEvent = `command:${this.name()}`;
+    if (this._actionHandler) {
+      checkForUnknownOptions();
+      this._processArguments();
+      let promiseChain;
+      promiseChain = this._chainOrCallHooks(promiseChain, "preAction");
+      promiseChain = this._chainOrCall(
+        promiseChain,
+        () => this._actionHandler(this.processedArgs)
+      );
+      if (this.parent) {
+        promiseChain = this._chainOrCall(promiseChain, () => {
+          this.parent.emit(commandEvent, operands, unknown2);
+        });
+      }
+      promiseChain = this._chainOrCallHooks(promiseChain, "postAction");
+      return promiseChain;
+    }
+    if (this.parent?.listenerCount(commandEvent)) {
+      checkForUnknownOptions();
+      this._processArguments();
+      this.parent.emit(commandEvent, operands, unknown2);
+    } else if (operands.length) {
+      if (this._findCommand("*")) {
+        return this._dispatchSubcommand("*", operands, unknown2);
+      }
+      if (this.listenerCount("command:*")) {
+        this.emit("command:*", operands, unknown2);
+      } else if (this.commands.length) {
+        this.unknownCommand();
+      } else {
+        checkForUnknownOptions();
+        this._processArguments();
+      }
+    } else if (this.commands.length) {
+      checkForUnknownOptions();
+      this.help({ error: true });
+    } else {
+      checkForUnknownOptions();
+      this._processArguments();
+    }
+  }
+  /**
+   * Find matching command.
+   *
+   * @private
+   * @return {Command | undefined}
+   */
+  _findCommand(name) {
+    if (!name) return void 0;
+    return this.commands.find(
+      (cmd) => cmd._name === name || cmd._aliases.includes(name)
+    );
+  }
+  /**
+   * Return an option matching `arg` if any.
+   *
+   * @param {string} arg
+   * @return {Option}
+   * @package
+   */
+  _findOption(arg) {
+    return this.options.find((option) => option.is(arg));
+  }
+  /**
+   * Display an error message if a mandatory option does not have a value.
+   * Called after checking for help flags in leaf subcommand.
+   *
+   * @private
+   */
+  _checkForMissingMandatoryOptions() {
+    this._getCommandAndAncestors().forEach((cmd) => {
+      cmd.options.forEach((anOption) => {
+        if (anOption.mandatory && cmd.getOptionValue(anOption.attributeName()) === void 0) {
+          cmd.missingMandatoryOptionValue(anOption);
+        }
+      });
+    });
+  }
+  /**
+   * Display an error message if conflicting options are used together in this.
+   *
+   * @private
+   */
+  _checkForConflictingLocalOptions() {
+    const definedNonDefaultOptions = this.options.filter((option) => {
+      const optionKey = option.attributeName();
+      if (this.getOptionValue(optionKey) === void 0) {
+        return false;
+      }
+      return this.getOptionValueSource(optionKey) !== "default";
+    });
+    const optionsWithConflicting = definedNonDefaultOptions.filter(
+      (option) => option.conflictsWith.length > 0
+    );
+    optionsWithConflicting.forEach((option) => {
+      const conflictingAndDefined = definedNonDefaultOptions.find(
+        (defined) => option.conflictsWith.includes(defined.attributeName())
+      );
+      if (conflictingAndDefined) {
+        this._conflictingOption(option, conflictingAndDefined);
+      }
+    });
+  }
+  /**
+   * Display an error message if conflicting options are used together.
+   * Called after checking for help flags in leaf subcommand.
+   *
+   * @private
+   */
+  _checkForConflictingOptions() {
+    this._getCommandAndAncestors().forEach((cmd) => {
+      cmd._checkForConflictingLocalOptions();
+    });
+  }
+  /**
+   * Parse options from `argv` removing known options,
+   * and return argv split into operands and unknown arguments.
+   *
+   * Side effects: modifies command by storing options. Does not reset state if called again.
+   *
+   * Examples:
+   *
+   *     argv => operands, unknown
+   *     --known kkk op => [op], []
+   *     op --known kkk => [op], []
+   *     sub --unknown uuu op => [sub], [--unknown uuu op]
+   *     sub -- --unknown uuu op => [sub --unknown uuu op], []
+   *
+   * @param {string[]} args
+   * @return {{operands: string[], unknown: string[]}}
+   */
+  parseOptions(args) {
+    const operands = [];
+    const unknown2 = [];
+    let dest = operands;
+    function maybeOption(arg) {
+      return arg.length > 1 && arg[0] === "-";
+    }
+    const negativeNumberArg = (arg) => {
+      if (!/^-(\d+|\d*\.\d+)([eE][+-]?\d+)?$/.test(arg)) return false;
+      return !this._getCommandAndAncestors().some(
+        (cmd) => cmd.options.map((opt) => opt.short).some((short) => /^-\d$/.test(short))
+      );
+    };
+    let activeVariadicOption = null;
+    let activeGroup = null;
+    let i2 = 0;
+    while (i2 < args.length || activeGroup) {
+      const arg = activeGroup ?? args[i2++];
+      activeGroup = null;
+      if (arg === "--") {
+        if (dest === unknown2) dest.push(arg);
+        dest.push(...args.slice(i2));
+        break;
+      }
+      if (activeVariadicOption && (!maybeOption(arg) || negativeNumberArg(arg))) {
+        this.emit(`option:${activeVariadicOption.name()}`, arg);
+        continue;
+      }
+      activeVariadicOption = null;
+      if (maybeOption(arg)) {
+        const option = this._findOption(arg);
+        if (option) {
+          if (option.required) {
+            const value = args[i2++];
+            if (value === void 0) this.optionMissingArgument(option);
+            this.emit(`option:${option.name()}`, value);
+          } else if (option.optional) {
+            let value = null;
+            if (i2 < args.length && (!maybeOption(args[i2]) || negativeNumberArg(args[i2]))) {
+              value = args[i2++];
+            }
+            this.emit(`option:${option.name()}`, value);
+          } else {
+            this.emit(`option:${option.name()}`);
+          }
+          activeVariadicOption = option.variadic ? option : null;
+          continue;
+        }
+      }
+      if (arg.length > 2 && arg[0] === "-" && arg[1] !== "-") {
+        const option = this._findOption(`-${arg[1]}`);
+        if (option) {
+          if (option.required || option.optional && this._combineFlagAndOptionalValue) {
+            this.emit(`option:${option.name()}`, arg.slice(2));
+          } else {
+            this.emit(`option:${option.name()}`);
+            activeGroup = `-${arg.slice(2)}`;
+          }
+          continue;
+        }
+      }
+      if (/^--[^=]+=/.test(arg)) {
+        const index = arg.indexOf("=");
+        const option = this._findOption(arg.slice(0, index));
+        if (option && (option.required || option.optional)) {
+          this.emit(`option:${option.name()}`, arg.slice(index + 1));
+          continue;
+        }
+      }
+      if (dest === operands && maybeOption(arg) && !(this.commands.length === 0 && negativeNumberArg(arg))) {
+        dest = unknown2;
+      }
+      if ((this._enablePositionalOptions || this._passThroughOptions) && operands.length === 0 && unknown2.length === 0) {
+        if (this._findCommand(arg)) {
+          operands.push(arg);
+          unknown2.push(...args.slice(i2));
+          break;
+        } else if (this._getHelpCommand() && arg === this._getHelpCommand().name()) {
+          operands.push(arg, ...args.slice(i2));
+          break;
+        } else if (this._defaultCommandName) {
+          unknown2.push(arg, ...args.slice(i2));
+          break;
+        }
+      }
+      if (this._passThroughOptions) {
+        dest.push(arg, ...args.slice(i2));
+        break;
+      }
+      dest.push(arg);
+    }
+    return { operands, unknown: unknown2 };
+  }
+  /**
+   * Return an object containing local option values as key-value pairs.
+   *
+   * @return {object}
+   */
+  opts() {
+    if (this._storeOptionsAsProperties) {
+      const result = {};
+      const len = this.options.length;
+      for (let i2 = 0; i2 < len; i2++) {
+        const key = this.options[i2].attributeName();
+        result[key] = key === this._versionOptionName ? this._version : this[key];
+      }
+      return result;
+    }
+    return this._optionValues;
+  }
+  /**
+   * Return an object containing merged local and global option values as key-value pairs.
+   *
+   * @return {object}
+   */
+  optsWithGlobals() {
+    return this._getCommandAndAncestors().reduce(
+      (combinedOptions, cmd) => Object.assign(combinedOptions, cmd.opts()),
+      {}
+    );
+  }
+  /**
+   * Display error message and exit (or call exitOverride).
+   *
+   * @param {string} message
+   * @param {object} [errorOptions]
+   * @param {string} [errorOptions.code] - an id string representing the error
+   * @param {number} [errorOptions.exitCode] - used with process.exit
+   */
+  error(message, errorOptions) {
+    this._outputConfiguration.outputError(
+      `${message}
+`,
+      this._outputConfiguration.writeErr
+    );
+    if (typeof this._showHelpAfterError === "string") {
+      this._outputConfiguration.writeErr(`${this._showHelpAfterError}
+`);
+    } else if (this._showHelpAfterError) {
+      this._outputConfiguration.writeErr("\n");
+      this.outputHelp({ error: true });
+    }
+    const config2 = errorOptions || {};
+    const exitCode = config2.exitCode || 1;
+    const code = config2.code || "commander.error";
+    this._exit(exitCode, code, message);
+  }
+  /**
+   * Apply any option related environment variables, if option does
+   * not have a value from cli or client code.
+   *
+   * @private
+   */
+  _parseOptionsEnv() {
+    this.options.forEach((option) => {
+      if (option.envVar && option.envVar in import_node_process.default.env) {
+        const optionKey = option.attributeName();
+        if (this.getOptionValue(optionKey) === void 0 || ["default", "config", "env"].includes(
+          this.getOptionValueSource(optionKey)
+        )) {
+          if (option.required || option.optional) {
+            this.emit(`optionEnv:${option.name()}`, import_node_process.default.env[option.envVar]);
+          } else {
+            this.emit(`optionEnv:${option.name()}`);
+          }
+        }
+      }
+    });
+  }
+  /**
+   * Apply any implied option values, if option is undefined or default value.
+   *
+   * @private
+   */
+  _parseOptionsImplied() {
+    const dualHelper = new DualOptions(this.options);
+    const hasCustomOptionValue = (optionKey) => {
+      return this.getOptionValue(optionKey) !== void 0 && !["default", "implied"].includes(this.getOptionValueSource(optionKey));
+    };
+    this.options.filter(
+      (option) => option.implied !== void 0 && hasCustomOptionValue(option.attributeName()) && dualHelper.valueFromOption(
+        this.getOptionValue(option.attributeName()),
+        option
+      )
+    ).forEach((option) => {
+      Object.keys(option.implied).filter((impliedKey) => !hasCustomOptionValue(impliedKey)).forEach((impliedKey) => {
+        this.setOptionValueWithSource(
+          impliedKey,
+          option.implied[impliedKey],
+          "implied"
+        );
+      });
+    });
+  }
+  /**
+   * Argument `name` is missing.
+   *
+   * @param {string} name
+   * @private
+   */
+  missingArgument(name) {
+    const message = `error: missing required argument '${name}'`;
+    this.error(message, { code: "commander.missingArgument" });
+  }
+  /**
+   * `Option` is missing an argument.
+   *
+   * @param {Option} option
+   * @private
+   */
+  optionMissingArgument(option) {
+    const message = `error: option '${option.flags}' argument missing`;
+    this.error(message, { code: "commander.optionMissingArgument" });
+  }
+  /**
+   * `Option` does not have a value, and is a mandatory option.
+   *
+   * @param {Option} option
+   * @private
+   */
+  missingMandatoryOptionValue(option) {
+    const message = `error: required option '${option.flags}' not specified`;
+    this.error(message, { code: "commander.missingMandatoryOptionValue" });
+  }
+  /**
+   * `Option` conflicts with another option.
+   *
+   * @param {Option} option
+   * @param {Option} conflictingOption
+   * @private
+   */
+  _conflictingOption(option, conflictingOption) {
+    const findBestOptionFromValue = (option2) => {
+      const optionKey = option2.attributeName();
+      const optionValue = this.getOptionValue(optionKey);
+      const negativeOption = this.options.find(
+        (target) => target.negate && optionKey === target.attributeName()
+      );
+      const positiveOption = this.options.find(
+        (target) => !target.negate && optionKey === target.attributeName()
+      );
+      if (negativeOption && (negativeOption.presetArg === void 0 && optionValue === false || negativeOption.presetArg !== void 0 && optionValue === negativeOption.presetArg)) {
+        return negativeOption;
+      }
+      return positiveOption || option2;
+    };
+    const getErrorMessage = (option2) => {
+      const bestOption = findBestOptionFromValue(option2);
+      const optionKey = bestOption.attributeName();
+      const source = this.getOptionValueSource(optionKey);
+      if (source === "env") {
+        return `environment variable '${bestOption.envVar}'`;
+      }
+      return `option '${bestOption.flags}'`;
+    };
+    const message = `error: ${getErrorMessage(option)} cannot be used with ${getErrorMessage(conflictingOption)}`;
+    this.error(message, { code: "commander.conflictingOption" });
+  }
+  /**
+   * Unknown option `flag`.
+   *
+   * @param {string} flag
+   * @private
+   */
+  unknownOption(flag) {
+    if (this._allowUnknownOption) return;
+    let suggestion = "";
+    if (flag.startsWith("--") && this._showSuggestionAfterError) {
+      let candidateFlags = [];
+      let command = this;
+      do {
+        const moreFlags = command.createHelp().visibleOptions(command).filter((option) => option.long).map((option) => option.long);
+        candidateFlags = candidateFlags.concat(moreFlags);
+        command = command.parent;
+      } while (command && !command._enablePositionalOptions);
+      suggestion = suggestSimilar(flag, candidateFlags);
+    }
+    const message = `error: unknown option '${flag}'${suggestion}`;
+    this.error(message, { code: "commander.unknownOption" });
+  }
+  /**
+   * Excess arguments, more than expected.
+   *
+   * @param {string[]} receivedArgs
+   * @private
+   */
+  _excessArguments(receivedArgs) {
+    if (this._allowExcessArguments) return;
+    const expected = this.registeredArguments.length;
+    const s2 = expected === 1 ? "" : "s";
+    const received = receivedArgs.length;
+    const forSubcommand = this.parent ? ` for '${this.name()}'` : "";
+    const details = receivedArgs.join(", ");
+    const message = `error: too many arguments${forSubcommand}. Expected ${expected} argument${s2} but got ${received}: ${details}.`;
+    this.error(message, { code: "commander.excessArguments" });
+  }
+  /**
+   * Unknown command.
+   *
+   * @private
+   */
+  unknownCommand() {
+    const unknownName = this.args[0];
+    let suggestion = "";
+    if (this._showSuggestionAfterError) {
+      const candidateNames = [];
+      this.createHelp().visibleCommands(this).forEach((command) => {
+        candidateNames.push(command.name());
+        if (command.alias()) candidateNames.push(command.alias());
+      });
+      suggestion = suggestSimilar(unknownName, candidateNames);
+    }
+    const message = `error: unknown command '${unknownName}'${suggestion}`;
+    this.error(message, { code: "commander.unknownCommand" });
+  }
+  /**
+   * Get or set the program version.
+   *
+   * This method auto-registers the "-V, --version" option which will print the version number.
+   *
+   * You can optionally supply the flags and description to override the defaults.
+   *
+   * @param {string} [str]
+   * @param {string} [flags]
+   * @param {string} [description]
+   * @return {(this | string | undefined)} `this` command for chaining, or version string if no arguments
+   */
+  version(str2, flags, description) {
+    if (str2 === void 0) return this._version;
+    this._version = str2;
+    flags = flags || "-V, --version";
+    description = description || "output the version number";
+    const versionOption = this.createOption(flags, description);
+    this._versionOptionName = versionOption.attributeName();
+    this._registerOption(versionOption);
+    this.on("option:" + versionOption.name(), () => {
+      this._outputConfiguration.writeOut(`${str2}
+`);
+      this._exit(0, "commander.version", str2);
+    });
+    return this;
+  }
+  /**
+   * Set the description.
+   *
+   * @param {string} [str]
+   * @param {object} [argsDescription]
+   * @return {(string|Command)}
+   */
+  description(str2, argsDescription) {
+    if (str2 === void 0 && argsDescription === void 0)
+      return this._description;
+    this._description = str2;
+    if (argsDescription) {
+      this._argsDescription = argsDescription;
+    }
+    return this;
+  }
+  /**
+   * Set the summary. Used when listed as subcommand of parent.
+   *
+   * @param {string} [str]
+   * @return {(string|Command)}
+   */
+  summary(str2) {
+    if (str2 === void 0) return this._summary;
+    this._summary = str2;
+    return this;
+  }
+  /**
+   * Set an alias for the command.
+   *
+   * You may call more than once to add multiple aliases. Only the first alias is shown in the auto-generated help.
+   *
+   * @param {string} [alias]
+   * @return {(string|Command)}
+   */
+  alias(alias) {
+    if (alias === void 0) return this._aliases[0];
+    let command = this;
+    if (this.commands.length !== 0 && this.commands[this.commands.length - 1]._executableHandler) {
+      command = this.commands[this.commands.length - 1];
+    }
+    if (alias === command._name)
+      throw new Error("Command alias can't be the same as its name");
+    const matchingCommand = this.parent?._findCommand(alias);
+    if (matchingCommand) {
+      const existingCmd = [matchingCommand.name()].concat(matchingCommand.aliases()).join("|");
+      throw new Error(
+        `cannot add alias '${alias}' to command '${this.name()}' as already have command '${existingCmd}'`
+      );
+    }
+    command._aliases.push(alias);
+    return this;
+  }
+  /**
+   * Set aliases for the command.
+   *
+   * Only the first alias is shown in the auto-generated help.
+   *
+   * @param {string[]} [aliases]
+   * @return {(string[]|Command)}
+   */
+  aliases(aliases) {
+    if (aliases === void 0) return this._aliases;
+    aliases.forEach((alias) => this.alias(alias));
+    return this;
+  }
+  /**
+   * Set / get the command usage `str`.
+   *
+   * @param {string} [str]
+   * @return {(string|Command)}
+   */
+  usage(str2) {
+    if (str2 === void 0) {
+      if (this._usage) return this._usage;
+      const args = this.registeredArguments.map((arg) => {
+        return humanReadableArgName(arg);
+      });
+      return [].concat(
+        this.options.length || this._helpOption !== null ? "[options]" : [],
+        this.commands.length ? "[command]" : [],
+        this.registeredArguments.length ? args : []
+      ).join(" ");
+    }
+    this._usage = str2;
+    return this;
+  }
+  /**
+   * Get or set the name of the command.
+   *
+   * @param {string} [str]
+   * @return {(string|Command)}
+   */
+  name(str2) {
+    if (str2 === void 0) return this._name;
+    this._name = str2;
+    return this;
+  }
+  /**
+   * Set/get the help group heading for this subcommand in parent command's help.
+   *
+   * @param {string} [heading]
+   * @return {Command | string}
+   */
+  helpGroup(heading) {
+    if (heading === void 0) return this._helpGroupHeading ?? "";
+    this._helpGroupHeading = heading;
+    return this;
+  }
+  /**
+   * Set/get the default help group heading for subcommands added to this command.
+   * (This does not override a group set directly on the subcommand using .helpGroup().)
+   *
+   * @example
+   * program.commandsGroup('Development Commands:');
+   * program.command('watch')...
+   * program.command('lint')...
+   * ...
+   *
+   * @param {string} [heading]
+   * @returns {Command | string}
+   */
+  commandsGroup(heading) {
+    if (heading === void 0) return this._defaultCommandGroup ?? "";
+    this._defaultCommandGroup = heading;
+    return this;
+  }
+  /**
+   * Set/get the default help group heading for options added to this command.
+   * (This does not override a group set directly on the option using .helpGroup().)
+   *
+   * @example
+   * program
+   *   .optionsGroup('Development Options:')
+   *   .option('-d, --debug', 'output extra debugging')
+   *   .option('-p, --profile', 'output profiling information')
+   *
+   * @param {string} [heading]
+   * @returns {Command | string}
+   */
+  optionsGroup(heading) {
+    if (heading === void 0) return this._defaultOptionGroup ?? "";
+    this._defaultOptionGroup = heading;
+    return this;
+  }
+  /**
+   * @param {Option} option
+   * @private
+   */
+  _initOptionGroup(option) {
+    if (this._defaultOptionGroup && !option.helpGroupHeading)
+      option.helpGroup(this._defaultOptionGroup);
+  }
+  /**
+   * @param {Command} cmd
+   * @private
+   */
+  _initCommandGroup(cmd) {
+    if (this._defaultCommandGroup && !cmd.helpGroup())
+      cmd.helpGroup(this._defaultCommandGroup);
+  }
+  /**
+   * Set the name of the command from script filename, such as process.argv[1],
+   * or import.meta.filename.
+   *
+   * (Used internally and public although not documented in README.)
+   *
+   * @example
+   * program.nameFromFilename(import.meta.filename);
+   *
+   * @param {string} filename
+   * @return {Command}
+   */
+  nameFromFilename(filename) {
+    this._name = import_node_path.default.basename(filename, import_node_path.default.extname(filename));
+    return this;
+  }
+  /**
+   * Get or set the directory for searching for executable subcommands of this command.
+   *
+   * @example
+   * program.executableDir(import.meta.dirname);
+   * // or
+   * program.executableDir('subcommands');
+   *
+   * @param {string} [path]
+   * @return {(string|null|Command)}
+   */
+  executableDir(path25) {
+    if (path25 === void 0) return this._executableDir;
+    this._executableDir = path25;
+    return this;
+  }
+  /**
+   * Return program help documentation.
+   *
+   * @param {{ error: boolean }} [contextOptions] - pass {error:true} to wrap for stderr instead of stdout
+   * @return {string}
+   */
+  helpInformation(contextOptions) {
+    const helper = this.createHelp();
+    const context = this._getOutputContext(contextOptions);
+    helper.prepareContext({
+      error: context.error,
+      helpWidth: context.helpWidth,
+      outputHasColors: context.hasColors
+    });
+    const text = helper.formatHelp(this, helper);
+    if (context.hasColors) return text;
+    return this._outputConfiguration.stripColor(text);
+  }
+  /**
+   * @typedef HelpContext
+   * @type {object}
+   * @property {boolean} error
+   * @property {number} helpWidth
+   * @property {boolean} hasColors
+   * @property {function} write - includes stripColor if needed
+   *
+   * @returns {HelpContext}
+   * @private
+   */
+  _getOutputContext(contextOptions) {
+    contextOptions = contextOptions || {};
+    const error62 = !!contextOptions.error;
+    let baseWrite;
+    let hasColors;
+    let helpWidth;
+    if (error62) {
+      baseWrite = (str2) => this._outputConfiguration.writeErr(str2);
+      hasColors = this._outputConfiguration.getErrHasColors();
+      helpWidth = this._outputConfiguration.getErrHelpWidth();
+    } else {
+      baseWrite = (str2) => this._outputConfiguration.writeOut(str2);
+      hasColors = this._outputConfiguration.getOutHasColors();
+      helpWidth = this._outputConfiguration.getOutHelpWidth();
+    }
+    const write = (str2) => {
+      if (!hasColors) str2 = this._outputConfiguration.stripColor(str2);
+      return baseWrite(str2);
+    };
+    return { error: error62, write, hasColors, helpWidth };
+  }
+  /**
+   * Output help information for this command.
+   *
+   * Outputs built-in help, and custom text added using `.addHelpText()`.
+   *
+   * @param {{ error: boolean } | Function} [contextOptions] - pass {error:true} to write to stderr instead of stdout
+   */
+  outputHelp(contextOptions) {
+    let deprecatedCallback;
+    if (typeof contextOptions === "function") {
+      deprecatedCallback = contextOptions;
+      contextOptions = void 0;
+    }
+    const outputContext = this._getOutputContext(contextOptions);
+    const eventContext = {
+      error: outputContext.error,
+      write: outputContext.write,
+      command: this
+    };
+    this._getCommandAndAncestors().reverse().forEach((command) => command.emit("beforeAllHelp", eventContext));
+    this.emit("beforeHelp", eventContext);
+    let helpInformation = this.helpInformation({ error: outputContext.error });
+    if (deprecatedCallback) {
+      helpInformation = deprecatedCallback(helpInformation);
+      if (typeof helpInformation !== "string" && !Buffer.isBuffer(helpInformation)) {
+        throw new Error("outputHelp callback must return a string or a Buffer");
+      }
+    }
+    outputContext.write(helpInformation);
+    if (this._getHelpOption()?.long) {
+      this.emit(this._getHelpOption().long);
+    }
+    this.emit("afterHelp", eventContext);
+    this._getCommandAndAncestors().forEach(
+      (command) => command.emit("afterAllHelp", eventContext)
+    );
+  }
+  /**
+   * You can pass in flags and a description to customise the built-in help option.
+   * Pass in false to disable the built-in help option.
+   *
+   * @example
+   * program.helpOption('-?, --help', 'show help'); // customise
+   * program.helpOption(false); // disable
+   *
+   * @param {(string | boolean)} flags
+   * @param {string} [description]
+   * @return {Command} `this` command for chaining
+   */
+  helpOption(flags, description) {
+    if (typeof flags === "boolean") {
+      if (flags) {
+        if (this._helpOption === null) this._helpOption = void 0;
+        if (this._defaultOptionGroup) {
+          this._initOptionGroup(this._getHelpOption());
+        }
+      } else {
+        this._helpOption = null;
+      }
+      return this;
+    }
+    this._helpOption = this.createOption(
+      flags ?? "-h, --help",
+      description ?? "display help for command"
+    );
+    if (flags || description) this._initOptionGroup(this._helpOption);
+    return this;
+  }
+  /**
+   * Lazy create help option.
+   * Returns null if has been disabled with .helpOption(false).
+   *
+   * @returns {(Option | null)} the help option
+   * @package
+   */
+  _getHelpOption() {
+    if (this._helpOption === void 0) {
+      this.helpOption(void 0, void 0);
+    }
+    return this._helpOption;
+  }
+  /**
+   * Supply your own option to use for the built-in help option.
+   * This is an alternative to using helpOption() to customise the flags and description etc.
+   *
+   * @param {Option} option
+   * @return {Command} `this` command for chaining
+   */
+  addHelpOption(option) {
+    this._helpOption = option;
+    this._initOptionGroup(option);
+    return this;
+  }
+  /**
+   * Output help information and exit.
+   *
+   * Outputs built-in help, and custom text added using `.addHelpText()`.
+   *
+   * @param {{ error: boolean }} [contextOptions] - pass {error:true} to write to stderr instead of stdout
+   */
+  help(contextOptions) {
+    this.outputHelp(contextOptions);
+    let exitCode = Number(import_node_process.default.exitCode ?? 0);
+    if (exitCode === 0 && contextOptions && typeof contextOptions !== "function" && contextOptions.error) {
+      exitCode = 1;
+    }
+    this._exit(exitCode, "commander.help", "(outputHelp)");
+  }
+  /**
+   * // Do a little typing to coordinate emit and listener for the help text events.
+   * @typedef HelpTextEventContext
+   * @type {object}
+   * @property {boolean} error
+   * @property {Command} command
+   * @property {function} write
+   */
+  /**
+   * Add additional text to be displayed with the built-in help.
+   *
+   * Position is 'before' or 'after' to affect just this command,
+   * and 'beforeAll' or 'afterAll' to affect this command and all its subcommands.
+   *
+   * @param {string} position - before or after built-in help
+   * @param {(string | Function)} text - string to add, or a function returning a string
+   * @return {Command} `this` command for chaining
+   */
+  addHelpText(position, text) {
+    const allowedValues = ["beforeAll", "before", "after", "afterAll"];
+    if (!allowedValues.includes(position)) {
+      throw new Error(`Unexpected value for position to addHelpText.
+Expecting one of '${allowedValues.join("', '")}'`);
+    }
+    const helpEvent = `${position}Help`;
+    this.on(helpEvent, (context) => {
+      let helpStr;
+      if (typeof text === "function") {
+        helpStr = text({ error: context.error, command: context.command });
+      } else {
+        helpStr = text;
+      }
+      if (helpStr) {
+        context.write(`${helpStr}
+`);
+      }
+    });
+    return this;
+  }
+  /**
+   * Output help information if help flags specified
+   *
+   * @param {Array} args - array of options to search for help flags
+   * @private
+   */
+  _outputHelpIfRequested(args) {
+    const helpOption = this._getHelpOption();
+    const helpRequested = helpOption && args.find((arg) => helpOption.is(arg));
+    if (helpRequested) {
+      this.outputHelp();
+      this._exit(0, "commander.helpDisplayed", "(outputHelp)");
+    }
+  }
+};
+function incrementNodeInspectorPort(args) {
+  return args.map((arg) => {
+    if (!arg.startsWith("--inspect")) {
+      return arg;
+    }
+    let debugOption;
+    let debugHost = "127.0.0.1";
+    let debugPort = "9229";
+    let match;
+    if ((match = arg.match(/^(--inspect(-brk|-wait)?)$/)) !== null) {
+      debugOption = match[1];
+    } else if ((match = arg.match(
+      /^(--inspect(-brk|-port|-wait)?)=(\[[^\]]+\]|[^:]+)$/
+    )) !== null) {
+      debugOption = match[1];
+      if (/^\d+$/.test(match[3])) {
+        debugPort = match[3];
+      } else {
+        debugHost = match[3];
+      }
+    } else if ((match = arg.match(
+      /^(--inspect(-brk|-port|-wait)?)=(\[[^\]]+\]|[^:]+):(\d+)$/
+    )) !== null) {
+      debugOption = match[1];
+      debugHost = match[3];
+      debugPort = match[4];
+    }
+    if (debugOption && debugPort !== "0") {
+      return `${debugOption}=${debugHost}:${parseInt(debugPort) + 1}`;
+    }
+    return arg;
+  });
+}
+function useColor() {
+  if (import_node_process.default.env.NO_COLOR || import_node_process.default.env.FORCE_COLOR === "0" || import_node_process.default.env.FORCE_COLOR === "false")
+    return false;
+  if (import_node_process.default.env.FORCE_COLOR || import_node_process.default.env.CLICOLOR_FORCE !== void 0)
+    return true;
+  return void 0;
+}
+
+// node_modules/commander/index.js
+var program = new Command();
 
 // src/cli/index.ts
 var import_node_url4 = require("node:url");
 
 // src/composition/local.ts
-var import_node_fs15 = require("node:fs");
+var import_node_fs16 = require("node:fs");
 var import_node_os5 = require("node:os");
-var import_node_path35 = require("node:path");
+var import_node_path36 = require("node:path");
 
 // src/architecture/workspace-resolve.ts
-var import_node_fs = require("node:fs");
-var import_node_path3 = require("node:path");
+var import_node_fs2 = require("node:fs");
+var import_node_path4 = require("node:path");
 
 // src/architecture/glob.ts
 var MAX_REGEX_CACHE = 512;
@@ -34919,10 +35281,10 @@ function isTestFile(filePath) {
 }
 
 // src/architecture/imports.ts
-var import_node_path2 = require("node:path");
+var import_node_path3 = require("node:path");
 
 // src/architecture/workspaces.ts
-var import_node_path = require("node:path");
+var import_node_path2 = require("node:path");
 var import_yaml = __toESM(require_dist(), 1);
 var CONDITION_PRIORITY = [
   "source",
@@ -34949,7 +35311,7 @@ function cleanHashImportTarget(raw) {
 function rebaseRepoRelativePath(baseDir, relTarget) {
   const clean = relTarget.replace(/\\/g, "/").trim();
   if (!clean || clean.startsWith("/")) return void 0;
-  const joined = baseDir ? import_node_path.posix.join(baseDir, clean) : import_node_path.posix.normalize(clean);
+  const joined = baseDir ? import_node_path2.posix.join(baseDir, clean) : import_node_path2.posix.normalize(clean);
   const norm = normalizePath(joined);
   if (!norm || norm === ".") return "";
   if (norm === ".." || norm.startsWith("../")) return void 0;
@@ -35166,7 +35528,7 @@ function resolveNodeWorkspaceSpecifier(specifier, packages, existsFile, resolveC
   const expandedTargets = [];
   for (const target of relTargets) {
     for (const variant of mirrorBuildToSourceCandidates(target)) {
-      const joined = normalizePath(pkg.dir ? import_node_path.posix.join(pkg.dir, variant) : variant);
+      const joined = normalizePath(pkg.dir ? import_node_path2.posix.join(pkg.dir, variant) : variant);
       if (joined && joined !== ".." && !joined.startsWith("../")) {
         expandedTargets.push(joined);
       }
@@ -35185,7 +35547,7 @@ function resolvePackageHashImport(specifier, pkgImports, existsFile, resolveCand
   for (const target of targets) {
     if (target.startsWith("#")) continue;
     if (target.startsWith("./") || target.startsWith("../")) {
-      const joined = normalizePath(pkgImports.dir ? import_node_path.posix.join(pkgImports.dir, target) : target);
+      const joined = normalizePath(pkgImports.dir ? import_node_path2.posix.join(pkgImports.dir, target) : target);
       if (!joined || joined === ".." || joined.startsWith("../")) continue;
       const resolved = resolveCandidate(joined);
       if (existsFile(resolved)) {
@@ -36813,24 +37175,24 @@ function getJvmTreeIndex(files) {
   const byLastDirSeg = /* @__PURE__ */ new Map();
   const seenDirs = /* @__PURE__ */ new Set();
   for (const f2 of [...prod, ...test]) {
-    const base = import_node_path2.posix.basename(f2);
+    const base = import_node_path3.posix.basename(f2);
     let baseList = byBaseName.get(base);
     if (!baseList) {
       baseList = [];
       byBaseName.set(base, baseList);
     }
     baseList.push(f2);
-    let dir = import_node_path2.posix.dirname(f2);
+    let dir = import_node_path3.posix.dirname(f2);
     while (dir && dir !== "." && !seenDirs.has(dir)) {
       seenDirs.add(dir);
-      const lastSeg = import_node_path2.posix.basename(dir);
+      const lastSeg = import_node_path3.posix.basename(dir);
       let dirList = byLastDirSeg.get(lastSeg);
       if (!dirList) {
         dirList = [];
         byLastDirSeg.set(lastSeg, dirList);
       }
       dirList.push(dir);
-      const parent = import_node_path2.posix.dirname(dir);
+      const parent = import_node_path3.posix.dirname(dir);
       dir = parent === dir ? "" : parent;
     }
   }
@@ -36847,7 +37209,7 @@ function findJvmFileAcrossRoots(specPath, exts, ctx) {
       const idx = getJvmTreeIndex(set2);
       for (const ext of exts) {
         const rel = `${specPath}.${ext}`;
-        const base = import_node_path2.posix.basename(rel);
+        const base = import_node_path3.posix.basename(rel);
         const candidates = idx.byBaseName.get(base);
         if (!candidates) continue;
         for (const f2 of candidates) {
@@ -36880,7 +37242,7 @@ function findJvmFileAcrossRoots(specPath, exts, ctx) {
 function findJvmPackageDirsInTree(pkgPath, ctx) {
   const normPkg = normalizePath(pkgPath);
   if (!normPkg) return [];
-  const lastSeg = import_node_path2.posix.basename(normPkg);
+  const lastSeg = import_node_path3.posix.basename(normPkg);
   const suffix = `/${normPkg}`;
   const out2 = [];
   const seen = /* @__PURE__ */ new Set();
@@ -36910,7 +37272,7 @@ function findJvmPackage(cleaned, stringSpans) {
 function findJvmSourceRoot(normSource, declaredPackage) {
   if (!declaredPackage) return "";
   const pkgPath = declaredPackage.replace(/\./g, "/");
-  const dir = import_node_path2.posix.dirname(normSource);
+  const dir = import_node_path3.posix.dirname(normSource);
   if (dir === pkgPath) return "";
   if (dir.endsWith(`/${pkgPath}`)) {
     return dir.slice(0, dir.length - pkgPath.length - 1);
@@ -37228,7 +37590,7 @@ function stripJsonc(text) {
 }
 function rebaseFromDir(baseDir, rel) {
   const cleaned = rel.replace(/\\/g, "/");
-  const joined = baseDir && baseDir !== "." ? import_node_path2.posix.join(baseDir, cleaned) : import_node_path2.posix.normalize(cleaned);
+  const joined = baseDir && baseDir !== "." ? import_node_path3.posix.join(baseDir, cleaned) : import_node_path3.posix.normalize(cleaned);
   const norm = normalizePath(joined);
   return norm === "" ? "." : norm;
 }
@@ -37311,7 +37673,7 @@ function parseTsConfigInternal(raw, readRelative, depth = 0, configDir = "", roo
       const extTarget = rebaseFromDir(configDir, ext);
       const found = readTsConfigTarget(extTarget, readRelative);
       if (found) {
-        const rawParentDir = import_node_path2.posix.dirname(found.resolvedPath);
+        const rawParentDir = import_node_path3.posix.dirname(found.resolvedPath);
         const parentDir = rawParentDir === "." ? "" : rawParentDir;
         const parent = parseTsConfigInternal(
           found.raw,
@@ -37359,7 +37721,7 @@ function parseTsConfigInternal(raw, readRelative, depth = 0, configDir = "", roo
       const refTarget = rebaseFromDir(configDir, refRel);
       const found = readTsConfigTarget(refTarget, readRelative);
       if (!found) continue;
-      const rawRefDir = import_node_path2.posix.dirname(found.resolvedPath);
+      const rawRefDir = import_node_path3.posix.dirname(found.resolvedPath);
       const refDir = rawRefDir === "." ? "" : rawRefDir;
       const refParsed = parseTsConfigInternal(found.raw, readRelative, depth + 1, refDir, refDir);
       if (!refParsed) continue;
@@ -37475,7 +37837,7 @@ function rebaseRepoRelativeDir(baseDir, rawDir) {
   if (!slashNorm || slashNorm.startsWith("/") || /^[A-Za-z]:/.test(slashNorm)) {
     return null;
   }
-  const joined = import_node_path2.posix.normalize(base ? `${base}/${slashNorm}` : slashNorm);
+  const joined = import_node_path3.posix.normalize(base ? `${base}/${slashNorm}` : slashNorm);
   if (joined === ".." || joined.startsWith("../")) {
     return null;
   }
@@ -37589,17 +37951,17 @@ function parsePubspecName(raw) {
 }
 function readOptionalFile(ctx, relPath) {
   if (!ctx.workspaceDir || !ctx.fs) return null;
-  return ctx.fs.readTextSync((0, import_node_path2.resolve)(ctx.workspaceDir, relPath));
+  return ctx.fs.readTextSync((0, import_node_path3.resolve)(ctx.workspaceDir, relPath));
 }
 var workspaceTsConfigCache = /* @__PURE__ */ new WeakMap();
 function listAncestorDirs(filePath) {
   const norm = normalizePath(filePath);
   if (!norm || norm === ".") return [""];
   const dirs = [];
-  let dir = import_node_path2.posix.dirname(norm);
+  let dir = import_node_path3.posix.dirname(norm);
   while (dir && dir !== ".") {
     dirs.push(dir);
-    const parent = import_node_path2.posix.dirname(dir);
+    const parent = import_node_path3.posix.dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
@@ -37807,7 +38169,7 @@ function resolveGoImport(specifier, normSource, ctx) {
     return best.dir || ".";
   }
   const subpath = specifier.slice(best.modulePath.length + 1);
-  return normalizePath(best.dir ? import_node_path2.posix.join(best.dir, subpath) : subpath);
+  return normalizePath(best.dir ? import_node_path3.posix.join(best.dir, subpath) : subpath);
 }
 function resolveDartPackageForFile(sourceFilePath, ctx) {
   const res = resolveNearestManifestValue(
@@ -37966,10 +38328,10 @@ function parseCargoManifest(raw, manifestDir = "") {
     if (t2.path !== void 0) {
       const cleanPath = t2.path.replace(/\\/g, "/").trim();
       if (!cleanPath || cleanPath.startsWith("/")) return;
-      const joined = normManifestDir ? import_node_path2.posix.join(normManifestDir, cleanPath) : import_node_path2.posix.normalize(cleanPath);
+      const joined = normManifestDir ? import_node_path3.posix.join(normManifestDir, cleanPath) : import_node_path3.posix.normalize(cleanPath);
       const norm = normalizePath(joined);
       if (!norm || norm === ".." || norm.startsWith("../")) return;
-      const rawDir = import_node_path2.posix.dirname(norm);
+      const rawDir = import_node_path3.posix.dirname(norm);
       const dir = rawDir === "." ? "" : rawDir;
       info.explicitTargets.push({ kind: t2.kind, rootFile: norm, dir });
       if (t2.kind === "lib") {
@@ -38075,7 +38437,7 @@ function parseCargoManifest(raw, manifestDir = "") {
       for (const m2 of rawVal.matchAll(/(['"])([^'"]+)\1/g)) {
         const pat = m2[2]?.replace(/\\/g, "/").trim().replace(/\/+$/, "");
         if (!pat) continue;
-        const rebased = normManifestDir ? import_node_path2.posix.join(normManifestDir, pat) : pat;
+        const rebased = normManifestDir ? import_node_path3.posix.join(normManifestDir, pat) : pat;
         const clean = normalizePath(rebased);
         if (clean && !clean.startsWith("..")) {
           targetArr.push(clean);
@@ -38264,15 +38626,15 @@ function getPythonRootsFromKnownFiles(files) {
   }
   return cached2;
 }
-function existsRepoFile(path24, ctx) {
-  const norm = normalizePath(path24);
+function existsRepoFile(path25, ctx) {
+  const norm = normalizePath(path25);
   if (!norm) return false;
   if (ctx.extraFiles?.has(norm)) return true;
   if (ctx.knownFiles) {
     return ctx.knownFiles.has(norm);
   }
   if (!ctx.workspaceDir || !ctx.fs) return false;
-  return ctx.fs.isFileSync((0, import_node_path2.resolve)(ctx.workspaceDir, norm));
+  return ctx.fs.isFileSync((0, import_node_path3.resolve)(ctx.workspaceDir, norm));
 }
 var repoPrefixCache = /* @__PURE__ */ new WeakMap();
 function getRepoPrefixSet(files) {
@@ -38301,7 +38663,7 @@ function existsRepoPrefix(prefixDir, ctx) {
     return getRepoPrefixSet(ctx.knownFiles).has(norm);
   }
   if (!ctx.workspaceDir || !ctx.fs) return false;
-  return ctx.fs.existsSync((0, import_node_path2.resolve)(ctx.workspaceDir, norm));
+  return ctx.fs.existsSync((0, import_node_path3.resolve)(ctx.workspaceDir, norm));
 }
 function expandTsJsCandidatePaths(basePath) {
   const norm = normalizePath(basePath);
@@ -38408,7 +38770,7 @@ function listTsConfigAliasCandidates(specifier, tsconfig) {
   }
   if (tsconfig.baseUrl) {
     const basePrefix = tsconfig.baseUrl !== "." ? `${tsconfig.baseUrl}/` : "";
-    pushAll(import_node_path2.posix.join(basePrefix, specifier));
+    pushAll(import_node_path3.posix.join(basePrefix, specifier));
   }
   return out2;
 }
@@ -38434,7 +38796,7 @@ function matchTsConfigAlias(specifier, tsconfig, ctx) {
   }
   if (tsconfig.baseUrl) {
     const basePrefix = tsconfig.baseUrl !== "." ? `${tsconfig.baseUrl}/` : "";
-    const joined = normalizePath(import_node_path2.posix.join(basePrefix, specifier));
+    const joined = normalizePath(import_node_path3.posix.join(basePrefix, specifier));
     const resolved = resolveTsJsCandidate(joined, ctx);
     if (existsRepoFile(resolved, ctx)) return resolved;
   }
@@ -38449,9 +38811,9 @@ function extractNpmPackageName(specifier) {
   return specifier.split("/")[0] ?? specifier;
 }
 function joinRelativePosix(sourceFilePath, relSpec) {
-  const dir = import_node_path2.posix.dirname(normalizePath(sourceFilePath));
-  const raw = dir === "." ? relSpec : import_node_path2.posix.join(dir, relSpec);
-  return normalizePath(import_node_path2.posix.normalize(raw));
+  const dir = import_node_path3.posix.dirname(normalizePath(sourceFilePath));
+  const raw = dir === "." ? relSpec : import_node_path3.posix.join(dir, relSpec);
+  return normalizePath(import_node_path3.posix.normalize(raw));
 }
 var KNOWN_EXTERNAL_JVM_PREFIXES = [
   "java.",
@@ -38471,12 +38833,12 @@ function resolveRelativePythonSpec(specifier, normSource, ctx) {
   const dotMatch = specifier.match(/^(\.+)(.*)$/);
   const dots = dotMatch?.[1]?.length ?? 1;
   const remainder = (dotMatch?.[2] ?? "").replace(/^\./, "").replace(/\./g, "/");
-  let dir = import_node_path2.posix.dirname(normSource);
+  let dir = import_node_path3.posix.dirname(normSource);
   for (let i2 = 1; i2 < dots; i2++) {
-    dir = import_node_path2.posix.dirname(dir);
+    dir = import_node_path3.posix.dirname(dir);
   }
   const joined = normalizePath(
-    dir === "." ? remainder : remainder ? import_node_path2.posix.join(dir, remainder) : dir
+    dir === "." ? remainder : remainder ? import_node_path3.posix.join(dir, remainder) : dir
   );
   const pyFile = `${joined}.py`;
   const pyInit = `${joined}/__init__.py`;
@@ -38736,7 +39098,7 @@ function findSingleFileRustTargetsInDir(containerDir, ctx) {
   }
   if (ctx.workspaceDir && ctx.fs && normDir !== ".." && !normDir.startsWith("../")) {
     try {
-      const absDir = normDir ? (0, import_node_path2.resolve)(ctx.workspaceDir, normDir) : (0, import_node_path2.resolve)(ctx.workspaceDir);
+      const absDir = normDir ? (0, import_node_path3.resolve)(ctx.workspaceDir, normDir) : (0, import_node_path3.resolve)(ctx.workspaceDir);
       for (const entry of ctx.fs.readdirSync(absDir)) {
         if (!entry.isFile()) continue;
         if (entry.name.endsWith(".rs") && entry.name !== "mod.rs") {
@@ -38985,11 +39347,11 @@ function resolveRustModulePath(joined, crateTarget, ctx) {
 }
 function rustLogicalModuleDir(normSource, crateTarget) {
   if (crateTarget?.rootFile !== void 0 && normSource === crateTarget.rootFile) {
-    return import_node_path2.posix.dirname(normSource);
+    return import_node_path3.posix.dirname(normSource);
   }
-  const baseName = import_node_path2.posix.basename(normSource);
+  const baseName = import_node_path3.posix.basename(normSource);
   const isDirModule = baseName === "mod.rs" || baseName === "lib.rs" || baseName === "main.rs";
-  return isDirModule ? import_node_path2.posix.dirname(normSource) : normSource.replace(/\.rs$/, "");
+  return isDirModule ? import_node_path3.posix.dirname(normSource) : normSource.replace(/\.rs$/, "");
 }
 function existsCSharpTarget(candidate, ctx) {
   if (existsRepoFile(`${candidate}.cs`, ctx)) return `${candidate}.cs`;
@@ -39061,7 +39423,7 @@ function resolveCSharpImport(specifier, normSource, declaredPackage, ctx) {
     sameRoot = Boolean(
       rootNs && specSegs[0] === rootNs && rootNs !== "System" && rootNs !== "Microsoft"
     );
-    const sourceDir = import_node_path2.posix.dirname(normSource);
+    const sourceDir = import_node_path3.posix.dirname(normSource);
     const dirSegs = sourceDir === "." ? [] : sourceDir.split("/");
     const aligned = alignCSharpSpecCandidates(specSegs, dirSegs, pkgSegs);
     for (const candidate of aligned.candidates) {
@@ -39166,7 +39528,7 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
             return {
               ...base,
               resolvedPath: normalizePath(
-                dartPubspec.dir ? import_node_path2.posix.join(dartPubspec.dir, relLib) : relLib
+                dartPubspec.dir ? import_node_path3.posix.join(dartPubspec.dir, relLib) : relLib
               )
             };
           }
@@ -39174,7 +39536,7 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
           if (pathDep) {
             return {
               ...base,
-              resolvedPath: normalizePath(pathDep.dir ? import_node_path2.posix.join(pathDep.dir, relLib) : relLib)
+              resolvedPath: normalizePath(pathDep.dir ? import_node_path3.posix.join(pathDep.dir, relLib) : relLib)
             };
           }
         } else {
@@ -39182,7 +39544,7 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
           if (dartPkg && pkg === dartPkg.packageName) {
             return {
               ...base,
-              resolvedPath: normalizePath(dartPkg.dir ? import_node_path2.posix.join(dartPkg.dir, relLib) : relLib)
+              resolvedPath: normalizePath(dartPkg.dir ? import_node_path3.posix.join(dartPkg.dir, relLib) : relLib)
             };
           }
         }
@@ -39190,7 +39552,7 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
         if (wsPkgDir !== void 0) {
           return {
             ...base,
-            resolvedPath: normalizePath(wsPkgDir ? import_node_path2.posix.join(wsPkgDir, relLib) : relLib)
+            resolvedPath: normalizePath(wsPkgDir ? import_node_path3.posix.join(wsPkgDir, relLib) : relLib)
           };
         }
         return { ...base, packageName: pkg };
@@ -39204,7 +39566,7 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
       const crateTarget = findRustCrateTarget(normSource, ctx);
       const spec = imp.specifier.replace(/\s*::\s*/g, "::").replace(/^::/, "").trim();
       const fileModDir = rustLogicalModuleDir(normSource, crateTarget);
-      const scopedModDir = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? fileModDir === "." ? imp.rustModuleScope.join("/") : import_node_path2.posix.join(fileModDir, ...imp.rustModuleScope) : fileModDir;
+      const scopedModDir = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? fileModDir === "." ? imp.rustModuleScope.join("/") : import_node_path3.posix.join(fileModDir, ...imp.rustModuleScope) : fileModDir;
       if (spec.startsWith("mod:")) {
         const modName = spec.slice(4);
         let modFsDir = fileModDir;
@@ -39213,21 +39575,21 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
             const seg = imp.rustModuleScope[i2];
             const inlinePath = imp.rustInlineModPaths?.[i2]?.replace(/\\/g, "/").trim();
             if (inlinePath) {
-              const attrBase = i2 === 0 ? import_node_path2.posix.dirname(normSource) : modFsDir;
+              const attrBase = i2 === 0 ? import_node_path3.posix.dirname(normSource) : modFsDir;
               const rebased = normalizePath(
-                attrBase === "." ? inlinePath : import_node_path2.posix.join(attrBase, inlinePath)
+                attrBase === "." ? inlinePath : import_node_path3.posix.join(attrBase, inlinePath)
               );
               modFsDir = rebased || ".";
             } else {
-              modFsDir = modFsDir === "." ? seg : import_node_path2.posix.join(modFsDir, seg);
+              modFsDir = modFsDir === "." ? seg : import_node_path3.posix.join(modFsDir, seg);
             }
           }
         }
         const explicitAttr = imp.rustModPath?.replace(/\\/g, "/").trim();
         if (explicitAttr) {
-          const attrBase = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? modFsDir : import_node_path2.posix.dirname(normSource);
+          const attrBase = imp.rustModuleScope && imp.rustModuleScope.length > 0 ? modFsDir : import_node_path3.posix.dirname(normSource);
           const resolvedExplicit = normalizePath(
-            attrBase === "." ? explicitAttr : import_node_path2.posix.join(attrBase, explicitAttr)
+            attrBase === "." ? explicitAttr : import_node_path3.posix.join(attrBase, explicitAttr)
           );
           return { ...base, resolvedPath: resolvedExplicit };
         }
@@ -39258,11 +39620,11 @@ function resolveImport(imp, sourceFilePath, ctx, fileMeta = {}) {
         }
         while (rest === "super" || rest.startsWith("super::")) {
           rest = rest === "super" ? "" : rest.slice("super::".length);
-          modDir = import_node_path2.posix.dirname(modDir);
+          modDir = import_node_path3.posix.dirname(modDir);
         }
         const rel = rest ? rest.replace(/::/g, "/") : "";
         const joined = normalizePath(
-          rel ? modDir === "." ? rel : import_node_path2.posix.join(modDir, rel) : modDir
+          rel ? modDir === "." ? rel : import_node_path3.posix.join(modDir, rel) : modDir
         );
         return {
           ...base,
@@ -39426,38 +39788,38 @@ var WORKSPACE_SCAN_SKIP_DIRS = /* @__PURE__ */ new Set([
 var nodeWorkspaceFs = {
   readTextSync(absPath) {
     try {
-      return (0, import_node_fs.readFileSync)(absPath, "utf-8");
+      return (0, import_node_fs2.readFileSync)(absPath, "utf-8");
     } catch {
       return null;
     }
   },
   existsSync(absPath) {
     try {
-      return (0, import_node_fs.existsSync)(absPath);
+      return (0, import_node_fs2.existsSync)(absPath);
     } catch {
       return false;
     }
   },
   isFileSync(absPath) {
     try {
-      return (0, import_node_fs.statSync)(absPath).isFile();
+      return (0, import_node_fs2.statSync)(absPath).isFile();
     } catch {
       return false;
     }
   },
   readdirSync(absPath) {
-    return (0, import_node_fs.readdirSync)(absPath, { withFileTypes: true });
+    return (0, import_node_fs2.readdirSync)(absPath, { withFileTypes: true });
   }
 };
 function readOptionalFile2(workspaceDir, relPath) {
-  return nodeWorkspaceFs.readTextSync((0, import_node_path3.resolve)(workspaceDir, relPath));
+  return nodeWorkspaceFs.readTextSync((0, import_node_path4.resolve)(workspaceDir, relPath));
 }
 function discoverDirsMatchingPatterns(workspaceDir, patterns, manifestName) {
   const found = [];
   const visit2 = (absDir, relDir, depth) => {
     if (depth > 5 || found.length >= 64) return;
     if (relDir && matchesWorkspaceDirGlobs(relDir, patterns)) {
-      if (nodeWorkspaceFs.existsSync((0, import_node_path3.resolve)(absDir, manifestName))) {
+      if (nodeWorkspaceFs.existsSync((0, import_node_path4.resolve)(absDir, manifestName))) {
         found.push(relDir);
       }
     }
@@ -39472,7 +39834,7 @@ function discoverDirsMatchingPatterns(workspaceDir, patterns, manifestName) {
         continue;
       }
       const nextRel = relDir ? `${relDir}/${entry.name}` : entry.name;
-      visit2((0, import_node_path3.resolve)(absDir, entry.name), nextRel, depth + 1);
+      visit2((0, import_node_path4.resolve)(absDir, entry.name), nextRel, depth + 1);
     }
   };
   visit2(workspaceDir, "", 0);
@@ -39505,7 +39867,7 @@ function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
     if (opts.knownFiles) {
       for (const f2 of opts.knownFiles) {
         if (f2 === "package.json" || !f2.endsWith("/package.json")) continue;
-        const dir = import_node_path3.posix.dirname(f2);
+        const dir = import_node_path4.posix.dirname(f2);
         if (wsPatterns.length === 0 || matchesWorkspaceDirGlobs(dir, wsPatterns)) {
           memberDirs.add(dir);
         }
@@ -39552,7 +39914,7 @@ function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
       if (opts.knownFiles) {
         for (const f2 of opts.knownFiles) {
           if (!f2.endsWith("/Cargo.toml")) continue;
-          const dir = import_node_path3.posix.dirname(f2);
+          const dir = import_node_path4.posix.dirname(f2);
           if (rootCargo.workspaceMembers.some((p2) => matchesGlob(dir, p2)) && !excludes.some((ex) => matchesGlob(dir, ex))) {
             cargoDirs.add(dir);
           }
@@ -39571,7 +39933,7 @@ function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
   if (opts.knownFiles && cargoDirs.size === 0) {
     for (const f2 of opts.knownFiles) {
       if (f2.endsWith("/Cargo.toml")) {
-        cargoDirs.add(import_node_path3.posix.dirname(f2));
+        cargoDirs.add(import_node_path4.posix.dirname(f2));
       }
     }
   }
@@ -39622,7 +39984,7 @@ function loadWorkspaceResolveContext(workspaceDir, opts = {}) {
     for (const f2 of opts.knownFiles) {
       if (f2.endsWith("/pyproject.toml") && seenPyprojects < 32) {
         seenPyprojects += 1;
-        const dir = import_node_path3.posix.dirname(f2);
+        const dir = import_node_path4.posix.dirname(f2);
         const raw = readOptionalFile2(workspaceDir, f2);
         if (raw) {
           for (const r2 of parsePyprojectRoots(raw, dir)) pyRoots.add(r2);
@@ -40581,17 +40943,17 @@ function requestLog(octokit) {
     octokit.log.debug("request", options);
     const start = Date.now();
     const requestOptions = octokit.request.endpoint.parse(options);
-    const path24 = requestOptions.url.replace(options.baseUrl, "");
+    const path25 = requestOptions.url.replace(options.baseUrl, "");
     return request4(options).then((response) => {
       const requestId = response.headers["x-github-request-id"];
       octokit.log.info(
-        `${requestOptions.method} ${path24} - ${response.status} with id ${requestId} in ${Date.now() - start}ms`
+        `${requestOptions.method} ${path25} - ${response.status} with id ${requestId} in ${Date.now() - start}ms`
       );
       return response;
     }).catch((error62) => {
       const requestId = error62.response?.headers["x-github-request-id"] || "UNKNOWN";
       octokit.log.error(
-        `${requestOptions.method} ${path24} - ${error62.status} with id ${requestId} in ${Date.now() - start}ms`
+        `${requestOptions.method} ${path25} - ${error62.status} with id ${requestId} in ${Date.now() - start}ms`
       );
       throw error62;
     });
@@ -43324,7 +43686,7 @@ var triggers_notification_paths_default = [
 ];
 function routeMatcher(paths) {
   const regexes = paths.map(
-    (path24) => path24.split("/").map((c2) => c2.startsWith("{") ? "(?:.+?)" : c2).join("/")
+    (path25) => path25.split("/").map((c2) => c2.startsWith("{") ? "(?:.+?)" : c2).join("/")
   );
   const regex2 = `^(?:${regexes.map((r2) => `(?:${r2})`).join("|")})[^/]*$`;
   return new RegExp(regex2, "i");
@@ -43727,14 +44089,14 @@ var LANGUAGE_BY_EXT = {
   hcl: "hcl",
   dockerfile: "dockerfile"
 };
-function detectLanguage(path24) {
-  const name = path24.split("/").pop() ?? "";
+function detectLanguage(path25) {
+  const name = path25.split("/").pop() ?? "";
   if (/^Dockerfile/i.test(name)) return "dockerfile";
   const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
   return LANGUAGE_BY_EXT[ext] ?? "plain";
 }
-function isGenerated(path24) {
-  return GENERATED_PATTERNS.some((re2) => re2.test(path24));
+function isGenerated(path25) {
+  return GENERATED_PATTERNS.some((re2) => re2.test(path25));
 }
 function determineStatus(file2) {
   if (file2.deleted) return "removed";
@@ -43765,22 +44127,22 @@ function parseUnifiedDiff(diff) {
   const files = (0, import_parse_diff.default)(diff);
   const binaryDiffPaths = collectBinaryDiffPaths(diff);
   return files.map((file2) => {
-    const path24 = file2.to && file2.to !== "/dev/null" ? file2.to : file2.from ?? "";
+    const path25 = file2.to && file2.to !== "/dev/null" ? file2.to : file2.from ?? "";
     const previousPath = file2.from && file2.from !== file2.to ? file2.from : void 0;
     const status2 = determineStatus(file2);
     const reviewable = computeReviewableLines(file2.chunks);
     const totalChanges = file2.chunks.reduce((sum, c2) => sum + c2.changes.length, 0);
-    const isBinary = status2 === "renamed" ? binaryDiffPaths.has(path24) : file2.chunks.length === 0 && totalChanges === 0;
+    const isBinary = status2 === "renamed" ? binaryDiffPaths.has(path25) : file2.chunks.length === 0 && totalChanges === 0;
     return {
-      path: path24,
+      path: path25,
       ...previousPath ? { previous_path: previousPath } : {},
       status: status2,
       additions: file2.additions,
       deletions: file2.deletions,
       reviewable_lines: reviewable.ranges,
       added_lines: reviewable.addedSet,
-      language: detectLanguage(path24),
-      is_generated: isGenerated(path24),
+      language: detectLanguage(path25),
+      is_generated: isGenerated(path25),
       is_binary: isBinary,
       size_bytes: 0,
       // Filled in by pr-context.ts via the Files API
@@ -44506,8 +44868,8 @@ function splitPatchesByFile(diff) {
   }
   if (current.length > 0) sections.push(current.join("\n"));
   for (const section of sections) {
-    const path24 = newPathFromSection(section);
-    if (path24) map2.set(path24, section);
+    const path25 = newPathFromSection(section);
+    if (path25) map2.set(path25, section);
   }
   return map2;
 }
@@ -44530,13 +44892,13 @@ function createLocalSourceControl(opts) {
 }
 
 // src/local/git.ts
-var import_node_child_process = require("node:child_process");
+var import_node_child_process2 = require("node:child_process");
 var import_node_crypto = require("node:crypto");
-var import_node_fs2 = require("node:fs");
+var import_node_fs3 = require("node:fs");
 var import_node_os = require("node:os");
-var import_node_path4 = require("node:path");
+var import_node_path5 = require("node:path");
 function git(args, cwd) {
-  return (0, import_node_child_process.execFileSync)("git", args, {
+  return (0, import_node_child_process2.execFileSync)("git", args, {
     cwd,
     encoding: "utf-8",
     maxBuffer: 256 * 1024 * 1024,
@@ -44548,7 +44910,7 @@ function computeDiffFingerprint(diff) {
   return (0, import_node_crypto.createHash)("sha256").update(diff).digest("hex");
 }
 function gitBytes(args, cwd) {
-  return (0, import_node_child_process.execFileSync)("git", args, {
+  return (0, import_node_child_process2.execFileSync)("git", args, {
     cwd,
     maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"]
@@ -44578,9 +44940,9 @@ function untrackedFiles(workspace) {
   const out2 = git(["ls-files", "--others", "--exclude-standard"], workspace);
   return out2.split("\n").filter((line) => line.trim().length > 0);
 }
-function untrackedPatch(workspace, path24) {
+function untrackedPatch(workspace, path25) {
   try {
-    return git(["diff", "--no-index", "--no-color", "--", "/dev/null", path24], workspace);
+    return git(["diff", "--no-index", "--no-color", "--", "/dev/null", path25], workspace);
   } catch (err) {
     const e2 = err;
     if (e2.status === 1 && e2.stdout != null) return e2.stdout.toString();
@@ -44590,12 +44952,12 @@ function untrackedPatch(workspace, path24) {
 function workingTreeChanges(workspace) {
   const files = changedFiles(workspace, ["HEAD"]);
   const diffs = [unifiedDiff(workspace, ["HEAD"])];
-  for (const path24 of untrackedFiles(workspace)) {
-    const patch = untrackedPatch(workspace, path24);
+  for (const path25 of untrackedFiles(workspace)) {
+    const patch = untrackedPatch(workspace, path25);
     if (!patch.trim()) continue;
     diffs.push(patch);
     const additions = patch.split("\n").filter((l2) => l2.startsWith("+") && !l2.startsWith("+++")).length;
-    files.push({ path: path24, status: "added", additions, deletions: 0 });
+    files.push({ path: path25, status: "added", additions, deletions: 0 });
   }
   return { files, diff: diffs.filter((d2) => d2.trim().length > 0).join("\n") };
 }
@@ -44645,34 +45007,34 @@ function changedFiles(workspace, diffArgs) {
 function unifiedDiff(workspace, diffArgs) {
   return git(["diff", "--no-color", "--unified=3", ...diffArgs, "--"], workspace);
 }
-function fileBytesAtRef(workspace, ref, path24) {
+function fileBytesAtRef(workspace, ref, path25) {
   assertSafeGitRef(ref);
   try {
-    return gitBytes(["show", `${ref}:${path24}`], workspace);
+    return gitBytes(["show", `${ref}:${path25}`], workspace);
   } catch {
     return null;
   }
 }
 function contains(root, target) {
   if (target === root) return true;
-  const rel = (0, import_node_path4.relative)(root, target);
-  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path4.isAbsolute)(rel);
+  const rel = (0, import_node_path5.relative)(root, target);
+  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path5.isAbsolute)(rel);
 }
-function fileBytesOnDisk(workspace, path24) {
-  const root = (0, import_node_path4.resolve)(workspace);
-  const target = (0, import_node_path4.resolve)(root, path24);
+function fileBytesOnDisk(workspace, path25) {
+  const root = (0, import_node_path5.resolve)(workspace);
+  const target = (0, import_node_path5.resolve)(root, path25);
   if (!contains(root, target)) return null;
   let realRoot;
   let realTarget;
   try {
-    realRoot = (0, import_node_fs2.realpathSync)(root);
-    realTarget = (0, import_node_fs2.realpathSync)(target);
+    realRoot = (0, import_node_fs3.realpathSync)(root);
+    realTarget = (0, import_node_fs3.realpathSync)(target);
   } catch {
     return null;
   }
   if (!contains(realRoot, realTarget)) return null;
   try {
-    return (0, import_node_fs2.readFileSync)(realTarget);
+    return (0, import_node_fs3.readFileSync)(realTarget);
   } catch {
     return null;
   }
@@ -44706,12 +45068,12 @@ function currentHeadSha(workspace) {
   }
 }
 function addDetachedWorktree(workspace, sha) {
-  const parent = (0, import_node_fs2.mkdtempSync)((0, import_node_path4.join)((0, import_node_os.tmpdir)(), "vor-worktree-"));
-  const dir = (0, import_node_path4.join)(parent, "tree");
+  const parent = (0, import_node_fs3.mkdtempSync)((0, import_node_path5.join)((0, import_node_os.tmpdir)(), "vor-worktree-"));
+  const dir = (0, import_node_path5.join)(parent, "tree");
   git(["worktree", "add", "--detach", "--quiet", dir, sha], workspace);
   try {
-    const nm = (0, import_node_path4.join)(workspace, "node_modules");
-    if ((0, import_node_fs2.existsSync)(nm)) (0, import_node_fs2.symlinkSync)(nm, (0, import_node_path4.join)(dir, "node_modules"), "dir");
+    const nm = (0, import_node_path5.join)(workspace, "node_modules");
+    if ((0, import_node_fs3.existsSync)(nm)) (0, import_node_fs3.symlinkSync)(nm, (0, import_node_path5.join)(dir, "node_modules"), "dir");
   } catch {
   }
   return dir;
@@ -44722,7 +45084,7 @@ function removeWorktree(workspace, dir) {
   } catch {
   }
   try {
-    (0, import_node_fs2.rmSync)((0, import_node_path4.dirname)(dir), { recursive: true, force: true });
+    (0, import_node_fs3.rmSync)((0, import_node_path5.dirname)(dir), { recursive: true, force: true });
   } catch {
   }
 }
@@ -44920,7 +45282,7 @@ init_File();
 // node_modules/@anthropic-ai/sdk/_shims/node-runtime.mjs
 var import_agentkeepalive = __toESM(require_agentkeepalive(), 1);
 var import_abort_controller = __toESM(require_abort_controller(), 1);
-var import_node_fs3 = require("node:fs");
+var import_node_fs4 = require("node:fs");
 
 // node_modules/form-data-encoder/lib/esm/util/createBoundary.js
 var alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -45109,13 +45471,13 @@ var MultipartBody = class {
 // node_modules/@anthropic-ai/sdk/_shims/node-runtime.mjs
 var import_web = require("node:stream/web");
 var fileFromPathWarned = false;
-async function fileFromPath3(path24, ...args) {
+async function fileFromPath3(path25, ...args) {
   const { fileFromPath: _fileFromPath } = await Promise.resolve().then(() => (init_fileFromPath(), fileFromPath_exports));
   if (!fileFromPathWarned) {
-    console.warn(`fileFromPath is deprecated; use fs.createReadStream(${JSON.stringify(path24)}) instead`);
+    console.warn(`fileFromPath is deprecated; use fs.createReadStream(${JSON.stringify(path25)}) instead`);
     fileFromPathWarned = true;
   }
-  return await _fileFromPath(path24, ...args);
+  return await _fileFromPath(path25, ...args);
 }
 var defaultHttpAgent = new import_agentkeepalive.default({ keepAlive: true, timeout: 5 * 60 * 1e3 });
 var defaultHttpsAgent = new import_agentkeepalive.default.HttpsAgent({ keepAlive: true, timeout: 5 * 60 * 1e3 });
@@ -45147,7 +45509,7 @@ function getRuntime() {
     getMultipartRequestOptions: getMultipartRequestOptions2,
     getDefaultAgent: (url2) => url2.startsWith("https") ? defaultHttpsAgent : defaultHttpAgent,
     fileFromPath: fileFromPath3,
-    isFsReadStream: (value) => value instanceof import_node_fs3.ReadStream
+    isFsReadStream: (value) => value instanceof import_node_fs4.ReadStream
   };
 }
 
@@ -45839,29 +46201,29 @@ var APIClient = class {
   defaultIdempotencyKey() {
     return `stainless-node-retry-${uuid4()}`;
   }
-  get(path24, opts) {
-    return this.methodRequest("get", path24, opts);
+  get(path25, opts) {
+    return this.methodRequest("get", path25, opts);
   }
-  post(path24, opts) {
-    return this.methodRequest("post", path24, opts);
+  post(path25, opts) {
+    return this.methodRequest("post", path25, opts);
   }
-  patch(path24, opts) {
-    return this.methodRequest("patch", path24, opts);
+  patch(path25, opts) {
+    return this.methodRequest("patch", path25, opts);
   }
-  put(path24, opts) {
-    return this.methodRequest("put", path24, opts);
+  put(path25, opts) {
+    return this.methodRequest("put", path25, opts);
   }
-  delete(path24, opts) {
-    return this.methodRequest("delete", path24, opts);
+  delete(path25, opts) {
+    return this.methodRequest("delete", path25, opts);
   }
-  methodRequest(method, path24, opts) {
+  methodRequest(method, path25, opts) {
     return this.request(Promise.resolve(opts).then(async (opts2) => {
       const body = opts2 && isBlobLike(opts2?.body) ? new DataView(await opts2.body.arrayBuffer()) : opts2?.body instanceof DataView ? opts2.body : opts2?.body instanceof ArrayBuffer ? new DataView(opts2.body) : opts2 && ArrayBuffer.isView(opts2?.body) ? new DataView(opts2.body.buffer) : opts2?.body;
-      return { method, path: path24, ...opts2, body };
+      return { method, path: path25, ...opts2, body };
     }));
   }
-  getAPIList(path24, Page3, opts) {
-    return this.requestAPIList(Page3, { method: "get", path: path24, ...opts });
+  getAPIList(path25, Page3, opts) {
+    return this.requestAPIList(Page3, { method: "get", path: path25, ...opts });
   }
   calculateContentLength(body) {
     if (typeof body === "string") {
@@ -45880,10 +46242,10 @@ var APIClient = class {
   }
   buildRequest(options, { retryCount = 0 } = {}) {
     options = { ...options };
-    const { method, path: path24, query, headers = {} } = options;
+    const { method, path: path25, query, headers = {} } = options;
     const body = ArrayBuffer.isView(options.body) || options.__binaryRequest && typeof options.body === "string" ? options.body : isMultipartBody(options.body) ? options.body.body : options.body ? JSON.stringify(options.body, null, 2) : null;
     const contentLength = this.calculateContentLength(body);
-    const url2 = this.buildURL(path24, query);
+    const url2 = this.buildURL(path25, query);
     if ("timeout" in options)
       validatePositiveInteger("timeout", options.timeout);
     options.timeout = options.timeout ?? this.timeout;
@@ -46007,8 +46369,8 @@ var APIClient = class {
     const request4 = this.makeRequest(options, null);
     return new PagePromise(this, request4, Page3);
   }
-  buildURL(path24, query) {
-    const url2 = isAbsoluteURL(path24) ? new URL(path24) : new URL(this.baseURL + (this.baseURL.endsWith("/") && path24.startsWith("/") ? path24.slice(1) : path24));
+  buildURL(path25, query) {
+    const url2 = isAbsoluteURL(path25) ? new URL(path25) : new URL(this.baseURL + (this.baseURL.endsWith("/") && path25.startsWith("/") ? path25.slice(1) : path25));
     const defaultQuery = this.defaultQuery();
     if (!isEmptyObj(defaultQuery)) {
       query = { ...defaultQuery, ...query };
@@ -50543,8 +50905,8 @@ function toStreamingFile(data, name, options) {
 }
 var checkFileSupport = () => {
   if (typeof File === "undefined") {
-    const { process: process3 } = globalThis;
-    const isOldNode = typeof process3?.versions?.node === "string" && parseInt(process3.versions.node.split(".")) < 20;
+    const { process: process4 } = globalThis;
+    const isOldNode = typeof process4?.versions?.node === "string" && parseInt(process4.versions.node.split(".")) < 20;
     throw new Error("`File` is not defined as a global, which is required for file uploads." + (isOldNode ? " Update to Node 20 LTS or newer, or set `globalThis.File` to `import('node:buffer').File`." : ""));
   }
 };
@@ -50825,12 +51187,12 @@ function encodeURIPath(str2) {
   return str2.replace(/[^A-Za-z0-9\-._~!$&'()*+,;=:@]+/g, encodeURIComponent);
 }
 var EMPTY = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.create(null));
-var createPathTagFunction = (pathEncoder = encodeURIPath) => function path24(statics, ...params) {
+var createPathTagFunction = (pathEncoder = encodeURIPath) => function path25(statics, ...params) {
   if (statics.length === 1)
     return statics[0];
   let postPath = false;
   const invalidSegments = [];
-  const path25 = statics.reduce((previousValue, currentValue, index) => {
+  const path26 = statics.reduce((previousValue, currentValue, index) => {
     if (/[?#]/.test(currentValue)) {
       postPath = true;
     }
@@ -50847,7 +51209,7 @@ var createPathTagFunction = (pathEncoder = encodeURIPath) => function path24(sta
     }
     return previousValue + currentValue + (index === params.length ? "" : encoded);
   }, "");
-  const pathOnly = path25.split(/[?#]/, 1)[0];
+  const pathOnly = path26.split(/[?#]/, 1)[0];
   const invalidSegmentPattern = /(?<=^|\/)(?:\.|%2e){1,2}(?=\/|$)/gi;
   let match;
   while ((match = invalidSegmentPattern.exec(pathOnly)) !== null) {
@@ -50868,12 +51230,12 @@ var createPathTagFunction = (pathEncoder = encodeURIPath) => function path24(sta
     }, "");
     throw new OpenAIError(`Path parameters result in path with invalid segments:
 ${invalidSegments.map((e2) => e2.error).join("\n")}
-${path25}
+${path26}
 ${underline}`);
   }
-  return path25;
+  return path26;
 };
-var path = /* @__PURE__ */ createPathTagFunction(encodeURIPath);
+var path2 = /* @__PURE__ */ createPathTagFunction(encodeURIPath);
 
 // node_modules/openai/resources/chat/completions/messages.mjs
 var Messages3 = class extends APIResource2 {
@@ -50892,7 +51254,7 @@ var Messages3 = class extends APIResource2 {
    * ```
    */
   list(completionID, query = {}, options) {
-    return this._client.getAPIList(path`/chat/completions/${completionID}/messages`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
+    return this._client.getAPIList(path2`/chat/completions/${completionID}/messages`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
   }
 };
 
@@ -52568,7 +52930,7 @@ var Completions2 = class extends APIResource2 {
    * ```
    */
   retrieve(completionID, options) {
-    return this._client.get(path`/chat/completions/${completionID}`, {
+    return this._client.get(path2`/chat/completions/${completionID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -52587,7 +52949,7 @@ var Completions2 = class extends APIResource2 {
    * ```
    */
   update(completionID, body, options) {
-    return this._client.post(path`/chat/completions/${completionID}`, {
+    return this._client.post(path2`/chat/completions/${completionID}`, {
       body,
       ...options,
       __security: { bearerAuth: true }
@@ -52623,7 +52985,7 @@ var Completions2 = class extends APIResource2 {
    * ```
    */
   delete(completionID, options) {
-    return this._client.delete(path`/chat/completions/${completionID}`, {
+    return this._client.delete(path2`/chat/completions/${completionID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -52694,7 +53056,7 @@ var AdminAPIKeys = class extends APIResource2 {
    * ```
    */
   retrieve(keyID, options) {
-    return this._client.get(path`/organization/admin_api_keys/${keyID}`, {
+    return this._client.get(path2`/organization/admin_api_keys/${keyID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -52729,7 +53091,7 @@ var AdminAPIKeys = class extends APIResource2 {
    * ```
    */
   delete(keyID, options) {
-    return this._client.delete(path`/organization/admin_api_keys/${keyID}`, {
+    return this._client.delete(path2`/organization/admin_api_keys/${keyID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -52795,7 +53157,7 @@ var Certificates = class extends APIResource2 {
    * ```
    */
   retrieve(certificateID, query = {}, options) {
-    return this._client.get(path`/organization/certificates/${certificateID}`, {
+    return this._client.get(path2`/organization/certificates/${certificateID}`, {
       query,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -52813,7 +53175,7 @@ var Certificates = class extends APIResource2 {
    * ```
    */
   update(certificateID, body, options) {
-    return this._client.post(path`/organization/certificates/${certificateID}`, {
+    return this._client.post(path2`/organization/certificates/${certificateID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -52847,7 +53209,7 @@ var Certificates = class extends APIResource2 {
    * ```
    */
   delete(certificateID, options) {
-    return this._client.delete(path`/organization/certificates/${certificateID}`, {
+    return this._client.delete(path2`/organization/certificates/${certificateID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -52966,7 +53328,7 @@ var Invites = class extends APIResource2 {
    * ```
    */
   retrieve(inviteID, options) {
-    return this._client.get(path`/organization/invites/${inviteID}`, {
+    return this._client.get(path2`/organization/invites/${inviteID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53001,7 +53363,7 @@ var Invites = class extends APIResource2 {
    * ```
    */
   delete(inviteID, options) {
-    return this._client.delete(path`/organization/invites/${inviteID}`, {
+    return this._client.delete(path2`/organization/invites/${inviteID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53039,7 +53401,7 @@ var Roles = class extends APIResource2 {
    * ```
    */
   retrieve(roleID, options) {
-    return this._client.get(path`/organization/roles/${roleID}`, {
+    return this._client.get(path2`/organization/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53055,7 +53417,7 @@ var Roles = class extends APIResource2 {
    * ```
    */
   update(roleID, body, options) {
-    return this._client.post(path`/organization/roles/${roleID}`, {
+    return this._client.post(path2`/organization/roles/${roleID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53090,7 +53452,7 @@ var Roles = class extends APIResource2 {
    * ```
    */
   delete(roleID, options) {
-    return this._client.delete(path`/organization/roles/${roleID}`, {
+    return this._client.delete(path2`/organization/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53135,7 +53497,7 @@ var SpendAlerts = class extends APIResource2 {
    * ```
    */
   retrieve(alertID, options) {
-    return this._client.get(path`/organization/spend_alerts/${alertID}`, {
+    return this._client.get(path2`/organization/spend_alerts/${alertID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53161,7 +53523,7 @@ var SpendAlerts = class extends APIResource2 {
    * ```
    */
   update(alertID, body, options) {
-    return this._client.post(path`/organization/spend_alerts/${alertID}`, {
+    return this._client.post(path2`/organization/spend_alerts/${alertID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53193,7 +53555,7 @@ var SpendAlerts = class extends APIResource2 {
    * ```
    */
   delete(alertID, options) {
-    return this._client.delete(path`/organization/spend_alerts/${alertID}`, {
+    return this._client.delete(path2`/organization/spend_alerts/${alertID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53471,7 +53833,7 @@ var Roles2 = class extends APIResource2 {
    * ```
    */
   create(groupID, body, options) {
-    return this._client.post(path`/organization/groups/${groupID}/roles`, {
+    return this._client.post(path2`/organization/groups/${groupID}/roles`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53491,7 +53853,7 @@ var Roles2 = class extends APIResource2 {
    */
   retrieve(roleID, params, options) {
     const { group_id } = params;
-    return this._client.get(path`/organization/groups/${group_id}/roles/${roleID}`, {
+    return this._client.get(path2`/organization/groups/${group_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53510,7 +53872,7 @@ var Roles2 = class extends APIResource2 {
    * ```
    */
   list(groupID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/groups/${groupID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/groups/${groupID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Unassigns an organization role from a group within the organization.
@@ -53526,7 +53888,7 @@ var Roles2 = class extends APIResource2 {
    */
   delete(roleID, params, options) {
     const { group_id } = params;
-    return this._client.delete(path`/organization/groups/${group_id}/roles/${roleID}`, {
+    return this._client.delete(path2`/organization/groups/${group_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53548,7 +53910,7 @@ var Users = class extends APIResource2 {
    * ```
    */
   create(groupID, body, options) {
-    return this._client.post(path`/organization/groups/${groupID}/users`, {
+    return this._client.post(path2`/organization/groups/${groupID}/users`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53568,7 +53930,7 @@ var Users = class extends APIResource2 {
    */
   retrieve(userID, params, options) {
     const { group_id } = params;
-    return this._client.get(path`/organization/groups/${group_id}/users/${userID}`, {
+    return this._client.get(path2`/organization/groups/${group_id}/users/${userID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53587,7 +53949,7 @@ var Users = class extends APIResource2 {
    * ```
    */
   list(groupID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/groups/${groupID}/users`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/groups/${groupID}/users`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Removes a user from a group.
@@ -53603,7 +53965,7 @@ var Users = class extends APIResource2 {
    */
   delete(userID, params, options) {
     const { group_id } = params;
-    return this._client.delete(path`/organization/groups/${group_id}/users/${userID}`, {
+    return this._client.delete(path2`/organization/groups/${group_id}/users/${userID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53646,7 +54008,7 @@ var Groups = class extends APIResource2 {
    * ```
    */
   retrieve(groupID, options) {
-    return this._client.get(path`/organization/groups/${groupID}`, {
+    return this._client.get(path2`/organization/groups/${groupID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53663,7 +54025,7 @@ var Groups = class extends APIResource2 {
    * ```
    */
   update(groupID, body, options) {
-    return this._client.post(path`/organization/groups/${groupID}`, {
+    return this._client.post(path2`/organization/groups/${groupID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53698,7 +54060,7 @@ var Groups = class extends APIResource2 {
    * ```
    */
   delete(groupID, options) {
-    return this._client.delete(path`/organization/groups/${groupID}`, {
+    return this._client.delete(path2`/organization/groups/${groupID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53723,7 +54085,7 @@ var APIKeys = class extends APIResource2 {
    */
   retrieve(apiKeyID, params, options) {
     const { project_id } = params;
-    return this._client.get(path`/organization/projects/${project_id}/api_keys/${apiKeyID}`, {
+    return this._client.get(path2`/organization/projects/${project_id}/api_keys/${apiKeyID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53742,7 +54104,7 @@ var APIKeys = class extends APIResource2 {
    * ```
    */
   list(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/api_keys`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/api_keys`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Deletes an API key from the project.
@@ -53761,7 +54123,7 @@ var APIKeys = class extends APIResource2 {
    */
   delete(apiKeyID, params, options) {
     const { project_id } = params;
-    return this._client.delete(path`/organization/projects/${project_id}/api_keys/${apiKeyID}`, {
+    return this._client.delete(path2`/organization/projects/${project_id}/api_keys/${apiKeyID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53784,7 +54146,7 @@ var Certificates2 = class extends APIResource2 {
    * ```
    */
   list(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/certificates`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/certificates`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Activate certificates at the project level.
@@ -53803,7 +54165,7 @@ var Certificates2 = class extends APIResource2 {
    * ```
    */
   activate(projectID, body, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/certificates/activate`, Page2, { body, method: "post", ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/certificates/activate`, Page2, { body, method: "post", ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Deactivate certificates at the project level. You can atomically and
@@ -53821,7 +54183,7 @@ var Certificates2 = class extends APIResource2 {
    * ```
    */
   deactivate(projectID, body, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/certificates/deactivate`, Page2, { body, method: "post", ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/certificates/deactivate`, Page2, { body, method: "post", ...options, __security: { adminAPIKeyAuth: true } });
   }
 };
 
@@ -53839,7 +54201,7 @@ var DataRetention2 = class extends APIResource2 {
    * ```
    */
   retrieve(projectID, options) {
-    return this._client.get(path`/organization/projects/${projectID}/data_retention`, {
+    return this._client.get(path2`/organization/projects/${projectID}/data_retention`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53857,7 +54219,7 @@ var DataRetention2 = class extends APIResource2 {
    * ```
    */
   update(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/data_retention`, {
+    return this._client.post(path2`/organization/projects/${projectID}/data_retention`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53879,7 +54241,7 @@ var HostedToolPermissions = class extends APIResource2 {
    * ```
    */
   retrieve(projectID, options) {
-    return this._client.get(path`/organization/projects/${projectID}/hosted_tool_permissions`, {
+    return this._client.get(path2`/organization/projects/${projectID}/hosted_tool_permissions`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53896,7 +54258,7 @@ var HostedToolPermissions = class extends APIResource2 {
    * ```
    */
   update(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/hosted_tool_permissions`, {
+    return this._client.post(path2`/organization/projects/${projectID}/hosted_tool_permissions`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53918,7 +54280,7 @@ var ModelPermissions = class extends APIResource2 {
    * ```
    */
   retrieve(projectID, options) {
-    return this._client.get(path`/organization/projects/${projectID}/model_permissions`, {
+    return this._client.get(path2`/organization/projects/${projectID}/model_permissions`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53936,7 +54298,7 @@ var ModelPermissions = class extends APIResource2 {
    * ```
    */
   update(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/model_permissions`, {
+    return this._client.post(path2`/organization/projects/${projectID}/model_permissions`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -53954,7 +54316,7 @@ var ModelPermissions = class extends APIResource2 {
    * ```
    */
   delete(projectID, options) {
-    return this._client.delete(path`/organization/projects/${projectID}/model_permissions`, {
+    return this._client.delete(path2`/organization/projects/${projectID}/model_permissions`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -53977,7 +54339,7 @@ var RateLimits = class extends APIResource2 {
    * ```
    */
   listRateLimits(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/rate_limits`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/rate_limits`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Updates a project rate limit.
@@ -53993,7 +54355,7 @@ var RateLimits = class extends APIResource2 {
    */
   updateRateLimit(rateLimitID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/organization/projects/${project_id}/rate_limits/${rateLimitID}`, {
+    return this._client.post(path2`/organization/projects/${project_id}/rate_limits/${rateLimitID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54016,7 +54378,7 @@ var Roles3 = class extends APIResource2 {
    * ```
    */
   create(projectID, body, options) {
-    return this._client.post(path`/projects/${projectID}/roles`, {
+    return this._client.post(path2`/projects/${projectID}/roles`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54036,7 +54398,7 @@ var Roles3 = class extends APIResource2 {
    */
   retrieve(roleID, params, options) {
     const { project_id } = params;
-    return this._client.get(path`/projects/${project_id}/roles/${roleID}`, {
+    return this._client.get(path2`/projects/${project_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54055,7 +54417,7 @@ var Roles3 = class extends APIResource2 {
    */
   update(roleID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/projects/${project_id}/roles/${roleID}`, {
+    return this._client.post(path2`/projects/${project_id}/roles/${roleID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54075,7 +54437,7 @@ var Roles3 = class extends APIResource2 {
    * ```
    */
   list(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/projects/${projectID}/roles`, NextCursorPage, {
+    return this._client.getAPIList(path2`/projects/${projectID}/roles`, NextCursorPage, {
       query,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54095,7 +54457,7 @@ var Roles3 = class extends APIResource2 {
    */
   delete(roleID, params, options) {
     const { project_id } = params;
-    return this._client.delete(path`/projects/${project_id}/roles/${roleID}`, {
+    return this._client.delete(path2`/projects/${project_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54125,7 +54487,7 @@ var SpendAlerts2 = class extends APIResource2 {
    * ```
    */
   create(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/spend_alerts`, {
+    return this._client.post(path2`/organization/projects/${projectID}/spend_alerts`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54145,7 +54507,7 @@ var SpendAlerts2 = class extends APIResource2 {
    */
   retrieve(alertID, params, options) {
     const { project_id } = params;
-    return this._client.get(path`/organization/projects/${project_id}/spend_alerts/${alertID}`, {
+    return this._client.get(path2`/organization/projects/${project_id}/spend_alerts/${alertID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54173,7 +54535,7 @@ var SpendAlerts2 = class extends APIResource2 {
    */
   update(alertID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/organization/projects/${project_id}/spend_alerts/${alertID}`, {
+    return this._client.post(path2`/organization/projects/${project_id}/spend_alerts/${alertID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54193,7 +54555,7 @@ var SpendAlerts2 = class extends APIResource2 {
    * ```
    */
   list(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/spend_alerts`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/spend_alerts`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Deletes a project spend alert.
@@ -54209,7 +54571,7 @@ var SpendAlerts2 = class extends APIResource2 {
    */
   delete(alertID, params, options) {
     const { project_id } = params;
-    return this._client.delete(path`/organization/projects/${project_id}/spend_alerts/${alertID}`, {
+    return this._client.delete(path2`/organization/projects/${project_id}/spend_alerts/${alertID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54230,7 +54592,7 @@ var SpendLimit2 = class extends APIResource2 {
    * ```
    */
   retrieve(projectID, options) {
-    return this._client.get(path`/organization/projects/${projectID}/spend_limit`, {
+    return this._client.get(path2`/organization/projects/${projectID}/spend_limit`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54252,7 +54614,7 @@ var SpendLimit2 = class extends APIResource2 {
    * ```
    */
   update(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/spend_limit`, {
+    return this._client.post(path2`/organization/projects/${projectID}/spend_limit`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54270,7 +54632,7 @@ var SpendLimit2 = class extends APIResource2 {
    * ```
    */
   delete(projectID, options) {
-    return this._client.delete(path`/organization/projects/${projectID}/spend_limit`, {
+    return this._client.delete(path2`/organization/projects/${projectID}/spend_limit`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54293,7 +54655,7 @@ var Roles4 = class extends APIResource2 {
    */
   create(groupID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/projects/${project_id}/groups/${groupID}/roles`, {
+    return this._client.post(path2`/projects/${project_id}/groups/${groupID}/roles`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54313,7 +54675,7 @@ var Roles4 = class extends APIResource2 {
    */
   retrieve(roleID, params, options) {
     const { project_id, group_id } = params;
-    return this._client.get(path`/projects/${project_id}/groups/${group_id}/roles/${roleID}`, {
+    return this._client.get(path2`/projects/${project_id}/groups/${group_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54334,7 +54696,7 @@ var Roles4 = class extends APIResource2 {
    */
   list(groupID, params, options) {
     const { project_id, ...query } = params;
-    return this._client.getAPIList(path`/projects/${project_id}/groups/${groupID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/projects/${project_id}/groups/${groupID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Unassigns a project role from a group within a project.
@@ -54350,7 +54712,7 @@ var Roles4 = class extends APIResource2 {
    */
   delete(roleID, params, options) {
     const { project_id, group_id } = params;
-    return this._client.delete(path`/projects/${project_id}/groups/${group_id}/roles/${roleID}`, {
+    return this._client.delete(path2`/projects/${project_id}/groups/${group_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54376,7 +54738,7 @@ var Groups2 = class extends APIResource2 {
    * ```
    */
   create(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/groups`, {
+    return this._client.post(path2`/organization/projects/${projectID}/groups`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54396,7 +54758,7 @@ var Groups2 = class extends APIResource2 {
    */
   retrieve(groupID, params, options) {
     const { project_id, ...query } = params;
-    return this._client.get(path`/organization/projects/${project_id}/groups/${groupID}`, {
+    return this._client.get(path2`/organization/projects/${project_id}/groups/${groupID}`, {
       query,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54416,7 +54778,7 @@ var Groups2 = class extends APIResource2 {
    * ```
    */
   list(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/groups`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/groups`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Revokes a group's access to a project.
@@ -54432,7 +54794,7 @@ var Groups2 = class extends APIResource2 {
    */
   delete(groupID, params, options) {
     const { project_id } = params;
-    return this._client.delete(path`/organization/projects/${project_id}/groups/${groupID}`, {
+    return this._client.delete(path2`/organization/projects/${project_id}/groups/${groupID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54456,7 +54818,7 @@ var APIKeys2 = class extends APIResource2 {
    */
   create(serviceAccountID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/organization/projects/${project_id}/service_accounts/${serviceAccountID}/api_keys`, { body, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.post(path2`/organization/projects/${project_id}/service_accounts/${serviceAccountID}/api_keys`, { body, ...options, __security: { adminAPIKeyAuth: true } });
   }
 };
 
@@ -54480,7 +54842,7 @@ var ServiceAccounts = class extends APIResource2 {
    * ```
    */
   create(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/service_accounts`, {
+    return this._client.post(path2`/organization/projects/${projectID}/service_accounts`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54500,7 +54862,7 @@ var ServiceAccounts = class extends APIResource2 {
    */
   retrieve(serviceAccountID, params, options) {
     const { project_id } = params;
-    return this._client.get(path`/organization/projects/${project_id}/service_accounts/${serviceAccountID}`, {
+    return this._client.get(path2`/organization/projects/${project_id}/service_accounts/${serviceAccountID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54519,7 +54881,7 @@ var ServiceAccounts = class extends APIResource2 {
    */
   update(serviceAccountID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/organization/projects/${project_id}/service_accounts/${serviceAccountID}`, { body, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.post(path2`/organization/projects/${project_id}/service_accounts/${serviceAccountID}`, { body, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Returns a list of service accounts in the project.
@@ -54535,7 +54897,7 @@ var ServiceAccounts = class extends APIResource2 {
    * ```
    */
   list(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/service_accounts`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/service_accounts`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Deletes a service account from the project.
@@ -54554,7 +54916,7 @@ var ServiceAccounts = class extends APIResource2 {
    */
   delete(serviceAccountID, params, options) {
     const { project_id } = params;
-    return this._client.delete(path`/organization/projects/${project_id}/service_accounts/${serviceAccountID}`, { ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.delete(path2`/organization/projects/${project_id}/service_accounts/${serviceAccountID}`, { ...options, __security: { adminAPIKeyAuth: true } });
   }
 };
 ServiceAccounts.APIKeys = APIKeys2;
@@ -54575,7 +54937,7 @@ var Roles5 = class extends APIResource2 {
    */
   create(userID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/projects/${project_id}/users/${userID}/roles`, {
+    return this._client.post(path2`/projects/${project_id}/users/${userID}/roles`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54595,7 +54957,7 @@ var Roles5 = class extends APIResource2 {
    */
   retrieve(roleID, params, options) {
     const { project_id, user_id } = params;
-    return this._client.get(path`/projects/${project_id}/users/${user_id}/roles/${roleID}`, {
+    return this._client.get(path2`/projects/${project_id}/users/${user_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54616,7 +54978,7 @@ var Roles5 = class extends APIResource2 {
    */
   list(userID, params, options) {
     const { project_id, ...query } = params;
-    return this._client.getAPIList(path`/projects/${project_id}/users/${userID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/projects/${project_id}/users/${userID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Unassigns a project role from a user within a project.
@@ -54632,7 +54994,7 @@ var Roles5 = class extends APIResource2 {
    */
   delete(roleID, params, options) {
     const { project_id, user_id } = params;
-    return this._client.delete(path`/projects/${project_id}/users/${user_id}/roles/${roleID}`, {
+    return this._client.delete(path2`/projects/${project_id}/users/${user_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54659,7 +55021,7 @@ var Users2 = class extends APIResource2 {
    * ```
    */
   create(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}/users`, {
+    return this._client.post(path2`/organization/projects/${projectID}/users`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54679,7 +55041,7 @@ var Users2 = class extends APIResource2 {
    */
   retrieve(userID, params, options) {
     const { project_id } = params;
-    return this._client.get(path`/organization/projects/${project_id}/users/${userID}`, {
+    return this._client.get(path2`/organization/projects/${project_id}/users/${userID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54698,7 +55060,7 @@ var Users2 = class extends APIResource2 {
    */
   update(userID, params, options) {
     const { project_id, ...body } = params;
-    return this._client.post(path`/organization/projects/${project_id}/users/${userID}`, {
+    return this._client.post(path2`/organization/projects/${project_id}/users/${userID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54718,7 +55080,7 @@ var Users2 = class extends APIResource2 {
    * ```
    */
   list(projectID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/projects/${projectID}/users`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/projects/${projectID}/users`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Deletes a user from the project.
@@ -54737,7 +55099,7 @@ var Users2 = class extends APIResource2 {
    */
   delete(userID, params, options) {
     const { project_id } = params;
-    return this._client.delete(path`/organization/projects/${project_id}/users/${userID}`, {
+    return this._client.delete(path2`/organization/projects/${project_id}/users/${userID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54793,7 +55155,7 @@ var Projects = class extends APIResource2 {
    * ```
    */
   retrieve(projectID, options) {
-    return this._client.get(path`/organization/projects/${projectID}`, {
+    return this._client.get(path2`/organization/projects/${projectID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54810,7 +55172,7 @@ var Projects = class extends APIResource2 {
    * ```
    */
   update(projectID, body, options) {
-    return this._client.post(path`/organization/projects/${projectID}`, {
+    return this._client.post(path2`/organization/projects/${projectID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54847,7 +55209,7 @@ var Projects = class extends APIResource2 {
    * ```
    */
   archive(projectID, options) {
-    return this._client.post(path`/organization/projects/${projectID}/archive`, {
+    return this._client.post(path2`/organization/projects/${projectID}/archive`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54881,7 +55243,7 @@ var Roles6 = class extends APIResource2 {
    * ```
    */
   create(userID, body, options) {
-    return this._client.post(path`/organization/users/${userID}/roles`, {
+    return this._client.post(path2`/organization/users/${userID}/roles`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -54901,7 +55263,7 @@ var Roles6 = class extends APIResource2 {
    */
   retrieve(roleID, params, options) {
     const { user_id } = params;
-    return this._client.get(path`/organization/users/${user_id}/roles/${roleID}`, {
+    return this._client.get(path2`/organization/users/${user_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54920,7 +55282,7 @@ var Roles6 = class extends APIResource2 {
    * ```
    */
   list(userID, query = {}, options) {
-    return this._client.getAPIList(path`/organization/users/${userID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/organization/users/${userID}/roles`, NextCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * Unassigns an organization role from a user within the organization.
@@ -54936,7 +55298,7 @@ var Roles6 = class extends APIResource2 {
    */
   delete(roleID, params, options) {
     const { user_id } = params;
-    return this._client.delete(path`/organization/users/${user_id}/roles/${roleID}`, {
+    return this._client.delete(path2`/organization/users/${user_id}/roles/${roleID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54959,7 +55321,7 @@ var Users3 = class extends APIResource2 {
    * ```
    */
   retrieve(userID, options) {
-    return this._client.get(path`/organization/users/${userID}`, {
+    return this._client.get(path2`/organization/users/${userID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -54974,7 +55336,7 @@ var Users3 = class extends APIResource2 {
    * ```
    */
   update(userID, body, options) {
-    return this._client.post(path`/organization/users/${userID}`, {
+    return this._client.post(path2`/organization/users/${userID}`, {
       body,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -55009,7 +55371,7 @@ var Users3 = class extends APIResource2 {
    * ```
    */
   delete(userID, options) {
-    return this._client.delete(path`/organization/users/${userID}`, {
+    return this._client.delete(path2`/organization/users/${userID}`, {
       ...options,
       __security: { adminAPIKeyAuth: true }
     });
@@ -55132,7 +55494,7 @@ var Batches3 = class extends APIResource2 {
    * Retrieves a batch.
    */
   retrieve(batchID, options) {
-    return this._client.get(path`/batches/${batchID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.get(path2`/batches/${batchID}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * List your organization's batches.
@@ -55150,7 +55512,7 @@ var Batches3 = class extends APIResource2 {
    * (if any) available in the output file.
    */
   cancel(batchID, options) {
-    return this._client.post(path`/batches/${batchID}/cancel`, {
+    return this._client.post(path2`/batches/${batchID}/cancel`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -55178,7 +55540,7 @@ var Assistants = class extends APIResource2 {
    * @deprecated
    */
   retrieve(assistantID, options) {
-    return this._client.get(path`/assistants/${assistantID}`, {
+    return this._client.get(path2`/assistants/${assistantID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -55190,7 +55552,7 @@ var Assistants = class extends APIResource2 {
    * @deprecated
    */
   update(assistantID, body, options) {
-    return this._client.post(path`/assistants/${assistantID}`, {
+    return this._client.post(path2`/assistants/${assistantID}`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -55216,7 +55578,7 @@ var Assistants = class extends APIResource2 {
    * @deprecated
    */
   delete(assistantID, options) {
-    return this._client.delete(path`/assistants/${assistantID}`, {
+    return this._client.delete(path2`/assistants/${assistantID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -55323,7 +55685,7 @@ var Sessions2 = class extends APIResource2 {
    * ```
    */
   cancel(sessionID, options) {
-    return this._client.post(path`/chatkit/sessions/${sessionID}/cancel`, {
+    return this._client.post(path2`/chatkit/sessions/${sessionID}/cancel`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "chatkit_beta=v1" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -55343,7 +55705,7 @@ var Threads = class extends APIResource2 {
    * ```
    */
   retrieve(threadID, options) {
-    return this._client.get(path`/chatkit/threads/${threadID}`, {
+    return this._client.get(path2`/chatkit/threads/${threadID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "chatkit_beta=v1" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -55379,7 +55741,7 @@ var Threads = class extends APIResource2 {
    * ```
    */
   delete(threadID, options) {
-    return this._client.delete(path`/chatkit/threads/${threadID}`, {
+    return this._client.delete(path2`/chatkit/threads/${threadID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "chatkit_beta=v1" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -55399,7 +55761,7 @@ var Threads = class extends APIResource2 {
    * ```
    */
   listItems(threadID, query = {}, options) {
-    return this._client.getAPIList(path`/chatkit/threads/${threadID}/items`, ConversationCursorPage, {
+    return this._client.getAPIList(path2`/chatkit/threads/${threadID}/items`, ConversationCursorPage, {
       query,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "chatkit_beta=v1" }, options?.headers]),
@@ -55436,7 +55798,7 @@ var InputItems = class extends APIResource2 {
    */
   list(responseID, params = {}, options) {
     const { betas, ...query } = params ?? {};
-    return this._client.getAPIList(path`/responses/${responseID}/input_items?beta=true`, CursorPage, {
+    return this._client.getAPIList(path2`/responses/${responseID}/input_items?beta=true`, CursorPage, {
       query,
       ...options,
       headers: buildHeaders([
@@ -55498,7 +55860,7 @@ var Responses = class extends APIResource2 {
   }
   retrieve(responseID, params = {}, options) {
     const { betas, ...query } = params ?? {};
-    return this._client.get(path`/responses/${responseID}?beta=true`, {
+    return this._client.get(path2`/responses/${responseID}?beta=true`, {
       query,
       ...options,
       headers: buildHeaders([
@@ -55521,7 +55883,7 @@ var Responses = class extends APIResource2 {
    */
   delete(responseID, params = {}, options) {
     const { betas } = params ?? {};
-    return this._client.delete(path`/responses/${responseID}?beta=true`, {
+    return this._client.delete(path2`/responses/${responseID}?beta=true`, {
       ...options,
       headers: buildHeaders([
         { Accept: "*/*", ...betas?.toString() != null ? { "openai-beta": betas?.toString() } : void 0 },
@@ -55544,7 +55906,7 @@ var Responses = class extends APIResource2 {
    */
   cancel(responseID, params = {}, options) {
     const { betas } = params ?? {};
-    return this._client.post(path`/responses/${responseID}/cancel?beta=true`, {
+    return this._client.post(path2`/responses/${responseID}/cancel?beta=true`, {
       ...options,
       headers: buildHeaders([
         { ...betas?.toString() != null ? { "openai-beta": betas?.toString() } : void 0 },
@@ -55593,7 +55955,7 @@ var Messages4 = class extends APIResource2 {
    * @deprecated The Assistants API is deprecated in favor of the Responses API
    */
   create(threadID, body, options) {
-    return this._client.post(path`/threads/${threadID}/messages`, {
+    return this._client.post(path2`/threads/${threadID}/messages`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -55607,7 +55969,7 @@ var Messages4 = class extends APIResource2 {
    */
   retrieve(messageID, params, options) {
     const { thread_id } = params;
-    return this._client.get(path`/threads/${thread_id}/messages/${messageID}`, {
+    return this._client.get(path2`/threads/${thread_id}/messages/${messageID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -55620,7 +55982,7 @@ var Messages4 = class extends APIResource2 {
    */
   update(messageID, params, options) {
     const { thread_id, ...body } = params;
-    return this._client.post(path`/threads/${thread_id}/messages/${messageID}`, {
+    return this._client.post(path2`/threads/${thread_id}/messages/${messageID}`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -55633,7 +55995,7 @@ var Messages4 = class extends APIResource2 {
    * @deprecated The Assistants API is deprecated in favor of the Responses API
    */
   list(threadID, query = {}, options) {
-    return this._client.getAPIList(path`/threads/${threadID}/messages`, CursorPage, {
+    return this._client.getAPIList(path2`/threads/${threadID}/messages`, CursorPage, {
       query,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -55647,7 +56009,7 @@ var Messages4 = class extends APIResource2 {
    */
   delete(messageID, params, options) {
     const { thread_id } = params;
-    return this._client.delete(path`/threads/${thread_id}/messages/${messageID}`, {
+    return this._client.delete(path2`/threads/${thread_id}/messages/${messageID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -55664,7 +56026,7 @@ var Steps = class extends APIResource2 {
    */
   retrieve(stepID, params, options) {
     const { thread_id, run_id, ...query } = params;
-    return this._client.get(path`/threads/${thread_id}/runs/${run_id}/steps/${stepID}`, {
+    return this._client.get(path2`/threads/${thread_id}/runs/${run_id}/steps/${stepID}`, {
       query,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -55678,7 +56040,7 @@ var Steps = class extends APIResource2 {
    */
   list(runID, params, options) {
     const { thread_id, ...query } = params;
-    return this._client.getAPIList(path`/threads/${thread_id}/runs/${runID}/steps`, CursorPage, {
+    return this._client.getAPIList(path2`/threads/${thread_id}/runs/${runID}/steps`, CursorPage, {
       query,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -56242,7 +56604,7 @@ var Runs = class extends APIResource2 {
   }
   create(threadID, params, options) {
     const { include, ...body } = params;
-    return this._client.post(path`/threads/${threadID}/runs`, {
+    return this._client.post(path2`/threads/${threadID}/runs`, {
       query: { include },
       body,
       ...options,
@@ -56259,7 +56621,7 @@ var Runs = class extends APIResource2 {
    */
   retrieve(runID, params, options) {
     const { thread_id } = params;
-    return this._client.get(path`/threads/${thread_id}/runs/${runID}`, {
+    return this._client.get(path2`/threads/${thread_id}/runs/${runID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -56272,7 +56634,7 @@ var Runs = class extends APIResource2 {
    */
   update(runID, params, options) {
     const { thread_id, ...body } = params;
-    return this._client.post(path`/threads/${thread_id}/runs/${runID}`, {
+    return this._client.post(path2`/threads/${thread_id}/runs/${runID}`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -56285,7 +56647,7 @@ var Runs = class extends APIResource2 {
    * @deprecated The Assistants API is deprecated in favor of the Responses API
    */
   list(threadID, query = {}, options) {
-    return this._client.getAPIList(path`/threads/${threadID}/runs`, CursorPage, {
+    return this._client.getAPIList(path2`/threads/${threadID}/runs`, CursorPage, {
       query,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -56299,7 +56661,7 @@ var Runs = class extends APIResource2 {
    */
   cancel(runID, params, options) {
     const { thread_id } = params;
-    return this._client.post(path`/threads/${thread_id}/runs/${runID}/cancel`, {
+    return this._client.post(path2`/threads/${thread_id}/runs/${runID}/cancel`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -56378,7 +56740,7 @@ var Runs = class extends APIResource2 {
   }
   submitToolOutputs(runID, params, options) {
     const { thread_id, ...body } = params;
-    return this._client.post(path`/threads/${thread_id}/runs/${runID}/submit_tool_outputs`, {
+    return this._client.post(path2`/threads/${thread_id}/runs/${runID}/submit_tool_outputs`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -56433,7 +56795,7 @@ var Threads2 = class extends APIResource2 {
    * @deprecated The Assistants API is deprecated in favor of the Responses API
    */
   retrieve(threadID, options) {
-    return this._client.get(path`/threads/${threadID}`, {
+    return this._client.get(path2`/threads/${threadID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -56445,7 +56807,7 @@ var Threads2 = class extends APIResource2 {
    * @deprecated The Assistants API is deprecated in favor of the Responses API
    */
   update(threadID, body, options) {
-    return this._client.post(path`/threads/${threadID}`, {
+    return this._client.post(path2`/threads/${threadID}`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -56458,7 +56820,7 @@ var Threads2 = class extends APIResource2 {
    * @deprecated The Assistants API is deprecated in favor of the Responses API
    */
   delete(threadID, options) {
-    return this._client.delete(path`/threads/${threadID}`, {
+    return this._client.delete(path2`/threads/${threadID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -56529,7 +56891,7 @@ var Content = class extends APIResource2 {
    */
   retrieve(fileID, params, options) {
     const { container_id } = params;
-    return this._client.get(path`/containers/${container_id}/files/${fileID}/content`, {
+    return this._client.get(path2`/containers/${container_id}/files/${fileID}/content`, {
       ...options,
       headers: buildHeaders([{ Accept: "application/binary" }, options?.headers]),
       __security: { bearerAuth: true },
@@ -56551,14 +56913,14 @@ var Files = class extends APIResource2 {
    * a JSON request with a file ID.
    */
   create(containerID, body, options) {
-    return this._client.post(path`/containers/${containerID}/files`, maybeMultipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
+    return this._client.post(path2`/containers/${containerID}/files`, maybeMultipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
   }
   /**
    * Retrieve Container File
    */
   retrieve(fileID, params, options) {
     const { container_id } = params;
-    return this._client.get(path`/containers/${container_id}/files/${fileID}`, {
+    return this._client.get(path2`/containers/${container_id}/files/${fileID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56567,7 +56929,7 @@ var Files = class extends APIResource2 {
    * List Container files
    */
   list(containerID, query = {}, options) {
-    return this._client.getAPIList(path`/containers/${containerID}/files`, CursorPage, {
+    return this._client.getAPIList(path2`/containers/${containerID}/files`, CursorPage, {
       query,
       ...options,
       __security: { bearerAuth: true }
@@ -56578,7 +56940,7 @@ var Files = class extends APIResource2 {
    */
   delete(fileID, params, options) {
     const { container_id } = params;
-    return this._client.delete(path`/containers/${container_id}/files/${fileID}`, {
+    return this._client.delete(path2`/containers/${container_id}/files/${fileID}`, {
       ...options,
       headers: buildHeaders([{ Accept: "*/*" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -56603,7 +56965,7 @@ var Containers = class extends APIResource2 {
    * Retrieve Container
    */
   retrieve(containerID, options) {
-    return this._client.get(path`/containers/${containerID}`, {
+    return this._client.get(path2`/containers/${containerID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56622,7 +56984,7 @@ var Containers = class extends APIResource2 {
    * Delete Container
    */
   delete(containerID, options) {
-    return this._client.delete(path`/containers/${containerID}`, {
+    return this._client.delete(path2`/containers/${containerID}`, {
       ...options,
       headers: buildHeaders([{ Accept: "*/*" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -56638,7 +57000,7 @@ var Items = class extends APIResource2 {
    */
   create(conversationID, params, options) {
     const { include, ...body } = params;
-    return this._client.post(path`/conversations/${conversationID}/items`, {
+    return this._client.post(path2`/conversations/${conversationID}/items`, {
       query: { include },
       body,
       ...options,
@@ -56650,7 +57012,7 @@ var Items = class extends APIResource2 {
    */
   retrieve(itemID, params, options) {
     const { conversation_id, ...query } = params;
-    return this._client.get(path`/conversations/${conversation_id}/items/${itemID}`, {
+    return this._client.get(path2`/conversations/${conversation_id}/items/${itemID}`, {
       query,
       ...options,
       __security: { bearerAuth: true }
@@ -56660,14 +57022,14 @@ var Items = class extends APIResource2 {
    * List all items for a conversation with the given ID.
    */
   list(conversationID, query = {}, options) {
-    return this._client.getAPIList(path`/conversations/${conversationID}/items`, ConversationCursorPage, { query, ...options, __security: { bearerAuth: true } });
+    return this._client.getAPIList(path2`/conversations/${conversationID}/items`, ConversationCursorPage, { query, ...options, __security: { bearerAuth: true } });
   }
   /**
    * Delete an item from a conversation with the given IDs.
    */
   delete(itemID, params, options) {
     const { conversation_id } = params;
-    return this._client.delete(path`/conversations/${conversation_id}/items/${itemID}`, {
+    return this._client.delete(path2`/conversations/${conversation_id}/items/${itemID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56690,7 +57052,7 @@ var Conversations = class extends APIResource2 {
    * Get a conversation
    */
   retrieve(conversationID, options) {
-    return this._client.get(path`/conversations/${conversationID}`, {
+    return this._client.get(path2`/conversations/${conversationID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56699,7 +57061,7 @@ var Conversations = class extends APIResource2 {
    * Update a conversation
    */
   update(conversationID, body, options) {
-    return this._client.post(path`/conversations/${conversationID}`, {
+    return this._client.post(path2`/conversations/${conversationID}`, {
       body,
       ...options,
       __security: { bearerAuth: true }
@@ -56709,7 +57071,7 @@ var Conversations = class extends APIResource2 {
    * Delete a conversation. Items in the conversation will not be deleted.
    */
   delete(conversationID, options) {
-    return this._client.delete(path`/conversations/${conversationID}`, {
+    return this._client.delete(path2`/conversations/${conversationID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56768,7 +57130,7 @@ var OutputItems = class extends APIResource2 {
    */
   retrieve(outputItemID, params, options) {
     const { eval_id, run_id } = params;
-    return this._client.get(path`/evals/${eval_id}/runs/${run_id}/output_items/${outputItemID}`, {
+    return this._client.get(path2`/evals/${eval_id}/runs/${run_id}/output_items/${outputItemID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56778,7 +57140,7 @@ var OutputItems = class extends APIResource2 {
    */
   list(runID, params, options) {
     const { eval_id, ...query } = params;
-    return this._client.getAPIList(path`/evals/${eval_id}/runs/${runID}/output_items`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
+    return this._client.getAPIList(path2`/evals/${eval_id}/runs/${runID}/output_items`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
   }
 };
 
@@ -56794,7 +57156,7 @@ var Runs2 = class extends APIResource2 {
    * schema specified in the config of the evaluation.
    */
   create(evalID, body, options) {
-    return this._client.post(path`/evals/${evalID}/runs`, {
+    return this._client.post(path2`/evals/${evalID}/runs`, {
       body,
       ...options,
       __security: { bearerAuth: true }
@@ -56805,7 +57167,7 @@ var Runs2 = class extends APIResource2 {
    */
   retrieve(runID, params, options) {
     const { eval_id } = params;
-    return this._client.get(path`/evals/${eval_id}/runs/${runID}`, {
+    return this._client.get(path2`/evals/${eval_id}/runs/${runID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56814,7 +57176,7 @@ var Runs2 = class extends APIResource2 {
    * Get a list of runs for an evaluation.
    */
   list(evalID, query = {}, options) {
-    return this._client.getAPIList(path`/evals/${evalID}/runs`, CursorPage, {
+    return this._client.getAPIList(path2`/evals/${evalID}/runs`, CursorPage, {
       query,
       ...options,
       __security: { bearerAuth: true }
@@ -56825,7 +57187,7 @@ var Runs2 = class extends APIResource2 {
    */
   delete(runID, params, options) {
     const { eval_id } = params;
-    return this._client.delete(path`/evals/${eval_id}/runs/${runID}`, {
+    return this._client.delete(path2`/evals/${eval_id}/runs/${runID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56835,7 +57197,7 @@ var Runs2 = class extends APIResource2 {
    */
   cancel(runID, params, options) {
     const { eval_id } = params;
-    return this._client.post(path`/evals/${eval_id}/runs/${runID}`, {
+    return this._client.post(path2`/evals/${eval_id}/runs/${runID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -56864,13 +57226,13 @@ var Evals = class extends APIResource2 {
    * Get an evaluation by ID.
    */
   retrieve(evalID, options) {
-    return this._client.get(path`/evals/${evalID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.get(path2`/evals/${evalID}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * Update certain properties of an evaluation.
    */
   update(evalID, body, options) {
-    return this._client.post(path`/evals/${evalID}`, { body, ...options, __security: { bearerAuth: true } });
+    return this._client.post(path2`/evals/${evalID}`, { body, ...options, __security: { bearerAuth: true } });
   }
   /**
    * List evaluations for a project.
@@ -56886,7 +57248,7 @@ var Evals = class extends APIResource2 {
    * Delete an evaluation.
    */
   delete(evalID, options) {
-    return this._client.delete(path`/evals/${evalID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.delete(path2`/evals/${evalID}`, { ...options, __security: { bearerAuth: true } });
   }
 };
 Evals.Runs = Runs2;
@@ -56929,7 +57291,7 @@ var Files2 = class extends APIResource2 {
    * Returns information about a specific file.
    */
   retrieve(fileID, options) {
-    return this._client.get(path`/files/${fileID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.get(path2`/files/${fileID}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * Returns a list of files.
@@ -56945,13 +57307,13 @@ var Files2 = class extends APIResource2 {
    * Delete a file and remove it from all vector stores.
    */
   delete(fileID, options) {
-    return this._client.delete(path`/files/${fileID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.delete(path2`/files/${fileID}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * Returns the contents of the specified file.
    */
   content(fileID, options) {
-    return this._client.get(path`/files/${fileID}/content`, {
+    return this._client.get(path2`/files/${fileID}/content`, {
       ...options,
       headers: buildHeaders([{ Accept: "application/binary" }, options?.headers]),
       __security: { bearerAuth: true },
@@ -57063,7 +57425,7 @@ var Permissions = class extends APIResource2 {
    * ```
    */
   create(fineTunedModelCheckpoint, body, options) {
-    return this._client.getAPIList(path`/fine_tuning/checkpoints/${fineTunedModelCheckpoint}/permissions`, Page2, { body, method: "post", ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/fine_tuning/checkpoints/${fineTunedModelCheckpoint}/permissions`, Page2, { body, method: "post", ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * **NOTE:** This endpoint requires an [admin API key](../admin-api-keys).
@@ -57074,7 +57436,7 @@ var Permissions = class extends APIResource2 {
    * @deprecated Retrieve is deprecated. Please swap to the paginated list method instead.
    */
   retrieve(fineTunedModelCheckpoint, query = {}, options) {
-    return this._client.get(path`/fine_tuning/checkpoints/${fineTunedModelCheckpoint}/permissions`, {
+    return this._client.get(path2`/fine_tuning/checkpoints/${fineTunedModelCheckpoint}/permissions`, {
       query,
       ...options,
       __security: { adminAPIKeyAuth: true }
@@ -57097,7 +57459,7 @@ var Permissions = class extends APIResource2 {
    * ```
    */
   list(fineTunedModelCheckpoint, query = {}, options) {
-    return this._client.getAPIList(path`/fine_tuning/checkpoints/${fineTunedModelCheckpoint}/permissions`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.getAPIList(path2`/fine_tuning/checkpoints/${fineTunedModelCheckpoint}/permissions`, ConversationCursorPage, { query, ...options, __security: { adminAPIKeyAuth: true } });
   }
   /**
    * **NOTE:** This endpoint requires an [admin API key](../admin-api-keys).
@@ -57119,7 +57481,7 @@ var Permissions = class extends APIResource2 {
    */
   delete(permissionID, params, options) {
     const { fine_tuned_model_checkpoint } = params;
-    return this._client.delete(path`/fine_tuning/checkpoints/${fine_tuned_model_checkpoint}/permissions/${permissionID}`, { ...options, __security: { adminAPIKeyAuth: true } });
+    return this._client.delete(path2`/fine_tuning/checkpoints/${fine_tuned_model_checkpoint}/permissions/${permissionID}`, { ...options, __security: { adminAPIKeyAuth: true } });
   }
 };
 
@@ -57148,7 +57510,7 @@ var Checkpoints2 = class extends APIResource2 {
    * ```
    */
   list(fineTuningJobID, query = {}, options) {
-    return this._client.getAPIList(path`/fine_tuning/jobs/${fineTuningJobID}/checkpoints`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
+    return this._client.getAPIList(path2`/fine_tuning/jobs/${fineTuningJobID}/checkpoints`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
   }
 };
 
@@ -57191,7 +57553,7 @@ var Jobs = class extends APIResource2 {
    * ```
    */
   retrieve(fineTuningJobID, options) {
-    return this._client.get(path`/fine_tuning/jobs/${fineTuningJobID}`, {
+    return this._client.get(path2`/fine_tuning/jobs/${fineTuningJobID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -57225,7 +57587,7 @@ var Jobs = class extends APIResource2 {
    * ```
    */
   cancel(fineTuningJobID, options) {
-    return this._client.post(path`/fine_tuning/jobs/${fineTuningJobID}/cancel`, {
+    return this._client.post(path2`/fine_tuning/jobs/${fineTuningJobID}/cancel`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -57244,7 +57606,7 @@ var Jobs = class extends APIResource2 {
    * ```
    */
   listEvents(fineTuningJobID, query = {}, options) {
-    return this._client.getAPIList(path`/fine_tuning/jobs/${fineTuningJobID}/events`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
+    return this._client.getAPIList(path2`/fine_tuning/jobs/${fineTuningJobID}/events`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
   }
   /**
    * Pause a fine-tune job.
@@ -57257,7 +57619,7 @@ var Jobs = class extends APIResource2 {
    * ```
    */
   pause(fineTuningJobID, options) {
-    return this._client.post(path`/fine_tuning/jobs/${fineTuningJobID}/pause`, {
+    return this._client.post(path2`/fine_tuning/jobs/${fineTuningJobID}/pause`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -57273,7 +57635,7 @@ var Jobs = class extends APIResource2 {
    * ```
    */
   resume(fineTuningJobID, options) {
-    return this._client.post(path`/fine_tuning/jobs/${fineTuningJobID}/resume`, {
+    return this._client.post(path2`/fine_tuning/jobs/${fineTuningJobID}/resume`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -57344,7 +57706,7 @@ var Models3 = class extends APIResource2 {
    * the owner and permissioning.
    */
   retrieve(model, options) {
-    return this._client.get(path`/models/${model}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.get(path2`/models/${model}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * Lists the currently available models, and provides basic information about each
@@ -57358,7 +57720,7 @@ var Models3 = class extends APIResource2 {
    * delete a model.
    */
   delete(model, options) {
-    return this._client.delete(path`/models/${model}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.delete(path2`/models/${model}`, { ...options, __security: { bearerAuth: true } });
   }
 };
 
@@ -57387,7 +57749,7 @@ var Calls = class extends APIResource2 {
    * ```
    */
   accept(callID, body, options) {
-    return this._client.post(path`/realtime/calls/${callID}/accept`, {
+    return this._client.post(path2`/realtime/calls/${callID}/accept`, {
       body,
       ...options,
       headers: buildHeaders([{ Accept: "*/*" }, options?.headers]),
@@ -57403,7 +57765,7 @@ var Calls = class extends APIResource2 {
    * ```
    */
   hangup(callID, options) {
-    return this._client.post(path`/realtime/calls/${callID}/hangup`, {
+    return this._client.post(path2`/realtime/calls/${callID}/hangup`, {
       ...options,
       headers: buildHeaders([{ Accept: "*/*" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -57420,7 +57782,7 @@ var Calls = class extends APIResource2 {
    * ```
    */
   refer(callID, body, options) {
-    return this._client.post(path`/realtime/calls/${callID}/refer`, {
+    return this._client.post(path2`/realtime/calls/${callID}/refer`, {
       body,
       ...options,
       headers: buildHeaders([{ Accept: "*/*" }, options?.headers]),
@@ -57436,7 +57798,7 @@ var Calls = class extends APIResource2 {
    * ```
    */
   reject(callID, body = {}, options) {
-    return this._client.post(path`/realtime/calls/${callID}/reject`, {
+    return this._client.post(path2`/realtime/calls/${callID}/reject`, {
       body,
       ...options,
       headers: buildHeaders([{ Accept: "*/*" }, options?.headers]),
@@ -58215,7 +58577,7 @@ var InputItems2 = class extends APIResource2 {
    * ```
    */
   list(responseID, query = {}, options) {
-    return this._client.getAPIList(path`/responses/${responseID}/input_items`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
+    return this._client.getAPIList(path2`/responses/${responseID}/input_items`, CursorPage, { query, ...options, __security: { bearerAuth: true } });
   }
 };
 
@@ -58262,7 +58624,7 @@ var Responses2 = class extends APIResource2 {
     });
   }
   retrieve(responseID, query = {}, options) {
-    return this._client.get(path`/responses/${responseID}`, {
+    return this._client.get(path2`/responses/${responseID}`, {
       query,
       ...options,
       stream: query?.stream ?? false,
@@ -58285,7 +58647,7 @@ var Responses2 = class extends APIResource2 {
    * ```
    */
   delete(responseID, options) {
-    return this._client.delete(path`/responses/${responseID}`, {
+    return this._client.delete(path2`/responses/${responseID}`, {
       ...options,
       headers: buildHeaders([{ Accept: "*/*" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58313,7 +58675,7 @@ var Responses2 = class extends APIResource2 {
    * ```
    */
   cancel(responseID, options) {
-    return this._client.post(path`/responses/${responseID}/cancel`, {
+    return this._client.post(path2`/responses/${responseID}/cancel`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -58346,7 +58708,7 @@ var Content2 = class extends APIResource2 {
    * Download a skill zip bundle by its ID.
    */
   retrieve(skillID, options) {
-    return this._client.get(path`/skills/${skillID}/content`, {
+    return this._client.get(path2`/skills/${skillID}/content`, {
       ...options,
       headers: buildHeaders([{ Accept: "application/binary" }, options?.headers]),
       __security: { bearerAuth: true },
@@ -58362,7 +58724,7 @@ var Content3 = class extends APIResource2 {
    */
   retrieve(version2, params, options) {
     const { skill_id } = params;
-    return this._client.get(path`/skills/${skill_id}/versions/${version2}/content`, {
+    return this._client.get(path2`/skills/${skill_id}/versions/${version2}/content`, {
       ...options,
       headers: buildHeaders([{ Accept: "application/binary" }, options?.headers]),
       __security: { bearerAuth: true },
@@ -58381,14 +58743,14 @@ var Versions = class extends APIResource2 {
    * Create a new immutable skill version.
    */
   create(skillID, body = {}, options) {
-    return this._client.post(path`/skills/${skillID}/versions`, maybeMultipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
+    return this._client.post(path2`/skills/${skillID}/versions`, maybeMultipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
   }
   /**
    * Get a specific skill version.
    */
   retrieve(version2, params, options) {
     const { skill_id } = params;
-    return this._client.get(path`/skills/${skill_id}/versions/${version2}`, {
+    return this._client.get(path2`/skills/${skill_id}/versions/${version2}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -58397,7 +58759,7 @@ var Versions = class extends APIResource2 {
    * List skill versions for a skill.
    */
   list(skillID, query = {}, options) {
-    return this._client.getAPIList(path`/skills/${skillID}/versions`, CursorPage, {
+    return this._client.getAPIList(path2`/skills/${skillID}/versions`, CursorPage, {
       query,
       ...options,
       __security: { bearerAuth: true }
@@ -58408,7 +58770,7 @@ var Versions = class extends APIResource2 {
    */
   delete(version2, params, options) {
     const { skill_id } = params;
-    return this._client.delete(path`/skills/${skill_id}/versions/${version2}`, {
+    return this._client.delete(path2`/skills/${skill_id}/versions/${version2}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -58433,13 +58795,13 @@ var Skills = class extends APIResource2 {
    * Get a skill by its ID.
    */
   retrieve(skillID, options) {
-    return this._client.get(path`/skills/${skillID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.get(path2`/skills/${skillID}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * Update the default version pointer for a skill.
    */
   update(skillID, body, options) {
-    return this._client.post(path`/skills/${skillID}`, {
+    return this._client.post(path2`/skills/${skillID}`, {
       body,
       ...options,
       __security: { bearerAuth: true }
@@ -58459,7 +58821,7 @@ var Skills = class extends APIResource2 {
    * Delete a skill by its ID.
    */
   delete(skillID, options) {
-    return this._client.delete(path`/skills/${skillID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.delete(path2`/skills/${skillID}`, { ...options, __security: { bearerAuth: true } });
   }
 };
 Skills.Content = Content2;
@@ -58481,7 +58843,7 @@ var Parts = class extends APIResource2 {
    * [complete the Upload](https://platform.openai.com/docs/api-reference/uploads/complete).
    */
   create(uploadID, body, options) {
-    return this._client.post(path`/uploads/${uploadID}/parts`, multipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
+    return this._client.post(path2`/uploads/${uploadID}/parts`, multipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
   }
 };
 
@@ -58523,7 +58885,7 @@ var Uploads = class extends APIResource2 {
    * Returns the Upload object with status `cancelled`.
    */
   cancel(uploadID, options) {
-    return this._client.post(path`/uploads/${uploadID}/cancel`, {
+    return this._client.post(path2`/uploads/${uploadID}/cancel`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -58546,7 +58908,7 @@ var Uploads = class extends APIResource2 {
    * object.
    */
   complete(uploadID, body, options) {
-    return this._client.post(path`/uploads/${uploadID}/complete`, {
+    return this._client.post(path2`/uploads/${uploadID}/complete`, {
       body,
       ...options,
       __security: { bearerAuth: true }
@@ -58580,7 +58942,7 @@ var FileBatches = class extends APIResource2 {
    * Create a vector store file batch.
    */
   create(vectorStoreID, body, options) {
-    return this._client.post(path`/vector_stores/${vectorStoreID}/file_batches`, {
+    return this._client.post(path2`/vector_stores/${vectorStoreID}/file_batches`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -58592,7 +58954,7 @@ var FileBatches = class extends APIResource2 {
    */
   retrieve(batchID, params, options) {
     const { vector_store_id } = params;
-    return this._client.get(path`/vector_stores/${vector_store_id}/file_batches/${batchID}`, {
+    return this._client.get(path2`/vector_stores/${vector_store_id}/file_batches/${batchID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58604,7 +58966,7 @@ var FileBatches = class extends APIResource2 {
    */
   cancel(batchID, params, options) {
     const { vector_store_id } = params;
-    return this._client.post(path`/vector_stores/${vector_store_id}/file_batches/${batchID}/cancel`, {
+    return this._client.post(path2`/vector_stores/${vector_store_id}/file_batches/${batchID}/cancel`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58622,7 +58984,7 @@ var FileBatches = class extends APIResource2 {
    */
   listFiles(batchID, params, options) {
     const { vector_store_id, ...query } = params;
-    return this._client.getAPIList(path`/vector_stores/${vector_store_id}/file_batches/${batchID}/files`, CursorPage, {
+    return this._client.getAPIList(path2`/vector_stores/${vector_store_id}/file_batches/${batchID}/files`, CursorPage, {
       query,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -58707,7 +59069,7 @@ var Files3 = class extends APIResource2 {
    * [vector store](https://platform.openai.com/docs/api-reference/vector-stores/object).
    */
   create(vectorStoreID, body, options) {
-    return this._client.post(path`/vector_stores/${vectorStoreID}/files`, {
+    return this._client.post(path2`/vector_stores/${vectorStoreID}/files`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -58719,7 +59081,7 @@ var Files3 = class extends APIResource2 {
    */
   retrieve(fileID, params, options) {
     const { vector_store_id } = params;
-    return this._client.get(path`/vector_stores/${vector_store_id}/files/${fileID}`, {
+    return this._client.get(path2`/vector_stores/${vector_store_id}/files/${fileID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58730,7 +59092,7 @@ var Files3 = class extends APIResource2 {
    */
   update(fileID, params, options) {
     const { vector_store_id, ...body } = params;
-    return this._client.post(path`/vector_stores/${vector_store_id}/files/${fileID}`, {
+    return this._client.post(path2`/vector_stores/${vector_store_id}/files/${fileID}`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -58741,7 +59103,7 @@ var Files3 = class extends APIResource2 {
    * Returns a list of vector store files.
    */
   list(vectorStoreID, query = {}, options) {
-    return this._client.getAPIList(path`/vector_stores/${vectorStoreID}/files`, CursorPage, {
+    return this._client.getAPIList(path2`/vector_stores/${vectorStoreID}/files`, CursorPage, {
       query,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -58756,7 +59118,7 @@ var Files3 = class extends APIResource2 {
    */
   delete(fileID, params, options) {
     const { vector_store_id } = params;
-    return this._client.delete(path`/vector_stores/${vector_store_id}/files/${fileID}`, {
+    return this._client.delete(path2`/vector_stores/${vector_store_id}/files/${fileID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58832,7 +59194,7 @@ var Files3 = class extends APIResource2 {
    */
   content(fileID, params, options) {
     const { vector_store_id } = params;
-    return this._client.getAPIList(path`/vector_stores/${vector_store_id}/files/${fileID}/content`, Page2, {
+    return this._client.getAPIList(path2`/vector_stores/${vector_store_id}/files/${fileID}/content`, Page2, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58862,7 +59224,7 @@ var VectorStores = class extends APIResource2 {
    * Retrieves a vector store.
    */
   retrieve(vectorStoreID, options) {
-    return this._client.get(path`/vector_stores/${vectorStoreID}`, {
+    return this._client.get(path2`/vector_stores/${vectorStoreID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58872,7 +59234,7 @@ var VectorStores = class extends APIResource2 {
    * Modifies a vector store.
    */
   update(vectorStoreID, body, options) {
-    return this._client.post(path`/vector_stores/${vectorStoreID}`, {
+    return this._client.post(path2`/vector_stores/${vectorStoreID}`, {
       body,
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
@@ -58894,7 +59256,7 @@ var VectorStores = class extends APIResource2 {
    * Delete a vector store.
    */
   delete(vectorStoreID, options) {
-    return this._client.delete(path`/vector_stores/${vectorStoreID}`, {
+    return this._client.delete(path2`/vector_stores/${vectorStoreID}`, {
       ...options,
       headers: buildHeaders([{ "OpenAI-Beta": "assistants=v2" }, options?.headers]),
       __security: { bearerAuth: true }
@@ -58905,7 +59267,7 @@ var VectorStores = class extends APIResource2 {
    * filter.
    */
   search(vectorStoreID, body, options) {
-    return this._client.getAPIList(path`/vector_stores/${vectorStoreID}/search`, Page2, {
+    return this._client.getAPIList(path2`/vector_stores/${vectorStoreID}/search`, Page2, {
       body,
       method: "post",
       ...options,
@@ -58929,7 +59291,7 @@ var Videos = class extends APIResource2 {
    * Fetch the latest metadata for a generated video.
    */
   retrieve(videoID, options) {
-    return this._client.get(path`/videos/${videoID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.get(path2`/videos/${videoID}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * List recently generated videos for the current project.
@@ -58945,7 +59307,7 @@ var Videos = class extends APIResource2 {
    * Permanently delete a completed or failed video and its stored assets.
    */
   delete(videoID, options) {
-    return this._client.delete(path`/videos/${videoID}`, { ...options, __security: { bearerAuth: true } });
+    return this._client.delete(path2`/videos/${videoID}`, { ...options, __security: { bearerAuth: true } });
   }
   /**
    * Create a character from an uploaded video.
@@ -58959,7 +59321,7 @@ var Videos = class extends APIResource2 {
    * Streams the rendered video content for the specified video job.
    */
   downloadContent(videoID, query = {}, options) {
-    return this._client.get(path`/videos/${videoID}/content`, {
+    return this._client.get(path2`/videos/${videoID}/content`, {
       query,
       ...options,
       headers: buildHeaders([{ Accept: "application/binary" }, options?.headers]),
@@ -58984,7 +59346,7 @@ var Videos = class extends APIResource2 {
    * Fetch a character.
    */
   getCharacter(characterID, options) {
-    return this._client.get(path`/videos/characters/${characterID}`, {
+    return this._client.get(path2`/videos/characters/${characterID}`, {
       ...options,
       __security: { bearerAuth: true }
     });
@@ -58993,7 +59355,7 @@ var Videos = class extends APIResource2 {
    * Create a remix of a completed video using a refreshed prompt.
    */
   remix(videoID, body, options) {
-    return this._client.post(path`/videos/${videoID}/remix`, maybeMultipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
+    return this._client.post(path2`/videos/${videoID}/remix`, maybeMultipartFormRequestOptions({ body, ...options, __security: { bearerAuth: true } }, this._client));
   }
 };
 
@@ -59322,9 +59684,9 @@ var OpenAI = class {
     this.apiKey = token;
     return true;
   }
-  buildURL(path24, query, defaultBaseURL) {
+  buildURL(path25, query, defaultBaseURL) {
     const baseURL = !__classPrivateFieldGet10(this, _OpenAI_instances, "m", _OpenAI_baseURLOverridden).call(this) && defaultBaseURL || this.baseURL;
-    const url2 = isAbsoluteURL2(path24) ? new URL(path24) : new URL(baseURL + (baseURL.endsWith("/") && path24.startsWith("/") ? path24.slice(1) : path24));
+    const url2 = isAbsoluteURL2(path25) ? new URL(path25) : new URL(baseURL + (baseURL.endsWith("/") && path25.startsWith("/") ? path25.slice(1) : path25));
     const defaultQuery = this.defaultQuery();
     const pathQuery = Object.fromEntries(url2.searchParams);
     if (!isEmptyObj2(defaultQuery) || !isEmptyObj2(pathQuery)) {
@@ -59354,24 +59716,24 @@ var OpenAI = class {
    */
   async prepareRequest(request4, { url: url2, options }) {
   }
-  get(path24, opts) {
-    return this.methodRequest("get", path24, opts);
+  get(path25, opts) {
+    return this.methodRequest("get", path25, opts);
   }
-  post(path24, opts) {
-    return this.methodRequest("post", path24, opts);
+  post(path25, opts) {
+    return this.methodRequest("post", path25, opts);
   }
-  patch(path24, opts) {
-    return this.methodRequest("patch", path24, opts);
+  patch(path25, opts) {
+    return this.methodRequest("patch", path25, opts);
   }
-  put(path24, opts) {
-    return this.methodRequest("put", path24, opts);
+  put(path25, opts) {
+    return this.methodRequest("put", path25, opts);
   }
-  delete(path24, opts) {
-    return this.methodRequest("delete", path24, opts);
+  delete(path25, opts) {
+    return this.methodRequest("delete", path25, opts);
   }
-  methodRequest(method, path24, opts) {
+  methodRequest(method, path25, opts) {
     return this.request(Promise.resolve(opts).then((opts2) => {
-      return { method, path: path24, ...opts2 };
+      return { method, path: path25, ...opts2 };
     }));
   }
   request(options, remainingRetries = null) {
@@ -59496,8 +59858,8 @@ var OpenAI = class {
     }));
     return { response, options, controller, requestLogID, retryOfRequestLogID, startTime };
   }
-  getAPIList(path24, Page3, opts) {
-    return this.requestAPIList(Page3, opts && "then" in opts ? opts.then((opts2) => ({ method: "get", path: path24, ...opts2 })) : { method: "get", path: path24, ...opts });
+  getAPIList(path25, Page3, opts) {
+    return this.requestAPIList(Page3, opts && "then" in opts ? opts.then((opts2) => ({ method: "get", path: path25, ...opts2 })) : { method: "get", path: path25, ...opts });
   }
   requestAPIList(Page3, options) {
     const request4 = this.makeRequest(options, null, void 0);
@@ -59591,8 +59953,8 @@ var OpenAI = class {
   }
   async buildRequest(inputOptions, { retryCount = 0 } = {}) {
     const options = { ...inputOptions };
-    const { method, path: path24, query, defaultBaseURL } = options;
-    const url2 = this.buildURL(path24, query, defaultBaseURL);
+    const { method, path: path25, query, defaultBaseURL } = options;
+    const url2 = this.buildURL(path25, query, defaultBaseURL);
     if ("timeout" in options)
       validatePositiveInteger2("timeout", options.timeout);
     options.timeout = options.timeout ?? this.timeout;
@@ -60183,8 +60545,8 @@ function createProvider(input2) {
 }
 
 // src/ocr/recognize.ts
-var import_node_path5 = __toESM(require("node:path"), 1);
-var import_node_fs4 = require("node:fs");
+var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_fs5 = require("node:fs");
 var import_node_module = require("node:module");
 var import_node_url = require("node:url");
 
@@ -60225,12 +60587,12 @@ var DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 function defaultAssetsDir() {
   const fromEnv = process.env.VOR_OCR_ASSETS_DIR;
   if (fromEnv !== void 0 && fromEnv !== "") return fromEnv;
-  const here = import_node_path5.default.dirname((0, import_node_url.fileURLToPath)(import_meta_url));
-  for (const up of ["..", import_node_path5.default.join("..", "..")]) {
-    const candidate = import_node_path5.default.resolve(here, up, "assets", "ocr");
-    if ((0, import_node_fs4.existsSync)(candidate)) return candidate;
+  const here = import_node_path6.default.dirname((0, import_node_url.fileURLToPath)(import_meta_url));
+  for (const up of ["..", import_node_path6.default.join("..", "..")]) {
+    const candidate = import_node_path6.default.resolve(here, up, "assets", "ocr");
+    if ((0, import_node_fs5.existsSync)(candidate)) return candidate;
   }
-  return import_node_path5.default.resolve(here, "..", "assets", "ocr");
+  return import_node_path6.default.resolve(here, "..", "assets", "ocr");
 }
 function createTesseractEngine(options = {}) {
   const log2 = options.logger ?? logger;
@@ -60315,36 +60677,36 @@ function requireResolveSafe(spec) {
   }
 }
 function resolveWorkerPath(assetsDir) {
-  const vendored = import_node_path5.default.join(assetsDir, "tesseract-worker.cjs");
-  if ((0, import_node_fs4.existsSync)(vendored)) return vendored;
+  const vendored = import_node_path6.default.join(assetsDir, "tesseract-worker.cjs");
+  if ((0, import_node_fs5.existsSync)(vendored)) return vendored;
   return requireResolveSafe("tesseract.js/src/worker-script/node/index.js");
 }
 
 // src/references/loader.ts
-var import_node_child_process2 = require("node:child_process");
+var import_node_child_process3 = require("node:child_process");
 var import_promises = require("node:dns/promises");
-var import_node_fs6 = require("node:fs");
+var import_node_fs7 = require("node:fs");
 var http = __toESM(require("node:http"), 1);
 var https = __toESM(require("node:https"), 1);
 var import_node_net = require("node:net");
-var import_node_path8 = require("node:path");
+var import_node_path9 = require("node:path");
 var import_node_zlib = require("node:zlib");
 
 // src/util/path-safety.ts
-var import_node_path6 = require("node:path");
+var import_node_path7 = require("node:path");
 function isSafeRelativePath(workspaceDir, relPath) {
-  if (!relPath || relPath.trim().length === 0 || (0, import_node_path6.isAbsolute)(relPath)) return false;
-  const root = (0, import_node_path6.resolve)(workspaceDir);
-  const target = (0, import_node_path6.resolve)(root, relPath);
-  const rel = (0, import_node_path6.relative)(root, target);
-  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path6.isAbsolute)(rel);
+  if (!relPath || relPath.trim().length === 0 || (0, import_node_path7.isAbsolute)(relPath)) return false;
+  const root = (0, import_node_path7.resolve)(workspaceDir);
+  const target = (0, import_node_path7.resolve)(root, relPath);
+  const rel = (0, import_node_path7.relative)(root, target);
+  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path7.isAbsolute)(rel);
 }
 
 // src/references/cache.ts
 var import_node_crypto3 = require("node:crypto");
-var import_node_fs5 = require("node:fs");
+var import_node_fs6 = require("node:fs");
 var import_node_os2 = require("node:os");
-var import_node_path7 = require("node:path");
+var import_node_path8 = require("node:path");
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -61163,10 +61525,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path24) {
-  if (!path24)
+function getElementAtPath(obj, path25) {
+  if (!path25)
     return obj;
-  return path24.reduce((acc, key) => acc?.[key], obj);
+  return path25.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -61506,11 +61868,11 @@ function explicitlyAborted(x2, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path24, issues) {
+function prefixIssues(path25, issues) {
   return issues.map((iss) => {
     var _a6;
     (_a6 = iss).path ?? (_a6.path = []);
-    iss.path.unshift(path24);
+    iss.path.unshift(path25);
     return iss;
   });
 }
@@ -61972,16 +62334,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path24 = []) => {
+  const processError = (error63, path25 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path24, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path25, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else {
-        const fullpath = [...path24, ...issue2.path];
+        const fullpath = [...path25, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -62020,17 +62382,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path24 = []) => {
+  const processError = (error63, path25 = []) => {
     var _a6;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path24, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path25, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path24, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path25, ...issue2.path]);
       } else {
-        const fullpath = [...path24, ...issue2.path];
+        const fullpath = [...path25, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -62069,8 +62431,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path24 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path24) {
+  const path25 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path25) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -79208,13 +79570,13 @@ function resolveRef2(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path24 = ref.slice(1).split("/").filter(Boolean);
-  if (path24.length === 0) {
+  const path25 = ref.slice(1).split("/").filter(Boolean);
+  if (path25.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path24[0] === defsKey) {
-    const key = path24[1] === void 0 ? void 0 : decodeJSONPointerSegment(path24[1]);
+  if (path25[0] === defsKey) {
+    const key = path25[1] === void 0 ? void 0 : decodeJSONPointerSegment(path25[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -80090,36 +80452,36 @@ var cacheMetaSchema = external_exports.object({
 function defaultCacheDir() {
   const cacheOverride = process.env.VOR_CACHE_DIR?.trim();
   if (cacheOverride) {
-    return (0, import_node_path7.join)((0, import_node_path7.resolve)(cacheOverride), "references");
+    return (0, import_node_path8.join)((0, import_node_path8.resolve)(cacheOverride), "references");
   }
   const vorHomeOverride = process.env.VOR_HOME?.trim();
-  const vorHome2 = vorHomeOverride ? (0, import_node_path7.resolve)(vorHomeOverride) : (0, import_node_path7.join)((0, import_node_os2.homedir)(), ".vor");
-  return (0, import_node_path7.join)(vorHome2, "cache", "references");
+  const vorHome2 = vorHomeOverride ? (0, import_node_path8.resolve)(vorHomeOverride) : (0, import_node_path8.join)((0, import_node_os2.homedir)(), ".vor");
+  return (0, import_node_path8.join)(vorHome2, "cache", "references");
 }
 function resolveCanonicalCachePath(absPath) {
-  const resolved = (0, import_node_path7.resolve)(absPath);
+  const resolved = (0, import_node_path8.resolve)(absPath);
   const missingSegs = [];
   let cursor = resolved;
   while (true) {
     let exists = false;
     try {
-      (0, import_node_fs5.lstatSync)(cursor);
+      (0, import_node_fs6.lstatSync)(cursor);
       exists = true;
     } catch (err) {
       if (err.code !== "ENOENT") {
         return null;
       }
-      const parent = (0, import_node_path7.dirname)(cursor);
+      const parent = (0, import_node_path8.dirname)(cursor);
       if (parent === cursor) {
         return null;
       }
-      missingSegs.push((0, import_node_path7.basename)(cursor));
+      missingSegs.push((0, import_node_path8.basename)(cursor));
       cursor = parent;
     }
     if (exists) {
       try {
-        const real = (0, import_node_fs5.realpathSync)(cursor);
-        return missingSegs.length === 0 ? real : (0, import_node_path7.join)(real, ...missingSegs.reverse());
+        const real = (0, import_node_fs6.realpathSync)(cursor);
+        return missingSegs.length === 0 ? real : (0, import_node_path8.join)(real, ...missingSegs.reverse());
       } catch {
         return null;
       }
@@ -80127,8 +80489,8 @@ function resolveCanonicalCachePath(absPath) {
   }
 }
 function isInsideRoot(candidate, root) {
-  const rel = (0, import_node_path7.relative)(root, candidate);
-  return rel === "" || !rel.startsWith("..") && !(0, import_node_path7.isAbsolute)(rel);
+  const rel = (0, import_node_path8.relative)(root, candidate);
+  return rel === "" || !rel.startsWith("..") && !(0, import_node_path8.isAbsolute)(rel);
 }
 function isAllowedCanonicalCacheDir(canonicalPath2, workspaceDir) {
   const roots = [workspaceDir ?? process.cwd(), (0, import_node_os2.tmpdir)()];
@@ -80137,7 +80499,7 @@ function isAllowedCanonicalCacheDir(canonicalPath2, workspaceDir) {
   const vorCache = process.env.VOR_CACHE_DIR?.trim();
   if (vorCache) roots.push(vorCache);
   const vorHome2 = process.env.VOR_HOME?.trim();
-  roots.push(vorHome2 ? vorHome2 : (0, import_node_path7.join)((0, import_node_os2.homedir)(), ".vor"));
+  roots.push(vorHome2 ? vorHome2 : (0, import_node_path8.join)((0, import_node_os2.homedir)(), ".vor"));
   return roots.some((root) => {
     const canonicalRoot = resolveCanonicalCachePath(root);
     return canonicalRoot !== null && isInsideRoot(canonicalPath2, canonicalRoot);
@@ -80145,7 +80507,7 @@ function isAllowedCanonicalCacheDir(canonicalPath2, workspaceDir) {
 }
 function isSafeExistingCacheDir(cacheDir) {
   try {
-    const st2 = (0, import_node_fs5.lstatSync)(cacheDir);
+    const st2 = (0, import_node_fs6.lstatSync)(cacheDir);
     return !st2.isSymbolicLink() && st2.isDirectory();
   } catch {
     return false;
@@ -80153,7 +80515,7 @@ function isSafeExistingCacheDir(cacheDir) {
 }
 function ensureSafeWritableCacheDir(cacheDir) {
   try {
-    const st2 = (0, import_node_fs5.lstatSync)(cacheDir);
+    const st2 = (0, import_node_fs6.lstatSync)(cacheDir);
     if (st2.isSymbolicLink() || !st2.isDirectory()) {
       throw new Error(`Cache directory '${cacheDir}' must be a real non-symlink directory.`);
     }
@@ -80163,15 +80525,15 @@ function ensureSafeWritableCacheDir(cacheDir) {
       throw err;
     }
   }
-  (0, import_node_fs5.mkdirSync)(cacheDir, { recursive: true });
-  const created = (0, import_node_fs5.lstatSync)(cacheDir);
+  (0, import_node_fs6.mkdirSync)(cacheDir, { recursive: true });
+  const created = (0, import_node_fs6.lstatSync)(cacheDir);
   if (created.isSymbolicLink() || !created.isDirectory()) {
     throw new Error(`Cache directory '${cacheDir}' must be a real non-symlink directory.`);
   }
 }
 function assertRegularOrMissingFile(filePath) {
   try {
-    const st2 = (0, import_node_fs5.lstatSync)(filePath);
+    const st2 = (0, import_node_fs6.lstatSync)(filePath);
     if (st2.isSymbolicLink() || !st2.isFile()) {
       throw new Error(
         `Refusing to write cache entry through symlinked or non-regular path '${filePath}'.`
@@ -80185,23 +80547,23 @@ function assertRegularOrMissingFile(filePath) {
 }
 function writeFileAtomicNoFollow(filePath, data) {
   assertRegularOrMissingFile(filePath);
-  const noFollowFlag = import_node_fs5.constants.O_NOFOLLOW ?? 0;
+  const noFollowFlag = import_node_fs6.constants.O_NOFOLLOW ?? 0;
   const tmpPath = `${filePath}.${process.pid}.${(0, import_node_crypto3.randomBytes)(6).toString("hex")}.tmp`;
-  const fd = (0, import_node_fs5.openSync)(
+  const fd = (0, import_node_fs6.openSync)(
     tmpPath,
-    import_node_fs5.constants.O_WRONLY | import_node_fs5.constants.O_CREAT | import_node_fs5.constants.O_EXCL | noFollowFlag,
+    import_node_fs6.constants.O_WRONLY | import_node_fs6.constants.O_CREAT | import_node_fs6.constants.O_EXCL | noFollowFlag,
     384
   );
   try {
     try {
-      (0, import_node_fs5.writeFileSync)(fd, data, "utf-8");
+      (0, import_node_fs6.writeFileSync)(fd, data, "utf-8");
     } finally {
-      (0, import_node_fs5.closeSync)(fd);
+      (0, import_node_fs6.closeSync)(fd);
     }
-    (0, import_node_fs5.renameSync)(tmpPath, filePath);
+    (0, import_node_fs6.renameSync)(tmpPath, filePath);
   } catch (err) {
     try {
-      (0, import_node_fs5.unlinkSync)(tmpPath);
+      (0, import_node_fs6.unlinkSync)(tmpPath);
     } catch {
     }
     throw err;
@@ -80209,7 +80571,7 @@ function writeFileAtomicNoFollow(filePath, data) {
 }
 function safeRegularFileSize(filePath) {
   try {
-    const st2 = (0, import_node_fs5.lstatSync)(filePath);
+    const st2 = (0, import_node_fs6.lstatSync)(filePath);
     return !st2.isSymbolicLink() && st2.isFile() ? st2.size : 0;
   } catch {
     return 0;
@@ -80219,24 +80581,24 @@ function isValidSha256Hex(value) {
   return /^[0-9a-f]{64}$/.test(value);
 }
 function readFileNoFollow(filePath) {
-  const st2 = (0, import_node_fs5.lstatSync)(filePath);
+  const st2 = (0, import_node_fs6.lstatSync)(filePath);
   if (st2.isSymbolicLink() || !st2.isFile()) {
     throw new Error(
       `Refusing to read cache entry from symlinked or non-regular path '${filePath}'.`
     );
   }
-  const noFollowFlag = import_node_fs5.constants.O_NOFOLLOW ?? 0;
-  const fd = (0, import_node_fs5.openSync)(filePath, import_node_fs5.constants.O_RDONLY | noFollowFlag);
+  const noFollowFlag = import_node_fs6.constants.O_NOFOLLOW ?? 0;
+  const fd = (0, import_node_fs6.openSync)(filePath, import_node_fs6.constants.O_RDONLY | noFollowFlag);
   try {
-    return (0, import_node_fs5.readFileSync)(fd, "utf-8");
+    return (0, import_node_fs6.readFileSync)(fd, "utf-8");
   } finally {
-    (0, import_node_fs5.closeSync)(fd);
+    (0, import_node_fs6.closeSync)(fd);
   }
 }
 function resolveReferenceCacheDir(configuredDir, workspaceDir) {
   if (configuredDir && configuredDir.trim().length > 0) {
     const trimmed = configuredDir.trim();
-    if ((0, import_node_path7.isAbsolute)(trimmed)) {
+    if ((0, import_node_path8.isAbsolute)(trimmed)) {
       const canonical = resolveCanonicalCachePath(trimmed);
       if (canonical && isAllowedCanonicalCacheDir(canonical, workspaceDir)) {
         return canonical;
@@ -80249,7 +80611,7 @@ function resolveReferenceCacheDir(configuredDir, workspaceDir) {
     const base = workspaceDir ?? process.cwd();
     if (isSafeRelativePath(base, trimmed)) {
       const canonicalBase = resolveCanonicalCachePath(base);
-      const canonicalTarget = resolveCanonicalCachePath((0, import_node_path7.resolve)(base, trimmed));
+      const canonicalTarget = resolveCanonicalCachePath((0, import_node_path8.resolve)(base, trimmed));
       if (canonicalBase && canonicalTarget && isInsideRoot(canonicalTarget, canonicalBase)) {
         return canonicalTarget;
       }
@@ -80283,22 +80645,22 @@ var DiskReferenceCache = class {
     const hash2 = sha256Hex(key);
     return {
       hash: hash2,
-      metaPath: (0, import_node_path7.join)(this.cacheDir, `${hash2}.meta.json`),
-      contentPath: (0, import_node_path7.join)(this.cacheDir, `${hash2}.content`),
-      atimePath: (0, import_node_path7.join)(this.cacheDir, `${hash2}.atime`)
+      metaPath: (0, import_node_path8.join)(this.cacheDir, `${hash2}.meta.json`),
+      contentPath: (0, import_node_path8.join)(this.cacheDir, `${hash2}.content`),
+      atimePath: (0, import_node_path8.join)(this.cacheDir, `${hash2}.atime`)
     };
   }
   get blobsDir() {
-    return (0, import_node_path7.join)(this.cacheDir, "blobs");
+    return (0, import_node_path8.join)(this.cacheDir, "blobs");
   }
   get auxDir() {
-    return (0, import_node_path7.join)(this.cacheDir, "aux");
+    return (0, import_node_path8.join)(this.cacheDir, "aux");
   }
   blobPathForSha(sha) {
     if (!isValidSha256Hex(sha)) {
       throw new Error(`Invalid content SHA-256 hash '${sha}'`);
     }
-    return (0, import_node_path7.join)(this.blobsDir, `${sha}.txt`);
+    return (0, import_node_path8.join)(this.blobsDir, `${sha}.txt`);
   }
   get(key, nowMs = Date.now(), ttlSecondsOverride) {
     if (!isSafeExistingCacheDir(this.cacheDir)) {
@@ -80431,11 +80793,11 @@ var DiskReferenceCache = class {
       }
       writeFileAtomicNoFollow(metaPath, metaPayload);
       try {
-        (0, import_node_fs5.unlinkSync)(contentPath);
+        (0, import_node_fs6.unlinkSync)(contentPath);
       } catch {
       }
       try {
-        (0, import_node_fs5.unlinkSync)(atimePath);
+        (0, import_node_fs6.unlinkSync)(atimePath);
       } catch {
       }
       if (this.maxBytes !== void 0 && this.maxBytes > 0) {
@@ -80469,7 +80831,7 @@ var DiskReferenceCache = class {
     if (!isSafeExistingCacheDir(this.cacheDir) || !isSafeExistingCacheDir(this.auxDir)) {
       return null;
     }
-    const filePath = (0, import_node_path7.join)(this.auxDir, `${sha256Hex(key)}.json`);
+    const filePath = (0, import_node_path8.join)(this.auxDir, `${sha256Hex(key)}.json`);
     try {
       const parsed = JSON.parse(readFileNoFollow(filePath));
       if (typeof parsed.stored_at_ms !== "number" || parsed.value === void 0) return null;
@@ -80497,7 +80859,7 @@ var DiskReferenceCache = class {
       }
       ensureSafeWritableCacheDir(this.cacheDir);
       ensureSafeWritableCacheDir(this.auxDir);
-      const filePath = (0, import_node_path7.join)(this.auxDir, `${sha256Hex(key)}.json`);
+      const filePath = (0, import_node_path8.join)(this.auxDir, `${sha256Hex(key)}.json`);
       writeFileAtomicNoFollow(filePath, payload);
       if (this.maxBytes !== void 0 && this.maxBytes > 0) {
         this.evictToBudget(this.maxBytes, void 0, filePath);
@@ -80508,7 +80870,7 @@ var DiskReferenceCache = class {
   evictToBudget(maxBytes, protectedKey, protectedAuxPath, supersededSha) {
     let files;
     try {
-      files = (0, import_node_fs5.readdirSync)(this.cacheDir);
+      files = (0, import_node_fs6.readdirSync)(this.cacheDir);
     } catch {
       return;
     }
@@ -80520,9 +80882,9 @@ var DiskReferenceCache = class {
     for (const file2 of files) {
       if (!file2.endsWith(".meta.json")) continue;
       const hash2 = file2.slice(0, -".meta.json".length);
-      const metaPath = (0, import_node_path7.join)(this.cacheDir, file2);
-      const contentPath = (0, import_node_path7.join)(this.cacheDir, `${hash2}.content`);
-      const atimePath = (0, import_node_path7.join)(this.cacheDir, `${hash2}.atime`);
+      const metaPath = (0, import_node_path8.join)(this.cacheDir, file2);
+      const contentPath = (0, import_node_path8.join)(this.cacheDir, `${hash2}.content`);
+      const atimePath = (0, import_node_path8.join)(this.cacheDir, `${hash2}.atime`);
       try {
         const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
         if (!parsed.success) continue;
@@ -80563,23 +80925,23 @@ var DiskReferenceCache = class {
       const referencedShas = new Set(blobSizes.keys());
       if (supersededSha && !referencedShas.has(supersededSha) && isValidSha256Hex(supersededSha)) {
         try {
-          (0, import_node_fs5.unlinkSync)(this.blobPathForSha(supersededSha));
+          (0, import_node_fs6.unlinkSync)(this.blobPathForSha(supersededSha));
         } catch {
         }
       }
       const wallNowMs = Date.now();
       try {
-        for (const file2 of (0, import_node_fs5.readdirSync)(this.blobsDir)) {
+        for (const file2 of (0, import_node_fs6.readdirSync)(this.blobsDir)) {
           if (!file2.endsWith(".txt")) continue;
           const sha = file2.slice(0, -".txt".length);
           if (referencedShas.has(sha)) continue;
-          const fullPath = (0, import_node_path7.join)(this.blobsDir, file2);
+          const fullPath = (0, import_node_path8.join)(this.blobsDir, file2);
           try {
-            const st2 = (0, import_node_fs5.lstatSync)(fullPath);
+            const st2 = (0, import_node_fs6.lstatSync)(fullPath);
             if (st2.isSymbolicLink() || !st2.isFile()) continue;
             if (wallNowMs - st2.mtimeMs >= 6e4) {
               try {
-                (0, import_node_fs5.unlinkSync)(fullPath);
+                (0, import_node_fs6.unlinkSync)(fullPath);
               } catch {
               }
             } else {
@@ -80593,9 +80955,9 @@ var DiskReferenceCache = class {
     }
     if (isSafeExistingCacheDir(this.auxDir)) {
       try {
-        for (const file2 of (0, import_node_fs5.readdirSync)(this.auxDir)) {
+        for (const file2 of (0, import_node_fs6.readdirSync)(this.auxDir)) {
           if (!file2.endsWith(".json")) continue;
-          const auxPath = (0, import_node_path7.join)(this.auxDir, file2);
+          const auxPath = (0, import_node_path8.join)(this.auxDir, file2);
           const sz = safeRegularFileSize(auxPath);
           if (sz <= 0) continue;
           totalBytes += sz;
@@ -80621,7 +80983,7 @@ var DiskReferenceCache = class {
         if (totalBytes <= maxBytes) break;
         if (item.kind === "aux") {
           try {
-            (0, import_node_fs5.unlinkSync)(item.auxPath);
+            (0, import_node_fs6.unlinkSync)(item.auxPath);
             totalBytes -= item.size;
           } catch {
           }
@@ -80629,7 +80991,7 @@ var DiskReferenceCache = class {
         }
         let metaUnlinked = false;
         try {
-          (0, import_node_fs5.unlinkSync)(item.metaPath);
+          (0, import_node_fs6.unlinkSync)(item.metaPath);
           totalBytes -= item.metaSize;
           metaUnlinked = true;
         } catch {
@@ -80637,14 +80999,14 @@ var DiskReferenceCache = class {
         if (!metaUnlinked) continue;
         if (item.legacySize > 0) {
           try {
-            (0, import_node_fs5.unlinkSync)(item.contentPath);
+            (0, import_node_fs6.unlinkSync)(item.contentPath);
             totalBytes -= item.legacySize;
           } catch {
           }
         }
         if (item.atimeSize > 0) {
           try {
-            (0, import_node_fs5.unlinkSync)(item.atimePath);
+            (0, import_node_fs6.unlinkSync)(item.atimePath);
             totalBytes -= item.atimeSize;
           } catch {
           }
@@ -80655,7 +81017,7 @@ var DiskReferenceCache = class {
         if (nextRefs <= 0 && isValidSha256Hex(sha) && isSafeExistingCacheDir(this.blobsDir)) {
           const bSize = blobSizes.get(sha) ?? 0;
           try {
-            (0, import_node_fs5.unlinkSync)(this.blobPathForSha(sha));
+            (0, import_node_fs6.unlinkSync)(this.blobPathForSha(sha));
             totalBytes -= bSize;
           } catch {
           }
@@ -80671,7 +81033,7 @@ var DiskReferenceCache = class {
     }
     let blobFiles;
     try {
-      blobFiles = (0, import_node_fs5.readdirSync)(this.blobsDir);
+      blobFiles = (0, import_node_fs6.readdirSync)(this.blobsDir);
     } catch {
       return { removed, freedBytes };
     }
@@ -80680,10 +81042,10 @@ var DiskReferenceCache = class {
       if (!file2.endsWith(".txt")) continue;
       const sha = file2.slice(0, -".txt".length);
       if (referencedShas.has(sha)) continue;
-      const fullPath = (0, import_node_path7.join)(this.blobsDir, file2);
+      const fullPath = (0, import_node_path8.join)(this.blobsDir, file2);
       if (minAgeMs > 0) {
         try {
-          const st2 = (0, import_node_fs5.lstatSync)(fullPath);
+          const st2 = (0, import_node_fs6.lstatSync)(fullPath);
           if (wallNowMs - st2.mtimeMs < minAgeMs) continue;
         } catch {
           continue;
@@ -80691,7 +81053,7 @@ var DiskReferenceCache = class {
       }
       const sz = safeRegularFileSize(fullPath);
       try {
-        (0, import_node_fs5.unlinkSync)(fullPath);
+        (0, import_node_fs6.unlinkSync)(fullPath);
         removed += 1;
         freedBytes += sz;
       } catch {
@@ -80703,7 +81065,7 @@ var DiskReferenceCache = class {
     if (!isSafeExistingCacheDir(this.cacheDir)) return [];
     let files;
     try {
-      files = (0, import_node_fs5.readdirSync)(this.cacheDir);
+      files = (0, import_node_fs6.readdirSync)(this.cacheDir);
     } catch {
       return [];
     }
@@ -80712,7 +81074,7 @@ var DiskReferenceCache = class {
       if (!file2.endsWith(".meta.json")) continue;
       try {
         const parsed = cacheMetaSchema.safeParse(
-          JSON.parse(readFileNoFollow((0, import_node_path7.join)(this.cacheDir, file2)))
+          JSON.parse(readFileNoFollow((0, import_node_path8.join)(this.cacheDir, file2)))
         );
         if (parsed.success) entries.push(parsed.data);
       } catch {
@@ -80724,8 +81086,8 @@ var DiskReferenceCache = class {
     if (!isSafeExistingCacheDir(this.cacheDir)) return 0;
     let total = 0;
     try {
-      for (const file2 of (0, import_node_fs5.readdirSync)(this.cacheDir)) {
-        total += safeRegularFileSize((0, import_node_path7.join)(this.cacheDir, file2));
+      for (const file2 of (0, import_node_fs6.readdirSync)(this.cacheDir)) {
+        total += safeRegularFileSize((0, import_node_path8.join)(this.cacheDir, file2));
       }
     } catch {
       return 0;
@@ -80733,8 +81095,8 @@ var DiskReferenceCache = class {
     for (const subDir of [this.blobsDir, this.auxDir]) {
       if (!isSafeExistingCacheDir(subDir)) continue;
       try {
-        for (const file2 of (0, import_node_fs5.readdirSync)(subDir)) {
-          total += safeRegularFileSize((0, import_node_path7.join)(subDir, file2));
+        for (const file2 of (0, import_node_fs6.readdirSync)(subDir)) {
+          total += safeRegularFileSize((0, import_node_path8.join)(subDir, file2));
         }
       } catch {
       }
@@ -80747,7 +81109,7 @@ var DiskReferenceCache = class {
     }
     let files;
     try {
-      files = (0, import_node_fs5.readdirSync)(this.cacheDir);
+      files = (0, import_node_fs6.readdirSync)(this.cacheDir);
     } catch {
       return { removed_entries: 0, removed_blobs: 0, freed_bytes: 0, removed_ids: [] };
     }
@@ -80762,11 +81124,11 @@ var DiskReferenceCache = class {
     const removedIds = [];
     for (const file2 of files) {
       if (file2.endsWith(".tmp")) {
-        const fullTmp = (0, import_node_path7.join)(this.cacheDir, file2);
+        const fullTmp = (0, import_node_path8.join)(this.cacheDir, file2);
         try {
-          const st2 = (0, import_node_fs5.lstatSync)(fullTmp);
+          const st2 = (0, import_node_fs6.lstatSync)(fullTmp);
           if (!st2.isSymbolicLink() && st2.isFile() && nowMs - st2.mtimeMs >= 6e4) {
-            if (!opts.dryRun) (0, import_node_fs5.unlinkSync)(fullTmp);
+            if (!opts.dryRun) (0, import_node_fs6.unlinkSync)(fullTmp);
             freedBytes += st2.size;
           }
         } catch {
@@ -80776,8 +81138,8 @@ var DiskReferenceCache = class {
       if (!file2.endsWith(".meta.json")) continue;
       const hash2 = file2.slice(0, -".meta.json".length);
       metaHashes.add(hash2);
-      const metaPath = (0, import_node_path7.join)(this.cacheDir, file2);
-      const contentPath = (0, import_node_path7.join)(this.cacheDir, `${hash2}.content`);
+      const metaPath = (0, import_node_path8.join)(this.cacheDir, file2);
+      const contentPath = (0, import_node_path8.join)(this.cacheDir, `${hash2}.content`);
       try {
         const parsed = cacheMetaSchema.safeParse(JSON.parse(readFileNoFollow(metaPath)));
         if (!parsed.success) continue;
@@ -80794,11 +81156,11 @@ var DiskReferenceCache = class {
         }
         const metaSize = safeRegularFileSize(metaPath);
         const contentSize = safeRegularFileSize(contentPath);
-        const atimePath = (0, import_node_path7.join)(this.cacheDir, `${hash2}.atime`);
+        const atimePath = (0, import_node_path8.join)(this.cacheDir, `${hash2}.atime`);
         const atimeSize = safeRegularFileSize(atimePath);
         if (!opts.dryRun) {
           try {
-            (0, import_node_fs5.unlinkSync)(metaPath);
+            (0, import_node_fs6.unlinkSync)(metaPath);
           } catch {
             survivingShas.add(meta3.content_sha256);
             continue;
@@ -80806,14 +81168,14 @@ var DiskReferenceCache = class {
           freedBytes += metaSize;
           if (contentSize > 0) {
             try {
-              (0, import_node_fs5.unlinkSync)(contentPath);
+              (0, import_node_fs6.unlinkSync)(contentPath);
               freedBytes += contentSize;
             } catch {
             }
           }
           if (atimeSize > 0) {
             try {
-              (0, import_node_fs5.unlinkSync)(atimePath);
+              (0, import_node_fs6.unlinkSync)(atimePath);
               freedBytes += atimeSize;
             } catch {
             }
@@ -80832,11 +81194,11 @@ var DiskReferenceCache = class {
       const isLegacyContent = file2.endsWith(".content");
       const hash2 = isLegacyContent ? file2.slice(0, -".content".length) : file2.slice(0, -".atime".length);
       if (metaHashes.has(hash2)) continue;
-      const orphanPath = (0, import_node_path7.join)(this.cacheDir, file2);
+      const orphanPath = (0, import_node_path8.join)(this.cacheDir, file2);
       const sz = safeRegularFileSize(orphanPath);
       if (!opts.dryRun) {
         try {
-          (0, import_node_fs5.unlinkSync)(orphanPath);
+          (0, import_node_fs6.unlinkSync)(orphanPath);
         } catch {
           continue;
         }
@@ -80846,13 +81208,13 @@ var DiskReferenceCache = class {
     }
     if (isSafeExistingCacheDir(this.blobsDir)) {
       try {
-        for (const file2 of (0, import_node_fs5.readdirSync)(this.blobsDir)) {
+        for (const file2 of (0, import_node_fs6.readdirSync)(this.blobsDir)) {
           if (file2.endsWith(".tmp")) {
-            const fullTmp = (0, import_node_path7.join)(this.blobsDir, file2);
+            const fullTmp = (0, import_node_path8.join)(this.blobsDir, file2);
             try {
-              const st2 = (0, import_node_fs5.lstatSync)(fullTmp);
+              const st2 = (0, import_node_fs6.lstatSync)(fullTmp);
               if (!st2.isSymbolicLink() && st2.isFile() && nowMs - st2.mtimeMs >= 6e4) {
-                if (!opts.dryRun) (0, import_node_fs5.unlinkSync)(fullTmp);
+                if (!opts.dryRun) (0, import_node_fs6.unlinkSync)(fullTmp);
                 freedBytes += st2.size;
               }
             } catch {
@@ -80862,10 +81224,10 @@ var DiskReferenceCache = class {
           if (!file2.endsWith(".txt")) continue;
           const sha = file2.slice(0, -".txt".length);
           if (survivingShas.has(sha)) continue;
-          const fullBlob = (0, import_node_path7.join)(this.blobsDir, file2);
+          const fullBlob = (0, import_node_path8.join)(this.blobsDir, file2);
           if (!prunedShas.has(sha)) {
             try {
-              const st2 = (0, import_node_fs5.lstatSync)(fullBlob);
+              const st2 = (0, import_node_fs6.lstatSync)(fullBlob);
               if (Date.now() - st2.mtimeMs < 6e4) continue;
             } catch {
               continue;
@@ -80874,7 +81236,7 @@ var DiskReferenceCache = class {
           const sz = safeRegularFileSize(fullBlob);
           if (!opts.dryRun) {
             try {
-              (0, import_node_fs5.unlinkSync)(fullBlob);
+              (0, import_node_fs6.unlinkSync)(fullBlob);
             } catch {
               continue;
             }
@@ -80887,13 +81249,13 @@ var DiskReferenceCache = class {
     }
     if (isSafeExistingCacheDir(this.auxDir)) {
       try {
-        for (const file2 of (0, import_node_fs5.readdirSync)(this.auxDir)) {
+        for (const file2 of (0, import_node_fs6.readdirSync)(this.auxDir)) {
           if (file2.endsWith(".tmp")) {
-            const fullTmp = (0, import_node_path7.join)(this.auxDir, file2);
+            const fullTmp = (0, import_node_path8.join)(this.auxDir, file2);
             try {
-              const st2 = (0, import_node_fs5.lstatSync)(fullTmp);
+              const st2 = (0, import_node_fs6.lstatSync)(fullTmp);
               if (!st2.isSymbolicLink() && st2.isFile() && nowMs - st2.mtimeMs >= 6e4) {
-                if (!opts.dryRun) (0, import_node_fs5.unlinkSync)(fullTmp);
+                if (!opts.dryRun) (0, import_node_fs6.unlinkSync)(fullTmp);
                 freedBytes += st2.size;
               }
             } catch {
@@ -80901,7 +81263,7 @@ var DiskReferenceCache = class {
             continue;
           }
           if (!file2.endsWith(".json")) continue;
-          const auxPath = (0, import_node_path7.join)(this.auxDir, file2);
+          const auxPath = (0, import_node_path8.join)(this.auxDir, file2);
           let shouldRemoveAux = false;
           try {
             const parsed = JSON.parse(readFileNoFollow(auxPath));
@@ -80921,7 +81283,7 @@ var DiskReferenceCache = class {
             const sz = safeRegularFileSize(auxPath);
             if (!opts.dryRun) {
               try {
-                (0, import_node_fs5.unlinkSync)(auxPath);
+                (0, import_node_fs6.unlinkSync)(auxPath);
               } catch {
                 continue;
               }
@@ -80943,7 +81305,7 @@ var DiskReferenceCache = class {
     if (!isSafeExistingCacheDir(this.cacheDir)) return 0;
     let files;
     try {
-      files = (0, import_node_fs5.readdirSync)(this.cacheDir);
+      files = (0, import_node_fs6.readdirSync)(this.cacheDir);
     } catch {
       return 0;
     }
@@ -80952,8 +81314,8 @@ var DiskReferenceCache = class {
     for (const file2 of files) {
       if (!file2.endsWith(".meta.json")) continue;
       const hash2 = file2.slice(0, -".meta.json".length);
-      const metaPath = (0, import_node_path7.join)(this.cacheDir, file2);
-      const contentPath = (0, import_node_path7.join)(this.cacheDir, `${hash2}.content`);
+      const metaPath = (0, import_node_path8.join)(this.cacheDir, file2);
+      const contentPath = (0, import_node_path8.join)(this.cacheDir, `${hash2}.content`);
       let shouldDelete = false;
       let parsedSha;
       try {
@@ -80976,13 +81338,13 @@ var DiskReferenceCache = class {
         continue;
       }
       try {
-        (0, import_node_fs5.unlinkSync)(metaPath);
+        (0, import_node_fs6.unlinkSync)(metaPath);
         try {
-          (0, import_node_fs5.unlinkSync)(contentPath);
+          (0, import_node_fs6.unlinkSync)(contentPath);
         } catch {
         }
         try {
-          (0, import_node_fs5.unlinkSync)((0, import_node_path7.join)(this.cacheDir, `${hash2}.atime`));
+          (0, import_node_fs6.unlinkSync)((0, import_node_path8.join)(this.cacheDir, `${hash2}.atime`));
         } catch {
         }
         removed += 1;
@@ -80996,17 +81358,17 @@ var DiskReferenceCache = class {
         const hash2 = file2.endsWith(".content") ? file2.slice(0, -".content".length) : file2.slice(0, -".atime".length);
         if (fileSet.has(`${hash2}.meta.json`)) continue;
         try {
-          (0, import_node_fs5.unlinkSync)((0, import_node_path7.join)(this.cacheDir, file2));
+          (0, import_node_fs6.unlinkSync)((0, import_node_path8.join)(this.cacheDir, file2));
         } catch {
         }
       }
     }
     if (idOrKey === void 0 && isSafeExistingCacheDir(this.auxDir)) {
       try {
-        for (const file2 of (0, import_node_fs5.readdirSync)(this.auxDir)) {
+        for (const file2 of (0, import_node_fs6.readdirSync)(this.auxDir)) {
           if (!file2.endsWith(".json")) continue;
           try {
-            (0, import_node_fs5.unlinkSync)((0, import_node_path7.join)(this.auxDir, file2));
+            (0, import_node_fs6.unlinkSync)((0, import_node_path8.join)(this.auxDir, file2));
           } catch {
           }
         }
@@ -81808,10 +82170,10 @@ function parseGithubSpec(raw) {
   const rest = parts.slice(2).join("/");
   const lastAt = rest.lastIndexOf("@");
   if (lastAt > 0 && rest[lastAt - 1] !== "/" && lastAt < rest.length - 1) {
-    const path24 = rest.slice(0, lastAt);
+    const path25 = rest.slice(0, lastAt);
     const ref = rest.slice(lastAt + 1);
-    if (path24 && ref && !ref.startsWith("/")) {
-      return { owner, repo, path: path24, ref };
+    if (path25 && ref && !ref.startsWith("/")) {
+      return { owner, repo, path: path25, ref };
     }
     return null;
   }
@@ -82038,16 +82400,16 @@ function inferTitle(explicitTitle, content, fallbackSource) {
   try {
     if (/^https?:\/\//i.test(fallbackSource)) {
       const u2 = new URL(fallbackSource);
-      const last = (0, import_node_path8.basename)(u2.pathname);
+      const last = (0, import_node_path9.basename)(u2.pathname);
       return last && last !== "/" ? last : u2.hostname;
     }
   } catch {
   }
-  return (0, import_node_path8.basename)(fallbackSource) || fallbackSource;
+  return (0, import_node_path9.basename)(fallbackSource) || fallbackSource;
 }
 function enumerateWorkspaceFiles(workspaceDir) {
   try {
-    const out2 = (0, import_node_child_process2.execFileSync)(
+    const out2 = (0, import_node_child_process3.execFileSync)(
       "git",
       ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
       {
@@ -82061,9 +82423,9 @@ function enumerateWorkspaceFiles(workspaceDir) {
   } catch {
     const files = [];
     const walk = (dir, relBase) => {
-      for (const entry of (0, import_node_fs6.readdirSync)(dir, { withFileTypes: true })) {
+      for (const entry of (0, import_node_fs7.readdirSync)(dir, { withFileTypes: true })) {
         if (WALK_SKIP_DIRS.has(entry.name)) continue;
-        const abs = (0, import_node_path8.join)(dir, entry.name);
+        const abs = (0, import_node_path9.join)(dir, entry.name);
         const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
         if (entry.isDirectory()) walk(abs, rel);
         else if (entry.isFile()) files.push(normalizePath(rel));
@@ -82199,13 +82561,13 @@ async function listRepoGlobFiles(pattern, input2, warnings, treeCache) {
       pattern
     );
     if (treeMap) {
-      return [...treeMap.entries()].filter(([p2]) => matchesGlob(p2, pattern)).sort(([a2], [b2]) => a2 < b2 ? -1 : a2 > b2 ? 1 : 0).map(([path24, sha]) => sha ? { path: path24, blobSha: sha } : { path: path24 });
+      return [...treeMap.entries()].filter(([p2]) => matchesGlob(p2, pattern)).sort(([a2], [b2]) => a2 < b2 ? -1 : a2 > b2 ? 1 : 0).map(([path25, sha]) => sha ? { path: path25, blobSha: sha } : { path: path25 });
     }
   }
-  if (input2.workspaceDir && (0, import_node_fs6.existsSync)(input2.workspaceDir)) {
+  if (input2.workspaceDir && (0, import_node_fs7.existsSync)(input2.workspaceDir)) {
     const files = enumerateWorkspaceFiles(input2.workspaceDir);
     const matched = files.filter((f2) => matchesGlob(f2, pattern)).sort();
-    if (matched.length > 0) return matched.map((path24) => ({ path: path24 }));
+    if (matched.length > 0) return matched.map((path25) => ({ path: path25 }));
   }
   return [];
 }
@@ -82261,22 +82623,22 @@ function resolveSafeWorkspaceFile(workspaceDir, relPath) {
   if (!isSafeRelativePath(workspaceDir, relPath)) {
     return { status: "escape" };
   }
-  const abs = (0, import_node_path8.resolve)(workspaceDir, relPath);
+  const abs = (0, import_node_path9.resolve)(workspaceDir, relPath);
   try {
-    (0, import_node_fs6.lstatSync)(abs);
+    (0, import_node_fs7.lstatSync)(abs);
   } catch {
     return { status: "missing" };
   }
   let realRoot;
   let realTarget;
   try {
-    realRoot = (0, import_node_fs6.realpathSync)(workspaceDir);
-    realTarget = (0, import_node_fs6.realpathSync)(abs);
+    realRoot = (0, import_node_fs7.realpathSync)(workspaceDir);
+    realTarget = (0, import_node_fs7.realpathSync)(abs);
   } catch {
     return { status: "broken_symlink" };
   }
-  const rel = (0, import_node_path8.relative)(realRoot, realTarget);
-  if (rel === "" || rel.startsWith("..") || (0, import_node_path8.isAbsolute)(rel)) {
+  const rel = (0, import_node_path9.relative)(realRoot, realTarget);
+  if (rel === "" || rel.startsWith("..") || (0, import_node_path9.isAbsolute)(rel)) {
     return { status: "escape" };
   }
   return { status: "ok", realPath: realTarget };
@@ -82294,10 +82656,10 @@ function buildRepoCacheHit(cached2, docId, normPath, metaOpts, maxDocBytes) {
   });
 }
 function canonicalWorkspaceId(workspaceDir) {
-  const resolved = (0, import_node_path8.resolve)(workspaceDir);
+  const resolved = (0, import_node_path9.resolve)(workspaceDir);
   let canonical = resolved;
   try {
-    canonical = (0, import_node_fs6.realpathSync)(resolved);
+    canonical = (0, import_node_fs7.realpathSync)(resolved);
   } catch {
   }
   return sha256Hex(canonical).slice(0, 32);
@@ -82350,11 +82712,11 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
     }
     if (resolvedFile.status === "ok") {
       try {
-        const st2 = (0, import_node_fs6.statSync)(resolvedFile.realPath);
+        const st2 = (0, import_node_fs7.statSync)(resolvedFile.realPath);
         if (st2.isFile()) {
           diskPath = resolvedFile.realPath;
           if (st2.size <= 5 * 1024 * 1024) {
-            diskBuffer = (0, import_node_fs6.readFileSync)(resolvedFile.realPath);
+            diskBuffer = (0, import_node_fs7.readFileSync)(resolvedFile.realPath);
             if (!isLikelyBinary(diskBuffer)) {
               diskTextSha = sha256Hex(diskBuffer.toString("utf-8"));
               diskFingerprint = `disk:${st2.ino}:${st2.mtimeMs}:${st2.size}:${diskTextSha}`;
@@ -82471,7 +82833,7 @@ async function loadRepoFile(repoPath, metaOpts, input2, cache, warnings, treeCac
   let diskContent = null;
   if (diskPath) {
     try {
-      const buf = diskBuffer ?? (0, import_node_fs6.readFileSync)(diskPath);
+      const buf = diskBuffer ?? (0, import_node_fs7.readFileSync)(diskPath);
       if (isLikelyBinary(buf)) {
         warnings.push(`Reference file '${normPath}' appears to be binary; skipping.`);
         return null;
@@ -83132,7 +83494,7 @@ async function loadGithubSource(src, input2, cache, warnings, treeCache, remaini
   if (!treeMap) {
     return { docs: [], capHit: false };
   }
-  const matched = [...treeMap.entries()].filter(([p2]) => matchesGlob(p2, src.path)).sort(([a2], [b2]) => a2 < b2 ? -1 : a2 > b2 ? 1 : 0).map(([path24, sha]) => sha ? { path: path24, blobSha: sha } : { path: path24 });
+  const matched = [...treeMap.entries()].filter(([p2]) => matchesGlob(p2, src.path)).sort(([a2], [b2]) => a2 < b2 ? -1 : a2 > b2 ? 1 : 0).map(([path25, sha]) => sha ? { path: path25, blobSha: sha } : { path: path25 });
   return collectWithConcurrency(
     matched,
     remainingBudget,
@@ -83539,7 +83901,7 @@ function canonicalizePackageName(name, ecosystem) {
 }
 
 // src/scanners/parsers/npm-package-lock.ts
-var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 var LOOKAHEAD_LINES = 30;
 function packageNameFromKey(key) {
   const marker = "node_modules/";
@@ -83572,7 +83934,7 @@ function findVersionLine(lines, installKey) {
 var NpmPackageLockParser = class {
   ecosystem = "npm";
   matches(file2) {
-    return import_node_path9.default.basename(file2.path) === "package-lock.json";
+    return import_node_path10.default.basename(file2.path) === "package-lock.json";
   }
   parse(content) {
     let parsed;
@@ -83603,7 +83965,7 @@ var NpmPackageLockParser = class {
 var npmPackageLockParser = new NpmPackageLockParser();
 
 // src/scanners/parsers/yarn-lock.ts
-var import_node_path10 = __toESM(require("node:path"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 function extractName(specifier) {
   let s2 = specifier.trim();
   if (s2.startsWith('"') && s2.endsWith('"')) {
@@ -83620,7 +83982,7 @@ function extractName(specifier) {
 var YarnLockParser = class {
   ecosystem = "npm";
   matches(file2) {
-    return import_node_path10.default.basename(file2.path) === "yarn.lock";
+    return import_node_path11.default.basename(file2.path) === "yarn.lock";
   }
   parse(content) {
     const lines = content.split(/\r?\n/);
@@ -83679,7 +84041,7 @@ var YarnLockParser = class {
 var yarnLockParser = new YarnLockParser();
 
 // src/scanners/parsers/pnpm-lock.ts
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 var import_yaml3 = __toESM(require_dist(), 1);
 function parsePnpmKey(rawKey) {
   let s2 = rawKey.startsWith("/") ? rawKey.slice(1) : rawKey;
@@ -83746,7 +84108,7 @@ function findKeyLine(lines, rawKey) {
 var PnpmLockParser = class {
   ecosystem = "npm";
   matches(file2) {
-    return import_node_path11.default.basename(file2.path) === "pnpm-lock.yaml";
+    return import_node_path12.default.basename(file2.path) === "pnpm-lock.yaml";
   }
   parse(content) {
     let doc;
@@ -83780,12 +84142,12 @@ var PnpmLockParser = class {
 var pnpmLockParser = new PnpmLockParser();
 
 // src/scanners/parsers/python-requirements.ts
-var import_node_path12 = __toESM(require("node:path"), 1);
+var import_node_path13 = __toESM(require("node:path"), 1);
 var PIN_RE = /^\s*([A-Za-z0-9._-]+)(?:\[[^\]]+\])?\s*==\s*([^\s;#]+)/;
 var PythonRequirementsParser = class {
   ecosystem = "PyPI";
   matches(file2) {
-    const base = import_node_path12.default.basename(file2.path);
+    const base = import_node_path13.default.basename(file2.path);
     return base.startsWith("requirements") && base.endsWith(".txt");
   }
   parse(content) {
@@ -83814,13 +84176,13 @@ var PythonRequirementsParser = class {
 var pythonRequirementsParser = new PythonRequirementsParser();
 
 // src/scanners/parsers/poetry-lock.ts
-var import_node_path13 = __toESM(require("node:path"), 1);
+var import_node_path14 = __toESM(require("node:path"), 1);
 var NAME_RE = /^name = "(.*)"$/;
 var VERSION_RE = /^version = "(.*)"$/;
 var PoetryLockParser = class {
   ecosystem = "PyPI";
   matches(file2) {
-    return import_node_path13.default.basename(file2.path) === "poetry.lock";
+    return import_node_path14.default.basename(file2.path) === "poetry.lock";
   }
   parse(content) {
     const lines = content.split(/\r?\n/);
@@ -83875,12 +84237,12 @@ var PoetryLockParser = class {
 var poetryLockParser = new PoetryLockParser();
 
 // src/scanners/parsers/go-sum.ts
-var import_node_path14 = __toESM(require("node:path"), 1);
+var import_node_path15 = __toESM(require("node:path"), 1);
 var GO_SUM_LINE_RE = /^(\S+)\s+v([0-9][A-Za-z0-9.+-]*)(\/go\.mod)?\s+h1:\S+$/;
 var GoSumParser = class {
   ecosystem = "Go";
   matches(file2) {
-    return import_node_path14.default.basename(file2.path) === "go.sum";
+    return import_node_path15.default.basename(file2.path) === "go.sum";
   }
   parse(content) {
     const lines = content.split(/\r?\n/);
@@ -83902,7 +84264,7 @@ var GoSumParser = class {
 var goSumParser = new GoSumParser();
 
 // src/scanners/parsers/cargo-lock.ts
-var import_node_path15 = __toESM(require("node:path"), 1);
+var import_node_path16 = __toESM(require("node:path"), 1);
 var CRATES_IO_SOURCE_PREFIX = "registry+https://github.com/rust-lang/crates.io-index";
 var NAME_RE2 = /^name = "(.*)"$/;
 var VERSION_RE2 = /^version = "(.*)"$/;
@@ -83910,7 +84272,7 @@ var SOURCE_RE = /^source = "(.*)"$/;
 var CargoLockParser = class {
   ecosystem = "crates.io";
   matches(file2) {
-    return import_node_path15.default.basename(file2.path) === "Cargo.lock";
+    return import_node_path16.default.basename(file2.path) === "Cargo.lock";
   }
   parse(content) {
     const lines = content.split(/\r?\n/);
@@ -84606,7 +84968,7 @@ function buildFinding(r2, vuln) {
 }
 
 // src/scanners/secrets.ts
-var import_node_path16 = __toESM(require("node:path"), 1);
+var import_node_path17 = __toESM(require("node:path"), 1);
 
 // src/scanners/secrets-patterns.ts
 function shannonEntropy(s2) {
@@ -84907,7 +85269,7 @@ function createSecretsScanner(options = {}) {
                   severity: pattern.severity,
                   category: "vulnerability",
                   confidence: pattern.confidence,
-                  title: `Possible ${pattern.display_name} in ${import_node_path16.default.basename(file2.path)}`,
+                  title: `Possible ${pattern.display_name} in ${import_node_path17.default.basename(file2.path)}`,
                   description: buildDescription2(pattern),
                   evidence,
                   // Per-line ordinal of this match within (file, line,
@@ -85002,15 +85364,15 @@ function emptyResult(scanner, durationMs = 0) {
 }
 
 // src/scanners/sast/eslint.ts
-var import_node_child_process3 = require("node:child_process");
-var import_node_path18 = __toESM(require("node:path"), 1);
+var import_node_child_process4 = require("node:child_process");
+var import_node_path19 = __toESM(require("node:path"), 1);
 
 // src/scanners/sast/linter.ts
-var import_node_fs7 = require("node:fs");
-var import_node_path17 = __toESM(require("node:path"), 1);
+var import_node_fs8 = require("node:fs");
+var import_node_path18 = __toESM(require("node:path"), 1);
 function normalizeToolPath(workspaceDir, toolPath) {
-  const normalized = import_node_path17.default.isAbsolute(toolPath) ? import_node_path17.default.relative(workspaceDir, toolPath) : import_node_path17.default.normalize(toolPath);
-  return normalized.split(import_node_path17.default.sep).join("/");
+  const normalized = import_node_path18.default.isAbsolute(toolPath) ? import_node_path18.default.relative(workspaceDir, toolPath) : import_node_path18.default.normalize(toolPath);
+  return normalized.split(import_node_path18.default.sep).join("/");
 }
 var LINTER_ENV_ALLOWLIST = [
   "PATH",
@@ -85171,7 +85533,7 @@ function findWorkspaceBinary(candidates) {
   for (const base of candidates) {
     for (const ext of exts) {
       const full = base + ext;
-      if ((0, import_node_fs7.existsSync)(full)) {
+      if ((0, import_node_fs8.existsSync)(full)) {
         return {
           path: full,
           needsShell: ext === ".cmd" || ext === ".bat"
@@ -85200,7 +85562,7 @@ var eslintLinter = {
   async run(deps, targetFiles) {
     const errors = [];
     const bin = findWorkspaceBinary([
-      import_node_path18.default.join(deps.workspaceDir, "node_modules", ".bin", "eslint")
+      import_node_path19.default.join(deps.workspaceDir, "node_modules", ".bin", "eslint")
     ]);
     if (bin === null) {
       await logger.debug(
@@ -85271,7 +85633,7 @@ function runCli(bin, files, deps) {
       // one of those.
       shell: bin.needsShell
     };
-    const child = argsForSpawn === null ? (0, import_node_child_process3.spawn)(command, spawnOptions) : (0, import_node_child_process3.spawn)(command, argsForSpawn, spawnOptions);
+    const child = argsForSpawn === null ? (0, import_node_child_process4.spawn)(command, spawnOptions) : (0, import_node_child_process4.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -85374,8 +85736,8 @@ ${message.message}`;
 }
 
 // src/scanners/sast/ruff.ts
-var import_node_child_process4 = require("node:child_process");
-var import_node_path19 = __toESM(require("node:path"), 1);
+var import_node_child_process5 = require("node:child_process");
+var import_node_path20 = __toESM(require("node:path"), 1);
 var ID2 = "ruff";
 var TIMEOUT_MS2 = 6e4;
 var TARGET_EXTENSIONS2 = /\.(py|pyi)$/;
@@ -85437,9 +85799,9 @@ var ruffLinter = {
 };
 function locateBin(workspaceDir) {
   const ws = findWorkspaceBinary([
-    import_node_path19.default.join(workspaceDir, ".venv", "bin", "ruff"),
-    import_node_path19.default.join(workspaceDir, ".venv", "Scripts", "ruff"),
-    import_node_path19.default.join(workspaceDir, "node_modules", ".bin", "ruff")
+    import_node_path20.default.join(workspaceDir, ".venv", "bin", "ruff"),
+    import_node_path20.default.join(workspaceDir, ".venv", "Scripts", "ruff"),
+    import_node_path20.default.join(workspaceDir, "node_modules", ".bin", "ruff")
   ]);
   if (ws !== null) return ws;
   const isWindows = process.platform === "win32";
@@ -85457,7 +85819,7 @@ function runCli2(bin, files, deps) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child = argsForSpawn === null ? (0, import_node_child_process4.spawn)(command, spawnOptions) : (0, import_node_child_process4.spawn)(command, argsForSpawn, spawnOptions);
+    const child = argsForSpawn === null ? (0, import_node_child_process5.spawn)(command, spawnOptions) : (0, import_node_child_process5.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -85557,7 +85919,7 @@ ${message}`;
 }
 
 // src/scanners/sast/dart.ts
-var import_node_child_process5 = require("node:child_process");
+var import_node_child_process6 = require("node:child_process");
 var ID3 = "dart";
 var TIMEOUT_MS3 = 9e4;
 var TARGET_EXTENSION = /\.dart$/;
@@ -85632,7 +85994,7 @@ function parseDartLine(line) {
 }
 function runCli3(files, deps) {
   return new Promise((resolve18, reject) => {
-    const child = (0, import_node_child_process5.spawn)("dart", ["analyze", "--format=machine", ...files], {
+    const child = (0, import_node_child_process6.spawn)("dart", ["analyze", "--format=machine", ...files], {
       cwd: deps.workspaceDir,
       env: buildLinterEnv()
     });
@@ -85728,7 +86090,7 @@ ${finding.message}`;
 }
 
 // src/scanners/sast/actionlint.ts
-var import_node_child_process6 = require("node:child_process");
+var import_node_child_process7 = require("node:child_process");
 var ID4 = "actionlint";
 var TIMEOUT_MS4 = 3e4;
 var WORKFLOW_PATH_RE = /^\.github\/workflows\/.+\.ya?ml$/;
@@ -85789,7 +86151,7 @@ var actionlintLinter = {
 };
 function runCli4(files, deps) {
   return new Promise((resolve18, reject) => {
-    const child = (0, import_node_child_process6.spawn)("actionlint", ["-no-color", "-format", "{{json .}}", ...files], {
+    const child = (0, import_node_child_process7.spawn)("actionlint", ["-no-color", "-format", "{{json .}}", ...files], {
       cwd: deps.workspaceDir,
       env: buildLinterEnv()
     });
@@ -85885,8 +86247,8 @@ ${message.message}`;
 }
 
 // src/scanners/sast/knip.ts
-var import_node_child_process7 = require("node:child_process");
-var import_node_path20 = __toESM(require("node:path"), 1);
+var import_node_child_process8 = require("node:child_process");
+var import_node_path21 = __toESM(require("node:path"), 1);
 var ID5 = "knip";
 var TIMEOUT_MS5 = 12e4;
 var TARGET_EXTENSIONS3 = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
@@ -85985,7 +86347,7 @@ var knipLinter = {
   }
 };
 function locateBin2(workspaceDir) {
-  const ws = findWorkspaceBinary([import_node_path20.default.join(workspaceDir, "node_modules", ".bin", "knip")]);
+  const ws = findWorkspaceBinary([import_node_path21.default.join(workspaceDir, "node_modules", ".bin", "knip")]);
   if (ws !== null) return ws;
   const isWindows = process.platform === "win32";
   return { path: "knip", needsShell: isWindows };
@@ -86002,7 +86364,7 @@ function runCli5(bin, deps) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child = argsForSpawn === null ? (0, import_node_child_process7.spawn)(command, spawnOptions) : (0, import_node_child_process7.spawn)(command, argsForSpawn, spawnOptions);
+    const child = argsForSpawn === null ? (0, import_node_child_process8.spawn)(command, spawnOptions) : (0, import_node_child_process8.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -86113,9 +86475,9 @@ function truncate(s2, maxLen) {
 }
 
 // src/scanners/sast/semgrep.ts
-var import_node_child_process8 = require("node:child_process");
-var import_node_fs8 = require("node:fs");
-var import_node_path21 = __toESM(require("node:path"), 1);
+var import_node_child_process9 = require("node:child_process");
+var import_node_fs9 = require("node:fs");
+var import_node_path22 = __toESM(require("node:path"), 1);
 var ID6 = "semgrep";
 var TIMEOUT_MS6 = 18e4;
 var PROBABLY_SOURCE = /\.(ts|tsx|js|jsx|mjs|cjs|py|pyi|go|rs|rb|java|kt|c|cc|cpp|h|hpp|cs|php|swift|m|mm|scala|clj|ex|exs|sh|bash|yaml|yml|tf|hcl)$/;
@@ -86201,15 +86563,15 @@ async function resolveCustomRulesPath(deps) {
   if (customRulesPath === void 0 || customRulesPath.length === 0) {
     return null;
   }
-  const absPath = import_node_path21.default.isAbsolute(customRulesPath) ? customRulesPath : import_node_path21.default.resolve(deps.workspaceDir, customRulesPath);
-  if (!(0, import_node_fs8.existsSync)(absPath)) {
+  const absPath = import_node_path22.default.isAbsolute(customRulesPath) ? customRulesPath : import_node_path22.default.resolve(deps.workspaceDir, customRulesPath);
+  if (!(0, import_node_fs9.existsSync)(absPath)) {
     await logger.debug(
       `semgrep: custom_rules_path ${customRulesPath} not found at ${absPath}, skipping`
     );
     return null;
   }
   try {
-    (0, import_node_fs8.statSync)(absPath);
+    (0, import_node_fs9.statSync)(absPath);
   } catch (err) {
     await logger.debug(
       `semgrep: custom_rules_path ${absPath} stat failed (${err.message}), skipping`
@@ -86236,7 +86598,7 @@ function runCli6(files, deps, customRulesPath, autoConfig) {
       "--",
       ...files
     ];
-    const child = (0, import_node_child_process8.spawn)("semgrep", args, {
+    const child = (0, import_node_child_process9.spawn)("semgrep", args, {
       cwd: deps.workspaceDir,
       // SEMGREP_EXTRA_ENV_KEYS is per-linter scoped (not in the shared
       // allowlist) so SEMGREP_APP_TOKEN only reaches semgrep — a
@@ -86361,9 +86723,9 @@ ${result.extra.message.trim()}${metaStr}`;
 }
 
 // src/scanners/sast/tsc.ts
-var import_node_child_process9 = require("node:child_process");
-var import_node_fs9 = require("node:fs");
-var import_node_path22 = __toESM(require("node:path"), 1);
+var import_node_child_process10 = require("node:child_process");
+var import_node_fs10 = require("node:fs");
+var import_node_path23 = __toESM(require("node:path"), 1);
 var ID7 = "tsc";
 var TIMEOUT_MS7 = 12e4;
 var TARGET_EXTENSIONS4 = /\.(ts|tsx|cts|mts)$/;
@@ -86384,12 +86746,12 @@ var tscLinter = {
     if (tscConfig?.enabled === false) {
       return { findings: [], errors: [], filesExamined: 0 };
     }
-    const tsconfigPath = import_node_path22.default.join(deps.workspaceDir, "tsconfig.json");
-    if (!(0, import_node_fs9.existsSync)(tsconfigPath)) {
+    const tsconfigPath = import_node_path23.default.join(deps.workspaceDir, "tsconfig.json");
+    if (!(0, import_node_fs10.existsSync)(tsconfigPath)) {
       await logger.debug(`tsc: skipped \u2014 no tsconfig.json at ${tsconfigPath}`);
       return { findings: [], errors: [], filesExamined: 0 };
     }
-    const bin = findWorkspaceBinary([import_node_path22.default.join(deps.workspaceDir, "node_modules", ".bin", "tsc")]);
+    const bin = findWorkspaceBinary([import_node_path23.default.join(deps.workspaceDir, "node_modules", ".bin", "tsc")]);
     if (bin === null) {
       await logger.debug(
         `tsc: skipped \u2014 no tsc binary at ${deps.workspaceDir}/node_modules/.bin/tsc (workspace not npm-installed?)`
@@ -86465,7 +86827,7 @@ function runCli7(bin, deps) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child = argsForSpawn === null ? (0, import_node_child_process9.spawn)(command, spawnOptions) : (0, import_node_child_process9.spawn)(command, argsForSpawn, spawnOptions);
+    const child = argsForSpawn === null ? (0, import_node_child_process10.spawn)(command, spawnOptions) : (0, import_node_child_process10.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -86549,10 +86911,10 @@ function renderDescription6(diag) {
 }
 
 // src/scanners/sast/golang.ts
-var import_node_child_process10 = require("node:child_process");
-var import_node_fs10 = require("node:fs");
+var import_node_child_process11 = require("node:child_process");
+var import_node_fs11 = require("node:fs");
 var import_node_os3 = __toESM(require("node:os"), 1);
-var import_node_path23 = __toESM(require("node:path"), 1);
+var import_node_path24 = __toESM(require("node:path"), 1);
 var ID8 = "golangci-lint";
 var TIMEOUT_MS8 = 12e4;
 var TARGET_EXTENSION2 = /\.go$/;
@@ -86568,7 +86930,7 @@ var golangLinter = {
     const filesByPath = new Map(targetFiles.map((f2) => [f2.path, f2]));
     const groups2 = groupByGoModule(
       targetFiles.map((f2) => f2.path),
-      (dirRel) => (0, import_node_fs10.existsSync)(import_node_path23.default.join(deps.workspaceDir, dirRel, "go.mod"))
+      (dirRel) => (0, import_node_fs11.existsSync)(import_node_path24.default.join(deps.workspaceDir, dirRel, "go.mod"))
     );
     const findings = [];
     let ranAny = false;
@@ -86580,7 +86942,7 @@ var golangLinter = {
         );
       }
       if (safe.length === 0) continue;
-      const cwd = group.root === "." ? deps.workspaceDir : import_node_path23.default.join(deps.workspaceDir, group.root);
+      const cwd = group.root === "." ? deps.workspaceDir : import_node_path24.default.join(deps.workspaceDir, group.root);
       let rawOutput;
       try {
         rawOutput = await runWithFallback(bin, safe, deps, cwd);
@@ -86637,7 +86999,7 @@ function nearestGoModuleRoot(fileDirRel, hasGoMod) {
 function groupByGoModule(paths, hasGoMod) {
   const byRoot = /* @__PURE__ */ new Map();
   for (const p2 of paths) {
-    const fileDir = import_node_path23.default.posix.dirname(p2);
+    const fileDir = import_node_path24.default.posix.dirname(p2);
     const root = nearestGoModuleRoot(fileDir, hasGoMod);
     const rel = fileDir === root ? "" : root === "." ? fileDir : fileDir.slice(root.length + 1);
     const target = rel === "" ? "./" : `./${rel}`;
@@ -86651,18 +87013,18 @@ function groupByGoModule(paths, hasGoMod) {
   return [...byRoot.entries()].map(([root, dirs]) => ({ root, dirs: [...dirs] }));
 }
 function issuePathCandidates(workspaceDir, moduleRoot, filename) {
-  if (import_node_path23.default.isAbsolute(filename)) {
+  if (import_node_path24.default.isAbsolute(filename)) {
     return [normalizeToolPath(workspaceDir, filename)];
   }
-  const posixName = import_node_path23.default.posix.normalize(filename.split(import_node_path23.default.sep).join("/"));
+  const posixName = import_node_path24.default.posix.normalize(filename.split(import_node_path24.default.sep).join("/"));
   if (moduleRoot === ".") {
     return [posixName];
   }
-  const moduleRooted = import_node_path23.default.posix.normalize(`${moduleRoot}/${posixName}`);
+  const moduleRooted = import_node_path24.default.posix.normalize(`${moduleRoot}/${posixName}`);
   return posixName.startsWith(`${moduleRoot}/`) ? [posixName, moduleRooted] : [moduleRooted, posixName];
 }
 function locateBin3(workspaceDir) {
-  const ws = findWorkspaceBinary([import_node_path23.default.join(workspaceDir, "bin", "golangci-lint")]);
+  const ws = findWorkspaceBinary([import_node_path24.default.join(workspaceDir, "bin", "golangci-lint")]);
   if (ws !== null) return ws;
   const isWindows = process.platform === "win32";
   return { path: "golangci-lint", needsShell: isWindows };
@@ -86688,18 +87050,18 @@ async function runWithFallback(bin, dirs, deps, cwd) {
   }
 }
 async function runV2ToFile(bin, common, dirs, deps, cwd) {
-  const tmpDir = (0, import_node_fs10.mkdtempSync)(import_node_path23.default.join(import_node_os3.default.tmpdir(), "vor-golangci-"));
-  const reportPath = import_node_path23.default.join(tmpDir, "report.json");
+  const tmpDir = (0, import_node_fs11.mkdtempSync)(import_node_path24.default.join(import_node_os3.default.tmpdir(), "vor-golangci-"));
+  const reportPath = import_node_path24.default.join(tmpDir, "report.json");
   const pathArg = bin.needsShell ? `"${reportPath}"` : reportPath;
   try {
     await runCli8(bin, [...common, `--output.json.path=${pathArg}`, ...dirs], deps, cwd);
     try {
-      return (0, import_node_fs10.readFileSync)(reportPath, "utf-8");
+      return (0, import_node_fs11.readFileSync)(reportPath, "utf-8");
     } catch {
       return '{"Issues":null}';
     }
   } finally {
-    (0, import_node_fs10.rmSync)(tmpDir, { recursive: true, force: true });
+    (0, import_node_fs11.rmSync)(tmpDir, { recursive: true, force: true });
   }
 }
 function isMissingBinary(msg) {
@@ -86722,7 +87084,7 @@ function runCli8(bin, args, deps, cwd) {
       env: buildLinterEnv(),
       shell: bin.needsShell
     };
-    const child = argsForSpawn === null ? (0, import_node_child_process10.spawn)(command, spawnOptions) : (0, import_node_child_process10.spawn)(command, argsForSpawn, spawnOptions);
+    const child = argsForSpawn === null ? (0, import_node_child_process11.spawn)(command, spawnOptions) : (0, import_node_child_process11.spawn)(command, argsForSpawn, spawnOptions);
     const stdoutChunks = [];
     const stderrChunks = [];
     let resolved = false;
@@ -86928,9 +87290,9 @@ var containerScannerStub = {
 };
 
 // src/scanners/coverage-delta.ts
-var import_node_child_process11 = require("node:child_process");
-var import_node_fs11 = require("node:fs");
-var import_node_path24 = __toESM(require("node:path"), 1);
+var import_node_child_process12 = require("node:child_process");
+var import_node_fs12 = require("node:fs");
+var import_node_path25 = __toESM(require("node:path"), 1);
 var SCANNER_ID4 = "coverage-delta";
 var COVERAGE_TIMEOUT_MS = 24e4;
 var MAX_COVERAGE_JSON_BYTES = 50 * 1024 * 1024;
@@ -87040,7 +87402,7 @@ function createCoverageDeltaScanner(options = {}) {
 }
 function detectCoverageTool(deps) {
   const ws = deps.workspaceDir;
-  const pkgJson = readJsonIfExists(import_node_path24.default.join(ws, "package.json"));
+  const pkgJson = readJsonIfExists(import_node_path25.default.join(ws, "package.json"));
   if (pkgJson !== null && (hasCoverageScript(pkgJson) || hasNamedDep(pkgJson, "vitest")) && hasJsOrTsChange(deps.changedFiles)) {
     if (hasNamedDep(pkgJson, "vitest") || hasViteConfig(ws)) {
       return {
@@ -87050,14 +87412,14 @@ function detectCoverageTool(deps) {
         // istanbul reporter under the hood). We read this artifact rather
         // than the stdout reporter so the parsing path stays consistent
         // across CI configs that customize stdout reporters.
-        artifact: import_node_path24.default.join(ws, "coverage", "coverage-final.json")
+        artifact: import_node_path25.default.join(ws, "coverage", "coverage-final.json")
       };
     }
   }
   if (pkgJson !== null && (hasNamedDep(pkgJson, "jest") || pkgJson.jest !== void 0 || hasJestConfig(ws)) && hasJsOrTsChange(deps.changedFiles)) {
     return {
       id: "jest",
-      artifact: import_node_path24.default.join(ws, "coverage", "coverage-final.json")
+      artifact: import_node_path25.default.join(ws, "coverage", "coverage-final.json")
     };
   }
   if (hasPythonProject(ws) && hasPythonChange(deps.changedFiles)) {
@@ -87067,7 +87429,7 @@ function detectCoverageTool(deps) {
       // current working directory by default. We pin the path explicitly
       // via `--cov-report=json:<path>` in runCoverageCli so this stays in
       // sync.
-      artifact: import_node_path24.default.join(ws, "coverage.json")
+      artifact: import_node_path25.default.join(ws, "coverage.json")
     };
   }
   return null;
@@ -87088,8 +87450,8 @@ function hasPythonChange(files) {
 }
 function readJsonIfExists(p2) {
   try {
-    if (!(0, import_node_fs11.existsSync)(p2)) return null;
-    const raw = (0, import_node_fs11.readFileSync)(p2, "utf-8");
+    if (!(0, import_node_fs12.existsSync)(p2)) return null;
+    const raw = (0, import_node_fs12.readFileSync)(p2, "utf-8");
     return JSON.parse(raw);
   } catch {
     return null;
@@ -87104,17 +87466,17 @@ function hasNamedDep(pkg, name) {
   return pkg.dependencies?.[name] !== void 0 || pkg.devDependencies?.[name] !== void 0 || pkg.peerDependencies?.[name] !== void 0 || pkg.optionalDependencies?.[name] !== void 0;
 }
 function hasViteConfig(workspaceDir) {
-  return (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "vitest.config.ts")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "vitest.config.js")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "vitest.config.mjs"));
+  return (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "vitest.config.ts")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "vitest.config.js")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "vitest.config.mjs"));
 }
 function hasJestConfig(workspaceDir) {
-  return (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "jest.config.js")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "jest.config.ts")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "jest.config.mjs")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "jest.config.cjs")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "jest.config.json"));
+  return (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "jest.config.js")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "jest.config.ts")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "jest.config.mjs")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "jest.config.cjs")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "jest.config.json"));
 }
 function hasPythonProject(workspaceDir) {
-  return (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "pyproject.toml")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "pytest.ini")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "setup.cfg")) || (0, import_node_fs11.existsSync)(import_node_path24.default.join(workspaceDir, "conftest.py"));
+  return (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "pyproject.toml")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "pytest.ini")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "setup.cfg")) || (0, import_node_fs12.existsSync)(import_node_path25.default.join(workspaceDir, "conftest.py"));
 }
 function normalizeReportPath(workspaceDir, toolPath) {
-  const normalized = import_node_path24.default.isAbsolute(toolPath) ? import_node_path24.default.relative(workspaceDir, toolPath) : import_node_path24.default.normalize(toolPath);
-  return normalized.split(import_node_path24.default.sep).join("/");
+  const normalized = import_node_path25.default.isAbsolute(toolPath) ? import_node_path25.default.relative(workspaceDir, toolPath) : import_node_path25.default.normalize(toolPath);
+  return normalized.split(import_node_path25.default.sep).join("/");
 }
 function uncoveredLines(fc) {
   const maxHitsByLine = /* @__PURE__ */ new Map();
@@ -87151,7 +87513,7 @@ function buildFinding9(tool2, file_path, line) {
     line,
     severity: "minor",
     category: "test-gap",
-    title: `Untested line in ${import_node_path24.default.basename(file_path)}:${line}`,
+    title: `Untested line in ${import_node_path25.default.basename(file_path)}:${line}`,
     description: "This added line is not exercised by the test suite. Consider adding a test that covers this path, or move the logic behind a tested entry point.",
     confidence: "medium",
     evidence: { kind: "coverage", tool: tool2.id },
@@ -87161,7 +87523,7 @@ function buildFinding9(tool2, file_path, line) {
 async function runCoverageCli(tool2, deps) {
   const { command, args, env } = buildCoverageInvocation(tool2, deps);
   return new Promise((resolve18) => {
-    const child = (0, import_node_child_process11.spawn)(command, args, {
+    const child = (0, import_node_child_process12.spawn)(command, args, {
       cwd: deps.workspaceDir,
       env,
       // We never run under shell:true here. Coverage commands always go
@@ -87175,7 +87537,7 @@ async function runCoverageCli(tool2, deps) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if ((0, import_node_fs11.existsSync)(tool2.artifact)) {
+      if ((0, import_node_fs12.existsSync)(tool2.artifact)) {
         resolve18({ ok: true });
       } else {
         const stderr = Buffer.concat(stderrChunks).toString("utf-8").trim().slice(0, 500);
@@ -87244,10 +87606,10 @@ function buildCoverageInvocation(tool2, _deps) {
   }
 }
 function loadCoverageMap(tool2, _deps) {
-  if (!(0, import_node_fs11.existsSync)(tool2.artifact)) return null;
+  if (!(0, import_node_fs12.existsSync)(tool2.artifact)) return null;
   let raw;
   try {
-    raw = (0, import_node_fs11.readFileSync)(tool2.artifact, "utf-8");
+    raw = (0, import_node_fs12.readFileSync)(tool2.artifact, "utf-8");
   } catch {
     return null;
   }
@@ -87322,7 +87684,7 @@ function finalize2(started, findings, errors, files_examined) {
 
 // src/scanners/debris.ts
 var import_node_crypto5 = require("node:crypto");
-var import_node_path25 = __toESM(require("node:path"), 1);
+var import_node_path26 = __toESM(require("node:path"), 1);
 var SCANNER_ID5 = "debris";
 var JS_TS_EXT = /\.(?:m|c)?[jt]sx?$/i;
 var PY_EXT = /\.py$/i;
@@ -87455,7 +87817,7 @@ function createDebrisScanner(options = {}) {
                   severity: rule.severity,
                   category: rule.category,
                   confidence: rule.confidence,
-                  title: `${rule.title} in ${import_node_path25.default.basename(file2.path)}`,
+                  title: `${rule.title} in ${import_node_path26.default.basename(file2.path)}`,
                   description: rule.description,
                   evidence: { kind: "debris", rule: rule.id, snippet: snippetOf(text) },
                   fingerprint: fingerprintOf3(rule_id, file2.path, lineNo, matchIndex++)
@@ -87504,7 +87866,7 @@ function buildMetrics3(started, files_examined) {
 
 // src/scanners/migration-safety.ts
 var import_node_crypto6 = require("node:crypto");
-var import_node_path26 = __toESM(require("node:path"), 1);
+var import_node_path27 = __toESM(require("node:path"), 1);
 var SCANNER_ID6 = "migration-safety";
 var MIGRATION_PATH = /(?:^|\/)(?:migrations?|db\/migrate|alembic\/versions)\/|\.sql$/i;
 function isMigration(file2) {
@@ -87606,7 +87968,7 @@ function createMigrationSafetyScanner(options = {}) {
                   severity: rule.severity,
                   category: rule.category,
                   confidence: rule.confidence,
-                  title: `${rule.title} (${import_node_path26.default.basename(file2.path)})`,
+                  title: `${rule.title} (${import_node_path27.default.basename(file2.path)})`,
                   description: rule.description,
                   evidence: { kind: "migration", statement: statementOf(text) },
                   fingerprint: fingerprintOf4(rule_id, file2.path, lineNo, matchIndex++)
@@ -87655,7 +88017,7 @@ function buildMetrics4(started, files_examined) {
 
 // src/scanners/dependency-hygiene.ts
 var import_node_crypto7 = require("node:crypto");
-var import_node_path27 = __toESM(require("node:path"), 1);
+var import_node_path28 = __toESM(require("node:path"), 1);
 var import_parse_diff2 = __toESM(require_parse_diff(), 1);
 var SCANNER_ID7 = "dependency-hygiene";
 var MANIFEST_BASENAME = "package.json";
@@ -87674,10 +88036,10 @@ var DEPENDENCY_SECTIONS = [
 var JSON_PAIR_RE = /^\s*"([^"]+)"\s*:\s*"([^"]*)"\s*,?\s*$/;
 var NON_REGISTRY_SPEC_RE = /^(?:git(?:\+|:|@)|https?:|github:|gitlab:|bitbucket:|file:)/i;
 function isManifest(file2) {
-  return !file2.is_generated && import_node_path27.default.basename(file2.path) === MANIFEST_BASENAME;
+  return !file2.is_generated && import_node_path28.default.basename(file2.path) === MANIFEST_BASENAME;
 }
 function isLockfile(file2) {
-  return LOCKFILE_BASENAMES.has(import_node_path27.default.basename(file2.path));
+  return LOCKFILE_BASENAMES.has(import_node_path28.default.basename(file2.path));
 }
 function dirOf(p2) {
   const i2 = p2.lastIndexOf("/");
@@ -87717,7 +88079,7 @@ function manifestsWithRemovedDependency(diff) {
   }
   for (const f2 of parsed) {
     const p2 = f2.to && f2.to !== "/dev/null" ? f2.to : f2.from ?? "";
-    if (import_node_path27.default.basename(p2) !== MANIFEST_BASENAME) continue;
+    if (import_node_path28.default.basename(p2) !== MANIFEST_BASENAME) continue;
     for (const chunk2 of f2.chunks) {
       for (const change of chunk2.changes) {
         if (change.type !== "del") continue;
@@ -87840,7 +88202,7 @@ function createDependencyHygieneScanner(options = {}) {
             severity: "minor",
             category: "bug",
             confidence: "medium",
-            title: `Dependency change without a lockfile update (${import_node_path27.default.basename(file2.path)})`,
+            title: `Dependency change without a lockfile update (${import_node_path28.default.basename(file2.path)})`,
             description: "This PR adds, changes, or removes a dependency in `package.json` but does not update a lockfile (`package-lock.json`, `yarn.lock`, or `pnpm-lock.yaml`). `npm ci` and reproducible installs require the lockfile to match the manifest \u2014 run your package manager install and commit the updated lockfile.",
             evidence: { kind: "dependency", issue: "lockfile-drift" },
             fingerprint: fingerprintOf5(rule_id, file2.path, "drift")
@@ -87911,7 +88273,7 @@ function buildMetrics5(started, files_examined) {
 
 // src/scanners/conventions.ts
 var import_node_crypto8 = require("node:crypto");
-var import_node_path28 = __toESM(require("node:path"), 1);
+var import_node_path29 = __toESM(require("node:path"), 1);
 var SCANNER_ID8 = "conventions";
 var URL_PATTERN = /https?:\/\//i;
 var MAX_TITLE_CHARS = 120;
@@ -88056,7 +88418,7 @@ function createConventionsScanner(options = {}) {
                 line: lineNo,
                 severity,
                 category: "readability",
-                title: `[conventions] Line length ${lineText.length} exceeds ${maxLenCfg.limit}-character limit in ${import_node_path28.default.basename(file2.path)}`,
+                title: `[conventions] Line length ${lineText.length} exceeds ${maxLenCfg.limit}-character limit in ${import_node_path29.default.basename(file2.path)}`,
                 description: `Added line is ${lineText.length} characters, exceeding the configured \`${maxLenCfg.limit}\`-character repository limit. Wrap or extract expressions to conform to the configured line-width standard.`,
                 snippet: lineText.trim()
               });
@@ -88129,7 +88491,7 @@ function createConventionsScanner(options = {}) {
 }
 
 // src/scanners/image-ocr.ts
-var import_node_path29 = __toESM(require("node:path"), 1);
+var import_node_path30 = __toESM(require("node:path"), 1);
 var SCANNER_ID9 = "image-ocr";
 var IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|bmp)$/i;
 var OCR_DASH_CONFUSABLES = /[‐‑‒–—―−]/g;
@@ -88256,7 +88618,7 @@ function createImageOcrScanner(options = {}) {
                   severity: pattern.severity,
                   category: "vulnerability",
                   confidence: pattern.confidence,
-                  title: `Possible ${pattern.display_name} in image ${import_node_path29.default.basename(file2.path)}`,
+                  title: `Possible ${pattern.display_name} in image ${import_node_path30.default.basename(file2.path)}`,
                   description: buildDescription3(pattern),
                   evidence,
                   fingerprint: fingerprintOf7(rule_id, file2.path, matchOrdinal++)
@@ -88565,7 +88927,7 @@ function buildEnabledScanners(config2, options = {}) {
 }
 
 // src/util/git-grep.ts
-var import_node_child_process12 = require("node:child_process");
+var import_node_child_process13 = require("node:child_process");
 var DEFAULT_TIMEOUT_MS2 = 1e4;
 async function runGitGrep(opts) {
   const args = ["grep", "-n", opts.fixedString ? "-F" : "-E"];
@@ -88577,7 +88939,7 @@ async function runGitGrep(opts) {
   for (const ex of opts.excludePaths ?? []) args.push(`:(exclude,literal)${ex}`);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS2;
   return new Promise((resolve18, reject) => {
-    const child = (0, import_node_child_process12.spawn)("git", args, { cwd: opts.cwd });
+    const child = (0, import_node_child_process13.spawn)("git", args, { cwd: opts.cwd });
     let stdout = "";
     let stderr = "";
     let lineCount = 0;
@@ -88686,7 +89048,7 @@ function createActionOrchestratorPorts(input2) {
 }
 
 // src/orchestrator-core.ts
-var import_node_path32 = require("node:path");
+var import_node_path33 = require("node:path");
 
 // src/util/budget.ts
 var Budget = class {
@@ -89045,12 +89407,12 @@ function makeGetPrMetadataTool(deps) {
 }
 
 // src/tools/grep-repo-at-ref.ts
-var import_node_child_process13 = require("node:child_process");
+var import_node_child_process14 = require("node:child_process");
 var HARD_RESULT_CAP = 200;
 var FULL_REPO_MIN_FILES = 20;
 function probeWorkspaceCheckout(workspaceDir) {
   try {
-    const raw = (0, import_node_child_process13.execFileSync)("git", ["ls-files", "-z"], {
+    const raw = (0, import_node_child_process14.execFileSync)("git", ["ls-files", "-z"], {
       cwd: workspaceDir,
       encoding: "utf-8",
       maxBuffer: 16 * 1024 * 1024,
@@ -89570,17 +89932,17 @@ function recordReferenceRead(ctx, bytes, docId) {
     ctx.referenceDocIdsRead.add(docId);
   }
 }
-function recordHeadRead(ctx, path24, startLine, endLine) {
+function recordHeadRead(ctx, path25, startLine, endLine) {
   if (endLine < startLine) return;
-  let ranges = ctx.readRanges.get(path24);
+  let ranges = ctx.readRanges.get(path25);
   if (ranges === void 0) {
     ranges = [];
-    ctx.readRanges.set(path24, ranges);
+    ctx.readRanges.set(path25, ranges);
   }
   ranges.push([startLine, endLine]);
 }
-function hasReadRange(ctx, path24, line) {
-  const ranges = ctx.readRanges.get(path24);
+function hasReadRange(ctx, path25, line) {
+  const ranges = ctx.readRanges.get(path25);
   if (ranges === void 0) return false;
   return ranges.some(([s2, e2]) => line >= s2 && line <= e2);
 }
@@ -90683,19 +91045,19 @@ function makeWorkerCheckUsageClaimTool(deps) {
       })).matches : [];
       const topPaths = uniquePaths(matches).slice(0, TOP_FILES_TO_READ);
       const fileSnippets = [];
-      for (const path24 of topPaths) {
-        const firstMatch = matches.find((m2) => m2.path === path24);
+      for (const path25 of topPaths) {
+        const firstMatch = matches.find((m2) => m2.path === path25);
         const matchLine = firstMatch?.line ?? 1;
         const readStart = Math.max(1, matchLine - Math.floor(READ_FILE_LINES_PER_CALL / 2));
         const readEnd = readStart + READ_FILE_LINES_PER_CALL - 1;
         const head = deps.prContext.metadata.head_sha;
         const result = await deps.fileReader.readRange(
-          { owner: deps.owner, repo: deps.repo, path: path24, ref: head },
+          { owner: deps.owner, repo: deps.repo, path: path25, ref: head },
           readStart,
           readEnd
         );
         if (result !== null) {
-          fileSnippets.push({ path: path24, content: result.content });
+          fileSnippets.push({ path: path25, content: result.content });
         }
       }
       const userPrompt = renderUserPrompt({
@@ -91528,8 +91890,8 @@ function buildAgentScopeNotice(unreviewedPaths) {
     shown + extra
   ].join("\n");
 }
-function matchesAnyPattern(path24, patterns) {
-  return patterns.some((pattern) => globToRegExp2(pattern).test(path24));
+function matchesAnyPattern(path25, patterns) {
+  return patterns.some((pattern) => globToRegExp2(pattern).test(path25));
 }
 var regexCache2 = /* @__PURE__ */ new Map();
 function globToRegExp2(pattern) {
@@ -91599,9 +91961,9 @@ var GENERIC_NAMES = /* @__PURE__ */ new Set([
   "handler",
   "callback"
 ]);
-function isCallSitePath(path24) {
-  if (/(^|\/)(dist|build|vendor|node_modules|coverage|\.git)\//.test(path24)) return false;
-  if (/\.(md|lock|snap|map)$/.test(path24)) return false;
+function isCallSitePath(path25) {
+  if (/(^|\/)(dist|build|vendor|node_modules|coverage|\.git)\//.test(path25)) return false;
+  if (/\.(md|lock|snap|map)$/.test(path25)) return false;
   return true;
 }
 async function computeBlastRadius(input2) {
@@ -91677,13 +92039,13 @@ function isUsefulSymbol(name) {
   if (GENERIC_NAMES.has(name.toLowerCase())) return false;
   return true;
 }
-function extractorFor(language, path24) {
+function extractorFor(language, path25) {
   const lang = language.toLowerCase();
-  if (lang === "typescript" || lang === "javascript" || /\.[mc]?[jt]sx?$/.test(path24)) {
+  if (lang === "typescript" || lang === "javascript" || /\.[mc]?[jt]sx?$/.test(path25)) {
     return extractTsJsSymbols;
   }
-  if (lang === "python" || path24.endsWith(".py")) return extractPythonSymbols;
-  if (lang === "go" || path24.endsWith(".go")) return extractGoSymbols;
+  if (lang === "python" || path25.endsWith(".py")) return extractPythonSymbols;
+  if (lang === "go" || path25.endsWith(".go")) return extractGoSymbols;
   return void 0;
 }
 var TS_DECL_PATTERNS = [
@@ -93249,13 +93611,13 @@ function dedupKeptScannerComments(kept) {
 }
 
 // src/scanners/architecture.ts
-var import_node_fs13 = require("node:fs");
+var import_node_fs14 = require("node:fs");
 var import_node_module2 = require("node:module");
-var import_node_path31 = require("node:path");
+var import_node_path32 = require("node:path");
 
 // src/architecture/loader.ts
-var import_node_fs12 = require("node:fs");
-var import_node_path30 = require("node:path");
+var import_node_fs13 = require("node:fs");
+var import_node_path31 = require("node:path");
 var import_yaml6 = __toESM(require_dist(), 1);
 var DEFAULT_ARCH_FILE = ".vor/architecture.yml";
 var DEFAULT_BASELINE_FILE = ".vor/arch-baseline.json";
@@ -93404,7 +93766,7 @@ async function resolveEffectiveArchitectureConfig(config2, opts = {}) {
     }
     if (safePath) {
       try {
-        raw = (0, import_node_fs12.readFileSync)(safePath, "utf-8");
+        raw = (0, import_node_fs13.readFileSync)(safePath, "utf-8");
       } catch {
       }
     }
@@ -93423,18 +93785,18 @@ function resolveSafeWorkspaceWritePath(workspaceDir, relPath) {
   if (!isSafeRelativePath(workspaceDir, relPath)) {
     throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
   }
-  const lexicalRoot = (0, import_node_path30.resolve)(workspaceDir);
-  const lexicalTarget = (0, import_node_path30.resolve)(lexicalRoot, relPath);
+  const lexicalRoot = (0, import_node_path31.resolve)(workspaceDir);
+  const lexicalTarget = (0, import_node_path31.resolve)(lexicalRoot, relPath);
   let realRoot;
   try {
-    realRoot = (0, import_node_fs12.realpathSync)(lexicalRoot);
+    realRoot = (0, import_node_fs13.realpathSync)(lexicalRoot);
   } catch (err) {
     throw new ConfigError(
       `Workspace root '${workspaceDir}' is not accessible: ${err.message}`,
       { cause: err }
     );
   }
-  const parts = (0, import_node_path30.relative)(lexicalRoot, lexicalTarget).split(import_node_path30.sep).filter(Boolean);
+  const parts = (0, import_node_path31.relative)(lexicalRoot, lexicalTarget).split(import_node_path31.sep).filter(Boolean);
   if (parts.length === 0) {
     throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
   }
@@ -93442,13 +93804,13 @@ function resolveSafeWorkspaceWritePath(workspaceDir, relPath) {
   let lastSafeReal = realRoot;
   for (let i2 = 0; i2 < parts.length; i2++) {
     const isFinal = i2 === parts.length - 1;
-    current = (0, import_node_path30.join)(current, parts[i2]);
+    current = (0, import_node_path31.join)(current, parts[i2]);
     let st2;
     try {
-      st2 = (0, import_node_fs12.lstatSync)(current);
+      st2 = (0, import_node_fs13.lstatSync)(current);
     } catch (err) {
       if (err.code === "ENOENT") {
-        return (0, import_node_path30.resolve)(lastSafeReal, ...parts.slice(i2));
+        return (0, import_node_path31.resolve)(lastSafeReal, ...parts.slice(i2));
       }
       throw new ConfigError(`Cannot inspect path '${relPath}': ${err.message}`, {
         cause: err
@@ -93456,15 +93818,15 @@ function resolveSafeWorkspaceWritePath(workspaceDir, relPath) {
     }
     let realCurrent;
     try {
-      realCurrent = (0, import_node_fs12.realpathSync)(current);
+      realCurrent = (0, import_node_fs13.realpathSync)(current);
     } catch (err) {
       throw new ConfigError(
         `Path '${relPath}' contains an unresolvable symlink: ${err.message}`,
         { cause: err }
       );
     }
-    const rel = (0, import_node_path30.relative)(realRoot, realCurrent);
-    if (rel.startsWith("..") || (0, import_node_path30.isAbsolute)(rel) || isFinal && (rel === "" || st2.isDirectory())) {
+    const rel = (0, import_node_path31.relative)(realRoot, realCurrent);
+    if (rel.startsWith("..") || (0, import_node_path31.isAbsolute)(rel) || isFinal && (rel === "" || st2.isDirectory())) {
       throw new ConfigError(`Path '${relPath}' resolves outside the workspace root.`);
     }
     lastSafeReal = realCurrent;
@@ -93476,7 +93838,7 @@ function resolveSafeWorkspaceReadPath(workspaceDir, relPath) {
     throw new ConfigError(`Path '${relPath}' must stay inside the workspace.`);
   }
   try {
-    (0, import_node_fs12.realpathSync)((0, import_node_path30.resolve)(workspaceDir));
+    (0, import_node_fs13.realpathSync)((0, import_node_path31.resolve)(workspaceDir));
   } catch (err) {
     if (err.code === "ENOENT") {
       return null;
@@ -93515,7 +93877,7 @@ function loadArchBaseline(workspaceDir, baselinePath) {
   if (!fullPath) return /* @__PURE__ */ new Set();
   let raw;
   try {
-    raw = (0, import_node_fs12.readFileSync)(fullPath, "utf-8");
+    raw = (0, import_node_fs13.readFileSync)(fullPath, "utf-8");
   } catch {
     return /* @__PURE__ */ new Set();
   }
@@ -93523,10 +93885,10 @@ function loadArchBaseline(workspaceDir, baselinePath) {
 }
 function saveArchBaseline(workspaceDir, baselinePath, fingerprints) {
   const fullPath = resolveSafeWorkspaceWritePath(workspaceDir, baselinePath);
-  (0, import_node_fs12.mkdirSync)((0, import_node_path30.dirname)(fullPath), { recursive: true });
+  (0, import_node_fs13.mkdirSync)((0, import_node_path31.dirname)(fullPath), { recursive: true });
   const uniqueSorted = [...new Set(fingerprints)].sort();
   const payload = { version: 1, fingerprints: uniqueSorted };
-  (0, import_node_fs12.writeFileSync)(fullPath, JSON.stringify(payload, null, 2) + "\n", "utf-8");
+  (0, import_node_fs13.writeFileSync)(fullPath, JSON.stringify(payload, null, 2) + "\n", "utf-8");
   return fullPath;
 }
 function resolveWorkspaceArchitectureConfig(opts) {
@@ -93535,7 +93897,7 @@ function resolveWorkspaceArchitectureConfig(opts) {
   let rawVorYml = null;
   if (safeVorPath) {
     try {
-      rawVorYml = (0, import_node_fs12.readFileSync)(safeVorPath, "utf-8");
+      rawVorYml = (0, import_node_fs13.readFileSync)(safeVorPath, "utf-8");
     } catch {
       rawVorYml = null;
     }
@@ -93556,7 +93918,7 @@ function resolveWorkspaceArchitectureConfig(opts) {
     let extRaw = null;
     if (safeExtPath) {
       try {
-        extRaw = (0, import_node_fs12.readFileSync)(safeExtPath, "utf-8");
+        extRaw = (0, import_node_fs13.readFileSync)(safeExtPath, "utf-8");
       } catch (err) {
         if (opts.strict) {
           throw new ConfigError(
@@ -93581,7 +93943,7 @@ function resolveWorkspaceArchitectureConfig(opts) {
     try {
       const safeDefaultPath = resolveSafeWorkspaceReadPath(opts.workspaceDir, DEFAULT_ARCH_FILE);
       if (safeDefaultPath) {
-        defaultRaw = (0, import_node_fs12.readFileSync)(safeDefaultPath, "utf-8");
+        defaultRaw = (0, import_node_fs13.readFileSync)(safeDefaultPath, "utf-8");
       }
     } catch (err) {
       if (err instanceof ConfigError) {
@@ -93670,7 +94032,7 @@ async function readHeadFileContent(deps, file2, counters, log2) {
   }
   if (deps.workspaceDir) {
     try {
-      return (0, import_node_fs13.readFileSync)((0, import_node_path31.resolve)(deps.workspaceDir, file2.path), "utf-8");
+      return (0, import_node_fs14.readFileSync)((0, import_node_path32.resolve)(deps.workspaceDir, file2.path), "utf-8");
     } catch {
     }
   }
@@ -93681,8 +94043,8 @@ async function readHeadFileContent(deps, file2, counters, log2) {
   }
   return reconstructFromHeadLines(file2);
 }
-async function readMetadataFile(deps, path24, counters, headTree, removedFiles) {
-  const norm = normalizePath(path24);
+async function readMetadataFile(deps, path25, counters, headTree, removedFiles) {
+  const norm = normalizePath(path25);
   if (removedFiles.has(norm) || headTree !== null && !headTree.has(norm)) {
     return { status: "absent" };
   }
@@ -93710,7 +94072,7 @@ async function hydrateTsConfigFromHead(deps, headRaw, counters, headTree, remove
     const hops = [...extractTsConfigExtends(item.raw), ...extractTsConfigReferences(item.raw)];
     for (const hopPath of hops) {
       const joined = normalizePath(
-        item.dir && item.dir !== "." ? import_node_path31.posix.join(item.dir, hopPath) : hopPath
+        item.dir && item.dir !== "." ? import_node_path32.posix.join(item.dir, hopPath) : hopPath
       );
       if (!joined || joined === ".." || joined.startsWith("../")) {
         continue;
@@ -93729,7 +94091,7 @@ async function hydrateTsConfigFromHead(deps, headRaw, counters, headTree, remove
             rawCandidate = readRes.content;
           } else if (readRes.status === "error" && deps.workspaceDir) {
             try {
-              rawCandidate = (0, import_node_fs13.readFileSync)((0, import_node_path31.resolve)(deps.workspaceDir, candidate), "utf-8");
+              rawCandidate = (0, import_node_fs14.readFileSync)((0, import_node_path32.resolve)(deps.workspaceDir, candidate), "utf-8");
             } catch {
               rawCandidate = null;
             }
@@ -93743,7 +94105,7 @@ async function hydrateTsConfigFromHead(deps, headRaw, counters, headTree, remove
         }
       }
       if (foundRaw) {
-        const nextDir = import_node_path31.posix.dirname(foundPath);
+        const nextDir = import_node_path32.posix.dirname(foundPath);
         queue.push({ raw: foundRaw, dir: nextDir === "." ? "" : nextDir, depth: item.depth + 1 });
       }
     }
@@ -93758,7 +94120,7 @@ async function hydrateTsConfigFromHead(deps, headRaw, counters, headTree, remove
       }
       if (deps.workspaceDir) {
         try {
-          return (0, import_node_fs13.readFileSync)((0, import_node_path31.resolve)(deps.workspaceDir, norm), "utf-8");
+          return (0, import_node_fs14.readFileSync)((0, import_node_path32.resolve)(deps.workspaceDir, norm), "utf-8");
         } catch {
           return null;
         }
@@ -94113,7 +94475,7 @@ async function hydrateResolveContext(deps, applicable, counters, log2) {
       const memberDirs = [];
       for (const file2 of headTree) {
         if (file2 === "package.json" || !file2.endsWith("/package.json")) continue;
-        const dir = import_node_path31.posix.dirname(file2);
+        const dir = import_node_path32.posix.dirname(file2);
         if (positives.some((p2) => matchesGlob(dir, p2)) && !negatives.some((p2) => matchesGlob(dir, p2))) {
           memberDirs.push(dir);
         }
@@ -94186,7 +94548,7 @@ async function hydrateResolveContext(deps, applicable, counters, log2) {
       async (relPath) => {
         const res = await readMetadataFile(deps, relPath, counters, headTree, removedFiles);
         if (res.status === "found") {
-          const dir = import_node_path31.posix.dirname(relPath);
+          const dir = import_node_path32.posix.dirname(relPath);
           const manifestDir = dir === "." ? "" : dir;
           for (const r2 of parsePyprojectRoots(res.content, manifestDir)) {
             pyRoots.add(r2);
@@ -94330,7 +94692,7 @@ async function hydrateResolveContext(deps, applicable, counters, log2) {
         const excludes = manifest.workspaceExclude ?? [];
         for (const f2 of headTree) {
           if (!f2.endsWith("/Cargo.toml")) continue;
-          const dir = import_node_path31.posix.dirname(f2);
+          const dir = import_node_path32.posix.dirname(f2);
           if (manifest.workspaceMembers.some((p2) => matchesGlob(dir, p2)) && !excludes.some((ex) => matchesGlob(dir, ex))) {
             cargoWsDirs.add(dir);
           }
@@ -94433,14 +94795,14 @@ function walkWorkspaceCSharpFiles(workspaceDir) {
   const walk = (absDir, relBase) => {
     let entries;
     try {
-      entries = (0, import_node_fs13.readdirSync)(absDir, { withFileTypes: true });
+      entries = (0, import_node_fs14.readdirSync)(absDir, { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
       if (CSHARP_WALK_SKIP_DIRS.has(entry.name)) continue;
-      const abs = (0, import_node_path31.resolve)(absDir, entry.name);
+      const abs = (0, import_node_path32.resolve)(absDir, entry.name);
       const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         walk(abs, rel);
@@ -94526,7 +94888,7 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
   const orderedUnchanged = [...prodCandidates, ...testCandidates];
   const remoteCandidates = [];
   if (deps.workspaceDir) {
-    const wsRoot = (0, import_node_path31.resolve)(deps.workspaceDir);
+    const wsRoot = (0, import_node_path32.resolve)(deps.workspaceDir);
     let diskScanned = 0;
     for (const relPath of orderedUnchanged) {
       if (diskScanned >= MAX_CSHARP_DISK_INDEX_FILES) {
@@ -94536,10 +94898,10 @@ async function hydrateHeadCSharpNamespaces(deps, applicableCSharpFiles, resolveC
         break;
       }
       try {
-        const abs = (0, import_node_path31.resolve)(wsRoot, relPath);
-        const st2 = (0, import_node_fs13.lstatSync)(abs);
+        const abs = (0, import_node_path32.resolve)(wsRoot, relPath);
+        const st2 = (0, import_node_fs14.lstatSync)(abs);
         if (st2.isSymbolicLink() || !st2.isFile() || st2.size > MAX_CSHARP_INDEX_FILE_BYTES) continue;
-        const content = (0, import_node_fs13.readFileSync)(abs, "utf-8");
+        const content = (0, import_node_fs14.readFileSync)(abs, "utf-8");
         diskScanned += 1;
         recordCSharpContent(relPath, content);
       } catch {
@@ -96255,7 +96617,7 @@ async function loadConfig(input2, fileReader, headSha, workspaceFiles) {
     );
   }
   try {
-    const localPath = (0, import_node_path32.resolve)(input2.config_fallback_dir ?? input2.workspace_dir, input2.config_path);
+    const localPath = (0, import_node_path33.resolve)(input2.config_fallback_dir ?? input2.workspace_dir, input2.config_path);
     const content = await workspaceFiles.readText(localPath);
     return content != null ? loadConfigWithRawFromString(content) : { config: DEFAULT_CONFIG, raw: {} };
   } catch (err) {
@@ -96291,26 +96653,26 @@ async function runOrchestrator(input2) {
 
 // src/local/store.ts
 var import_node_crypto10 = require("node:crypto");
-var import_node_fs14 = require("node:fs");
-var import_node_path34 = require("node:path");
+var import_node_fs15 = require("node:fs");
+var import_node_path35 = require("node:path");
 
 // src/util/vor-home.ts
 var import_node_os4 = require("node:os");
-var import_node_path33 = require("node:path");
+var import_node_path34 = require("node:path");
 function vorHome() {
   const override = process.env.VOR_HOME?.trim();
-  return override && override.length > 0 ? (0, import_node_path33.resolve)(override) : (0, import_node_path33.join)((0, import_node_os4.homedir)(), ".vor");
+  return override && override.length > 0 ? (0, import_node_path34.resolve)(override) : (0, import_node_path34.join)((0, import_node_os4.homedir)(), ".vor");
 }
 
 // src/local/store.ts
 function projectSlug(workspace) {
-  const abs = (0, import_node_path34.resolve)(workspace);
+  const abs = (0, import_node_path35.resolve)(workspace);
   const hash2 = (0, import_node_crypto10.createHash)("sha256").update(abs).digest("hex").slice(0, 8);
-  const name = (0, import_node_path34.basename)(abs).replace(/[^a-zA-Z0-9._-]/g, "-") || "repo";
+  const name = (0, import_node_path35.basename)(abs).replace(/[^a-zA-Z0-9._-]/g, "-") || "repo";
   return `${name}-${hash2}`;
 }
 function runsDir(workspace) {
-  return (0, import_node_path34.join)(vorHome(), "runs", projectSlug(workspace));
+  return (0, import_node_path35.join)(vorHome(), "runs", projectSlug(workspace));
 }
 function newRunId() {
   const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
@@ -96322,20 +96684,20 @@ function isValidRunId(id) {
 }
 function saveRun(record2) {
   const dir = runsDir(record2.workspace);
-  (0, import_node_fs14.mkdirSync)(dir, { recursive: true });
-  const path24 = (0, import_node_path34.join)(dir, `${record2.id}.json`);
-  (0, import_node_fs14.writeFileSync)(path24, JSON.stringify(record2, null, 2));
-  return path24;
+  (0, import_node_fs15.mkdirSync)(dir, { recursive: true });
+  const path25 = (0, import_node_path35.join)(dir, `${record2.id}.json`);
+  (0, import_node_fs15.writeFileSync)(path25, JSON.stringify(record2, null, 2));
+  return path25;
 }
 function listRuns(workspace, opts = {}) {
   const dir = runsDir(workspace);
-  if (!(0, import_node_fs14.existsSync)(dir)) return [];
-  const ids = (0, import_node_fs14.readdirSync)(dir).filter((f2) => f2.endsWith(".json")).sort().reverse();
+  if (!(0, import_node_fs15.existsSync)(dir)) return [];
+  const ids = (0, import_node_fs15.readdirSync)(dir).filter((f2) => f2.endsWith(".json")).sort().reverse();
   const records = [];
   for (const file2 of ids) {
     if (opts.limit !== void 0 && records.length >= opts.limit) break;
     try {
-      records.push(JSON.parse((0, import_node_fs14.readFileSync)((0, import_node_path34.join)(dir, file2), "utf-8")));
+      records.push(JSON.parse((0, import_node_fs15.readFileSync)((0, import_node_path35.join)(dir, file2), "utf-8")));
     } catch {
     }
   }
@@ -96343,10 +96705,10 @@ function listRuns(workspace, opts = {}) {
 }
 function getRun(workspace, id) {
   if (!isValidRunId(id)) return null;
-  const path24 = (0, import_node_path34.join)(runsDir(workspace), `${id}.json`);
-  if (!(0, import_node_fs14.existsSync)(path24)) return null;
+  const path25 = (0, import_node_path35.join)(runsDir(workspace), `${id}.json`);
+  if (!(0, import_node_fs15.existsSync)(path25)) return null;
   try {
-    return JSON.parse((0, import_node_fs14.readFileSync)(path24, "utf-8"));
+    return JSON.parse((0, import_node_fs15.readFileSync)(path25, "utf-8"));
   } catch {
     return null;
   }
@@ -96396,11 +96758,11 @@ async function runLocalReview(opts = {}, deps = {}) {
   }
   const additions = files.reduce((s2, f2) => s2 + f2.additions, 0);
   const deletions = files.reduce((s2, f2) => s2 + f2.deletions, 0);
-  const resolveBytes = (path24, ref) => {
-    const override = overrides.get(path24);
+  const resolveBytes = (path25, ref) => {
+    const override = overrides.get(path25);
     if (override !== void 0) return Buffer.from(override, "utf-8");
-    if (ref === WORKTREE) return fileBytesOnDisk(workspace, path24);
-    return fileBytesAtRef(workspace, ref, path24);
+    if (ref === WORKTREE) return fileBytesOnDisk(workspace, path25);
+    return fileBytesAtRef(workspace, ref, path25);
   };
   const metaRef = resolved === "range" ? headSha : "HEAD";
   const octokit = buildLocalOctokit({
@@ -96493,7 +96855,7 @@ async function runLocalReview(opts = {}, deps = {}) {
 function createFsTempWorkspacePort() {
   return {
     create(prefix) {
-      const dir = (0, import_node_fs15.mkdtempSync)((0, import_node_path35.join)((0, import_node_os5.tmpdir)(), prefix));
+      const dir = (0, import_node_fs16.mkdtempSync)((0, import_node_path36.join)((0, import_node_os5.tmpdir)(), prefix));
       return {
         dir,
         writeFiles(files) {
@@ -96501,13 +96863,13 @@ function createFsTempWorkspacePort() {
             if (!isSafeRelativePath(dir, relPath)) {
               throw new Error(`Invalid file path "${relPath}". Path escapes temporary workspace.`);
             }
-            const dest = (0, import_node_path35.resolve)(dir, relPath);
-            (0, import_node_fs15.mkdirSync)((0, import_node_path35.dirname)(dest), { recursive: true });
-            (0, import_node_fs15.writeFileSync)(dest, content, "utf-8");
+            const dest = (0, import_node_path36.resolve)(dir, relPath);
+            (0, import_node_fs16.mkdirSync)((0, import_node_path36.dirname)(dest), { recursive: true });
+            (0, import_node_fs16.writeFileSync)(dest, content, "utf-8");
           }
         },
         cleanup() {
-          (0, import_node_fs15.rmSync)(dir, { recursive: true, force: true });
+          (0, import_node_fs16.rmSync)(dir, { recursive: true, force: true });
         }
       };
     }
@@ -96564,7 +96926,7 @@ function createCliDeps() {
 }
 
 // src/composition/workbench.ts
-var import_node_path37 = require("node:path");
+var import_node_path38 = require("node:path");
 var import_node_url2 = require("node:url");
 
 // src/local/open-url.ts
@@ -96587,12 +96949,12 @@ function openExternalUrl(url2) {
 }
 
 // src/local/pr-service.ts
-var import_node_fs16 = require("node:fs");
+var import_node_fs17 = require("node:fs");
 var import_node_os6 = require("node:os");
-var import_node_path36 = require("node:path");
+var import_node_path37 = require("node:path");
 
 // src/local/github-auth.ts
-var import_node_child_process14 = require("node:child_process");
+var import_node_child_process15 = require("node:child_process");
 var VALID_SEGMENT = /^[A-Za-z0-9._-]+$/;
 function toRepoRef(owner, repo, host) {
   const cleanOwner = owner.trim();
@@ -96668,7 +97030,7 @@ function buildSanitizedGhEnv(baseEnv = process.env) {
 function defaultExecGhToken(host) {
   try {
     const targetHost = host?.trim().toLowerCase() || "github.com";
-    const token = (0, import_node_child_process14.execFileSync)("gh", ["auth", "token", "--hostname", targetHost], {
+    const token = (0, import_node_child_process15.execFileSync)("gh", ["auth", "token", "--hostname", targetHost], {
       encoding: "utf-8",
       timeout: 3e3,
       env: buildSanitizedGhEnv(process.env),
@@ -96727,8 +97089,8 @@ function unquoteGitPath(raw) {
   }
   return trimmed;
 }
-function stripDiffPrefix(path24, prefix) {
-  const unquoted = unquoteGitPath(path24);
+function stripDiffPrefix(path25, prefix) {
+  const unquoted = unquoteGitPath(path25);
   return unquoted.startsWith(prefix) ? unquoted.slice(prefix.length) : unquoted;
 }
 function parseDiffHeaderPaths(headerLine) {
@@ -96916,10 +97278,10 @@ async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha, tr
     await logger.notice(
       `PR #${pullNumber}: running in untrusted PR mode (checkout-executing scanners disabled; pass --trust-pr-code to enable).`
     );
-    const tempDir2 = (0, import_node_fs16.mkdtempSync)((0, import_node_path36.join)((0, import_node_os6.tmpdir)(), "vor-pr-review-"));
+    const tempDir2 = (0, import_node_fs17.mkdtempSync)((0, import_node_path37.join)((0, import_node_os6.tmpdir)(), "vor-pr-review-"));
     return {
       dir: tempDir2,
-      cleanup: () => (0, import_node_fs16.rmSync)(tempDir2, { recursive: true, force: true })
+      cleanup: () => (0, import_node_fs17.rmSync)(tempDir2, { recursive: true, force: true })
     };
   }
   await logger.notice(
@@ -96953,10 +97315,10 @@ async function preparePrReviewWorkspace(workspace, repo, pullNumber, headSha, tr
       );
     }
   }
-  const tempDir = (0, import_node_fs16.mkdtempSync)((0, import_node_path36.join)((0, import_node_os6.tmpdir)(), "vor-pr-review-"));
+  const tempDir = (0, import_node_fs17.mkdtempSync)((0, import_node_path37.join)((0, import_node_os6.tmpdir)(), "vor-pr-review-"));
   return {
     dir: tempDir,
-    cleanup: () => (0, import_node_fs16.rmSync)(tempDir, { recursive: true, force: true })
+    cleanup: () => (0, import_node_fs17.rmSync)(tempDir, { recursive: true, force: true })
   };
 }
 function createPrService(opts = {}) {
@@ -97457,7 +97819,7 @@ ${combinedBody || "VOR interactive review"}`,
 // src/composition/workbench.ts
 async function loadLaunchTui() {
   if (typeof require !== "undefined") {
-    const tuiUrl = (0, import_node_url2.pathToFileURL)((0, import_node_path37.join)(__dirname, "tui.mjs")).href;
+    const tuiUrl = (0, import_node_url2.pathToFileURL)((0, import_node_path38.join)(__dirname, "tui.mjs")).href;
     const mod2 = await import(tuiUrl);
     return mod2.launchTui;
   }
@@ -97530,7 +97892,7 @@ function packageVersion() {
 }
 
 // src/cli/output.ts
-var useColor = process.stdout.isTTY && !process.env.NO_COLOR;
+var useColor2 = process.stdout.isTTY && !process.env.NO_COLOR;
 var codes = {
   reset: "\x1B[0m",
   bold: "\x1B[1m",
@@ -97541,7 +97903,7 @@ var codes = {
   gray: "\x1B[90m"
 };
 function color(name, text) {
-  return useColor ? `${codes[name]}${text}${codes.reset}` : text;
+  return useColor2 ? `${codes[name]}${text}${codes.reset}` : text;
 }
 function out(line = "") {
   process.stdout.write(`${line}
@@ -97553,13 +97915,13 @@ function status(line = "") {
 }
 
 // src/cli/commands/arch.ts
-var import_node_fs18 = require("node:fs");
-var import_node_path39 = require("node:path");
+var import_node_fs19 = require("node:fs");
+var import_node_path40 = require("node:path");
 
 // src/architecture/repo-scan.ts
-var import_node_child_process15 = require("node:child_process");
-var import_node_fs17 = require("node:fs");
-var import_node_path38 = require("node:path");
+var import_node_child_process16 = require("node:child_process");
+var import_node_fs18 = require("node:fs");
+var import_node_path39 = require("node:path");
 
 // src/architecture/graph.ts
 function findStronglyConnectedComponents(adjacency) {
@@ -97647,7 +98009,7 @@ function findShortestCycleInScc(scc, adjacency) {
     const neighbors = [...adjacency.get(cur) ?? []].filter((n2) => memberSet.has(n2)).sort();
     for (const next of neighbors) {
       if (next === start) {
-        const path24 = [start];
+        const path25 = [start];
         let step = cur;
         const rev = [];
         while (step && step !== start) {
@@ -97655,8 +98017,8 @@ function findShortestCycleInScc(scc, adjacency) {
           step = parent.get(step);
         }
         rev.reverse();
-        path24.push(...rev, start);
-        return path24;
+        path25.push(...rev, start);
+        return path25;
       }
       if (!parent.has(next)) {
         parent.set(next, cur);
@@ -98152,7 +98514,7 @@ var WALK_SKIP_DIRS2 = /* @__PURE__ */ new Set([
 ]);
 function enumerateRepoFiles(workspaceDir) {
   try {
-    const out2 = (0, import_node_child_process15.execFileSync)(
+    const out2 = (0, import_node_child_process16.execFileSync)(
       "git",
       ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
       {
@@ -98168,7 +98530,7 @@ function enumerateRepoFiles(workspaceDir) {
     const walk = (dir, relBase) => {
       let entries;
       try {
-        entries = (0, import_node_fs17.readdirSync)(dir, { withFileTypes: true });
+        entries = (0, import_node_fs18.readdirSync)(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -98176,7 +98538,7 @@ function enumerateRepoFiles(workspaceDir) {
         const isCargoBinDir = entry.name === "bin" && (relBase === "src" || relBase.endsWith("/src"));
         if (WALK_SKIP_DIRS2.has(entry.name) && !isCargoBinDir) continue;
         if (entry.isSymbolicLink()) continue;
-        const abs = (0, import_node_path38.join)(dir, entry.name);
+        const abs = (0, import_node_path39.join)(dir, entry.name);
         const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
         if (entry.isDirectory()) {
           walk(abs, rel);
@@ -98194,7 +98556,7 @@ function loadLocalIgnoreList(workspaceDir, ignoreFilePath) {
     return IgnoreList.empty();
   }
   try {
-    const raw = (0, import_node_fs17.readFileSync)((0, import_node_path38.resolve)(workspaceDir, ignoreFilePath), "utf-8");
+    const raw = (0, import_node_fs18.readFileSync)((0, import_node_path39.resolve)(workspaceDir, ignoreFilePath), "utf-8");
     return IgnoreList.fromString(raw, ignoreFilePath);
   } catch {
     return IgnoreList.empty();
@@ -98237,7 +98599,7 @@ function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, excludeGlobs, 
   }
   prodFiles.sort();
   testFiles.sort();
-  const root = (0, import_node_path38.resolve)(workspaceDir);
+  const root = (0, import_node_path39.resolve)(workspaceDir);
   let scanned = 0;
   for (const list of [prodFiles, testFiles]) {
     for (const relPath of list) {
@@ -98245,12 +98607,12 @@ function scanPartitionedRepoFiles(workspaceDir, repoFiles, extRe, excludeGlobs, 
         onCapHit?.(prodFiles.length + testFiles.length);
         return;
       }
-      const absPath = (0, import_node_path38.resolve)(root, relPath);
+      const absPath = (0, import_node_path39.resolve)(root, relPath);
       let content;
       try {
-        const st2 = (0, import_node_fs17.lstatSync)(absPath);
+        const st2 = (0, import_node_fs18.lstatSync)(absPath);
         if (st2.isSymbolicLink() || !st2.isFile() || st2.size > MAX_INDEX_FILE_BYTES) continue;
-        content = (0, import_node_fs17.readFileSync)(absPath, "utf-8");
+        content = (0, import_node_fs18.readFileSync)(absPath, "utf-8");
       } catch {
         continue;
       }
@@ -98366,8 +98728,8 @@ function scanRepoArchitecture(opts) {
     if (opts.spec.ignore_tests && isTestFile(filePath)) continue;
     let content;
     try {
-      const absPath = (0, import_node_path38.resolve)(opts.workspaceDir, filePath);
-      const st2 = (0, import_node_fs17.lstatSync)(absPath);
+      const absPath = (0, import_node_path39.resolve)(opts.workspaceDir, filePath);
+      const st2 = (0, import_node_fs18.lstatSync)(absPath);
       if (st2.isSymbolicLink() || !st2.isFile() || st2.size > MAX_INDEX_FILE_BYTES) continue;
       if (filesScanned >= MAX_SCAN_FILES) {
         const capMsg = `Architecture scan capped at ${MAX_SCAN_FILES} scanned source files; narrow spec.exclude or root to scan remaining files.`;
@@ -98375,7 +98737,7 @@ function scanRepoArchitecture(opts) {
         void logger.warn(capMsg);
         break;
       }
-      content = (0, import_node_fs17.readFileSync)(absPath, "utf-8");
+      content = (0, import_node_fs18.readFileSync)(absPath, "utf-8");
     } catch {
       continue;
     }
@@ -98651,8 +99013,8 @@ async function buildRepoArchitectureGraph(opts) {
   };
 }
 function explainFileArchitecture(workspaceDir, filePath, spec, excludePaths = [], knownFiles, workspaceResolveLoader) {
-  const root = (0, import_node_path38.resolve)(workspaceDir);
-  const rawRel = (0, import_node_path38.isAbsolute)(filePath) ? (0, import_node_path38.relative)(root, filePath) : filePath;
+  const root = (0, import_node_path39.resolve)(workspaceDir);
+  const rawRel = (0, import_node_path39.isAbsolute)(filePath) ? (0, import_node_path39.relative)(root, filePath) : filePath;
   if (!isSafeRelativePath(workspaceDir, rawRel)) {
     throw new ConfigError(`File path '${filePath}' escapes workspace root.`);
   }
@@ -98693,7 +99055,7 @@ function explainFileArchitecture(workspaceDir, filePath, spec, excludePaths = []
   }
   let content;
   try {
-    content = (0, import_node_fs17.readFileSync)((0, import_node_path38.resolve)(root, relPath), "utf-8");
+    content = (0, import_node_fs18.readFileSync)((0, import_node_path39.resolve)(root, relPath), "utf-8");
   } catch (err) {
     throw new ConfigError(
       `Cannot read file '${relPath}': ${err instanceof Error ? err.message : String(err)}`
@@ -99363,12 +99725,12 @@ function registerArch(program2, deps) {
         status(color("red", err.message));
         process.exit(2);
       }
-      if ((0, import_node_fs18.existsSync)(target) && !flags.force) {
+      if ((0, import_node_fs19.existsSync)(target) && !flags.force) {
         status(color("red", `${flags.file} already exists. Re-run with --force to overwrite.`));
         process.exit(1);
       }
-      (0, import_node_fs18.mkdirSync)((0, import_node_path39.dirname)(target), { recursive: true });
-      (0, import_node_fs18.writeFileSync)(target, yaml, "utf-8");
+      (0, import_node_fs19.mkdirSync)((0, import_node_path40.dirname)(target), { recursive: true });
+      (0, import_node_fs19.writeFileSync)(target, yaml, "utf-8");
       status(color("blue", `Wrote ${flags.file} (preset: ${chosenPreset}).`));
       status(
         `To enable during PR reviews, add \`architecture: { enabled: true, file: ${flags.file} }\` to .vor.yml (or run \`vor arch check\` directly).`
@@ -99471,21 +99833,21 @@ function registerArch(program2, deps) {
 }
 
 // src/cli/commands/config.ts
-var import_node_fs19 = require("node:fs");
-var import_node_path40 = require("node:path");
+var import_node_fs20 = require("node:fs");
+var import_node_path41 = require("node:path");
 var import_yaml8 = __toESM(require_dist(), 1);
 var REF_GLOB_SKIP_DIRS = /* @__PURE__ */ new Set([".git", "node_modules", "dist", "build", "coverage"]);
 function walkWorkspaceRelPaths(root) {
   const results = [];
   const visit2 = (dir) => {
-    for (const entry of (0, import_node_fs19.readdirSync)(dir, { withFileTypes: true })) {
+    for (const entry of (0, import_node_fs20.readdirSync)(dir, { withFileTypes: true })) {
       if (REF_GLOB_SKIP_DIRS.has(entry.name)) continue;
-      const abs = (0, import_node_path40.join)(dir, entry.name);
+      const abs = (0, import_node_path41.join)(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) {
         visit2(abs);
       } else if (entry.isFile()) {
-        results.push(normalizePath((0, import_node_path40.relative)(root, abs)));
+        results.push(normalizePath((0, import_node_path41.relative)(root, abs)));
       }
     }
   };
@@ -99525,7 +99887,7 @@ function validateLocalReferences(ws, config2) {
       if (!isSafeRelativePath(ws, refPath)) {
         throw new ConfigError(`Reference path '${refPath}' escapes workspace root.`);
       }
-      if (!(0, import_node_fs19.existsSync)((0, import_node_path40.join)(ws, refPath))) {
+      if (!(0, import_node_fs20.existsSync)((0, import_node_path41.join)(ws, refPath))) {
         throw new ConfigError(`Referenced file '${refPath}' in references.sources was not found.`);
       }
       if (includeSet.has(normalizePath(refPath))) {
@@ -99544,7 +99906,7 @@ function validateLocalReferences(ws, config2) {
 }
 function readOptionalFile3(filePath) {
   try {
-    return (0, import_node_fs19.readFileSync)(filePath, "utf-8");
+    return (0, import_node_fs20.readFileSync)(filePath, "utf-8");
   } catch {
     return null;
   }
@@ -99560,7 +99922,7 @@ function registerConfig(program2, deps = {}) {
   const config2 = program2.command("config").description("Inspect the resolved .vor.yml configuration");
   config2.command("show").description("Print the effective config, including any unsafe overrides").option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").option("--json", "Emit as JSON instead of YAML").action((flags) => {
     const ws = resolveWorkspace();
-    const raw = readOptionalFile3((0, import_node_path40.join)(ws, flags.config));
+    const raw = readOptionalFile3((0, import_node_path41.join)(ws, flags.config));
     const resolvedArch = resolveWorkspaceArchitectureConfig({
       workspaceDir: ws,
       configPath: flags.config,
@@ -99579,8 +99941,8 @@ function registerConfig(program2, deps = {}) {
   });
   config2.command("validate").description("Validate .vor.yml against the schema (exits non-zero on error)").option("--config <path>", "Path to .vor.yml (default: .vor.yml)", ".vor.yml").action((flags) => {
     const ws = resolveWorkspace();
-    const hasConfig = (0, import_node_fs19.existsSync)((0, import_node_path40.join)(ws, flags.config));
-    const hasDefaultArch = (0, import_node_fs19.existsSync)((0, import_node_path40.join)(ws, DEFAULT_ARCH_FILE));
+    const hasConfig = (0, import_node_fs20.existsSync)((0, import_node_path41.join)(ws, flags.config));
+    const hasDefaultArch = (0, import_node_fs20.existsSync)((0, import_node_path41.join)(ws, DEFAULT_ARCH_FILE));
     if (!hasConfig && !hasDefaultArch) {
       status(color("dim", `No ${flags.config} found \u2014 defaults are valid.`));
       return;
@@ -100312,8 +100674,8 @@ async function handleApi(method, pathname, body, deps, searchParams) {
 }
 
 // src/dashboard/static.ts
-var import_node_fs20 = require("node:fs");
-var import_node_path41 = require("node:path");
+var import_node_fs21 = require("node:fs");
+var import_node_path42 = require("node:path");
 var import_node_url3 = require("node:url");
 function thisDir() {
   if (typeof require !== "undefined") return __dirname;
@@ -100329,31 +100691,31 @@ var CONTENT_TYPES = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2"
 };
-function contentTypeFor(path24) {
-  const dot = path24.lastIndexOf(".");
-  const ext = dot >= 0 ? path24.slice(dot).toLowerCase() : "";
+function contentTypeFor(path25) {
+  const dot = path25.lastIndexOf(".");
+  const ext = dot >= 0 ? path25.slice(dot).toLowerCase() : "";
   return CONTENT_TYPES[ext] ?? "application/octet-stream";
 }
 function findPackagedAssets() {
   const candidates = [
-    (0, import_node_path41.join)(moduleDir, "dashboard"),
+    (0, import_node_path42.join)(moduleDir, "dashboard"),
     // bundled: dist/cli.js → dist/dashboard
-    (0, import_node_path41.resolve)(moduleDir, "..", "..", "dist", "dashboard")
+    (0, import_node_path42.resolve)(moduleDir, "..", "..", "dist", "dashboard")
     // tsx dev: src/dashboard → dist/dashboard
   ];
   for (const dir of candidates) {
-    if ((0, import_node_fs20.existsSync)((0, import_node_path41.join)(dir, "index.html"))) return dir;
+    if ((0, import_node_fs21.existsSync)((0, import_node_path42.join)(dir, "index.html"))) return dir;
   }
   return null;
 }
 function syncDashboardAssets(packaged, target) {
-  const srcIndex = (0, import_node_path41.join)(packaged, "index.html");
-  const dstIndex = (0, import_node_path41.join)(target, "index.html");
-  const needsCopy = !(0, import_node_fs20.existsSync)(dstIndex) || (0, import_node_fs20.readFileSync)(srcIndex, "utf-8") !== (0, import_node_fs20.readFileSync)(dstIndex, "utf-8");
+  const srcIndex = (0, import_node_path42.join)(packaged, "index.html");
+  const dstIndex = (0, import_node_path42.join)(target, "index.html");
+  const needsCopy = !(0, import_node_fs21.existsSync)(dstIndex) || (0, import_node_fs21.readFileSync)(srcIndex, "utf-8") !== (0, import_node_fs21.readFileSync)(dstIndex, "utf-8");
   if (needsCopy) {
-    (0, import_node_fs20.rmSync)(target, { recursive: true, force: true });
-    (0, import_node_fs20.mkdirSync)(target, { recursive: true });
-    (0, import_node_fs20.cpSync)(packaged, target, { recursive: true });
+    (0, import_node_fs21.rmSync)(target, { recursive: true, force: true });
+    (0, import_node_fs21.mkdirSync)(target, { recursive: true });
+    (0, import_node_fs21.cpSync)(packaged, target, { recursive: true });
     return true;
   }
   return false;
@@ -100365,7 +100727,7 @@ function materializeDashboard(version2) {
       "Dashboard assets not found. Build them with `npm run build:dashboard` (or reinstall the published package)."
     );
   }
-  const target = (0, import_node_path41.join)(vorHome(), "dashboard", version2);
+  const target = (0, import_node_path42.join)(vorHome(), "dashboard", version2);
   syncDashboardAssets(packaged, target);
   return target;
 }
@@ -100379,14 +100741,14 @@ function serveStatic(res, rootDir, urlPath, req) {
   const hasNullByte = decodedPath.includes("\0");
   const rel = hasNullByte || decodedPath === "/" || decodedPath === "" ? "index.html" : decodedPath.replace(/^\/+/, "");
   try {
-    const root = (0, import_node_path41.resolve)(rootDir);
-    const realRoot = (0, import_node_fs20.realpathSync)(root);
+    const root = (0, import_node_path42.resolve)(rootDir);
+    const realRoot = (0, import_node_fs21.realpathSync)(root);
     const confinedFile = (candidate) => {
       try {
-        const path24 = (0, import_node_path41.resolve)(root, candidate);
-        if (!path24.startsWith(root + import_node_path41.sep)) return void 0;
-        const realPath = (0, import_node_fs20.realpathSync)(path24);
-        if (!realPath.startsWith(realRoot + import_node_path41.sep) || !(0, import_node_fs20.statSync)(realPath).isFile()) {
+        const path25 = (0, import_node_path42.resolve)(root, candidate);
+        if (!path25.startsWith(root + import_node_path42.sep)) return void 0;
+        const realPath = (0, import_node_fs21.realpathSync)(path25);
+        if (!realPath.startsWith(realRoot + import_node_path42.sep) || !(0, import_node_fs21.statSync)(realPath).isFile()) {
           return void 0;
         }
         return realPath;
@@ -100396,7 +100758,7 @@ function serveStatic(res, rootDir, urlPath, req) {
     };
     const filePath = (!hasNullByte ? confinedFile(rel) : void 0) ?? confinedFile("index.html");
     if (!filePath) throw new Error("No confined static asset or SPA index");
-    const data = (0, import_node_fs20.readFileSync)(filePath);
+    const data = (0, import_node_fs21.readFileSync)(filePath);
     const contentType3 = contentTypeFor(filePath);
     const baseHeaders = contentType3.startsWith("text/html") ? DASHBOARD_HTML_SECURITY_HEADERS : DASHBOARD_ASSET_SECURITY_HEADERS;
     const headers = buildSecurityHeaders(baseHeaders, req);
@@ -100892,8 +101254,8 @@ var validateRequestTarget = (target) => {
   const query = target.indexOf("?");
   const backslash = target.indexOf("\\");
   if (backslash !== -1 && (query === -1 || backslash < query)) throw new RequestError2("Backslash in request path");
-  const path24 = query === -1 ? target : target.slice(0, query);
-  if (path24.includes("%") && reEncodedDotSegment.test(path24)) throw new RequestError2("Encoded dot segment in request path");
+  const path25 = query === -1 ? target : target.slice(0, query);
+  if (path25.includes("%") && reEncodedDotSegment.test(path25)) throw new RequestError2("Encoded dot segment in request path");
 };
 var buildUrl = (scheme, host, incomingUrl) => {
   const url2 = `${scheme}://${host}${incomingUrl}`;
@@ -104875,8 +105237,8 @@ function getErrorMap2() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path24, errorMaps, issueData } = params;
-  const fullPath = [...path24, ...issueData.path || []];
+  const { data, path: path25, errorMaps, issueData } = params;
+  const fullPath = [...path25, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -104991,11 +105353,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path24, key) {
+  constructor(parent, value, path25, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path24;
+    this._path = path25;
     this._key = key;
   }
   get path() {
@@ -108546,11 +108908,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path24) {
-  if (path24.length === 0) {
+function getDotPath(path25) {
+  if (path25.length === 0) {
     return "object root";
   }
-  return path24.reduce((acc, seg, index) => {
+  return path25.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -112546,7 +112908,7 @@ var EMPTY_COMPLETION_RESULT = {
 };
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
-var import_node_process = __toESM(require("node:process"), 1);
+var import_node_process2 = __toESM(require("node:process"), 1);
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/shared/stdio.js
 var STDIO_DEFAULT_MAX_BUFFER_SIZE = 10 * 1024 * 1024;
@@ -112587,7 +112949,7 @@ function serializeMessage(message) {
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
 var StdioServerTransport = class {
-  constructor(_stdin = import_node_process.default.stdin, _stdout = import_node_process.default.stdout, options) {
+  constructor(_stdin = import_node_process2.default.stdin, _stdout = import_node_process2.default.stdout, options) {
     this._stdin = _stdin;
     this._stdout = _stdout;
     this._started = false;
@@ -112653,27 +113015,27 @@ var StdioServerTransport = class {
 };
 
 // src/mcp/workspaces.ts
-var import_node_fs21 = require("node:fs");
-var import_node_path42 = require("node:path");
+var import_node_fs22 = require("node:fs");
+var import_node_path43 = require("node:path");
 function parseListEnv(raw) {
   if (!raw) return [];
   return raw.split(",").map((s2) => s2.trim()).filter((s2) => s2.length > 0);
 }
-function canonicalPath(path24) {
-  const abs = (0, import_node_path42.resolve)(path24);
+function canonicalPath(path25) {
+  const abs = (0, import_node_path43.resolve)(path25);
   try {
-    return (0, import_node_fs21.realpathSync)(abs);
+    return (0, import_node_fs22.realpathSync)(abs);
   } catch {
     return abs;
   }
 }
 function isContained(root, target) {
   if (target === root) return true;
-  const rel = (0, import_node_path42.relative)(root, target);
-  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path42.isAbsolute)(rel);
+  const rel = (0, import_node_path43.relative)(root, target);
+  return rel !== "" && !rel.startsWith("..") && !(0, import_node_path43.isAbsolute)(rel);
 }
 function createWorkspaceRegistry(opts = {}) {
-  const resolveRepoRoot = opts.repoRoot ?? ((p2) => (0, import_node_path42.resolve)(p2));
+  const resolveRepoRoot = opts.repoRoot ?? ((p2) => (0, import_node_path43.resolve)(p2));
   const dedupedRoots = [];
   const seen = /* @__PURE__ */ new Set();
   const addRoot = (root) => {
@@ -112704,7 +113066,7 @@ function createWorkspaceRegistry(opts = {}) {
   }
   const allowedRoots = dedupedRoots;
   const resolveWorkspace = (requested) => {
-    const canonicalTarget = requested === void 0 || requested.trim() === "" ? defaultWorkspace : canonicalPath((0, import_node_path42.isAbsolute)(requested) ? requested : (0, import_node_path42.resolve)(defaultWorkspace, requested));
+    const canonicalTarget = requested === void 0 || requested.trim() === "" ? defaultWorkspace : canonicalPath((0, import_node_path43.isAbsolute)(requested) ? requested : (0, import_node_path43.resolve)(defaultWorkspace, requested));
     if (!allowedRoots.some((root) => isContained(root, canonicalTarget))) {
       throw new Error(
         `Workspace "${requested ?? defaultWorkspace}" is outside the allowed workspace roots. Start \`vor mcp\` with --workspace <dir> to allow additional roots.`
@@ -113254,8 +113616,8 @@ function createHandlers(deps) {
             additions,
             deletions
           },
-          resolveBytes: (path24) => {
-            const normalized = normalizeRelativeRepoPath(path24);
+          resolveBytes: (path25) => {
+            const normalized = normalizeRelativeRepoPath(path25);
             if (!normalized) return null;
             const content = contentMap.get(normalized);
             return content !== void 0 ? Buffer.from(content, "utf-8") : null;
@@ -113837,10 +114199,10 @@ function registerMcp(program2, createDeps) {
 }
 
 // src/cli/commands/refs.ts
-var import_node_fs22 = require("node:fs");
-var import_node_path43 = require("node:path");
+var import_node_fs23 = require("node:fs");
+var import_node_path44 = require("node:path");
 function defaultCanonicalWorkspaceId(workspaceDir) {
-  return sha256Hex((0, import_node_path43.resolve)(workspaceDir)).slice(0, 32);
+  return sha256Hex((0, import_node_path44.resolve)(workspaceDir)).slice(0, 32);
 }
 function loadWorkspaceReviewConfigOrExit(ws, configPath) {
   if (!isSafeRelativePath(ws, configPath)) {
@@ -113849,7 +114211,7 @@ function loadWorkspaceReviewConfigOrExit(ws, configPath) {
   }
   let raw = null;
   try {
-    raw = (0, import_node_fs22.readFileSync)((0, import_node_path43.resolve)(ws, configPath), "utf-8");
+    raw = (0, import_node_fs23.readFileSync)((0, import_node_path44.resolve)(ws, configPath), "utf-8");
   } catch {
     return DEFAULT_CONFIG;
   }
@@ -114026,9 +114388,9 @@ function buildActiveCacheMatcher(cfg, opts) {
       if (atIdx < 0 || colonIdx < 0) return false;
       const slug = rest.slice(0, atIdx);
       const ref = rest.slice(atIdx + 1, colonIdx);
-      const path24 = rest.slice(colonIdx + 1);
+      const path25 = rest.slice(colonIdx + 1);
       return normalized.some(
-        (src) => src.kind === "github" && `${src.owner}/${src.repo}` === slug && src.ref === ref && (normalizePath(src.path) === path24 || hasGlobMeta2(src.path) && matchesGlob(path24, normalizePath(src.path)))
+        (src) => src.kind === "github" && `${src.owner}/${src.repo}` === slug && src.ref === ref && (normalizePath(src.path) === path25 || hasGlobMeta2(src.path) && matchesGlob(path25, normalizePath(src.path)))
       );
     }
     return normalized.some((src) => {
@@ -114068,8 +114430,8 @@ function readCachedReferenceById(cache, id, nowMs = Date.now(), opts) {
           if (src.kind === "github") {
             const prefix = `github:${src.owner}/${src.repo}@${src.ref}:`;
             if (!m2.key.startsWith(prefix)) return false;
-            const path24 = m2.key.slice(prefix.length);
-            return hasGlobMeta2(src.path) ? matchesGlob(path24, normalizePath(src.path)) : path24 === normalizePath(src.path);
+            const path25 = m2.key.slice(prefix.length);
+            return hasGlobMeta2(src.path) ? matchesGlob(path25, normalizePath(src.path)) : path25 === normalizePath(src.path);
           }
           if (src.kind === "repo-file") {
             if (m2.kind !== "repo" || wsSegment && m2.key.includes(":ws:") && !m2.key.includes(wsSegment)) {
@@ -114306,8 +114668,8 @@ function registerRefs(program2, deps) {
         parsedMaxAge = n2;
       }
       const staleFlag = flags.stale ?? (flags.orphans || parsedMaxAge !== void 0 ? false : true);
-      const relCache = (0, import_node_path43.relative)((0, import_node_path43.resolve)(ws), (0, import_node_path43.resolve)(cacheDir));
-      const cacheInsideWs = relCache !== "" && !relCache.startsWith("..") && !(0, import_node_path43.isAbsolute)(relCache);
+      const relCache = (0, import_node_path44.relative)((0, import_node_path44.resolve)(ws), (0, import_node_path44.resolve)(cacheDir));
+      const cacheInsideWs = relCache !== "" && !relCache.startsWith("..") && !(0, import_node_path44.isAbsolute)(relCache);
       const res = cache.prune({
         stale: staleFlag,
         ...parsedMaxAge !== void 0 ? { maxAgeSeconds: parsedMaxAge } : {},
@@ -114409,14 +114771,14 @@ function renderRunOneLine(record2) {
 }
 
 // src/cli/commands/shared.ts
-var import_node_fs23 = require("node:fs");
-var import_node_path44 = require("node:path");
+var import_node_fs24 = require("node:fs");
+var import_node_path45 = require("node:path");
 var import_yaml9 = __toESM(require_dist(), 1);
 function configUsesOllama(workspaceDir, configPath) {
-  const fullPath = (0, import_node_path44.resolve)(workspaceDir, configPath);
-  if (!(0, import_node_fs23.existsSync)(fullPath)) return false;
+  const fullPath = (0, import_node_path45.resolve)(workspaceDir, configPath);
+  if (!(0, import_node_fs24.existsSync)(fullPath)) return false;
   try {
-    const parsed = (0, import_yaml9.parse)((0, import_node_fs23.readFileSync)(fullPath, "utf-8"));
+    const parsed = (0, import_yaml9.parse)((0, import_node_fs24.readFileSync)(fullPath, "utf-8"));
     if (!parsed || typeof parsed !== "object") return false;
     if (parsed.provider === "ollama") return true;
     const baseUrl = parsed.providers?.ollama?.base_url;
@@ -114480,8 +114842,8 @@ function registerReview(program2, deps) {
         ...flags.config !== void 0 ? { configPath: flags.config } : {}
       });
       if (flags.save) {
-        const path24 = deps.runStore.saveRun(record2);
-        status(`Saved run ${record2.id} \u2192 ${path24}`);
+        const path25 = deps.runStore.saveRun(record2);
+        status(`Saved run ${record2.id} \u2192 ${path25}`);
       }
       if (flags.json) {
         out(JSON.stringify(record2, null, 2));

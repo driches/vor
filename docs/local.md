@@ -8,6 +8,8 @@ Run history and dashboard assets live under `~/.vor/` (override with `VOR_HOME`)
 
 ## Install
 
+Use Node 24 to match the development and GitHub Actions environment. The next release supports Node `^22.13.0 || ^24.0.0 || >=26.0.0` and drops Node 20.
+
 Run without installing:
 
 ```sh

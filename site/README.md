@@ -16,6 +16,8 @@ Only `src/content/docs/index.mdx` (the landing page) is authored here.
 
 ## Develop
 
+Use Node 24 to match the Pages build. The locked Astro version requires Node 22.23.4 or newer.
+
 ```sh
 cd site
 npm install
