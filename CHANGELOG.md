@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **npm OIDC Trusted Publishing and install-time security.** Migrated `.github/workflows/release.yml` to two least-privilege jobs (`verify` on Node 20 and `publish` on Node 24) using tokenless GitHub Actions OIDC Trusted Publishing, removing deprecated `NPM_TOKEN` / 2FA-bypass GAT support. Added `npm ci --ignore-scripts` across `release.yml`, `pages.yml`, and `self-review.yml` (matching `ci.yml` and `self-review-comment.yml`), and updated release docs in `AGENTS.md` §8 and `CONTRIBUTING.md`.
+
 ## [0.8.0] - 2026-12-28
 
 ### Added
