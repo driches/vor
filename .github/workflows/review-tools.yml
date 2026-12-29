@@ -1,0 +1,31 @@
+name: Review tools
+
+on:
+  pull_request:
+    paths: &tool_paths
+      - '.github/review-tools/**'
+      - '.github/workflows/review-tools.yml'
+      - '.github/workflows/self-review*.yml'
+      - '.vor/semgrep-rules/**'
+  push:
+    branches: [main]
+    paths: *tool_paths
+
+permissions:
+  contents: read
+
+jobs:
+  review-tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: ./.github/review-tools
+      - name: Check offline findings
+        run: bash .github/review-tools/smoke.sh
