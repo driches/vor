@@ -11,13 +11,15 @@ By contributing you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 ### Development setup
 
 ```sh
-nvm use            # node 20
-npm install
+nvm use            # Node 24
+npm ci
 npm run lint       # eslint
 npm run typecheck
 npm test
 npm run verify-dist  # rebuilds src/ → dist/index.js and checks they match
 ```
+
+Use the committed lockfile. The root typecheck uses TypeScript 7. The private `scripts/lint` workspace keeps ESLint and its parser on the TypeScript 6 compiler API. If you need to regenerate the lockfile from scratch, use `npm install --install-strategy=shallow` to keep the parser dependencies together, then check a clean `npm ci` and `npm run lint`.
 
 If `verify-dist` fails, the committed `dist/` is out of sync with `src/`. Run `npm run build` and commit the regenerated bundle.
 

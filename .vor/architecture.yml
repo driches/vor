@@ -206,6 +206,7 @@ layers:
   tooling:
     paths:
       - 'scripts/build.ts'
+      - 'scripts/lint/index.mjs'
       - 'scripts/verify-dist.ts'
       - 'scripts/local-review.ts'
       - 'scripts/smoke-openai.ts'

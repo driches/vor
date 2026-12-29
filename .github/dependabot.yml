@@ -28,10 +28,6 @@ updates:
         update-types: ['minor', 'patch']
   - package-ecosystem: 'github-actions'
     directory: '/'
-    # The self-hosted test job requires a matching workflow digest.
-    # Coordinate updates to this file with the runner owner.
-    exclude-paths:
-      - '.github/workflows/ci.yml'
     schedule:
       interval: 'weekly'
     groups:

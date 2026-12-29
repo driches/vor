@@ -1,0 +1,12 @@
+{
+  "name": "@driches/vor-lint",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": "./index.mjs",
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "typescript": "6.0.3"
+  }
+}

@@ -48,6 +48,8 @@ One orchestrator and one `.vor.yml` config power every surface:
 
 ### 1. Local CLI & dashboard
 
+Use Node 24 for the CLI, dashboard and MCP server. The GitHub Action sets up its own Node 24 runtime.
+
 Review uncommitted changes or a branch range directly against local git — works on any repo, including offline with local Ollama.
 
 ```sh

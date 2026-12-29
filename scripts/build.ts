@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const distDir = resolve(rootDir, 'dist');
+const nodeTarget = 'node22.13';
 
 /**
  * Three self-contained bundles share this dist/:
@@ -37,7 +38,7 @@ async function bundle(
     outfile: resolve(distDir, outName),
     bundle: true,
     platform: 'node',
-    target: 'node20',
+    target: nodeTarget,
     format: 'cjs',
     minify: false,
     sourcemap: false,
@@ -90,7 +91,7 @@ async function bundleTui(): Promise<number> {
     outfile: resolve(distDir, 'tui.mjs'),
     bundle: true,
     platform: 'node',
-    target: 'node20',
+    target: nodeTarget,
     format: 'esm',
     jsx: 'automatic',
     minify: false,
@@ -154,7 +155,7 @@ await build({
   outfile: resolve(ocrAssetsDir, 'tesseract-worker.cjs'),
   bundle: true,
   platform: 'node',
-  target: 'node20',
+  target: nodeTarget,
   format: 'cjs',
   minify: true,
   logLevel: 'info',
