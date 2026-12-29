@@ -24,29 +24,19 @@ if (!existsSync(tuiBundlePath)) {
 }
 
 console.log('Checking dist/ and the OCR worker bundle are clean...');
-// The OCR worker bundle (assets/ocr/tesseract-worker.js) is build output too —
-// guard it alongside dist/ so it can't drift from the installed tesseract.js.
-const BUILT_PATHS = ['dist/', 'assets/ocr/tesseract-worker.cjs'];
-try {
-  const diff = execSync(`git diff --exit-code -- ${BUILT_PATHS.join(' ')}`, {
-    cwd: rootDir,
-    encoding: 'utf-8',
-  });
-  if (diff.trim()) {
-    console.error('Build output is stale after build:');
-    console.error(diff);
-    process.exit(1);
-  }
-  console.log('dist/ and the OCR worker bundle are up to date');
-} catch (err: unknown) {
-  const e = err as { stdout?: string; status?: number };
-  if (e.status === 1 && e.stdout) {
-    console.error('Build output is stale after build. Run `npm run build` and commit the result.');
-    console.error(e.stdout);
-    process.exit(1);
-  }
-  throw err;
+// Dependency updates can change megabytes of generated code. Request just
+// the paths so a stale bundle cannot exhaust the child process buffer (#217).
+const changed = execFileSync(
+  'git',
+  ['diff', '--name-only', 'HEAD', '--', 'dist/', 'assets/ocr/tesseract-worker.cjs'],
+  { cwd: rootDir, encoding: 'utf-8' },
+);
+if (changed.trim()) {
+  console.error('Build output is stale after build. Run `npm run build` and commit the result.');
+  console.error(changed);
+  process.exit(1);
 }
+console.log('dist/ and the OCR worker bundle are up to date');
 
 // The bundle must actually ship in the npm tarball, not just exist on disk.
 const packed = JSON.parse(

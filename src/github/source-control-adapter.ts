@@ -35,10 +35,7 @@ function createOctokitRepoTree(octokit: Octokit): RepoTreePort {
       const tree = res.data?.tree;
       if (!Array.isArray(tree)) return null;
       const entries = tree
-        .filter(
-          (e): e is { path: string; type?: string; sha?: string; mode?: string } =>
-            typeof e.path === 'string',
-        )
+        .filter((e) => typeof e?.path === 'string')
         .map((e) => ({
           path: e.path,
           type: (e.type === 'tree' ? 'tree' : 'blob') as 'blob' | 'tree',

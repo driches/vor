@@ -12,10 +12,10 @@ The project uses TypeScript 7 with ESM and defaults to Node 24 (`.nvmrc`). The r
 
 ## Runtime dependencies
 
-- **LLM providers**: `@anthropic-ai/sdk` (^0.39.0), `openai` (^6.49.0) — the three-provider core (Anthropic Claude, OpenAI Responses, and Ollama local/cloud Chat Completions via the `openai` SDK) of [the review loop](architecture.md).
-- **GitHub**: `@actions/core` (3.0.1), `@octokit/rest` (^21.1.1) with `@octokit/plugin-retry` and `@octokit/plugin-throttling`.
+- **LLM providers**: `@anthropic-ai/sdk` (^0.39.0), `openai` (^7.82.1) — the three-provider core (Anthropic Claude, OpenAI Responses, and Ollama local/cloud Chat Completions via the `openai` SDK) of [the review loop](architecture.md).
+- **GitHub**: `@actions/core` (3.0.1), `@octokit/rest` (^22.0.1) with `@octokit/plugin-retry` (^8.1.1) and `@octokit/plugin-throttling` (^11.0.5). All three use Octokit Core 7.
 - **MCP**: `@modelcontextprotocol/sdk` (^1.32.3) — stdio and Streamable HTTP servers expose local/PR/diff review, multi-workspace, run-history, configuration, architecture check, and reference-doc tools.
-- **Diff/parsing**: `parse-diff`, `semver`, `yaml`.
+- **Diff/parsing**: `parse-diff` (^0.15.0), `semver`, `yaml`.
 - **Schemas**: `zod` (^4.6.7) validates tool and configuration inputs and emits JSON Schemas via Zod 4's built-in JSON Schema conversion.
 - **CLI**: `commander` (^15.1.0).
 - **TUI**: `ink` (^6.8.0) and `react` (^19.3.1), bundled separately into ESM `dist/tui.mjs`.

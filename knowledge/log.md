@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+- Updated the [toolchain](tech-stack.md) for the Octokit Core 7 plugin requirements, OpenAI SDK 7 and parse-diff 0.15.
 - Updated the [overview](overview.md) and [toolchain](tech-stack.md) for Node 24 on GitHub-hosted Linux, Commander 15, Vitest 5 and TypeScript 7. Documented the private ESLint workspace and synchronized the MCP tool count with the current server.
 
 ## 2026-12-27
