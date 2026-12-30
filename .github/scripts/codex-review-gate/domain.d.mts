@@ -123,6 +123,7 @@ export interface CodexGateConfig {
   eventName: string;
   eventAction: string;
   fallbackHeadSha: string | null;
+  previousHeadSha?: string | null;
   stepSummaryPath?: string;
 }
 

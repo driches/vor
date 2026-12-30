@@ -788,6 +788,10 @@ export function parseGateEnv(env = {}) {
     .trim()
     .toLowerCase();
   const fallbackHeadSha = FULL_SHA_RE.test(rawFallbackHeadSha) ? rawFallbackHeadSha : null;
+  const rawPreviousHeadSha = String(env.EVENT_BEFORE_SHA ?? '')
+    .trim()
+    .toLowerCase();
+  const previousHeadSha = FULL_SHA_RE.test(rawPreviousHeadSha) ? rawPreviousHeadSha : null;
 
   return {
     owner,
@@ -804,6 +808,7 @@ export function parseGateEnv(env = {}) {
     eventName: env.EVENT_NAME ?? '',
     eventAction: env.EVENT_ACTION ?? '',
     fallbackHeadSha,
+    previousHeadSha,
     stepSummaryPath: env.GITHUB_STEP_SUMMARY || undefined,
   };
 }

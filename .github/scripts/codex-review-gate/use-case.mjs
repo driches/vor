@@ -8,6 +8,77 @@ import {
   truncateStatusDescription,
 } from './domain.mjs';
 
+async function evaluateSurvivingSiblingsForSha({
+  owner,
+  repo,
+  sha,
+  excludePullNumber,
+  targetBaseBranch,
+  token,
+  apiUrl,
+  graphqlUrl,
+  maxPages,
+  sourceControl,
+  onSiblingsConfirmed,
+}) {
+  const sharedPrsResult = await sourceControl.listOpenPullRequestsForHead({
+    owner,
+    repo,
+    sha,
+    targetBaseBranch,
+    token,
+    apiUrl,
+    maxPages,
+  });
+
+  const siblingPrNumbers = sharedPrsResult.pullNumbers.filter((num) => num !== excludePullNumber);
+  if (!sharedPrsResult.truncated && siblingPrNumbers.length === 0) {
+    return null;
+  }
+
+  if (sharedPrsResult.truncated || siblingPrNumbers.length > MAX_SHARED_HEAD_PRS) {
+    return {
+      action: 'status',
+      state: 'failure',
+      reason: 'shared_head_limit_exceeded',
+      description: truncateStatusDescription(
+        `Codex gate failed: too many open PRs share head ${sha.slice(0, 10)}.`,
+      ),
+    };
+  }
+
+  if (typeof onSiblingsConfirmed === 'function') {
+    onSiblingsConfirmed();
+  }
+
+  const targetHeadSha = sha.toLowerCase();
+  const evaluations = [];
+  for (const siblingNumber of siblingPrNumbers) {
+    const siblingSnapshot = await sourceControl.fetchPullRequestSnapshot({
+      owner,
+      repo,
+      pullNumber: siblingNumber,
+      token,
+      graphqlUrl,
+      maxPages,
+    });
+    if (
+      typeof siblingSnapshot.headRefOid !== 'string' ||
+      siblingSnapshot.headRefOid.toLowerCase() !== targetHeadSha
+    ) {
+      continue;
+    }
+    const siblingDecision = evaluateCodexGate(siblingSnapshot, {
+      eventAction: '',
+      targetBaseBranch,
+    });
+    evaluations.push({ pullNumber: siblingNumber, decision: siblingDecision });
+  }
+
+  const decision = aggregateHeadDecisions(evaluations);
+  return decision.action === 'skip' ? null : decision;
+}
+
 export async function runCodexGateUseCase(config, ports) {
   const {
     owner,
@@ -20,6 +91,7 @@ export async function runCodexGateUseCase(config, ports) {
     targetUrl,
     eventAction,
     fallbackHeadSha,
+    previousHeadSha = null,
   } = config;
   const maxPages = ports.maxPages ?? DEFAULT_MAX_PAGES;
   const { sourceControl, summarySink, logger } = ports;
@@ -27,6 +99,7 @@ export async function runCodexGateUseCase(config, ports) {
   let resolvedMeta = null;
   let postingStatus = false;
   let hasSurvivingOpenSiblings = false;
+  let result;
 
   try {
     const snapshot = await sourceControl.fetchPullRequestSnapshot({
@@ -72,18 +145,22 @@ export async function runCodexGateUseCase(config, ports) {
       // Closing a duplicate PR that shared a head SHA removes it from aggregation,
       // so re-evaluate any surviving open siblings targeting the base branch.
       // Addressing #219 (review comment 5102463628).
-      const sharedPrsResult = await sourceControl.listOpenPullRequestsForHead({
+      const survivingDecision = await evaluateSurvivingSiblingsForSha({
         owner,
         repo,
         sha: snapshot.headRefOid,
+        excludePullNumber: pullNumber,
         targetBaseBranch,
         token,
         apiUrl,
+        graphqlUrl,
         maxPages,
+        sourceControl,
+        onSiblingsConfirmed: () => {
+          hasSurvivingOpenSiblings = true;
+        },
       });
-
-      const siblingPrNumbers = sharedPrsResult.pullNumbers.filter((num) => num !== pullNumber);
-      if (!sharedPrsResult.truncated && siblingPrNumbers.length === 0) {
+      if (survivingDecision === null) {
         logger.info(
           `codex-review-gate: skipped PR #${pullNumber} (${primaryDecision.reason}): ${primaryDecision.description}`,
         );
@@ -95,55 +172,7 @@ export async function runCodexGateUseCase(config, ports) {
         ]);
         return { decision: primaryDecision, snapshot, posted: false };
       }
-
-      if (sharedPrsResult.truncated || siblingPrNumbers.length > MAX_SHARED_HEAD_PRS) {
-        decision = {
-          action: 'status',
-          state: 'failure',
-          reason: 'shared_head_limit_exceeded',
-          description: truncateStatusDescription(
-            `Codex gate failed: too many open PRs share head ${snapshot.headRefOid.slice(0, 10)}.`,
-          ),
-        };
-      } else {
-        hasSurvivingOpenSiblings = true;
-        const targetHeadSha = snapshot.headRefOid.toLowerCase();
-        const evaluations = [];
-        for (const siblingNumber of siblingPrNumbers) {
-          const siblingSnapshot = await sourceControl.fetchPullRequestSnapshot({
-            owner,
-            repo,
-            pullNumber: siblingNumber,
-            token,
-            graphqlUrl,
-            maxPages,
-          });
-          if (
-            typeof siblingSnapshot.headRefOid !== 'string' ||
-            siblingSnapshot.headRefOid.toLowerCase() !== targetHeadSha
-          ) {
-            continue;
-          }
-          const siblingDecision = evaluateCodexGate(siblingSnapshot, {
-            eventAction: '',
-            targetBaseBranch,
-          });
-          evaluations.push({ pullNumber: siblingNumber, decision: siblingDecision });
-        }
-        decision = aggregateHeadDecisions(evaluations);
-        if (decision.action === 'skip') {
-          logger.info(
-            `codex-review-gate: skipped PR #${pullNumber} (${decision.reason}): ${decision.description}`,
-          );
-          summarySink.writeSummary([
-            `### Codex Review Gate (PR #${pullNumber})`,
-            '',
-            `- Action: skipped (\`${decision.reason}\`)`,
-            `- Detail: ${decision.description}`,
-          ]);
-          return { decision, snapshot, posted: false };
-        }
-      }
+      decision = survivingDecision;
       shouldEvaluateSiblings = false;
     }
 
@@ -229,7 +258,7 @@ export async function runCodexGateUseCase(config, ports) {
       `- Status: \`${decision.state}\` (\`${decision.reason}\`)`,
       `- Detail: ${decision.description}`,
     ]);
-    return { decision, snapshot, posted: true };
+    result = { decision, snapshot, posted: true };
   } catch (error) {
     if (!postingStatus) {
       const resolvedOpenMain =
@@ -271,4 +300,81 @@ export async function runCodexGateUseCase(config, ports) {
     }
     throw error;
   }
+
+  // When a sibling PR advances via synchronize, re-evaluate surviving open PRs
+  // on the previous head SHA in a separate try/catch so a failure here cannot
+  // overwrite the current head status. Addressing #219 (review comment 5102511227).
+  const normalizedPreviousHeadSha =
+    typeof previousHeadSha === 'string' ? previousHeadSha.trim().toLowerCase() : '';
+  const shouldReevaluatePreviousHead =
+    eventAction === 'synchronize' &&
+    result.snapshot.baseRefName === targetBaseBranch &&
+    FULL_SHA_RE.test(normalizedPreviousHeadSha) &&
+    normalizedPreviousHeadSha !== result.snapshot.headRefOid.toLowerCase();
+
+  if (shouldReevaluatePreviousHead) {
+    let prevSiblingsConfirmed = false;
+    let postingPreviousStatus = false;
+    try {
+      const previousDecision = await evaluateSurvivingSiblingsForSha({
+        owner,
+        repo,
+        sha: normalizedPreviousHeadSha,
+        excludePullNumber: pullNumber,
+        targetBaseBranch,
+        token,
+        apiUrl,
+        graphqlUrl,
+        maxPages,
+        sourceControl,
+        onSiblingsConfirmed: () => {
+          prevSiblingsConfirmed = true;
+        },
+      });
+      if (previousDecision !== null) {
+        postingPreviousStatus = true;
+        await sourceControl.postCommitStatus({
+          owner,
+          repo,
+          sha: normalizedPreviousHeadSha,
+          state: previousDecision.state,
+          description: previousDecision.description,
+          targetUrl,
+          context: STATUS_CONTEXT,
+          token,
+          apiUrl,
+        });
+        postingPreviousStatus = false;
+
+        logger.info(
+          `codex-review-gate: previous head ${normalizedPreviousHeadSha} -> ${previousDecision.state} (${previousDecision.reason}): ${previousDecision.description}`,
+        );
+        summarySink.writeSummary([
+          '',
+          `- Previous head re-evaluated: \`${normalizedPreviousHeadSha}\` -> \`${previousDecision.state}\` (\`${previousDecision.reason}\`)`,
+        ]);
+      }
+    } catch (error) {
+      if (prevSiblingsConfirmed && !postingPreviousStatus) {
+        try {
+          await sourceControl.postCommitStatus({
+            owner,
+            repo,
+            sha: normalizedPreviousHeadSha,
+            state: 'error',
+            description: `Codex gate error: ${error instanceof Error ? error.message : String(error)}`,
+            targetUrl,
+            context: STATUS_CONTEXT,
+            token,
+            apiUrl,
+          });
+        } catch {
+          /* Preserve the original failure when best-effort error status reporting also fails. */
+        }
+      }
+      throw error;
+    }
+  }
+
+  return result;
 }

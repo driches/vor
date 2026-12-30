@@ -1403,6 +1403,7 @@ describe('codex-review-gate workflow invariants', () => {
 
     const evalStep = job.steps.find((s) => typeof s.run === 'string');
     expect(evalStep?.env?.EVENT_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(evalStep?.env?.EVENT_BEFORE_SHA).toBe('${{ github.event.before }}');
 
     const checkoutStep = job.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
     expect(checkoutStep?.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
@@ -1458,6 +1459,7 @@ describe('domain edge cases', () => {
       GITHUB_RUN_ID: '77',
       TARGET_BASE_BRANCH: 'release',
       EVENT_HEAD_SHA: HEAD_SHA.toUpperCase(),
+      EVENT_BEFORE_SHA: OLD_SHA.toUpperCase(),
     });
     expect(config.apiUrl).toBe('https://api.example.test');
     expect(config.graphqlUrl).toBe('https://gql.example.test/graphql');
@@ -1465,14 +1467,17 @@ describe('domain edge cases', () => {
     expect(config.targetUrl).toBe('https://git.example.test/driches/vor/actions/runs/77');
     expect(config.targetBaseBranch).toBe('release');
     expect(config.fallbackHeadSha).toBe(HEAD_SHA);
+    expect(config.previousHeadSha).toBe(OLD_SHA);
 
     const badFallback = parseGateEnv({
       GITHUB_REPOSITORY: 'driches/vor',
       PR_NUMBER: '182',
       GITHUB_TOKEN: 'tok',
       EVENT_HEAD_SHA: 'not-a-sha',
+      EVENT_BEFORE_SHA: 'also-bad',
     });
     expect(badFallback.fallbackHeadSha).toBeNull();
+    expect(badFallback.previousHeadSha).toBeNull();
   });
 
   it('enforces timeline pagination, unparseable timestamps, and exact boundary semantics', () => {
@@ -2233,6 +2238,108 @@ describe('runCodexGateUseCase with fake ports', () => {
     );
     expect(nonMainResult.posted).toBe(false);
     expect(nonMainList).not.toHaveBeenCalled();
+  });
+
+  it('reevaluates surviving open siblings on previousHeadSha when a sibling PR advances via synchronize', async () => {
+    const postCalls: Array<{ sha: string; state: string }> = [];
+    const ports = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 199) {
+          return makeSnapshot({
+            number: 199,
+            state: 'OPEN',
+            baseRefName: 'main',
+            headRefOid: HEAD_SHA,
+          });
+        }
+        return makeSnapshot({
+          number: 182,
+          state: 'OPEN',
+          baseRefName: 'main',
+          headRefOid: OLD_SHA,
+          comments: [makeComment({ body: makeReceiptBody(OLD_SHA.slice(0, 10)) })],
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async ({ sha }: { sha: string }) => ({
+        pullNumbers: sha === OLD_SHA ? [182] : [199],
+        truncated: false,
+      })),
+      postCommitStatus: vi.fn(async ({ sha, state }: { sha: string; state: string }) => {
+        postCalls.push({ sha, state });
+        return {};
+      }),
+    });
+
+    const result = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'synchronize', previousHeadSha: OLD_SHA },
+      ports.ports,
+    );
+    expect(result.posted).toBe(true);
+    expect(postCalls).toEqual([
+      { sha: HEAD_SHA, state: 'pending' },
+      { sha: OLD_SHA, state: 'success' },
+    ]);
+
+    const singlePosts: string[] = [];
+    const noSurvivingPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({ number: 199, headRefOid: HEAD_SHA }),
+      ),
+      listOpenPullRequestsForHead: vi.fn(async ({ sha }: { sha: string }) => ({
+        pullNumbers: sha === OLD_SHA ? [] : [199],
+        truncated: false,
+      })),
+      postCommitStatus: vi.fn(async ({ sha }: { sha: string }) => {
+        singlePosts.push(sha);
+        return {};
+      }),
+    });
+    await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'synchronize', previousHeadSha: OLD_SHA },
+      noSurvivingPorts.ports,
+    );
+    expect(singlePosts).toEqual([HEAD_SHA]);
+
+    const sameShaList = vi.fn(async () => ({ pullNumbers: [199], truncated: false }));
+    const sameShaPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({ number: 199, headRefOid: HEAD_SHA }),
+      ),
+      listOpenPullRequestsForHead: sameShaList,
+    });
+    await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'synchronize', previousHeadSha: HEAD_SHA },
+      sameShaPorts.ports,
+    );
+    expect(sameShaList).toHaveBeenCalledTimes(1);
+
+    const isolatedErrorPosts: Array<{ sha: string; state: string }> = [];
+    const isolatedErrorPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 199) {
+          return makeSnapshot({ number: 199, headRefOid: HEAD_SHA });
+        }
+        throw new Error('previous sibling fetch failed');
+      }),
+      listOpenPullRequestsForHead: vi.fn(async ({ sha }: { sha: string }) => ({
+        pullNumbers: sha === OLD_SHA ? [182] : [199],
+        truncated: false,
+      })),
+      postCommitStatus: vi.fn(async ({ sha, state }: { sha: string; state: string }) => {
+        isolatedErrorPosts.push({ sha, state });
+        return {};
+      }),
+    });
+    await expect(
+      runCodexGateUseCase(
+        { ...baseConfig, pullNumber: 199, eventAction: 'synchronize', previousHeadSha: OLD_SHA },
+        isolatedErrorPorts.ports,
+      ),
+    ).rejects.toThrow(/previous sibling fetch failed/);
+    expect(isolatedErrorPosts).toEqual([
+      { sha: HEAD_SHA, state: 'pending' },
+      { sha: OLD_SHA, state: 'error' },
+    ]);
   });
 
   it('throws on invalid_head_sha without posting and handles best-effort error reporting properly', async () => {
