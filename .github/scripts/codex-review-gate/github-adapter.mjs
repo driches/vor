@@ -507,6 +507,7 @@ export async function listOpenPullRequestsForHead({
   maxPages = DEFAULT_MAX_PAGES,
 }) {
   const apiOrigin = new URL(apiUrl).origin;
+  const normalizedSha = String(sha ?? '').toLowerCase();
   const pullNumbers = new Set();
   let nextUrl = `${apiUrl}/repos/${owner}/${repo}/commits/${sha}/pulls?per_page=100`;
   let pages = 0;
@@ -539,12 +540,18 @@ export async function listOpenPullRequestsForHead({
       throw new Error('Associated PR lookup returned a non-array response.');
     }
 
+    // GitHub's commits/{sha}/pulls endpoint returns any PR containing `sha`
+    // in its history, not only PRs whose head is `sha`. Filter to exact head
+    // matches so stacked descendant PRs cannot leak approvals or findings onto
+    // an ancestor commit. Addressing #219 (review comment 5081849291).
     for (const pr of pulls) {
       if (
         pr &&
         typeof pr.number === 'number' &&
         pr.state === 'open' &&
-        pr.base?.ref === targetBaseBranch
+        pr.base?.ref === targetBaseBranch &&
+        typeof pr.head?.sha === 'string' &&
+        pr.head.sha.toLowerCase() === normalizedSha
       ) {
         pullNumbers.add(pr.number);
       }

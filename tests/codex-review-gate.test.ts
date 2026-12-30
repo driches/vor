@@ -1036,7 +1036,9 @@ describe('runGate end-to-end', () => {
         });
       }
       if (url.includes(`/commits/${HEAD_SHA}/pulls`)) {
-        return jsonResponse([{ number: 182, state: 'open', base: { ref: 'main' } }]);
+        return jsonResponse([
+          { number: 182, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
+        ]);
       }
       return jsonResponse({ id: 1 }, 201);
     });
@@ -1156,7 +1158,9 @@ describe('runGate end-to-end', () => {
         });
       }
       if (url.includes(`/commits/${HEAD_SHA}/pulls`)) {
-        return jsonResponse([{ number: 182, state: 'open', base: { ref: 'main' } }]);
+        return jsonResponse([
+          { number: 182, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
+        ]);
       }
       const payload = JSON.parse(String(init?.body ?? '{}')) as { state: string };
       postedStates.push(payload.state);
@@ -1319,7 +1323,9 @@ describe('runGate end-to-end', () => {
         });
       }
       if (url.includes(`/commits/${HEAD_SHA}/pulls`)) {
-        return jsonResponse([{ number: 182, state: 'open', base: { ref: 'main' } }]);
+        return jsonResponse([
+          { number: 182, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
+        ]);
       }
       statusCalls += 1;
       return jsonResponse({ message: 'forbidden' }, 403);
@@ -1981,6 +1987,135 @@ describe('runCodexGateUseCase with fake ports', () => {
     });
   });
 
+  it('ignores sibling PRs whose fetched headRefOid does not match the target head SHA', async () => {
+    const ancestorUnreviewedPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 182) {
+          return makeSnapshot({ number: 182, headRefOid: HEAD_SHA });
+        }
+        return makeSnapshot({
+          number: 205,
+          headRefOid: OLD_SHA,
+          comments: [makeComment({ body: makeReceiptBody(OLD_SHA.slice(0, 10)) })],
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({
+        pullNumbers: [182, 205],
+        truncated: false,
+      })),
+    });
+    const ancestorResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 182 },
+      ancestorUnreviewedPorts.ports,
+    );
+    expect(ancestorResult.decision).toMatchObject({
+      state: 'pending',
+      reason: 'missing_codex_review',
+    });
+
+    const ancestorApprovedPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 182) {
+          return makeSnapshot({
+            number: 182,
+            headRefOid: HEAD_SHA,
+            comments: [makeComment({ body: makeReceiptBody(SHORT_HEAD) })],
+          });
+        }
+        return makeSnapshot({
+          number: 205,
+          headRefOid: OLD_SHA,
+          reviews: [makeReview({ state: 'CHANGES_REQUESTED', commitOid: OLD_SHA })],
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({
+        pullNumbers: [182, 205],
+        truncated: false,
+      })),
+    });
+    const approvedResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 182 },
+      ancestorApprovedPorts.ports,
+    );
+    expect(approvedResult.decision).toMatchObject({
+      state: 'success',
+      reason: 'codex_approved',
+    });
+  });
+
+  it('does not leak approval from a stacked descendant PR through runGate', async () => {
+    const requestedPullNumbers: number[] = [];
+    const postedBodies: Array<{ state: string; description: string }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/graphql')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          variables?: { number?: number };
+        };
+        const prNum = body.variables?.number ?? 0;
+        requestedPullNumbers.push(prNum);
+        return jsonResponse({
+          data: {
+            repository: {
+              pullRequest: {
+                number: prNum,
+                state: 'OPEN',
+                baseRefName: 'main',
+                headRefOid: prNum === 182 ? HEAD_SHA : OLD_SHA,
+                isCrossRepository: false,
+                comments: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes:
+                    prNum === 205
+                      ? [
+                          {
+                            ...makeComment({ body: makeReceiptBody(OLD_SHA.slice(0, 10)) }),
+                            author: {
+                              __typename: 'Bot',
+                              login: CODEX_BOT_LOGIN,
+                              databaseId: CODEX_BOT_USER_ID,
+                            },
+                          },
+                        ]
+                      : [],
+                },
+                reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+                timelineItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              },
+            },
+          },
+        });
+      }
+      if (url.includes(`/commits/${HEAD_SHA}/pulls`)) {
+        return jsonResponse([
+          { number: 182, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
+          { number: 205, state: 'open', base: { ref: 'main' }, head: { sha: OLD_SHA } },
+        ]);
+      }
+      postedBodies.push(
+        JSON.parse(String(init?.body ?? '{}')) as { state: string; description: string },
+      );
+      return jsonResponse({ id: 1 }, 201);
+    });
+
+    const result = await runGate(
+      {
+        GITHUB_REPOSITORY: 'driches/vor',
+        PR_NUMBER: '182',
+        GITHUB_TOKEN: 'test-token',
+        EVENT_ACTION: 'opened',
+      },
+      { fetchImpl: fetchMock as typeof fetch, sleepImpl: async () => {}, log: () => {} },
+    );
+
+    expect(requestedPullNumbers).toEqual([182]);
+    expect(result.decision).toMatchObject({
+      state: 'pending',
+      reason: 'missing_codex_review',
+    });
+    expect(postedBodies).toEqual([expect.objectContaining({ state: 'pending' })]);
+  });
+
   it('throws on invalid_head_sha without posting and handles best-effort error reporting properly', async () => {
     const postMock = vi.fn(async () => ({}));
     const { ports } = makeFakePorts({
@@ -2205,9 +2340,35 @@ describe('outbound adapters', () => {
       if (page === 1) {
         return new Response(
           JSON.stringify([
-            { number: 205, state: 'open', base: { ref: 'main' } },
-            { number: 199, state: 'closed', base: { ref: 'main' } },
-            { number: 198, state: 'open', base: { ref: 'dev' } },
+            {
+              number: 205,
+              state: 'open',
+              base: { ref: 'main' },
+              head: { sha: HEAD_SHA.toUpperCase() },
+            },
+            {
+              number: 204,
+              state: 'open',
+              base: { ref: 'main' },
+              head: { sha: OLD_SHA },
+            },
+            {
+              number: 203,
+              state: 'open',
+              base: { ref: 'main' },
+            },
+            {
+              number: 199,
+              state: 'closed',
+              base: { ref: 'main' },
+              head: { sha: HEAD_SHA },
+            },
+            {
+              number: 198,
+              state: 'open',
+              base: { ref: 'dev' },
+              head: { sha: HEAD_SHA },
+            },
           ]),
           {
             status: 200,
@@ -2219,8 +2380,8 @@ describe('outbound adapters', () => {
         );
       }
       return jsonResponse([
-        { number: 182, state: 'open', base: { ref: 'main' } },
-        { number: 205, state: 'open', base: { ref: 'main' } },
+        { number: 182, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
+        { number: 205, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
       ]);
     });
 
@@ -2244,13 +2405,18 @@ describe('outbound adapters', () => {
       maxPages: 1,
       fetchImpl: vi.fn(
         async () =>
-          new Response(JSON.stringify([{ number: 182, state: 'open', base: { ref: 'main' } }]), {
-            status: 200,
-            headers: {
-              'Content-Type': 'application/json',
-              link: '<https://api.github.com/repos/driches/vor/commits/abc/pulls?page=2>; rel="next"',
+          new Response(
+            JSON.stringify([
+              { number: 182, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
+            ]),
+            {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json',
+                link: '<https://api.github.com/repos/driches/vor/commits/abc/pulls?page=2>; rel="next"',
+              },
             },
-          }),
+          ),
       ) as typeof fetch,
       sleepImpl: async () => {},
     });
@@ -2374,7 +2540,11 @@ describe('standalone codex-review-gate CLI E2E', () => {
           return;
         }
         if (url.includes(`/commits/${HEAD_SHA}/pulls`)) {
-          res.end(JSON.stringify([{ number: 182, state: 'open', base: { ref: 'main' } }]));
+          res.end(
+            JSON.stringify([
+              { number: 182, state: 'open', base: { ref: 'main' }, head: { sha: HEAD_SHA } },
+            ]),
+          );
           return;
         }
         if (url.includes(`/statuses/${HEAD_SHA}`)) {

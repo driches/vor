@@ -84,6 +84,7 @@ export async function runCodexGateUseCase(config, ports) {
         ),
       };
     } else if (siblingPrNumbers.length > 0) {
+      const targetHeadSha = snapshot.headRefOid.toLowerCase();
       const evaluations = [{ pullNumber, decision: primaryDecision }];
       for (const siblingNumber of siblingPrNumbers) {
         const siblingSnapshot = await sourceControl.fetchPullRequestSnapshot({
@@ -94,6 +95,15 @@ export async function runCodexGateUseCase(config, ports) {
           graphqlUrl,
           maxPages,
         });
+        // Recheck the fetched sibling head SHA to guard against stacked PRs or a
+        // concurrent push moving the sibling off `snapshot.headRefOid` between
+        // associated-PR lookup and GraphQL snapshot fetch. Addressing #219 (review).
+        if (
+          typeof siblingSnapshot.headRefOid !== 'string' ||
+          siblingSnapshot.headRefOid.toLowerCase() !== targetHeadSha
+        ) {
+          continue;
+        }
         // Sibling PRs are evaluated without the triggering PR's transient EVENT_ACTION.
         const siblingDecision = evaluateCodexGate(siblingSnapshot, {
           eventAction: '',
