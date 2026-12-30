@@ -42,7 +42,34 @@ export interface PostCommitStatusArgs {
   apiUrl?: string;
 }
 
+export interface FetchPullRequestHeadArgs {
+  owner: string;
+  repo: string;
+  pullNumber: number;
+  token: string;
+  apiUrl?: string;
+}
+
+export interface PullRequestHeadInfo {
+  number: number;
+  state: string;
+  baseRefName: string;
+  headRefOid: string;
+}
+
+export interface ResolveTargetsResult {
+  headSha: string;
+  beforeSha: string;
+  shouldRun: boolean;
+}
+
+export interface ReevaluateShaResult {
+  decision: GateDecision;
+  posted: boolean;
+}
+
 export interface CodexGateSourceControlPort {
+  fetchPullRequestHead?(args: FetchPullRequestHeadArgs): Promise<PullRequestHeadInfo>;
   fetchPullRequestSnapshot(args: FetchSnapshotArgs): Promise<PullRequestSnapshot>;
   listOpenPullRequestsForHead(
     args: ListOpenPullRequestsForHeadArgs,

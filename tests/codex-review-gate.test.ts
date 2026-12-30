@@ -13,6 +13,7 @@ import {
   aggregateHeadDecisions,
   createStepSummaryAdapter,
   evaluateCodexGate,
+  fetchPullRequestHead,
   fetchPullRequestSnapshot,
   isNegativeCodexIssueComment,
   isTrustedCodexActor,
@@ -20,8 +21,10 @@ import {
   parseCodexReceiptComment,
   parseCodexSummaryComment,
   parseGateEnv,
+  resolveGateTargetsUseCase,
   runCodexGateUseCase,
   runGate,
+  runReevaluateShaUseCase,
   truncateStatusDescription,
   type CodexGateConfig,
   type CodexGateSourceControlPort,
@@ -1347,6 +1350,20 @@ describe('codex-review-gate workflow invariants', () => {
   it('uses minimal permissions, safe triggers, no PR checkout, and no script interpolation', () => {
     const workflowPath = resolve(process.cwd(), '.github/workflows/codex-review-gate.yml');
     const raw = readFileSync(workflowPath, 'utf-8');
+    type WorkflowJob = {
+      name: string;
+      'runs-on': string;
+      if?: string;
+      needs?: string;
+      permissions?: Record<string, string>;
+      concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
+      steps: Array<{
+        uses?: string;
+        with?: Record<string, unknown>;
+        env?: Record<string, string>;
+        run?: string;
+      }>;
+    };
     const workflow = parseYaml(raw) as {
       permissions: Record<string, string>;
       on: {
@@ -1356,18 +1373,9 @@ describe('codex-review-gate workflow invariants', () => {
         pull_request_review?: unknown;
       };
       jobs: {
-        gate: {
-          name: string;
-          'runs-on': string;
-          permissions?: Record<string, string>;
-          concurrency?: { group?: string; 'cancel-in-progress'?: boolean };
-          steps: Array<{
-            uses?: string;
-            with?: Record<string, unknown>;
-            env?: Record<string, string>;
-            run?: string;
-          }>;
-        };
+        resolve: WorkflowJob;
+        gate: WorkflowJob;
+        'reevaluate-previous-head': WorkflowJob;
       };
       concurrency?: unknown;
     };
@@ -1377,7 +1385,7 @@ describe('codex-review-gate workflow invariants', () => {
     });
     expect(workflow.on.pull_request_review).toBeUndefined();
     expect(workflow.concurrency).toBeUndefined();
-    expect(workflow.on.pull_request_target?.branches).toEqual(['main']);
+    expect(workflow.on.pull_request_target?.branches).toBeUndefined();
     expect(workflow.on.pull_request_target?.types).toEqual([
       'opened',
       'reopened',
@@ -1390,34 +1398,72 @@ describe('codex-review-gate workflow invariants', () => {
     expect(workflow.on.issue_comment?.types).toEqual(['created', 'edited', 'deleted']);
     expect(workflow.on.workflow_dispatch).toBeDefined();
 
-    const job = workflow.jobs.gate;
-    expect(job.name).not.toBe(STATUS_CONTEXT);
-    expect(job.permissions).toEqual({
+    const resolveJob = workflow.jobs.resolve;
+    expect(resolveJob.permissions).toEqual({
+      contents: 'read',
+      'pull-requests': 'read',
+    });
+    expect(resolveJob.if).toContain("changes.base.ref.from == 'main'");
+    expect(resolveJob.concurrency).toBeUndefined();
+
+    const gateJob = workflow.jobs.gate;
+    expect(gateJob.name).not.toBe(STATUS_CONTEXT);
+    expect(gateJob.needs).toBe('resolve');
+    expect(gateJob.permissions).toEqual({
       contents: 'read',
       issues: 'read',
       'pull-requests': 'read',
       statuses: 'write',
     });
-    expect(job.concurrency?.['cancel-in-progress']).toBe(false);
-    expect(job['runs-on']).toBe('ubuntu-latest');
+    expect(gateJob.concurrency?.group).toBe(
+      'codex-review-gate-sha-${{ needs.resolve.outputs.head_sha }}',
+    );
+    expect(gateJob.concurrency?.['cancel-in-progress']).toBe(false);
 
-    const evalStep = job.steps.find((s) => typeof s.run === 'string');
-    expect(evalStep?.env?.EVENT_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
-    expect(evalStep?.env?.EVENT_BEFORE_SHA).toBe('${{ github.event.before }}');
+    const prevJob = workflow.jobs['reevaluate-previous-head'];
+    expect(prevJob.needs).toBe('resolve');
+    expect(prevJob.permissions).toEqual({
+      contents: 'read',
+      issues: 'read',
+      'pull-requests': 'read',
+      statuses: 'write',
+    });
+    expect(prevJob.concurrency?.group).toBe(
+      'codex-review-gate-sha-${{ needs.resolve.outputs.before_sha }}',
+    );
+    expect(prevJob.concurrency?.['cancel-in-progress']).toBe(false);
 
-    const checkoutStep = job.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
-    expect(checkoutStep?.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
-    expect(checkoutStep?.with?.['persist-credentials']).toBe(false);
-    expect(checkoutStep?.with?.['ref']).toBeUndefined();
+    const resolveStep = resolveJob.steps.find((s) => typeof s.run === 'string');
+    expect(resolveStep?.env?.GATE_MODE).toBe('resolve');
+    expect(resolveStep?.env?.EVENT_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(resolveStep?.env?.EVENT_BEFORE_SHA).toBe('${{ github.event.before }}');
 
-    const setupNodeStep = job.steps.find((s) => s.uses?.startsWith('actions/setup-node@'));
-    expect(setupNodeStep?.uses).toMatch(/^actions\/setup-node@[0-9a-f]{40}$/);
-    expect(setupNodeStep?.with?.['node-version']).toBe('24');
+    const gateStep = gateJob.steps.find((s) => typeof s.run === 'string');
+    expect(gateStep?.env?.EXPECTED_HEAD_SHA).toBe('${{ needs.resolve.outputs.head_sha }}');
+    expect(gateStep?.env?.EVENT_PREVIOUS_BASE_REF).toBe(
+      '${{ github.event.changes.base.ref.from }}',
+    );
 
-    for (const step of job.steps) {
-      if (typeof step.run === 'string') {
-        expect(step.run).not.toContain('${{');
-        expect(step.run).not.toMatch(/\bnpm\s+(ci|install)\b/);
+    const prevStep = prevJob.steps.find((s) => typeof s.run === 'string');
+    expect(prevStep?.env?.GATE_MODE).toBe('reevaluate-sha');
+    expect(prevStep?.env?.TARGET_HEAD_SHA).toBe('${{ needs.resolve.outputs.before_sha }}');
+
+    for (const job of [resolveJob, gateJob, prevJob]) {
+      expect(job['runs-on']).toBe('ubuntu-latest');
+      const checkoutStep = job.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
+      expect(checkoutStep?.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+      expect(checkoutStep?.with?.['persist-credentials']).toBe(false);
+      expect(checkoutStep?.with?.['ref']).toBeUndefined();
+
+      const setupNodeStep = job.steps.find((s) => s.uses?.startsWith('actions/setup-node@'));
+      expect(setupNodeStep?.uses).toMatch(/^actions\/setup-node@[0-9a-f]{40}$/);
+      expect(setupNodeStep?.with?.['node-version']).toBe('24');
+
+      for (const step of job.steps) {
+        if (typeof step.run === 'string') {
+          expect(step.run).not.toContain('${{');
+          expect(step.run).not.toMatch(/\bnpm\s+(ci|install)\b/);
+        }
       }
     }
   });
@@ -1478,6 +1524,38 @@ describe('domain edge cases', () => {
     });
     expect(badFallback.fallbackHeadSha).toBeNull();
     expect(badFallback.previousHeadSha).toBeNull();
+
+    const reevalConfig = parseGateEnv({
+      GITHUB_REPOSITORY: 'driches/vor',
+      PR_NUMBER: '182',
+      GITHUB_TOKEN: 'tok',
+      GATE_MODE: 'reevaluate-sha',
+      TARGET_HEAD_SHA: OLD_SHA.toUpperCase(),
+      EXPECTED_HEAD_SHA: HEAD_SHA.toUpperCase(),
+      EVENT_PREVIOUS_BASE_REF: ' main ',
+    });
+    expect(reevalConfig.gateMode).toBe('reevaluate-sha');
+    expect(reevalConfig.targetHeadSha).toBe(OLD_SHA);
+    expect(reevalConfig.expectedHeadSha).toBe(HEAD_SHA);
+    expect(reevalConfig.previousBaseRef).toBe('main');
+
+    expect(() =>
+      parseGateEnv({
+        GITHUB_REPOSITORY: 'driches/vor',
+        PR_NUMBER: '182',
+        GITHUB_TOKEN: 'tok',
+        GATE_MODE: 'unknown',
+      }),
+    ).toThrow(/Invalid GATE_MODE/);
+
+    expect(() =>
+      parseGateEnv({
+        GITHUB_REPOSITORY: 'driches/vor',
+        PR_NUMBER: '182',
+        GITHUB_TOKEN: 'tok',
+        GATE_MODE: 'reevaluate-sha',
+      }),
+    ).toThrow(/Invalid TARGET_HEAD_SHA/);
   });
 
   it('enforces timeline pagination, unparseable timestamps, and exact boundary semantics', () => {
@@ -2340,6 +2418,232 @@ describe('runCodexGateUseCase with fake ports', () => {
       { sha: HEAD_SHA, state: 'pending' },
       { sha: OLD_SHA, state: 'error' },
     ]);
+  });
+
+  it('resolves gate targets for pull_request_target, issue_comment, and workflow_dispatch', async () => {
+    const { ports } = makeFakePorts();
+    expect(
+      await resolveGateTargetsUseCase(
+        {
+          ...baseConfig,
+          eventName: 'pull_request_target',
+          eventAction: 'synchronize',
+          fallbackHeadSha: HEAD_SHA,
+          previousHeadSha: OLD_SHA,
+        },
+        ports,
+      ),
+    ).toEqual({ headSha: HEAD_SHA, beforeSha: OLD_SHA, shouldRun: true });
+
+    const openMainPorts = makeFakePorts({
+      fetchPullRequestHead: vi.fn(async () => ({
+        number: 182,
+        state: 'OPEN',
+        baseRefName: 'main',
+        headRefOid: HEAD_SHA.toUpperCase(),
+      })),
+    });
+    expect(
+      await resolveGateTargetsUseCase(
+        { ...baseConfig, eventName: 'issue_comment', fallbackHeadSha: null },
+        openMainPorts.ports,
+      ),
+    ).toEqual({ headSha: HEAD_SHA, beforeSha: '', shouldRun: true });
+
+    const closedPorts = makeFakePorts({
+      fetchPullRequestHead: vi.fn(async () => ({
+        number: 182,
+        state: 'CLOSED',
+        baseRefName: 'main',
+        headRefOid: HEAD_SHA,
+      })),
+    });
+    expect(
+      await resolveGateTargetsUseCase(
+        { ...baseConfig, eventName: 'issue_comment', fallbackHeadSha: null },
+        closedPorts.ports,
+      ),
+    ).toEqual({ headSha: '', beforeSha: '', shouldRun: false });
+
+    const nonMainPorts = makeFakePorts({
+      fetchPullRequestHead: vi.fn(async () => ({
+        number: 182,
+        state: 'OPEN',
+        baseRefName: 'dev',
+        headRefOid: HEAD_SHA,
+      })),
+    });
+    expect(
+      await resolveGateTargetsUseCase(
+        { ...baseConfig, eventName: 'workflow_dispatch', fallbackHeadSha: null },
+        nonMainPorts.ports,
+      ),
+    ).toEqual({ headSha: '', beforeSha: '', shouldRun: false });
+  });
+
+  it('runs runReevaluateShaUseCase and enforces expectedHeadSha lock scoping', async () => {
+    const postCalls: Array<{ sha: string; state: string }> = [];
+    const reevalPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({
+          number: 182,
+          headRefOid: OLD_SHA,
+          comments: [makeComment({ body: makeReceiptBody(OLD_SHA.slice(0, 10)) })],
+        }),
+      ),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [182], truncated: false })),
+      postCommitStatus: vi.fn(async ({ sha, state }: { sha: string; state: string }) => {
+        postCalls.push({ sha, state });
+        return {};
+      }),
+    });
+    const reevalRes = await runReevaluateShaUseCase(
+      { ...baseConfig, pullNumber: 199, targetHeadSha: OLD_SHA },
+      reevalPorts.ports,
+    );
+    expect(reevalRes.posted).toBe(true);
+    expect(postCalls).toEqual([{ sha: OLD_SHA, state: 'success' }]);
+
+    const errPosts: Array<{ sha: string; state: string }> = [];
+    const errPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () => {
+        throw new Error('reeval boom');
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [182], truncated: false })),
+      postCommitStatus: vi.fn(async ({ sha, state }: { sha: string; state: string }) => {
+        errPosts.push({ sha, state });
+        return {};
+      }),
+    });
+    await expect(
+      runReevaluateShaUseCase(
+        { ...baseConfig, pullNumber: 199, targetHeadSha: OLD_SHA },
+        errPorts.ports,
+      ),
+    ).rejects.toThrow(/reeval boom/);
+    expect(errPosts).toEqual([{ sha: OLD_SHA, state: 'error' }]);
+
+    const movedPosts: Array<{ sha: string; state: string }> = [];
+    const movedPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 199) {
+          return makeSnapshot({ number: 199, headRefOid: HEAD_SHA });
+        }
+        return makeSnapshot({
+          number: 182,
+          headRefOid: OLD_SHA,
+          comments: [makeComment({ body: makeReceiptBody(OLD_SHA.slice(0, 10)) })],
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [182], truncated: false })),
+      postCommitStatus: vi.fn(async ({ sha, state }: { sha: string; state: string }) => {
+        movedPosts.push({ sha, state });
+        return {};
+      }),
+    });
+    const movedRes = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, expectedHeadSha: OLD_SHA },
+      movedPorts.ports,
+    );
+    expect(movedRes.posted).toBe(true);
+    expect(movedPosts).toEqual([{ sha: OLD_SHA, state: 'success' }]);
+
+    const movedNoSibling = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({ number: 199, headRefOid: HEAD_SHA }),
+      ),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [], truncated: false })),
+    });
+    const movedSkip = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, expectedHeadSha: OLD_SHA },
+      movedNoSibling.ports,
+    );
+    expect(movedSkip.posted).toBe(false);
+    expect(movedSkip.decision).toMatchObject({ action: 'skip', reason: 'head_sha_moved' });
+  });
+
+  it('reevaluates surviving open siblings when a shared-head PR retargets off main', async () => {
+    const postCalls: Array<{ sha: string; state: string }> = [];
+    const departPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 199) {
+          return makeSnapshot({
+            number: 199,
+            state: 'OPEN',
+            baseRefName: 'release',
+            headRefOid: HEAD_SHA,
+            reviews: [makeReview({ state: 'CHANGES_REQUESTED', commitOid: HEAD_SHA })],
+          });
+        }
+        return makeSnapshot({
+          number: 182,
+          state: 'OPEN',
+          baseRefName: 'main',
+          headRefOid: HEAD_SHA,
+          comments: [makeComment({ body: makeReceiptBody(SHORT_HEAD) })],
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [182], truncated: false })),
+      postCommitStatus: vi.fn(async ({ sha, state }: { sha: string; state: string }) => {
+        postCalls.push({ sha, state });
+        return {};
+      }),
+    });
+    const departResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'edited', previousBaseRef: 'main' },
+      departPorts.ports,
+    );
+    expect(departResult.posted).toBe(true);
+    expect(postCalls).toEqual([{ sha: HEAD_SHA, state: 'success' }]);
+
+    const nonEditList = vi.fn(async () => ({ pullNumbers: [], truncated: false }));
+    const nonEditPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({ number: 199, state: 'OPEN', baseRefName: 'release', headRefOid: HEAD_SHA }),
+      ),
+      listOpenPullRequestsForHead: nonEditList,
+    });
+    const nonEditRes = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'opened', previousBaseRef: null },
+      nonEditPorts.ports,
+    );
+    expect(nonEditRes.posted).toBe(false);
+    expect(nonEditList).not.toHaveBeenCalled();
+  });
+
+  it('fetches PR head metadata via fetchPullRequestHead and fails cleanly on HTTP errors', async () => {
+    const head = await fetchPullRequestHead({
+      owner: 'driches',
+      repo: 'vor',
+      pullNumber: 182,
+      token: 'tok',
+      fetchImpl: vi.fn(async () =>
+        jsonResponse({
+          number: 182,
+          state: 'open',
+          base: { ref: 'main' },
+          head: { sha: HEAD_SHA },
+        }),
+      ) as typeof fetch,
+      sleepImpl: async () => {},
+    });
+    expect(head).toEqual({
+      number: 182,
+      state: 'OPEN',
+      baseRefName: 'main',
+      headRefOid: HEAD_SHA,
+    });
+
+    await expect(
+      fetchPullRequestHead({
+        owner: 'driches',
+        repo: 'vor',
+        pullNumber: 182,
+        token: 'tok',
+        fetchImpl: vi.fn(async () => new Response('not found', { status: 404 })) as typeof fetch,
+        sleepImpl: async () => {},
+      }),
+    ).rejects.toThrow(/HTTP 404/);
   });
 
   it('throws on invalid_head_sha without posting and handles best-effort error reporting properly', async () => {

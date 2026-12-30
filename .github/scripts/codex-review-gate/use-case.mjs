@@ -79,6 +79,158 @@ async function evaluateSurvivingSiblingsForSha({
   return decision.action === 'skip' ? null : decision;
 }
 
+export async function resolveGateTargetsUseCase(config, ports) {
+  const {
+    owner,
+    repo,
+    pullNumber,
+    token,
+    targetBaseBranch,
+    apiUrl,
+    eventName,
+    eventAction,
+    fallbackHeadSha,
+    previousHeadSha = null,
+  } = config;
+  const { sourceControl, logger } = ports;
+
+  if (typeof fallbackHeadSha === 'string' && FULL_SHA_RE.test(fallbackHeadSha.toLowerCase())) {
+    const headSha = fallbackHeadSha.toLowerCase();
+    const beforeSha =
+      eventAction === 'synchronize' &&
+      typeof previousHeadSha === 'string' &&
+      FULL_SHA_RE.test(previousHeadSha.toLowerCase()) &&
+      previousHeadSha.toLowerCase() !== headSha
+        ? previousHeadSha.toLowerCase()
+        : '';
+    return { headSha, beforeSha, shouldRun: true };
+  }
+
+  const head = await sourceControl.fetchPullRequestHead({
+    owner,
+    repo,
+    pullNumber,
+    token,
+    apiUrl,
+  });
+  const headSha = typeof head?.headRefOid === 'string' ? head.headRefOid.trim().toLowerCase() : '';
+  if (!FULL_SHA_RE.test(headSha)) {
+    throw new Error(`Invalid PR head SHA for #${pullNumber}: ${String(head?.headRefOid ?? '')}`);
+  }
+  if (head.baseRefName !== targetBaseBranch) {
+    logger.info(
+      `codex-review-gate: skipped resolving PR #${pullNumber} (base_not_main: ${String(head.baseRefName)}).`,
+    );
+    return { headSha: '', beforeSha: '', shouldRun: false };
+  }
+  if (eventName === 'issue_comment' && head.state !== 'OPEN') {
+    logger.info(
+      `codex-review-gate: skipped resolving PR #${pullNumber} (pr_not_open: ${String(head.state)}).`,
+    );
+    return { headSha: '', beforeSha: '', shouldRun: false };
+  }
+  return { headSha, beforeSha: '', shouldRun: true };
+}
+
+export async function runReevaluateShaUseCase(config, ports) {
+  const {
+    owner,
+    repo,
+    pullNumber,
+    token,
+    targetBaseBranch,
+    apiUrl,
+    graphqlUrl,
+    targetUrl,
+    targetHeadSha,
+  } = config;
+  const maxPages = ports.maxPages ?? DEFAULT_MAX_PAGES;
+  const { sourceControl, summarySink, logger } = ports;
+  const normalizedTargetSha =
+    typeof targetHeadSha === 'string' ? targetHeadSha.trim().toLowerCase() : '';
+  if (!FULL_SHA_RE.test(normalizedTargetSha)) {
+    throw new Error(`Invalid TARGET_HEAD_SHA: ${String(targetHeadSha ?? '')}`);
+  }
+
+  let siblingsConfirmed = false;
+  let postingStatus = false;
+  try {
+    const decision = await evaluateSurvivingSiblingsForSha({
+      owner,
+      repo,
+      sha: normalizedTargetSha,
+      excludePullNumber: pullNumber,
+      targetBaseBranch,
+      token,
+      apiUrl,
+      graphqlUrl,
+      maxPages,
+      sourceControl,
+      onSiblingsConfirmed: () => {
+        siblingsConfirmed = true;
+      },
+    });
+    if (decision === null) {
+      const skipDecision = {
+        action: 'skip',
+        reason: 'no_surviving_siblings',
+        description: `No open PRs targeting ${targetBaseBranch} remain on ${normalizedTargetSha.slice(0, 10)}.`,
+      };
+      logger.info(`codex-review-gate: skipped reevaluating ${normalizedTargetSha}`);
+      summarySink.writeSummary([
+        `### Codex Review Gate (previous head \`${normalizedTargetSha}\`)`,
+        '',
+        `- Action: skipped (\`${skipDecision.reason}\`)`,
+      ]);
+      return { decision: skipDecision, posted: false };
+    }
+
+    postingStatus = true;
+    await sourceControl.postCommitStatus({
+      owner,
+      repo,
+      sha: normalizedTargetSha,
+      state: decision.state,
+      description: decision.description,
+      targetUrl,
+      context: STATUS_CONTEXT,
+      token,
+      apiUrl,
+    });
+    postingStatus = false;
+
+    logger.info(
+      `codex-review-gate: previous head ${normalizedTargetSha} -> ${decision.state} (${decision.reason}): ${decision.description}`,
+    );
+    summarySink.writeSummary([
+      `### Codex Review Gate (previous head \`${normalizedTargetSha}\`)`,
+      '',
+      `- Status: \`${decision.state}\` (\`${decision.reason}\`)`,
+      `- Detail: ${decision.description}`,
+    ]);
+    return { decision, posted: true };
+  } catch (error) {
+    if (siblingsConfirmed && !postingStatus) {
+      try {
+        await sourceControl.postCommitStatus({
+          owner,
+          repo,
+          sha: normalizedTargetSha,
+          state: 'error',
+          description: `Codex gate error: ${error instanceof Error ? error.message : String(error)}`,
+          targetUrl,
+          context: STATUS_CONTEXT,
+          token,
+          apiUrl,
+        });
+      } catch {
+        /* Preserve the original failure when best-effort error status reporting also fails. */
+      }
+    }
+    throw error;
+  }
+}
+
 export async function runCodexGateUseCase(config, ports) {
   const {
     owner,
@@ -92,9 +244,15 @@ export async function runCodexGateUseCase(config, ports) {
     eventAction,
     fallbackHeadSha,
     previousHeadSha = null,
+    expectedHeadSha = null,
+    previousBaseRef = null,
   } = config;
   const maxPages = ports.maxPages ?? DEFAULT_MAX_PAGES;
   const { sourceControl, summarySink, logger } = ports;
+  const normalizedExpectedHeadSha =
+    typeof expectedHeadSha === 'string' && FULL_SHA_RE.test(expectedHeadSha.trim().toLowerCase())
+      ? expectedHeadSha.trim().toLowerCase()
+      : null;
 
   let resolvedMeta = null;
   let postingStatus = false;
@@ -114,6 +272,74 @@ export async function runCodexGateUseCase(config, ports) {
       },
     });
 
+    // When serialized under a concurrency group keyed by `expectedHeadSha`,
+    // never write a commit status for a different SHA if the PR moved since the
+    // resolve job ran; only re-evaluate surviving siblings on the locked SHA.
+    // Addressing #219 (review comment 5102586210).
+    if (
+      normalizedExpectedHeadSha !== null &&
+      typeof snapshot.headRefOid === 'string' &&
+      snapshot.headRefOid.toLowerCase() !== normalizedExpectedHeadSha
+    ) {
+      const survivingDecision = await evaluateSurvivingSiblingsForSha({
+        owner,
+        repo,
+        sha: normalizedExpectedHeadSha,
+        excludePullNumber: pullNumber,
+        targetBaseBranch,
+        token,
+        apiUrl,
+        graphqlUrl,
+        maxPages,
+        sourceControl,
+        onSiblingsConfirmed: () => {
+          hasSurvivingOpenSiblings = true;
+        },
+      });
+      if (survivingDecision === null) {
+        const skipDecision = {
+          action: 'skip',
+          reason: 'head_sha_moved',
+          description: `PR #${pullNumber} moved off ${normalizedExpectedHeadSha.slice(0, 10)}; no surviving siblings remain.`,
+        };
+        logger.info(
+          `codex-review-gate: skipped PR #${pullNumber} (${skipDecision.reason}): ${skipDecision.description}`,
+        );
+        summarySink.writeSummary([
+          `### Codex Review Gate (PR #${pullNumber})`,
+          '',
+          `- Action: skipped (\`${skipDecision.reason}\`)`,
+          `- Detail: ${skipDecision.description}`,
+        ]);
+        return { decision: skipDecision, snapshot, posted: false };
+      }
+
+      postingStatus = true;
+      await sourceControl.postCommitStatus({
+        owner,
+        repo,
+        sha: normalizedExpectedHeadSha,
+        state: survivingDecision.state,
+        description: survivingDecision.description,
+        targetUrl,
+        context: STATUS_CONTEXT,
+        token,
+        apiUrl,
+      });
+      postingStatus = false;
+
+      logger.info(
+        `codex-review-gate: PR #${pullNumber} moved off ${normalizedExpectedHeadSha}; surviving siblings -> ${survivingDecision.state} (${survivingDecision.reason})`,
+      );
+      summarySink.writeSummary([
+        `### Codex Review Gate (PR #${pullNumber} moved off \`${normalizedExpectedHeadSha}\`)`,
+        '',
+        `- Status: \`${survivingDecision.state}\` (\`${survivingDecision.reason}\`)`,
+        `- Detail: ${survivingDecision.description}`,
+      ]);
+      return { decision: survivingDecision, snapshot, posted: true };
+    }
+
     const primaryDecision = evaluateCodexGate(snapshot, {
       eventAction,
       targetBaseBranch,
@@ -123,11 +349,15 @@ export async function runCodexGateUseCase(config, ports) {
     let shouldEvaluateSiblings = true;
 
     if (primaryDecision.action === 'skip') {
+      // Closing a duplicate PR or retargeting it off the base branch removes it
+      // from aggregation, so re-evaluate any surviving open siblings on that SHA.
+      // Addressing #219 (review comments 5102463628, 5102586220).
       const canReevaluateSiblings =
-        primaryDecision.reason === 'pr_not_open' &&
-        snapshot.baseRefName === targetBaseBranch &&
         typeof snapshot.headRefOid === 'string' &&
-        FULL_SHA_RE.test(snapshot.headRefOid.toLowerCase());
+        FULL_SHA_RE.test(snapshot.headRefOid.toLowerCase()) &&
+        ((primaryDecision.reason === 'pr_not_open' && snapshot.baseRefName === targetBaseBranch) ||
+          (primaryDecision.reason === 'base_not_main' &&
+            (eventAction === 'edited' || previousBaseRef === targetBaseBranch)));
 
       if (!canReevaluateSiblings) {
         logger.info(
@@ -273,12 +503,19 @@ export async function runCodexGateUseCase(config, ports) {
         typeof resolvedMeta.headRefOid === 'string' &&
         FULL_SHA_RE.test(resolvedMeta.headRefOid.toLowerCase());
 
-      const targetSha =
+      const candidateSha =
         resolvedOpenMain || resolvedHasSurviving
           ? resolvedMeta.headRefOid
           : resolvedMeta === null && fallbackHeadSha !== null && FULL_SHA_RE.test(fallbackHeadSha)
             ? fallbackHeadSha
             : null;
+      const targetSha =
+        normalizedExpectedHeadSha !== null
+          ? hasSurvivingOpenSiblings ||
+            (candidateSha !== null && candidateSha.toLowerCase() === normalizedExpectedHeadSha)
+            ? normalizedExpectedHeadSha
+            : null
+          : candidateSha;
 
       if (targetSha !== null) {
         try {

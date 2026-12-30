@@ -1,9 +1,14 @@
+import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseGateEnv } from './codex-review-gate/domain.mjs';
 import { createGitHubGateAdapter } from './codex-review-gate/github-adapter.mjs';
 import { createStepSummaryAdapter } from './codex-review-gate/step-summary-adapter.mjs';
-import { runCodexGateUseCase } from './codex-review-gate/use-case.mjs';
+import {
+  resolveGateTargetsUseCase,
+  runCodexGateUseCase,
+  runReevaluateShaUseCase,
+} from './codex-review-gate/use-case.mjs';
 
 export {
   CODEX_BOT_LOGIN,
@@ -24,19 +29,23 @@ export {
 
 export {
   createGitHubGateAdapter,
+  fetchPullRequestHead,
   fetchPullRequestSnapshot,
   listOpenPullRequestsForHead,
   postCommitStatus,
 } from './codex-review-gate/github-adapter.mjs';
 
 export { createStepSummaryAdapter } from './codex-review-gate/step-summary-adapter.mjs';
-export { runCodexGateUseCase } from './codex-review-gate/use-case.mjs';
+export {
+  resolveGateTargetsUseCase,
+  runCodexGateUseCase,
+  runReevaluateShaUseCase,
+} from './codex-review-gate/use-case.mjs';
 
 export async function runGate(env = process.env, deps = {}) {
   const config = parseGateEnv(env);
   const log = deps.log ?? ((msg) => process.stdout.write(`${msg}\n`));
-
-  return runCodexGateUseCase(config, {
+  const ports = {
     sourceControl: createGitHubGateAdapter({
       fetchImpl: deps.fetchImpl,
       sleepImpl: deps.sleepImpl,
@@ -44,7 +53,29 @@ export async function runGate(env = process.env, deps = {}) {
     summarySink: createStepSummaryAdapter(config.stepSummaryPath),
     logger: { info: log },
     maxPages: deps.maxPages,
-  });
+  };
+
+  if (config.gateMode === 'resolve') {
+    const targets = await resolveGateTargetsUseCase(config, ports);
+    if (config.githubOutputPath) {
+      appendFileSync(
+        config.githubOutputPath,
+        [
+          `head_sha=${targets.headSha}`,
+          `before_sha=${targets.beforeSha}`,
+          `should_run=${String(targets.shouldRun)}`,
+        ].join('\n') + '\n',
+        'utf-8',
+      );
+    }
+    return targets;
+  }
+
+  if (config.gateMode === 'reevaluate-sha') {
+    return runReevaluateShaUseCase(config, ports);
+  }
+
+  return runCodexGateUseCase(config, ports);
 }
 
 const isEntrypoint =

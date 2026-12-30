@@ -612,11 +612,50 @@ export async function postCommitStatus({
   return response.json();
 }
 
+export async function fetchPullRequestHead({
+  owner,
+  repo,
+  pullNumber,
+  token,
+  apiUrl = 'https://api.github.com',
+  fetchImpl = globalThis.fetch,
+  sleepImpl = defaultSleep,
+}) {
+  const url = `${apiUrl}/repos/${owner}/${repo}/pulls/${pullNumber}`;
+  const response = await fetchWithRetry(
+    url,
+    {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'driches-vor-codex-review-gate',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    },
+    { fetchImpl, sleepImpl },
+  );
+
+  if (!response.ok) {
+    const bodyText = await response.text();
+    throw new Error(`Pull request head lookup failed with HTTP ${response.status}: ${bodyText}`);
+  }
+
+  const pr = await response.json();
+  return {
+    number: typeof pr?.number === 'number' ? pr.number : pullNumber,
+    state: typeof pr?.state === 'string' ? pr.state.toUpperCase() : '',
+    baseRefName: typeof pr?.base?.ref === 'string' ? pr.base.ref : '',
+    headRefOid: typeof pr?.head?.sha === 'string' ? pr.head.sha : '',
+  };
+}
+
 export function createGitHubGateAdapter(deps = {}) {
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch;
   const sleepImpl = deps.sleepImpl ?? defaultSleep;
 
   return {
+    fetchPullRequestHead: (args) => fetchPullRequestHead({ ...args, fetchImpl, sleepImpl }),
     fetchPullRequestSnapshot: (args) => fetchPullRequestSnapshot({ ...args, fetchImpl, sleepImpl }),
     listOpenPullRequestsForHead: (args) =>
       listOpenPullRequestsForHead({ ...args, fetchImpl, sleepImpl }),

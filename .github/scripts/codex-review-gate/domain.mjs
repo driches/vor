@@ -792,6 +792,26 @@ export function parseGateEnv(env = {}) {
     .trim()
     .toLowerCase();
   const previousHeadSha = FULL_SHA_RE.test(rawPreviousHeadSha) ? rawPreviousHeadSha : null;
+  const rawGateMode = String(env.GATE_MODE ?? '')
+    .trim()
+    .toLowerCase();
+  const gateMode = rawGateMode === '' ? 'evaluate' : rawGateMode;
+  if (gateMode !== 'evaluate' && gateMode !== 'resolve' && gateMode !== 'reevaluate-sha') {
+    throw new Error(`Invalid GATE_MODE: ${gateMode}`);
+  }
+  const rawExpectedHeadSha = String(env.EXPECTED_HEAD_SHA ?? '')
+    .trim()
+    .toLowerCase();
+  const expectedHeadSha = FULL_SHA_RE.test(rawExpectedHeadSha) ? rawExpectedHeadSha : null;
+  const rawTargetHeadSha = String(env.TARGET_HEAD_SHA ?? '')
+    .trim()
+    .toLowerCase();
+  const targetHeadSha = FULL_SHA_RE.test(rawTargetHeadSha) ? rawTargetHeadSha : null;
+  if (gateMode === 'reevaluate-sha' && targetHeadSha === null) {
+    throw new Error(`Invalid TARGET_HEAD_SHA: ${String(env.TARGET_HEAD_SHA ?? '')}`);
+  }
+  const rawPreviousBaseRef = String(env.EVENT_PREVIOUS_BASE_REF ?? '').trim();
+  const previousBaseRef = rawPreviousBaseRef.length > 0 ? rawPreviousBaseRef : null;
 
   return {
     owner,
@@ -809,6 +829,11 @@ export function parseGateEnv(env = {}) {
     eventAction: env.EVENT_ACTION ?? '',
     fallbackHeadSha,
     previousHeadSha,
+    gateMode,
+    expectedHeadSha,
+    targetHeadSha,
+    previousBaseRef,
+    githubOutputPath: env.GITHUB_OUTPUT || undefined,
     stepSummaryPath: env.GITHUB_STEP_SUMMARY || undefined,
   };
 }

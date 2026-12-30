@@ -33,6 +33,7 @@ export {
 
 export {
   createGitHubGateAdapter,
+  fetchPullRequestHead,
   fetchPullRequestSnapshot,
   listOpenPullRequestsForHead,
   postCommitStatus,
@@ -40,16 +41,24 @@ export {
 } from './codex-review-gate/github-adapter.mjs';
 
 export { createStepSummaryAdapter } from './codex-review-gate/step-summary-adapter.mjs';
-export { runCodexGateUseCase } from './codex-review-gate/use-case.mjs';
+export {
+  resolveGateTargetsUseCase,
+  runCodexGateUseCase,
+  runReevaluateShaUseCase,
+} from './codex-review-gate/use-case.mjs';
 
 export type {
   CodexGateSourceControlPort,
+  FetchPullRequestHeadArgs,
   FetchSnapshotArgs,
   GateLoggerPort,
   GateSummarySinkPort,
   ListOpenPullRequestsForHeadArgs,
   ListOpenPullRequestsResult,
   PostCommitStatusArgs,
+  PullRequestHeadInfo,
+  ReevaluateShaResult,
+  ResolveTargetsResult,
   RunGatePorts,
   RunGateResult,
 } from './codex-review-gate/ports.d.mts';

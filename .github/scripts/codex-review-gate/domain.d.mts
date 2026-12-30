@@ -124,6 +124,11 @@ export interface CodexGateConfig {
   eventAction: string;
   fallbackHeadSha: string | null;
   previousHeadSha?: string | null;
+  gateMode?: 'evaluate' | 'resolve' | 'reevaluate-sha';
+  expectedHeadSha?: string | null;
+  targetHeadSha?: string | null;
+  previousBaseRef?: string | null;
+  githubOutputPath?: string;
   stepSummaryPath?: string;
 }
 
