@@ -1381,6 +1381,7 @@ describe('codex-review-gate workflow invariants', () => {
     expect(workflow.on.pull_request_target?.types).toEqual([
       'opened',
       'reopened',
+      'closed',
       'synchronize',
       'edited',
       'ready_for_review',
@@ -2114,6 +2115,124 @@ describe('runCodexGateUseCase with fake ports', () => {
       reason: 'missing_codex_review',
     });
     expect(postedBodies).toEqual([expect.objectContaining({ state: 'pending' })]);
+  });
+
+  it('reevaluates surviving open siblings when a shared-head PR targeting main closes', async () => {
+    const postMock = vi.fn(async () => ({}));
+    const survivingPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 199) {
+          return makeSnapshot({
+            number: 199,
+            state: 'CLOSED',
+            baseRefName: 'main',
+            headRefOid: HEAD_SHA,
+            reviews: [makeReview({ state: 'CHANGES_REQUESTED', commitOid: HEAD_SHA })],
+          });
+        }
+        return makeSnapshot({
+          number: 182,
+          state: 'OPEN',
+          baseRefName: 'main',
+          headRefOid: HEAD_SHA,
+          comments: [makeComment({ body: makeReceiptBody(SHORT_HEAD) })],
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({
+        pullNumbers: [182, 199],
+        truncated: false,
+      })),
+      postCommitStatus: postMock,
+    });
+    const survivingResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'closed' },
+      survivingPorts.ports,
+    );
+    expect(survivingResult.posted).toBe(true);
+    expect(survivingResult.decision).toMatchObject({
+      action: 'status',
+      state: 'success',
+      reason: 'codex_approved',
+    });
+    expect(postMock).toHaveBeenCalledWith(
+      expect.objectContaining({ sha: HEAD_SHA, state: 'success' }),
+    );
+
+    const noSiblingPost = vi.fn(async () => ({}));
+    const noSiblingPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({ number: 199, state: 'CLOSED', baseRefName: 'main', headRefOid: HEAD_SHA }),
+      ),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [], truncated: false })),
+      postCommitStatus: noSiblingPost,
+    });
+    const noSiblingResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'closed' },
+      noSiblingPorts.ports,
+    );
+    expect(noSiblingResult.posted).toBe(false);
+    expect(noSiblingResult.decision).toMatchObject({ action: 'skip', reason: 'pr_not_open' });
+    expect(noSiblingPost).not.toHaveBeenCalled();
+
+    const movedSiblingPost = vi.fn(async () => ({}));
+    const movedSiblingPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        if (pullNumber === 199) {
+          return makeSnapshot({
+            number: 199,
+            state: 'CLOSED',
+            baseRefName: 'main',
+            headRefOid: HEAD_SHA,
+          });
+        }
+        return makeSnapshot({
+          number: 182,
+          state: 'OPEN',
+          baseRefName: 'main',
+          headRefOid: OLD_SHA,
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [182], truncated: false })),
+      postCommitStatus: movedSiblingPost,
+    });
+    const movedSiblingResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'closed' },
+      movedSiblingPorts.ports,
+    );
+    expect(movedSiblingResult.posted).toBe(false);
+    expect(movedSiblingPost).not.toHaveBeenCalled();
+
+    const truncatedPost = vi.fn(async () => ({}));
+    const truncatedPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({ number: 199, state: 'CLOSED', baseRefName: 'main', headRefOid: HEAD_SHA }),
+      ),
+      listOpenPullRequestsForHead: vi.fn(async () => ({ pullNumbers: [182], truncated: true })),
+      postCommitStatus: truncatedPost,
+    });
+    const truncatedResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'closed' },
+      truncatedPorts.ports,
+    );
+    expect(truncatedResult.posted).toBe(true);
+    expect(truncatedResult.decision).toMatchObject({
+      state: 'failure',
+      reason: 'shared_head_limit_exceeded',
+    });
+
+    const nonMainList = vi.fn(async () => ({ pullNumbers: [], truncated: false }));
+    const nonMainPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async () =>
+        makeSnapshot({ number: 199, state: 'CLOSED', baseRefName: 'dev', headRefOid: HEAD_SHA }),
+      ),
+      listOpenPullRequestsForHead: nonMainList,
+    });
+    const nonMainResult = await runCodexGateUseCase(
+      { ...baseConfig, pullNumber: 199, eventAction: 'closed' },
+      nonMainPorts.ports,
+    );
+    expect(nonMainResult.posted).toBe(false);
+    expect(nonMainList).not.toHaveBeenCalled();
   });
 
   it('throws on invalid_head_sha without posting and handles best-effort error reporting properly', async () => {

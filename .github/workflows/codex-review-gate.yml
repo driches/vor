@@ -26,6 +26,7 @@ on:
     types:
       - opened
       - reopened
+      - closed
       - synchronize
       - edited
       - ready_for_review
