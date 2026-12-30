@@ -57,7 +57,7 @@
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
     "commander": "^15.1.0",
-    "ink": "^6.8.0",
+    "ink": "^8.0.0",
     "openai": "^7.82.1",
     "parse-diff": "^0.15.0",
     "react": "^19.3.1",
