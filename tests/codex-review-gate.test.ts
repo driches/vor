@@ -2504,6 +2504,48 @@ describe('runCodexGateUseCase with fake ports', () => {
     expect(reevalRes.posted).toBe(true);
     expect(postCalls).toEqual([{ sha: OLD_SHA, state: 'success' }]);
 
+    // If the triggering PR (#199) moved back onto OLD_SHA before the delayed
+    // re-evaluation job ran, include its negative findings instead of posting
+    // success solely from the approved sibling (#182).
+    const returningFetched: number[] = [];
+    const returningPosts: Array<{ sha: string; state: string; reason?: string }> = [];
+    const returningPorts = makeFakePorts({
+      fetchPullRequestSnapshot: vi.fn(async ({ pullNumber }: { pullNumber: number }) => {
+        returningFetched.push(pullNumber);
+        if (pullNumber === 182) {
+          return makeSnapshot({
+            number: 182,
+            headRefOid: OLD_SHA,
+            comments: [makeComment({ body: makeReceiptBody(OLD_SHA.slice(0, 10)) })],
+          });
+        }
+        return makeSnapshot({
+          number: 199,
+          headRefOid: OLD_SHA,
+          reviews: [makeReview({ state: 'CHANGES_REQUESTED', commitOid: OLD_SHA })],
+        });
+      }),
+      listOpenPullRequestsForHead: vi.fn(async () => ({
+        pullNumbers: [182, 199],
+        truncated: false,
+      })),
+      postCommitStatus: vi.fn(async ({ sha, state }: { sha: string; state: string }) => {
+        returningPosts.push({ sha, state });
+        return {};
+      }),
+    });
+    const returningRes = await runReevaluateShaUseCase(
+      { ...baseConfig, pullNumber: 199, targetHeadSha: OLD_SHA },
+      returningPorts.ports,
+    );
+    expect(returningFetched).toEqual([182, 199]);
+    expect(returningRes.decision).toMatchObject({
+      action: 'status',
+      state: 'failure',
+      reason: 'codex_changes_requested',
+    });
+    expect(returningPosts).toEqual([{ sha: OLD_SHA, state: 'failure' }]);
+
     const errPosts: Array<{ sha: string; state: string }> = [];
     const errPorts = makeFakePorts({
       fetchPullRequestSnapshot: vi.fn(async () => {

@@ -12,7 +12,6 @@ async function evaluateSurvivingSiblingsForSha({
   owner,
   repo,
   sha,
-  excludePullNumber,
   targetBaseBranch,
   token,
   apiUrl,
@@ -31,12 +30,16 @@ async function evaluateSurvivingSiblingsForSha({
     maxPages,
   });
 
-  const siblingPrNumbers = sharedPrsResult.pullNumbers.filter((num) => num !== excludePullNumber);
-  if (!sharedPrsResult.truncated && siblingPrNumbers.length === 0) {
+  // Evaluate every currently associated open PR returned for `sha` so a PR
+  // that returned to `sha` or reopened before this delayed job ran is not
+  // dropped. Closed, off-base, or moved snapshots are filtered out below.
+  // Addressing #219 (review comment 5102647664).
+  const candidatePrNumbers = sharedPrsResult.pullNumbers;
+  if (!sharedPrsResult.truncated && candidatePrNumbers.length === 0) {
     return null;
   }
 
-  if (sharedPrsResult.truncated || siblingPrNumbers.length > MAX_SHARED_HEAD_PRS) {
+  if (sharedPrsResult.truncated || candidatePrNumbers.length > MAX_SHARED_HEAD_PRS) {
     return {
       action: 'status',
       state: 'failure',
@@ -53,11 +56,11 @@ async function evaluateSurvivingSiblingsForSha({
 
   const targetHeadSha = sha.toLowerCase();
   const evaluations = [];
-  for (const siblingNumber of siblingPrNumbers) {
+  for (const candidateNumber of candidatePrNumbers) {
     const siblingSnapshot = await sourceControl.fetchPullRequestSnapshot({
       owner,
       repo,
-      pullNumber: siblingNumber,
+      pullNumber: candidateNumber,
       token,
       graphqlUrl,
       maxPages,
@@ -72,7 +75,7 @@ async function evaluateSurvivingSiblingsForSha({
       eventAction: '',
       targetBaseBranch,
     });
-    evaluations.push({ pullNumber: siblingNumber, decision: siblingDecision });
+    evaluations.push({ pullNumber: candidateNumber, decision: siblingDecision });
   }
 
   const decision = aggregateHeadDecisions(evaluations);
@@ -159,7 +162,6 @@ export async function runReevaluateShaUseCase(config, ports) {
       owner,
       repo,
       sha: normalizedTargetSha,
-      excludePullNumber: pullNumber,
       targetBaseBranch,
       token,
       apiUrl,
@@ -285,7 +287,6 @@ export async function runCodexGateUseCase(config, ports) {
         owner,
         repo,
         sha: normalizedExpectedHeadSha,
-        excludePullNumber: pullNumber,
         targetBaseBranch,
         token,
         apiUrl,
@@ -379,7 +380,6 @@ export async function runCodexGateUseCase(config, ports) {
         owner,
         repo,
         sha: snapshot.headRefOid,
-        excludePullNumber: pullNumber,
         targetBaseBranch,
         token,
         apiUrl,
@@ -557,7 +557,6 @@ export async function runCodexGateUseCase(config, ports) {
         owner,
         repo,
         sha: normalizedPreviousHeadSha,
-        excludePullNumber: pullNumber,
         targetBaseBranch,
         token,
         apiUrl,
