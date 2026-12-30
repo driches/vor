@@ -71,7 +71,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
-    "@types/diff": "^7.0.2",
+    "@types/diff": "^8.0.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/semver": "^7.8.0",
