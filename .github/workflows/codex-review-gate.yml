@@ -1,0 +1,166 @@
+name: Codex Review Gate
+
+# Enforces a trusted Codex review approval on the current PR head SHA for PRs
+# targeting `main` by posting a `codex-review-gate` commit status directly to
+# `headRefOid`.
+#
+# SECURITY: `pull_request_target` and `issue_comment` execute from the default
+# branch (`main`) with a write-capable `GITHUB_TOKEN` even on fork PRs. Never
+# pass `ref:` to `actions/checkout` in this workflow, never install packages,
+# and never interpolate `${{ }}` values inside `run:`.
+#
+# KNOWN PLATFORM LIMITATIONS:
+# - `GITHUB_TOKEN` shares the `github-actions[bot]` identity across workflows,
+#   so a malicious same-repo branch with write access could spoof this status
+#   (fork PRs cannot). Preventing that requires a dedicated GitHub App in a
+#   `main`-only Environment.
+# - `pull_request_review` events are not subscribed directly because they run
+#   with a read-only token on forks; negative reviews arriving without an
+#   `issue_comment` require a `workflow_run` bridge or App webhook.
+# - Post-`success` Actions outages, queue delays, or deletions of negative
+#   comments (no GraphQL tombstones) cannot be fully prevented with stateless
+#   GitHub Actions alone.
+on:
+  pull_request_target:
+    types:
+      - opened
+      - reopened
+      - closed
+      - synchronize
+      - edited
+      - ready_for_review
+      - converted_to_draft
+  issue_comment:
+    types:
+      - created
+      - edited
+      - deleted
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull request number to evaluate'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve Codex Gate Target
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' && ((github.event.pull_request.base.ref == 'main' && (github.event.action != 'edited' || github.event.changes.base != null)) || (github.event.action == 'edited' && github.event.changes.base.ref.from == 'main'))) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && github.event.comment.user.login == 'chatgpt-codex-connector[bot]' && github.event.comment.user.id == 199175422)
+    outputs:
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      before_sha: ${{ steps.resolve.outputs.before_sha }}
+      should_run: ${{ steps.resolve.outputs.should_run }}
+    steps:
+      # Check out trusted default branch code only; never check out PR head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Resolve target head SHAs
+        id: resolve
+        env:
+          GATE_MODE: resolve
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_BEFORE_SHA: ${{ github.event.before }}
+        run: node .github/scripts/codex-review-gate.mjs
+
+  gate:
+    # Distinct from STATUS_CONTEXT (`codex-review-gate`) so the passing job
+    # check run cannot collide with or masquerade as the commit status.
+    name: Evaluate Codex Review Gate
+    needs: resolve
+    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.head_sha != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    # Serialize all writers targeting the same commit SHA across duplicate or
+    # shared-head PRs without cancelling queued evaluations.
+    concurrency:
+      group: codex-review-gate-sha-${{ needs.resolve.outputs.head_sha }}
+      cancel-in-progress: false
+    steps:
+      # Check out trusted default branch code only; never check out PR head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Evaluate Codex review gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          EXPECTED_HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          EVENT_PREVIOUS_BASE_REF: ${{ github.event.changes.base.ref.from }}
+        run: node .github/scripts/codex-review-gate.mjs
+
+  reevaluate-previous-head:
+    name: Reevaluate Previous Shared Head
+    needs: resolve
+    if: needs.resolve.outputs.should_run == 'true' && needs.resolve.outputs.before_sha != '' && needs.resolve.outputs.before_sha != needs.resolve.outputs.head_sha
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    concurrency:
+      group: codex-review-gate-sha-${{ needs.resolve.outputs.before_sha }}
+      cancel-in-progress: false
+    steps:
+      # Check out trusted default branch code only; never check out PR head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Reevaluate surviving open PRs on previous head SHA
+        env:
+          GATE_MODE: reevaluate-sha
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          TARGET_HEAD_SHA: ${{ needs.resolve.outputs.before_sha }}
+        run: node .github/scripts/codex-review-gate.mjs
